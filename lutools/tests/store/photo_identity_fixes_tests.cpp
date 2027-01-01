@@ -1,5 +1,6 @@
 #include "domain/store/edit_store_sqlite.h"
 #include "domain/store/edit_store_identity_resolve.h"
+#include "platform/file_lock.h"
 #include "platform/photo_fingerprint.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_photo_identity.h"
@@ -502,6 +503,45 @@ void caseThreadsShareHandle() {
     sony2fuji_store_close(h);
 }
 
+// 和每日备份一起合入时补的：应用里重置过的照片，别的程序随后又写回带旧记录的 edits.json，导入时旧编辑不能长回来；
+// 只有快照、从没编辑过的照片不算重置，文件里新来的编辑照常导入。
+void caseResetNotRevivedByJson() {
+    TempDirGuard guard("rawlab-fix-reset-json");
+    const auto dataDir = guard.dir / pathFromUtf8("store");
+    const auto jsonPath = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.json");
+    auto store = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+    const auto sync = [&](const std::string& key, double exposure) {
+        store->syncEditWithJsonBridge(false, key, [&](const EditStoreSqlite::EditSyncBridgeContext&) {
+            EditStoreSqlite::EditSyncBridgeUpdate u;
+            u.identityJson = Json{{"path", key}, {"size", 1024}}.dump();
+            u.canonicalStateJson = macState(exposure).dump();
+            u.rawRecordSlice = Json{{"identity", Json::parse(u.identityJson)}, {"state", macState(exposure)}}.dump();
+            u.updatedAtMs = 1000LL;
+            return u;
+        });
+    };
+    for (const char* key : {"/照片/A.ARW", "/照片/B.ARW", "/照片/C.ARW"}) sync(key, 0.1);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    assert(store->deleteEdit("/照片/B.ARW", false, true));
+    createSnapshot(*store, "/照片/只有快照.ARW", "Keep");
+
+    Json doc = Json::parse(sony2fuji::platform::readFileBytes(jsonPath, 3, "io_error"));
+    assert(doc.at("records").contains("/照片/B.ARW"));
+    doc["records"]["/照片/C.ARW"]["state"]["settings"]["exposure"] = 0.9;
+    doc["records"]["/照片/只有快照.ARW"] = doc["records"]["/照片/C.ARW"];
+    atomicWriteBytes(jsonPath, doc.dump());
+    sync("/照片/A.ARW", 0.3);
+
+    EditRecordEntry rec;
+    assert(!store->getEdit("/照片/B.ARW", false, rec));
+    assert(store->getEdit("/照片/C.ARW", false, rec));
+    assert(near(Json::parse(rec.canonicalStateJson).at("settings").at("exposure").get<double>(), 0.9));
+    assert(store->getEdit("/照片/只有快照.ARW", false, rec));
+    const Json after = Json::parse(sony2fuji::platform::readFileBytes(jsonPath, 3, "io_error"));
+    assert(!after.at("records").contains("/照片/B.ARW"));
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -514,6 +554,7 @@ int main(int argc, char** argv) {
         {"save-keeps-snapshots", caseSaveKeepsSnapshotsWhenUnsure},
         {"change-during-read", caseChangeDuringRead},
         {"threads", caseThreadsShareHandle},
+        {"reset-json", caseResetNotRevivedByJson},
     };
     if (argc == 3 && std::string(argv[1]) == "--case") {
         const auto it = cases.find(argv[2]);

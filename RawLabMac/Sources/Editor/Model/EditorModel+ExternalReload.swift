@@ -84,13 +84,14 @@ extension EditorModel {
             deferredExternalEditsCheck = true
             return
         }
-        guard let store = try? (editStore ?? MacEditPersistence(directory: editDirectory)) else { return }
-        if editStore == nil { editStore = store }
+        guard let store = try? (editStore ?? MacEditPersistence(directory: editDirectory, diagnostics: DiagnosticCenter.appErrorDiagnostics)) else { return }
+        if editStore == nil { activateEditStore(store) }
         if let acceptedOriginalSource, acceptedOriginalSource != referenceSource(file) {
             clearReferenceView(evictCache: true)
         }
         reloadEditSnapshots()
         guard let diskRecord = try? store.readState(for: file) else { return }
+        consumeEditStoreRecoveryNotice()
         evaluateExternalEditsRecord(diskRecord, fingerprint: currentFingerprint)
     }
 

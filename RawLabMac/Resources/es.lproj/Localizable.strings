@@ -169,6 +169,8 @@
 "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。" = "El tamaño del archivo del modelo descargado no coincide. Se eliminaron los archivos temporales; inténtalo de nuevo.";
 "下载的模型文件校验失败，已清除临时文件，请重试。" = "La verificación del archivo del modelo descargado falló. Se eliminaron los archivos temporales; inténtalo de nuevo.";
 "下载超时，请检查网络后重试。" = "Se agotó el tiempo de espera de la descarga. Comprueba tu conexión e inténtalo de nuevo.";
+"不保存并关闭" = "Cerrar sin guardar";
+"不保存并继续" = "Continuar sin guardar";
 "不再提醒" = "No volver a mostrar";
 "不可读外观" = "Looks ilegibles";
 "不支持此 HDR 格式或颜色描述。" = "Este formato HDR o descripción de color no es compatible.";
@@ -526,6 +528,7 @@
 "完整范围" = "Rango completo";
 "官方手动下载" = "Descargar manualmente desde el sitio oficial";
 "实时执行步骤" = "Pasos en directo";
+"实时预览" = "Vista previa en vivo";
 "实际像素 · 100%" = "Píxeles reales · 100%";
 "宽带 80nm" = "Banda ancha 80 nm";
 "宽度" = "Anchura";
@@ -1179,6 +1182,7 @@
 "没有可映射的调整参数。" = "No hay parámetros de ajuste asignables.";
 "没有批量任务" = "No hay ninguna exportación por lotes";
 "没有找到明显的主体。" = "No se encontró un sujeto claro.";
+"没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "No se encontró la biblioteca de ediciones y se restauró desde la copia de seguridad del %@. Es posible que se hayan perdido los ajustes posteriores.";
 "没有被忽略或不支持的项。" = "No hay elementos omitidos ni no compatibles.";
 "油润复古 · 城市胶片" = "Vintage cálido · película urbana";
 "洋红" = "Magenta";
@@ -1232,6 +1236,7 @@
 "焦距" = "Distancia focal";
 "照片" = "Foto";
 "照片信息" = "Información de la foto";
+"照片可能被移走、删除，或所在的硬盘已断开。" = "Es posible que la foto se haya movido o eliminado, o que el disco se haya desconectado.";
 "照片四周留白" = "Espacio alrededor de la foto";
 "照片处理设置" = "Ajustes de procesamiento";
 "照片库为空，请先在主窗口添加照片目录。" = "La biblioteca de fotos está vacía. Añade primero una carpeta de fotos en la ventana principal.";
@@ -1251,6 +1256,7 @@
 "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。" = "Los rangos disponibles de los parámetros no permiten conservar todo el aspecto de la receta. Cancela o confirma por separado el restablecimiento de todos los ajustes.";
 "琥珀色比例" = "Proporción ámbar";
 "生成建议" = "Sugerir ajustes";
+"用当前照片显示每种外观的效果" = "Mostrar cada aspecto en la foto actual";
 "用户外观" = "Mis aspectos";
 "用户外观 · %@" = "Look personal · %@";
 "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光" = "Estética cinematográfica panorámica, luz y sombra de alto contraste, negros profundos y dorado de foco";
@@ -1381,6 +1387,9 @@
 "绿边数量" = "Cantidad halo verde";
 "绿边色相" = "Tono halo verde";
 "编辑" = "Editar";
+"编辑库已恢复" = "Biblioteca de ediciones restaurada";
+"编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。" = "La biblioteca de ediciones estaba dañada y no se encontró ninguna copia de seguridad utilizable, por lo que se creó una biblioteca vacía nueva; el archivo dañado se conservó en la misma carpeta.";
+"编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。" = "La biblioteca de ediciones estaba dañada y se restauró desde la copia de seguridad del %@. Es posible que se hayan perdido los ajustes posteriores; el archivo dañado se conservó en la misma carpeta.";
 "缩小" = "Alejar";
 "缩放" = "Ampliar";
 "缩放与显示" = "Zoom y visualización";
@@ -1529,6 +1538,7 @@
 "调整栏" = "Panel de ajustes";
 "调整栏宽度" = "Anchura del panel de ajustes";
 "调整栏高度" = "Altura del panel de ajustes";
+"调整没有保存" = "Ajustes no guardados";
 "调整照片" = "Ajuste de foto";
 "调整范围" = "Alcance de los ajustes";
 "调整裁切边角" = "Ajustar esquina de recorte";

@@ -120,11 +120,12 @@ public partial class MainWindow
 
     private async Task PrepareUpdateQuitAsync()
     {
-        if (workspaceController.UpdateQuitPending) return;
+        if (workspaceController.UpdateQuitPending || unsavedDeparturePromptActive) return;
         workspaceController.UpdateQuitPending = true;
         try
         {
-            if (!await FlushSaveEditsAsync()) return;
+            // 先等在途保存落盘；保存失败时不在这里卡住，交由关闭确认框让用户决定
+            _ = await FlushSaveEditsAsync();
             if (await desktopUpdates.PrepareForQuitAsync())
             {
                 workspaceController.UpdateQuitApproved = true;

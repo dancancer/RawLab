@@ -870,7 +870,8 @@ public partial class MainWindow
             documentController.Settings,
             documentController.Lut, documentController.OpenBaselineCaptureSharpening);
 
-    private void BuildFilms() =>
+    private void BuildFilms()
+    {
         toolPaletteBuilder.BuildFilms(
             FilmStrip,
             UnreadableLooksPanel,
@@ -901,6 +902,8 @@ public partial class MainWindow
             },
             RenameImportedLook,
             RemoveUnreadableLook);
+        ReapplyCachedLookPreviews(LookPreviewDomain.Film);
+    }
 
     private void RefreshControls()
     {
@@ -1407,7 +1410,7 @@ public partial class MainWindow
                     skipButtons: toolPaletteBuilder.GroupSectionHeaders.Values);
         }
         finally { documentController.Syncing = false; }
-        SyncMasterRecipePreviews();
+        SyncLookPreviews();
     }
 
     private void UpdateBusy()
@@ -1420,7 +1423,7 @@ public partial class MainWindow
 
         workspaceController.PhotoPreviewsInstance?.SetPaused(schedulerBusy || exporting || workspaceController.AiJob.State.IsRunning);
         if (documentController.Ready && !documentController.Syncing && !documentController.Closing)
-            SyncMasterRecipePreviews();
+            SyncLookPreviews();
         MenuCollection.IsEnabled = CollectionReturn.IsEnabled = !CollectionBusy;
         CollectionReturn.Visibility = workspaceController.Collection.CurrentID != null ? Visibility.Visible : Visibility.Collapsed;
         var exportReady = ShowsPhotoWorkspace && inspectorController.PendingAllReset == null && !AIBlocksOutput &&

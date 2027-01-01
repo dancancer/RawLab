@@ -9,7 +9,10 @@ struct AdjustmentHistoryRequest {
 
 extension EditorModel {
     func requireAdjustmentSession() throws -> AdjustmentTransferSession {
-        if editStore == nil { editStore = try MacEditPersistence(directory: editDirectory) }
+        if editStore == nil {
+            let opened = try MacEditPersistence(directory: editDirectory, diagnostics: DiagnosticCenter.appErrorDiagnostics)
+            activateEditStore(opened)
+        }
         if adjustmentSession == nil { adjustmentSession = AdjustmentTransferSession(store: editStore!) }
         return adjustmentSession!
     }

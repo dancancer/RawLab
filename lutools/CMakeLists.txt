@@ -192,6 +192,7 @@ set(CORE_SOURCES
     src/domain/store/edit_store_legacy_canon.cpp
     src/domain/store/edit_store_strict_json.cpp
     src/domain/store/edit_store_sqlite.cpp
+    src/domain/store/edit_store_backup.cpp
     src/domain/store/edit_store_sqlite_migrate.cpp
     src/domain/store/edit_store_sqlite_snapshots.cpp
     src/domain/store/edit_store_sqlite_presets.cpp

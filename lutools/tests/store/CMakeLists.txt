@@ -141,6 +141,14 @@ if(NOT IOS AND NOT ANDROID)
         LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME edit_store_backup
+        SOURCES tests/store/edit_store_backup_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core Threads::Threads
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME canonical_edit_state
         SOURCES tests/canonical_edit_state_tests.cpp
         INCLUDES src third_party
@@ -192,7 +200,7 @@ if(NOT IOS AND NOT ANDROID)
         LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     foreach(_photo_identity_fix IN ITEMS seq-foreign-write unfp-move-back folder-move-back missing-rules
-            save-keeps-snapshots change-during-read threads)
+            save-keeps-snapshots change-during-read threads reset-json)
         string(REPLACE "-" "_" _photo_identity_fix_test "${_photo_identity_fix}")
         rawlab_add_test(
             NAME photo_identity_fix_${_photo_identity_fix_test}

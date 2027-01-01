@@ -148,4 +148,107 @@ public sealed class DisplayV5RelativeWhiteBalanceTests
         var batchV5 = BatchSettingsText.Describe(adjV5.Capture(), "Neutral", "photo.jpg");
         Assert.Contains("+37", batchV5);
     }
+
+    [Fact]
+    public void ShowsProcessingVersionPickerAllowsRasterSdrWhileKeepingRawOnlyControlsHidden()
+    {
+        var v4 = new Adjustments { Processing = ProcessingIdentity.V4 };
+        var v3 = new Adjustments { Processing = ProcessingIdentity.V3 };
+        var hdr = v4.Clone();
+        hdr.HDR = new HDRSettings { Mode = HDRMode.Hdr };
+
+        // 普通照片 SDR 显示处理版本选择，但 RAW 专属控件全部保持隐藏
+        Assert.True(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: false, isX3fSource: false, v4));
+        Assert.True(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: false, isX3fSource: false, v3));
+        Assert.False(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: false, isX3fSource: false, v4));
+        Assert.False(EditorAdjustmentRules.ShowsCaptureSharpeningCard(isRawSource: false, isX3fSource: false, v4));
+        Assert.False(EditorAdjustmentRules.ShowsCaptureSharpeningSwitchToV4(isRawSource: false, isX3fSource: false, v3));
+        Assert.False(EditorAdjustmentRules.ShowsCameraInputProfileSection(isRawSource: false, isX3fSource: false, v4));
+
+        // 普通照片 HDR（无论 isCameraRawHDR 传何值）不显示
+        Assert.False(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: false, isX3fSource: false, hdr));
+        Assert.False(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: false, isX3fSource: false, hdr, isCameraRawHDR: true));
+
+        // RAW SDR、相机 RAW HDR 显示；非相机 RAW HDR 与 X3F 保持原规则
+        Assert.True(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: true, isX3fSource: false, v4));
+        Assert.True(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: true, isX3fSource: false, hdr, isCameraRawHDR: true));
+        Assert.False(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: true, isX3fSource: false, hdr, isCameraRawHDR: false));
+        Assert.False(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: true, isX3fSource: true, v4));
+        Assert.False(EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource: true, isX3fSource: true, hdr, isCameraRawHDR: true));
+    }
+
+    [Fact]
+    public void EditedRasterSwitchesV4ToV5PersistsReopensAndUndoes()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "rawlab-raster-v5-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var jpegPath = Path.Combine(root, "edited.jpg");
+            File.WriteAllText(jpegPath, "jpeg-fixture-bytes");
+            var storeDir = Path.Combine(root, "edits");
+            var store = new EditStore(storeDir);
+            var initial = store.ReadState(jpegPath);
+
+            var v4 = new Adjustments { Processing = ProcessingIdentity.V4, ExposureMode = 2 };
+            v4.Set(Parameter.Exposure, 0.6);
+            v4.Set(Parameter.Highlights, -0.25);
+            v4.Set(Parameter.Shadows, 0.35);
+            v4.SetRasterWhiteBalance(Parameter.Temperature, 7200.0);
+            v4.SetRasterWhiteBalance(Parameter.Tint, 120.0);
+            var savedV4 = store.SaveState(initial.Identity, new SavedEdit(initial.Identity, v4.Capture(), null));
+            Assert.Equal(ProcessingIdentity.V4, savedV4.Edit!.Settings.Processing);
+            Assert.False(DisplayV5RelativeWhiteBalance.UsesRelativeSlider(v4, isRaw: false));
+
+            var session = new AdjustmentTransferSession(store);
+            var v5 = v4.Clone();
+            v5.Processing = ProcessingIdentity.V5;
+            Assert.Equal(0.6, v5[Parameter.Exposure], 6);
+            Assert.Equal(-0.25, v5[Parameter.Highlights], 6);
+            Assert.Equal(0.35, v5[Parameter.Shadows], 6);
+            Assert.Equal(7200.0, v5[Parameter.Temperature], 6);
+            Assert.Equal(120.0, v5[Parameter.Tint], 6);
+            Assert.True(DisplayV5RelativeWhiteBalance.UsesRelativeSlider(v5, isRaw: false));
+            Assert.Equal(100.0, DisplayV5RelativeWhiteBalance.ClampedTint(v5[Parameter.Tint]), 6);
+
+            // 确认传给核心与复制粘贴的版本号均为 v5
+            var tlv = ParamsBinaryTlv.SdrSnapshot.FromSdr(v5, isRaster: true);
+            Assert.Equal(5u, tlv.ProcessingVersion);
+            var payload = AdjustmentTransfer.Capture(
+                AdjustmentScope.All,
+                new SavedEdit(initial.Identity, v5.Capture(), null),
+                new AdjustmentTransferContext(jpegPath, IsRaw: false));
+            Assert.Equal(5, payload.Source.ProcessingVersion);
+
+            var commit = session.CommitEdit(savedV4, new SavedEdit(initial.Identity, v5.Capture(), null));
+            Assert.Equal(AdjustmentStatus.Applied, commit.Status);
+
+            var reopened = new EditStore(storeDir).ReadState(jpegPath).Edit!.Settings.Restore();
+            Assert.Equal(ProcessingIdentity.V5, reopened.Processing);
+            Assert.Equal(7200.0, reopened[Parameter.Temperature], 6);
+            Assert.Equal(120.0, reopened[Parameter.Tint], 6);
+            Assert.Equal(0.6, reopened[Parameter.Exposure], 6);
+
+            // 撤销一步回到切换前的 v4，所有参数完全一致
+            var undone = session.UndoPhoto(jpegPath).Single();
+            Assert.Equal(AdjustmentStatus.Applied, undone.Status);
+            var restored = undone.Saved!.Edit!.Settings.Restore();
+            Assert.Equal(ProcessingIdentity.V4, restored.Processing);
+            Assert.Equal(7200.0, restored[Parameter.Temperature], 6);
+            Assert.Equal(120.0, restored[Parameter.Tint], 6);
+            Assert.Equal(0.6, restored[Parameter.Exposure], 6);
+            Assert.Equal(ProcessingIdentity.V4, new EditStore(storeDir).ReadState(jpegPath).Edit!.Settings.Processing);
+
+            // 切回 v4 也保留原有数值
+            var backToV4 = v5.Clone();
+            backToV4.Processing = ProcessingIdentity.V4;
+            Assert.Equal(7200.0, backToV4[Parameter.Temperature], 6);
+            Assert.Equal(120.0, backToV4[Parameter.Tint], 6);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
 }

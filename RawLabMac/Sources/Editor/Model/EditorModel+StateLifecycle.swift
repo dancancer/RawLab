@@ -481,6 +481,10 @@ extension EditorModel {
         get { statusStateSlice.saveError }
         set { statusStateSlice.saveError = newValue }
     }
+    var storeRecoveryNotice: String? {
+        get { statusStateSlice.storeRecoveryNotice }
+        set { statusStateSlice.storeRecoveryNotice = newValue }
+    }
     var processingMigrationReceipt: ProcessingMigrationReceipt<MacPhotoEditState>? {
         get { documentState.processingMigrationReceipt }
         set { documentState.processingMigrationReceipt = newValue }
@@ -532,6 +536,10 @@ extension EditorModel {
     var masterRecipePreviews: [String: NSImage] {
         get { settingsState.masterRecipePreviews }
         set { settingsState.masterRecipePreviews = newValue }
+    }
+    var filmPreviews: [String: NSImage] {
+        get { settingsState.filmPreviews }
+        set { settingsState.filmPreviews = newValue }
     }
     var adjustmentOutcomes: [AdjustmentTransferOutcome] {
         get { documentState.adjustmentOutcomes }

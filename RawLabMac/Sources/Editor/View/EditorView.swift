@@ -113,6 +113,9 @@ struct EditorView: View {
         .onChange(of: clipping, initial: true) { _, enabled in
             model.setClippingOverlayEnabled(enabled)
         }
+        .onChange(of: showInspector, initial: true) { _, visible in
+            model.setLookPreviewInspectorVisible(visible)
+        }
         .onChange(of: savedPhotoMargins, initial: true) { _, margins in
             if viewing.margins != margins {
                 viewing.margins = margins
@@ -227,8 +230,7 @@ struct EditorView: View {
             InspectionSamplerCache.shared.clear()
             AgentProbeSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
-            model.clearMaskOverlayCache()
-            model.clearReferenceView(evictCache: true)
+            model.handleMainWindowDisappear()
         }
         .onChange(of: currentViewCommandSnapshot, initial: true) { _, _ in
             syncViewCommands()
@@ -366,10 +368,15 @@ struct EditorView: View {
         presentedEditor
         .onAppear(perform: openCommandLineSample)
         .alert(L10n.text("操作失败"), isPresented: Binding(
-            get: { model.hasResult && model.error != nil && model.lookImportReport == nil },
+            get: { model.hasResult && model.error != nil && model.lookImportReport == nil && model.storeRecoveryNotice == nil },
             set: { if !$0 { model.error = nil } }
         )) { Button(L10n.text("关闭"), role: .cancel) { model.error = nil } }
         message: { Text(model.error ?? "") }
+        .alert(L10n.text("编辑库已恢复"), isPresented: Binding(
+            get: { model.storeRecoveryNotice != nil },
+            set: { if !$0 { model.dismissStoreRecoveryNotice() } }
+        )) { Button(L10n.text("关闭"), role: .cancel) { model.dismissStoreRecoveryNotice() } }
+        message: { Text(model.storeRecoveryNotice ?? "") }
         .sheet(isPresented: Binding(
             get: { model.lookImportReport != nil },
             set: { if !$0 { model.lookImportReport = nil } }
@@ -822,6 +829,7 @@ struct EditorView: View {
     }
 
     private func cleanupAndSaveBeforeBackgroundOrTermination() {
+        if model.unsavedDeparturePromptActive { return }
         if model.quickPresetState.isPreparing { model.cancelQuickPreset() }
         model.cancelHSLTarget()
         model.cancelCurveTarget()

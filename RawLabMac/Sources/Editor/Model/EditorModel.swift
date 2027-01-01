@@ -57,6 +57,7 @@ final class EditorModel {
         var presetLibraryRevision: UInt64 = 0
         var gpuModePreference = MacGPUModePreference.current()
         var masterRecipePreviews: [String: NSImage] = [:]
+        var filmPreviews: [String: NSImage] = [:]
     }
 
     @Observable
@@ -121,6 +122,7 @@ final class EditorModel {
         var spotHealToolFeather = 50.0
         var spotHealToolOpacity = 100.0
         var scopesPreferences = ScopeCardPreferences.load()
+        var lookLivePreviewsEnabled = EditorModel.loadLookLivePreviewsEnabled(from: .standard)
         var dismissProcessingSettingsToken: UInt64 = 0
     }
 
@@ -184,6 +186,7 @@ final class EditorModel {
         var saveStatusNotice = ""
         var adjustmentPasteNotices: [AdjustmentTransferNotice] = []
         var saveError: String?
+        var storeRecoveryNotice: String?
     }
 
     @Observable
@@ -223,6 +226,7 @@ final class EditorModel {
     let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
     @ObservationIgnored let scopesCoordinator = ScopesComputeCoordinator()
     @ObservationIgnored var scopesPreferencesDefaults: UserDefaults = .standard
+    @ObservationIgnored var lookLivePreviewsDefaults: UserDefaults = .standard
     @ObservationIgnored var captureSharpeningDefaultsStore: UserDefaults = .standard {
         didSet {
             if captureSharpeningDefaultsStore !== oldValue {
@@ -531,13 +535,21 @@ final class EditorModel {
     @ObservationIgnored var adjustmentSheetExcludedSource: String?
     @ObservationIgnored var adjustmentSheetExcludedIdentity: String?
     @ObservationIgnored var pendingAdjustmentHistory: AdjustmentHistoryRequest?
-    @ObservationIgnored var masterRecipePreviewCache = MasterRecipePreviewCache<NSImage>()
+    @ObservationIgnored var lookPreviewCache = LookPreviewCache<NSImage>()
     @ObservationIgnored var masterRecipePreviewPanelVisible = false
-    @ObservationIgnored var masterRecipePreviewDebounce: DispatchWorkItem?
-    @ObservationIgnored var masterRecipePreviewRunning = false
-    @ObservationIgnored var masterRecipePreviewQueue: [MasterRecipe] = []
-    @ObservationIgnored var masterRecipePreviewBatchKey: MasterRecipePreviewKey?
-    @ObservationIgnored var masterRecipePreviewBatchGeneration: UInt64 = 0
+    @ObservationIgnored var visibleMasterRecipePreviewIDs: Set<String> = []
+    @ObservationIgnored var filmPreviewPanelVisible = false
+    @ObservationIgnored var orderedFilmPreviewIDs: [String] = []
+    @ObservationIgnored var visibleFilmPreviewIDs: Set<String> = []
+    @ObservationIgnored var lookPreviewInspectorVisible = true
+    @ObservationIgnored var lookPreviewAppActive = true
+    @ObservationIgnored var lookPreviewDebounce: DispatchWorkItem?
+    @ObservationIgnored var lookPreviewRunning = false
+    @ObservationIgnored var lookPreviewRunningDomain: LookPreviewDomain?
+    @ObservationIgnored var lookPreviewRenderLaunchCount: Int = 0
+    @ObservationIgnored let lookPreviewCancelLock = NSLock()
+    @ObservationIgnored var lookPreviewCancelEpoch: UInt64 = 0
+    @ObservationIgnored private var appLifecycleObservers: [NSObjectProtocol] = []
     @ObservationIgnored var lastAdjustmentTransaction: UUID?
     @ObservationIgnored var presetStore: AdjustmentPresetStore
     @ObservationIgnored var quickPresetGeneration = UUID()
@@ -546,6 +558,9 @@ final class EditorModel {
         try $0.prepare(payload: $1, targets: $2, action: .preset)
     }
     @ObservationIgnored var confirmUnusableRecordReset: ((URL, String) -> Bool)?
+    // 保存失败时关闭窗口、退出程序或切换照片的确认框钩子（供测试拦截）
+    @ObservationIgnored var confirmDiscardUnsavedChanges: ((_ confirmTitle: String, _ reason: String?) -> Bool)?
+    @ObservationIgnored var unsavedDeparturePromptActive = false
     static let defaultEditedThumbnailCacheDirectory: URL = FileManager.default
         .urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("RawLab/EditedPhotoPreviews", isDirectory: true)
@@ -572,11 +587,14 @@ final class EditorModel {
          editedThumbnailCacheDirectory: URL = EditorModel.defaultEditedThumbnailCacheDirectory,
          aiModelManager: AIModelPackageManager = EditorModel.sharedAIModelManager,
          aiModelAccessTracker: AIModelAccessTracker = .shared,
+         lookLivePreviewsDefaults: UserDefaults = .standard,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
         RawLabNativeBootstrap.registerAll()
         RenderEngine.warmDefaultLensDatabase()
         self.aiModelManager = aiModelManager
         self.aiModelAccessTracker = aiModelAccessTracker
+        self.lookLivePreviewsDefaults = lookLivePreviewsDefaults
+        toolState.lookLivePreviewsEnabled = Self.loadLookLivePreviewsEnabled(from: lookLivePreviewsDefaults)
         recentLooksURL = editDirectory.appendingPathComponent("recent-looks.json")
         self.onUsage = onUsage
         self.editDirectory = editDirectory
@@ -586,6 +604,15 @@ final class EditorModel {
         settingsState.gpuModePreference = initialGPUMode
         _desiredEngineGPUMode = initialGPUMode.coreMode
         viewportTileEngine.setGPUMode(initialGPUMode.coreMode)
+        // 先打开编辑库再打开预设库：两者底层共用 sony2fuji_store_open，
+        // 先开编辑库才能拿到 edits.db 损坏恢复的一次性提示。
+        var openedEditStore: MacEditPersistence?
+        var editStoreOpenError: Error?
+        do {
+            openedEditStore = try MacEditPersistence(directory: editDirectory, diagnostics: DiagnosticCenter.appErrorDiagnostics)
+        } catch {
+            editStoreOpenError = error
+        }
         presetStore = AdjustmentPresetStore(directory: presetDirectory)
         batchJournal = MacBatchJournal(directory: batchDirectory)
         agentController.onPreviewOverrideChanged = { [weak self] isActive, forPhotoSwitch in
@@ -608,8 +635,9 @@ final class EditorModel {
             self.error = error.localizedDescription
         }
         selectedFilmID = ""
-        do { editStore = try MacEditPersistence(directory: editDirectory, diagnostics: DiagnosticCenter.appErrorDiagnostics) }
-        catch {
+        if let opened = openedEditStore {
+            activateEditStore(opened)
+        } else if let error = editStoreOpenError {
             DiagnosticCenter.appErrorDiagnostics.record(error as NSError, operation: .editPersistence, stage: "openStore")
             saveError = L10n.format("无法读取调整记录：%@", String(describing: error.localizedDescription))
         }
@@ -617,9 +645,14 @@ final class EditorModel {
             if let job = try batchJournal.load() {
                 attachBatch(job)
             } else if let quarantined = batchJournal.consumeQuarantinedError() {
-                self.error = L10n.format("无法读取上次批量任务：%@", String(describing: quarantined.localizedDescription))
+                let batchErr = L10n.format("无法读取上次批量任务：%@", String(describing: quarantined.localizedDescription))
+                self.error = self.error.map { $0 + "\n" + batchErr } ?? batchErr
             }
-        } catch { updateJournalLoadFailed = true; self.error = L10n.format("无法读取上次批量任务：%@", String(describing: error.localizedDescription)) }
+        } catch {
+            updateJournalLoadFailed = true
+            let batchErr = L10n.format("无法读取上次批量任务：%@", String(describing: error.localizedDescription))
+            self.error = self.error.map { $0 + "\n" + batchErr } ?? batchErr
+        }
         let timer = DispatchSource.makeTimerSource(queue: debounceQueue)
         timer.setEventHandler { [weak self] in
             DispatchQueue.main.async { [weak self] in self?.launchNextRender() }
@@ -636,6 +669,24 @@ final class EditorModel {
         }
         pressureSource.resume()
         memoryPressureSource = pressureSource
+        let center = NotificationCenter.default
+        let deactivateNames: [Notification.Name] = [
+            NSApplication.didResignActiveNotification,
+            NSApplication.didHideNotification,
+        ]
+        let activateNames: [Notification.Name] = [
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didUnhideNotification,
+        ]
+        appLifecycleObservers = deactivateNames.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setLookPreviewAppActive(false)
+            }
+        } + activateNames.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setLookPreviewAppActive(true)
+            }
+        }
         aiModelManager.refresh()
         aiModelPackageState = aiModelManager.state
         aiModelStateCancellable = aiModelManager.$state.dropFirst().sink { [weak self] newState in
@@ -651,6 +702,46 @@ final class EditorModel {
             self?.statusStateSlice.aiModelAccessRevision &+= 1
         }
     }
+
+    static func recoveryNoticeMessage(for notice: CoreEditStoreRecoveryNotice) -> String {
+        if notice.recoveredFromBackup && !notice.backupDate.isEmpty {
+            if notice.quarantinedFile.isEmpty {
+                return L10n.format(
+                    "没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。",
+                    notice.backupDate
+                )
+            }
+            return L10n.format(
+                "编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。",
+                notice.backupDate
+            )
+        }
+        return L10n.text("编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。")
+    }
+
+    func consumeEditStoreRecoveryNotice() {
+        guard let notice = editStore?.takeRecoveryNotice() else { return }
+        storeRecoveryNotice = Self.recoveryNoticeMessage(for: notice)
+    }
+
+    func dismissStoreRecoveryNotice() {
+        storeRecoveryNotice = nil
+    }
+
+    func activateEditStore(_ store: MacEditPersistence) {
+        editStore = store
+        store.setOnPossibleRecovery { [weak self, weak store] in
+            store?.takeRecoveryNoticeAsync { notice, _ in
+                guard let notice else { return }
+                DispatchQueue.main.async { [weak self] in
+                    self?.storeRecoveryNotice = Self.recoveryNoticeMessage(for: notice)
+                }
+            }
+        }
+        consumeEditStoreRecoveryNotice()
+        store.startDailyBackup()
+    }
+
     deinit {
         aiModelStateCancellable?.cancel()
         aiModelAccessCancellable?.cancel()
@@ -660,7 +751,11 @@ final class EditorModel {
             NotificationCenter.default.removeObserver(observer)
             captureSharpeningDefaultsObserver = nil
         }
-        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel(); cancelAdjacentPrefetch()
+        for observer in appLifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        appLifecycleObservers.removeAll()
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); lookPreviewDebounce?.cancel(); bumpLookPreviewCancelEpoch(); cancelAdjacentPrefetch()
         referenceRenderGeneration = UUID()
         agentIpcServer?.stop()
         agentIpcServer = nil

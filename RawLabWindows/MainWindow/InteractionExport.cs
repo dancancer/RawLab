@@ -427,7 +427,7 @@ public partial class MainWindow
         if (index < 0 || nextIndex < 0 || nextIndex >= ordered.Count) return false;
         CancelParameterInputs();
         CancelViewingInput();
-        if (!SaveEdits()) return false;
+        if (!SaveEditsOrConfirmSwitchPhoto()) return false;
         var nextPath = ordered[nextIndex];
         var thumb = workspaceController.BrowsedFolder?.Photos.FirstOrDefault(p => StringComparer.OrdinalIgnoreCase.Equals(p.Path, nextPath))?.Thumbnail;
         previewController.UpdateBrowsingFolderOrder(ordered);
@@ -843,6 +843,7 @@ public partial class MainWindow
 
     private void WindowClosing(object? sender, CancelEventArgs e)
     {
+        if (unsavedDeparturePromptActive) { e.Cancel = true; return; }
         if (!workspaceController.UpdateQuitApproved)
         {
             e.Cancel = true;
@@ -850,11 +851,9 @@ public partial class MainWindow
             return;
         }
         workspaceController.UpdateQuitApproved = false;
-        CancelParameterInputs();
-        CancelViewingInput();
-        ClearSharpenMaskPreview();
-        ClearCaptureSharpeningMaskPreview();
-        if (!ResolveTransformDraft() || !SaveEdits()) { e.Cancel = true; return; }
+        CancelParameterInputs(); CancelViewingInput();
+        ClearSharpenMaskPreview(); ClearCaptureSharpeningMaskPreview();
+        if (!ResolveTransformDraft() || !SaveEditsOrConfirmClose()) { e.Cancel = true; return; }
         if (Application.Current is App app) app.SetSystemPhotoAdmission(false);
         documentController.Closing = true;
         documentController.Dispose();
@@ -876,7 +875,7 @@ public partial class MainWindow
         workspaceController.ActiveThumbnails.Clear();
         workspaceController.VisibleThumbnails.Clear();
         LibraryEntry.SharedThumbnailCache.Clear();
-        ClearMasterRecipePreviews();
+        ClearLookPreviews();
         if (previewController.Scheduler.Busy || documentController.Exporting || !AIWorkStopped)
         {
             e.Cancel = true;
@@ -907,7 +906,7 @@ public partial class MainWindow
             workspaceController.PhotoPreviewsInstance = null;
         }
         documentController.CloseFinished = true;
-        DisposeMasterRecipePreviews();
+        DisposeLookPreviews();
         previewController.Dispose();
         Closing -= WindowClosing;
         Close();

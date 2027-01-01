@@ -1,12 +1,22 @@
 #include "domain/store/edit_store_sqlite_raii.h"
 
 #include <atomic>
+#include <cctype>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <fstream>
-#if !defined(_WIN32)
+#include <mutex>
+#include <set>
+#include <utility>
+#include <vector>
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace sony2fuji {
@@ -195,14 +205,483 @@ void writeBackupBytesOnce(const std::string& rawBytes, const std::filesystem::pa
     platform::atomicWriteBytes(backupFile, rawBytes);
 }
 
-bool hasSqliteHeader100(const std::filesystem::path& p) {
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
+namespace {
+
+std::mutex gQuickCheckMutex;
+std::set<std::pair<uint64_t, uint64_t>> gQuickCheckedFiles;
+std::atomic<uint64_t> gQuickCheckRuns{0};
+std::atomic<HeaderReadHookFn> gHeaderReadHook{nullptr};
+
+bool hasProcessQuickChecked(const OpenFileIdentity& id) noexcept {
+    if (!id.valid) return false;
+    std::lock_guard<std::mutex> lk(gQuickCheckMutex);
+    return gQuickCheckedFiles.count({id.dev, id.ino}) > 0;
+}
+
+void markProcessQuickChecked(const OpenFileIdentity& id) noexcept {
+    if (!id.valid) return;
+    std::lock_guard<std::mutex> lk(gQuickCheckMutex);
+    gQuickCheckedFiles.insert({id.dev, id.ino});
+}
+
+enum class StoreVersionCheck {
+    Valid,
+    Future,
+    Invalid,
+};
+
+// 两个库共用同一版本号判断：正整数且大于当前上限视为更新版本写的库，原库不动。
+StoreVersionCheck checkStoreVersionString(const std::string& verStr, int maxSupported) noexcept {
+    if (verStr.empty()) return StoreVersionCheck::Invalid;
+    for (unsigned char c : verStr) {
+        if (!std::isdigit(c)) return StoreVersionCheck::Invalid;
+    }
+    try {
+        const unsigned long long v = std::stoull(verStr);
+        if (v == 0ull) return StoreVersionCheck::Invalid;
+        if (v > static_cast<unsigned long long>(maxSupported)) return StoreVersionCheck::Future;
+        return StoreVersionCheck::Valid;
+    } catch (...) {
+        // 全是数字却溢出 uint64，必然大于当前支持版本。
+        return StoreVersionCheck::Future;
+    }
+}
+
+int readHeaderBytesNative(const std::filesystem::path& p, char* buf, size_t cap, bool& outIoError, std::string& outErr) {
+    outIoError = false;
+    if (const auto hook = gHeaderReadHook.load(std::memory_order_acquire)) {
+        const int n = hook(p, buf, cap, outIoError);
+        if (outIoError) outErr = "Injected header read I/O error";
+        return n;
+    }
+#if defined(_WIN32)
+    HANDLE h = ::CreateFileW(
+        p.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        outIoError = true;
+        outErr = "CreateFileW failed with error " + std::to_string(::GetLastError());
+        return -1;
+    }
+    size_t total = 0;
+    while (total < cap) {
+        DWORD got = 0;
+        if (!::ReadFile(h, buf + total, static_cast<DWORD>(cap - total), &got, nullptr)) {
+            const DWORD err = ::GetLastError();
+            ::CloseHandle(h);
+            outIoError = true;
+            outErr = "ReadFile failed with error " + std::to_string(err);
+            return -1;
+        }
+        if (got == 0) break;
+        total += got;
+    }
+    ::CloseHandle(h);
+    return static_cast<int>(total);
+#else
+    const int fd = ::open(p.c_str(), O_RDONLY);
+    if (fd < 0) {
+        outIoError = true;
+        outErr = std::strerror(errno);
+        return -1;
+    }
+    size_t total = 0;
+    while (total < cap) {
+        const ssize_t n = ::read(fd, buf + total, cap - total);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            const int saved = errno;
+            ::close(fd);
+            outIoError = true;
+            outErr = std::strerror(saved);
+            return -1;
+        }
+        if (n == 0) break;
+        total += static_cast<size_t>(n);
+    }
+    ::close(fd);
+    return static_cast<int>(total);
+#endif
+}
+
+DbOpenOutcome validateExistingStoreSchema(
+    sqlite3* db,
+    bool isEdits,
+    const OpenFileIdentity& fileId,
+    bool& outSchemaReady,
+    std::string& outErr) {
+    int totalTables = 0;
+    {
+        SqliteStmt stAll(db, "SELECT count(*) FROM sqlite_master WHERE type='table';");
+        if (stAll.stepRow(db)) totalTables = stAll.colInt(0);
+    }
+    if (totalTables == 0) {
+        return DbOpenOutcome::Ok;
+    }
+
+    // 同一文件（设备号+inode）在本进程只做一次整库 quick_check。
+    if (!hasProcessQuickChecked(fileId)) {
+        gQuickCheckRuns.fetch_add(1, std::memory_order_relaxed);
+        SqliteStmt qc(db, "PRAGMA quick_check(1);");
+        if (!qc.stepRow(db) || qc.colText(0) != "ok") {
+            outErr = "SQLite quick_check failed";
+            return DbOpenOutcome::Corrupt;
+        }
+        markProcessQuickChecked(fileId);
+    }
+
+    if (isEdits) {
+        SqliteStmt stReq(db,
+            "SELECT count(*) FROM sqlite_master WHERE type='table' "
+            "AND name IN ('store_meta','edit_records','processing_migrations');");
+        if (!stReq.stepRow(db) || stReq.colInt(0) != 3) {
+            outErr = "Missing required edits tables";
+            return DbOpenOutcome::Corrupt;
+        }
+        const std::string schemaVer = getMetaValue(db, "schema_version");
+        const StoreVersionCheck vc = checkStoreVersionString(schemaVer, 2);
+        if (vc == StoreVersionCheck::Future) {
+            outErr = "edits.db was created by a newer version of RawLab (schema_version=" +
+                     schemaVer + ", supported <= 2); please update RawLab";
+            return DbOpenOutcome::UnsupportedVersion;
+        }
+        if (vc == StoreVersionCheck::Invalid) {
+            outErr = "Unrecognized edits schema_version";
+            return DbOpenOutcome::Corrupt;
+        }
+        SqliteStmt stSnap(db,
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='edit_snapshots';");
+        const bool hasSnapshotsTable = stSnap.stepRow(db) && stSnap.colInt(0) == 1;
+        bool hasProvenanceCols = false;
+        if (schemaVer == "2" && hasSnapshotsTable) {
+            SqliteStmt stCols(db, "PRAGMA table_info(edit_records);");
+            bool hasKind = false, hasNote = false, hasTs = false;
+            while (stCols.stepRow(db)) {
+                const std::string colName = stCols.colText(1);
+                if (colName == "source_kind") hasKind = true;
+                else if (colName == "source_note") hasNote = true;
+                else if (colName == "source_timestamp_ms") hasTs = true;
+            }
+            hasProvenanceCols = hasKind && hasNote && hasTs;
+        }
+        SqliteStmt stIdentity(db,
+            "SELECT count(*) FROM sqlite_master WHERE type='table' "
+            "AND name IN ('edit_fingerprints','displaced_edits');");
+        const bool hasIdentityTables = stIdentity.stepRow(db) && stIdentity.colInt(0) == 2;
+        outSchemaReady = (schemaVer == "2") && hasSnapshotsTable && hasProvenanceCols && hasIdentityTables;
+        return DbOpenOutcome::Ok;
+    }
+
+    SqliteStmt stReq(db,
+        "SELECT count(*) FROM sqlite_master WHERE type='table' "
+        "AND name IN ('store_meta','presets','retired_preset_ids');");
+    if (!stReq.stepRow(db) || stReq.colInt(0) != 3) {
+        outErr = "Missing required presets tables";
+        return DbOpenOutcome::Corrupt;
+    }
+    const std::string regVer = getMetaValue(db, "registry_version");
+    if (!regVer.empty()) {
+        const StoreVersionCheck vc = checkStoreVersionString(regVer, 1);
+        if (vc == StoreVersionCheck::Future) {
+            outErr = "presets.db was created by a newer version of RawLab (registry_version=" +
+                     regVer + ", supported <= 1); please update RawLab";
+            return DbOpenOutcome::UnsupportedVersion;
+        }
+        outSchemaReady = (vc == StoreVersionCheck::Valid);
+    } else {
+        outSchemaReady = false;
+    }
+    return DbOpenOutcome::Ok;
+}
+
+}  // namespace
+
+OpenFileIdentity readFileDeviceInode(const std::filesystem::path& p) noexcept {
+    OpenFileIdentity out;
+#if defined(_WIN32)
+    HANDLE h = ::CreateFileW(
+        p.c_str(),
+        0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    if (h == INVALID_HANDLE_VALUE) return out;
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (::GetFileInformationByHandle(h, &info)) {
+        out.valid = true;
+        out.dev = static_cast<uint64_t>(info.dwVolumeSerialNumber);
+        out.ino = (static_cast<uint64_t>(info.nFileIndexHigh) << 32) |
+                  static_cast<uint64_t>(info.nFileIndexLow);
+    }
+    ::CloseHandle(h);
+#else
+    struct stat st{};
+    if (::stat(p.c_str(), &st) == 0) {
+        out.valid = true;
+        out.dev = static_cast<uint64_t>(st.st_dev);
+        out.ino = static_cast<uint64_t>(st.st_ino);
+    }
+#endif
+    return out;
+}
+
+void clearProcessQuickChecked(const OpenFileIdentity& id) noexcept {
+    if (!id.valid) return;
+    std::lock_guard<std::mutex> lk(gQuickCheckMutex);
+    gQuickCheckedFiles.erase({id.dev, id.ino});
+}
+
+void closeIfDiskFileReplaced(
+    const std::filesystem::path& dbPath,
+    sqlite3*& dbHandle,
+    uint64_t& dev,
+    uint64_t& ino,
+    bool& idValid) {
+#if !defined(_WIN32)
+    if (!dbHandle || !idValid) return;
+    const OpenFileIdentity cur = readFileDeviceInode(dbPath);
+    if (!cur.valid || cur.dev != dev || cur.ino != ino) {
+        sqlite3_close_v2(dbHandle);
+        dbHandle = nullptr;
+        dev = 0;
+        ino = 0;
+        idValid = false;
+    }
+#else
+    (void)dbPath;
+    (void)dbHandle;
+    (void)dev;
+    (void)ino;
+    (void)idValid;
+#endif
+}
+
+void quarantineCorruptDbFiles(
+    const std::filesystem::path& dbPath,
+    sqlite3*& dbHandle,
+    std::string& outQuarantinedName) {
+    if (dbHandle) {
+        sqlite3_close_v2(dbHandle);
+        dbHandle = nullptr;
+    }
+    clearProcessQuickChecked(readFileDeviceInode(dbPath));
+
+    const std::string ts = utcTimestampCompact();
+    const std::string base = platform::pathToUtf8(dbPath.filename()) + ".corrupt-" + ts;
+    const std::filesystem::path parent = dbPath.parent_path();
+    std::filesystem::path target = parent / platform::pathFromUtf8(base);
+    int suffix = 1;
+    std::error_code ec;
+    auto targetSlotBusy = [&](const std::filesystem::path& cand) {
+        const std::string candUtf8 = platform::pathToUtf8(cand);
+        for (const char* sfx : {"", "-wal", "-shm", "-journal"}) {
+            std::error_code chkEc;
+            const auto st = std::filesystem::symlink_status(platform::pathFromUtf8(candUtf8 + sfx), chkEc);
+            if (!chkEc && std::filesystem::exists(st)) return true;
+        }
+        return false;
+    };
+    while (targetSlotBusy(target)) {
+        target = parent / platform::pathFromUtf8(base + "-" + std::to_string(suffix++));
+    }
+
+    // 先挪走 -wal/-shm/-journal，最后挪走主库；任一步失败立即回滚已挪文件，绝不留旧 WAL。
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> toMove;
+    const std::string srcBaseUtf8 = platform::pathToUtf8(dbPath);
+    const std::string dstBaseUtf8 = platform::pathToUtf8(target);
+    for (const char* sidecar : {"-wal", "-shm", "-journal"}) {
+        const auto srcSidecar = platform::pathFromUtf8(srcBaseUtf8 + sidecar);
+        const auto st = std::filesystem::symlink_status(srcSidecar, ec);
+        if (!ec && std::filesystem::exists(st)) {
+            toMove.emplace_back(srcSidecar, platform::pathFromUtf8(dstBaseUtf8 + sidecar));
+        }
+    }
+    {
+        const auto st = std::filesystem::symlink_status(dbPath, ec);
+        if (!ec && std::filesystem::exists(st)) {
+            toMove.emplace_back(dbPath, target);
+        }
+    }
+
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> moved;
+    for (const auto& [src, dst] : toMove) {
+        std::filesystem::rename(src, dst, ec);
+        if (ec) {
+            const std::string errMsg = ec.message();
+            for (auto it = moved.rbegin(); it != moved.rend(); ++it) {
+                std::error_code rbEc;
+                std::filesystem::rename(it->second, it->first, rbEc);
+            }
+            throw StoreError(6, "output_io_error", "Cannot quarantine corrupt DB: " + errMsg);
+        }
+        moved.emplace_back(src, dst);
+    }
+    outQuarantinedName = platform::pathToUtf8(target.filename());
+}
+
+uint64_t quickCheckRunCountForTesting() noexcept {
+    return gQuickCheckRuns.load(std::memory_order_relaxed);
+}
+
+void resetProcessQuickCheckCacheForTesting() noexcept {
+    std::lock_guard<std::mutex> lk(gQuickCheckMutex);
+    gQuickCheckedFiles.clear();
+    gQuickCheckRuns.store(0, std::memory_order_relaxed);
+}
+
+void setHeaderReadHookForTesting(HeaderReadHookFn hook) noexcept {
+    gHeaderReadHook.store(hook, std::memory_order_release);
+}
+
+SqliteHeaderProbe probeSqliteHeader100(const std::filesystem::path& p, std::string* outReason) {
+    std::error_code ec;
+    const auto st = std::filesystem::symlink_status(p, ec);
+    if (ec) {
+        if (outReason) *outReason = ec.message();
+        return SqliteHeaderProbe::Unreadable;
+    }
+    if (!std::filesystem::exists(st) || !std::filesystem::is_regular_file(st)) {
+        if (outReason) *outReason = "Database path is not a readable regular file";
+        return SqliteHeaderProbe::Unreadable;
+    }
+    const uintmax_t fileSize = std::filesystem::file_size(p, ec);
+    if (ec) {
+        if (outReason) *outReason = ec.message();
+        return SqliteHeaderProbe::Unreadable;
+    }
+
     char hdr[100]{};
-    in.read(hdr, sizeof(hdr));
-    if (in.gcount() < 100) return false;
+    bool ioErr = false;
+    std::string readErr;
+    const int n = readHeaderBytesNative(p, hdr, sizeof(hdr), ioErr, readErr);
+    if (ioErr || n < 0) {
+        if (outReason) *outReason = readErr.empty() ? "I/O error while reading database header" : readErr;
+        return SqliteHeaderProbe::Unreadable;
+    }
+    // 文件长度本身 >= 100 字节却没读满 100 字节：属于短读/I/O 错误，绝不当作损坏。
+    if (fileSize >= 100 && n < 100) {
+        if (outReason) *outReason = "Short read while reading database header";
+        return SqliteHeaderProbe::Unreadable;
+    }
+    if (n < 100) {
+        return SqliteHeaderProbe::Corrupt;
+    }
     static constexpr char kMagic[16] = {'S','Q','L','i','t','e',' ','f','o','r','m','a','t',' ','3','\0'};
-    return std::memcmp(hdr, kMagic, 16) == 0;
+    if (std::memcmp(hdr, kMagic, 16) != 0) {
+        return SqliteHeaderProbe::Corrupt;
+    }
+    return SqliteHeaderProbe::Valid;
+}
+
+bool hasSqliteHeader100(const std::filesystem::path& p) {
+    return probeSqliteHeader100(p) == SqliteHeaderProbe::Valid;
+}
+
+void removeOrphanSidecarsOrThrow(const std::filesystem::path& dbPath) {
+    std::error_code rmEc;
+    for (const char* suf : {"-wal", "-shm", "-journal"}) {
+        const auto sp = platform::pathFromUtf8(platform::pathToUtf8(dbPath) + suf);
+        if (std::filesystem::exists(sp, rmEc) && !rmEc) {
+            std::filesystem::remove(sp, rmEc);
+            if (rmEc) {
+                throw StoreError(6, "output_io_error", "Cannot clear stale sidecar: " + rmEc.message());
+            }
+        }
+    }
+}
+
+DbOpenOutcome openAndValidateStoreDb(
+    const std::filesystem::path& dbPath,
+    bool isEdits,
+    bool noCkptOnClose,
+    bool existedBeforeOpen,
+    sqlite3*& db,
+    bool& outSchemaReady,
+    std::string& outErr) {
+    outSchemaReady = false;
+    outErr.clear();
+
+    auto closeNoCkpt = [&]() {
+        if (db) {
+            // 失败或高版本拒绝时关闭连接前禁用 checkpoint，保证原库一字节不动。
+            sqlite3_db_config(db, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
+            sqlite3_close_v2(db);
+            db = nullptr;
+        }
+    };
+
+    OpenFileIdentity fileId{};
+    if (existedBeforeOpen) {
+        const SqliteHeaderProbe probe = probeSqliteHeader100(dbPath, &outErr);
+        if (probe == SqliteHeaderProbe::Unreadable) {
+            return DbOpenOutcome::FailedIo;
+        }
+        if (probe == SqliteHeaderProbe::Corrupt) {
+            outErr = "Invalid or truncated SQLite database header";
+            return DbOpenOutcome::Corrupt;
+        }
+        fileId = readFileDeviceInode(dbPath);
+    }
+
+    const std::string utf8Path = platform::pathToUtf8(dbPath);
+    const int rc = sqlite3_open_v2(
+        utf8Path.c_str(),
+        &db,
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+        nullptr);
+    if (rc != SQLITE_OK || !db) {
+        outErr = db ? sqlite3_errmsg(db) : ("sqlite3_open_v2 failed: " + std::to_string(rc));
+        closeNoCkpt();
+        return isSqliteCorruptRc(rc) ? DbOpenOutcome::Corrupt : DbOpenOutcome::FailedIo;
+    }
+
+    try {
+        if (noCkptOnClose) {
+            sqlite3_db_config(db, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
+        }
+        execSql(db, "PRAGMA busy_timeout=5000;");
+        execSql(db, "PRAGMA foreign_keys=ON;");
+        if (existedBeforeOpen) {
+            const DbOpenOutcome schemaRes =
+                validateExistingStoreSchema(db, isEdits, fileId, outSchemaReady, outErr);
+            if (schemaRes != DbOpenOutcome::Ok) {
+                closeNoCkpt();
+                return schemaRes;
+            }
+        }
+        bool alreadyWal = false;
+        if (existedBeforeOpen) {
+            SqliteStmt jm(db, "PRAGMA journal_mode;");
+            if (jm.stepRow(db)) {
+                std::string mode = jm.colText(0);
+                for (char& ch : mode) {
+                    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+                }
+                alreadyWal = (mode == "wal");
+            }
+        }
+        if (!alreadyWal) {
+            execSql(db, "PRAGMA journal_mode=WAL;");
+        }
+        execSql(db, "PRAGMA synchronous=NORMAL;");
+        return DbOpenOutcome::Ok;
+    } catch (const SqliteCorruptError& e) {
+        outErr = e.what();
+        clearProcessQuickChecked(fileId);
+        closeNoCkpt();
+        return DbOpenOutcome::Corrupt;
+    } catch (const StoreError& e) {
+        outErr = e.what();
+        closeNoCkpt();
+        return DbOpenOutcome::FailedIo;
+    }
 }
 
 std::string readFileStatSignature(const std::filesystem::path& p, uint64_t& outSize) {

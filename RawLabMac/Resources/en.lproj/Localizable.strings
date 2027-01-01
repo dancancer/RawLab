@@ -169,6 +169,8 @@
 "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。" = "The downloaded model file size did not match. Temporary files were removed; please retry.";
 "下载的模型文件校验失败，已清除临时文件，请重试。" = "The downloaded model file failed verification. Temporary files were removed; please retry.";
 "下载超时，请检查网络后重试。" = "The download timed out. Check your connection and try again.";
+"不保存并关闭" = "Close Without Saving";
+"不保存并继续" = "Continue Without Saving";
 "不再提醒" = "Don’t Show Again";
 "不可读外观" = "Unreadable looks";
 "不支持此 HDR 格式或颜色描述。" = "This HDR format or color description is not supported.";
@@ -526,6 +528,7 @@
 "完整范围" = "Full range";
 "官方手动下载" = "Download manually from the official site";
 "实时执行步骤" = "Live Steps";
+"实时预览" = "Live Preview";
 "实际像素 · 100%" = "Actual pixels · 100%";
 "宽带 80nm" = "Wideband 80nm";
 "宽度" = "Width";
@@ -1179,6 +1182,7 @@
 "没有可映射的调整参数。" = "No mappable adjustment parameters.";
 "没有批量任务" = "No Batch Task";
 "没有找到明显的主体。" = "No clear subject was found.";
+"没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "The edit library was missing and restored from the %@ backup. Adjustments made after that may be lost.";
 "没有被忽略或不支持的项。" = "No skipped or unsupported items.";
 "油润复古 · 城市胶片" = "Rich vintage · urban film";
 "洋红" = "Magenta";
@@ -1232,6 +1236,7 @@
 "焦距" = "Focal length";
 "照片" = "Photo";
 "照片信息" = "Photo Information";
+"照片可能被移走、删除，或所在的硬盘已断开。" = "The photo may have been moved or deleted, or the drive may have been disconnected.";
 "照片四周留白" = "Space around photo";
 "照片处理设置" = "Photo processing settings";
 "照片库为空，请先在主窗口添加照片目录。" = "Your photo library is empty. Add a photo folder in the main window first.";
@@ -1251,6 +1256,7 @@
 "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。" = "The available parameter ranges cannot preserve the recipe's full appearance. Cancel, or separately confirm resetting all adjustments.";
 "琥珀色比例" = "Amber Ratio";
 "生成建议" = "Suggest Edits";
+"用当前照片显示每种外观的效果" = "Show each look on the current photo";
 "用户外观" = "My looks";
 "用户外观 · %@" = "User Look · %@";
 "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光" = "Cinematic widescreen narrative, hard-cut light and shadow, deep blacks and spotlight gold";
@@ -1381,6 +1387,9 @@
 "绿边数量" = "Green Defringe Amount";
 "绿边色相" = "Green Defringe Hue";
 "编辑" = "Edit";
+"编辑库已恢复" = "Edit Library Restored";
+"编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。" = "The edit library was damaged and no usable backup was found, so a new empty library was created; the damaged file was kept in the same folder.";
+"编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。" = "The edit library was damaged and restored from the %@ backup. Adjustments made after that may be lost; the damaged file was kept in the same folder.";
 "缩小" = "Zoom out";
 "缩放" = "Zoom";
 "缩放与显示" = "Zoom and display";
@@ -1529,6 +1538,7 @@
 "调整栏" = "Adjustment Panel";
 "调整栏宽度" = "Adjustments Width";
 "调整栏高度" = "Adjustment Panel Height";
+"调整没有保存" = "Adjustments Not Saved";
 "调整照片" = "Photo Adjustment";
 "调整范围" = "Adjustment Scope";
 "调整裁切边角" = "Adjust crop corner";

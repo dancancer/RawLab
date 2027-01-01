@@ -325,6 +325,9 @@ extension EditorModel {
                     }
                     self.films = self.films.filter { $0.managedID == nil } + updated
                     self.pruneRecentLooks()
+                    if !invalidatedLookIDs.isEmpty {
+                        self.invalidateFilmPreviews(forLookIDs: invalidatedLookIDs)
+                    }
                     self.lookLibraryBusy = false
                     self.error = nil
                     if let selectedID = change.selectedID, self.sourceRevision == source, self.editRevision == revision {

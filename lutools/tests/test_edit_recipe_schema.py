@@ -654,6 +654,45 @@ class EditRecipeSchema(unittest.TestCase):
         if jsonschema is not None:
             jsonschema.Draft202012Validator(json.loads(SCHEMA_PATH.read_text())).validate(normalized)
 
+        # 普通照片配方省略 edits.exposure 或仅省略 mode 时，校验与归一化结果与显式 sensor/0 EV 一致。
+        for ver in (4, 5, 17, 24, 29):
+            with self.subTest(raster_omitted_exposure_version=ver):
+                omitted = {
+                    "schema_version": ver,
+                    "input": {"path": "photo.png", "type": "raster"},
+                    "edits": {},
+                    "output": {"path": "edited.png", "format": "png"},
+                }
+                explicit = copy.deepcopy(omitted)
+                explicit["edits"]["exposure"] = {"mode": "sensor", "ev": 0}
+                ev_only = copy.deepcopy(omitted)
+                ev_only["edits"]["exposure"] = {"ev": 0.25}
+                if ver >= 5:
+                    proc = {"family": "rawlab", "version": 4 if ver >= 24 else 3 if ver >= 17 else 1, "quality": "standard"}
+                    omitted["processing"] = copy.deepcopy(proc)
+                    explicit["processing"] = copy.deepcopy(proc)
+                    ev_only["processing"] = copy.deepcopy(proc)
+                self.assertEqual(self.normalize(omitted), self.normalize(explicit))
+                self.assertEqual(self.normalize(ev_only)["edits"]["exposure"], {"mode": "sensor", "ev": 0.25, "brightness": 1})
+                if jsonschema is not None:
+                    vschema = json.loads((ROOT / f"docs/edit-json-v{ver}.schema.json").read_text(encoding="utf-8"))
+                    jsonschema.Draft202012Validator.check_schema(vschema)
+                    validator = jsonschema.Draft202012Validator(vschema)
+                    validator.validate(omitted)
+                    validator.validate(ev_only)
+                    raw_missing = copy.deepcopy(omitted)
+                    raw_missing["input"]["type"] = "raw"
+                    self.assertFalse(validator.is_valid(raw_missing))
+                    raw_missing_mode = copy.deepcopy(ev_only)
+                    raw_missing_mode["input"]["type"] = "raw"
+                    self.assertFalse(validator.is_valid(raw_missing_mode))
+                raw_missing = copy.deepcopy(omitted)
+                raw_missing["input"]["type"] = "raw"
+                self.reject(raw_missing, "edits.exposure")
+                raw_missing_mode = copy.deepcopy(ev_only)
+                raw_missing_mode["input"]["type"] = "raw"
+                self.reject(raw_missing_mode, "edits.exposure.mode")
+
         document = self.raster()
         normalized = self.normalize(document)
         self.assert_float32_normalized(normalized, document)

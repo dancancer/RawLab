@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/store/edit_store_backup.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
 
@@ -193,6 +194,8 @@ public:
 
     StoreMigrationSummary migrateLegacy();
     uint64_t notifySequence(StoreDomain domain);
+    StoreBackupResult backupIfDue(const std::string& dateOverride = "") const noexcept;
+    StoreRecoveryNotice takeRecoveryNotice();
 
     void upsertEdit(const std::string& photoKey, const std::string& recordJson);
     bool getEdit(const std::string& photoKey, bool includeTombstone, EditRecordEntry& outEntry);
@@ -298,6 +301,12 @@ private:
     std::mutex presetsMutex_;
     sqlite3* editsDb_ = nullptr;
     sqlite3* presetsDb_ = nullptr;
+    uint64_t editsDbDev_ = 0;
+    uint64_t editsDbIno_ = 0;
+    bool editsDbIdValid_ = false;
+    uint64_t presetsDbDev_ = 0;
+    uint64_t presetsDbIno_ = 0;
+    bool presetsDbIdValid_ = false;
     bool noCkptOnClose_ = false;
     StoreMigrationSummary lastSummary_{};
     uint64_t lastSyncedFingerprintNotifySeq_ = UINT64_MAX;
@@ -367,8 +376,15 @@ private:
         const std::string& locationStamp,
         const PresetCallbacks& callbacks);
 
-    void ensureEditsOpenLocked(bool allowMigrate = true);
-    void ensurePresetsOpenLocked(bool allowMigrate = true);
+    struct CorruptRecoveryOutcome {
+        bool restoredFromBackup = false;
+        std::string backupDate;
+        std::string quarantinedFile;
+        std::filesystem::path backupPath;
+    };
+
+    void ensureEditsOpenLocked(bool allowMigrate = true, const CorruptRecoveryOutcome* externalRecovery = nullptr);
+    void ensurePresetsOpenLocked(bool allowMigrate = true, const CorruptRecoveryOutcome* externalRecovery = nullptr);
     void executeWithEditsCorruptRecoveryLocked(const std::function<void()>& fn);
     void executeWithPresetsCorruptRecoveryLocked(const std::function<void()>& fn);
     void validateEditsControlledPathsLocked() const;
@@ -377,10 +393,20 @@ private:
         const std::filesystem::path& dbPath,
         sqlite3*& dbHandle,
         std::string& outQuarantinedName);
+    std::optional<CorruptRecoveryOutcome> recoverCorruptDbLocked(
+        const std::filesystem::path& dbPath,
+        const std::filesystem::path& notifyPath,
+        sqlite3*& dbHandle,
+        StoreDomain domain,
+        std::string& outQuarantinedName,
+        bool missingFileOnly = false);
+    void reconcileExternalJsonAfterBackupRestoreLocked(
+        StoreDomain domain,
+        const std::filesystem::path& backupPath);
 
     void migrateLegacyEditsInTxLocked();
     void migrateLegacyPresetsInTxLocked();
-    void reconcileExternalEditsJsonLocked(bool isWindows);
+    void reconcileExternalEditsJsonLocked(bool isWindows, bool forceFileWins = false);
     void reconcileExternalPresetsJsonLocked();
     uint64_t bumpNotifySeqInTxLocked(sqlite3* db);
     void writeNotifyFileLocked(const std::filesystem::path& notifyPath, uint64_t seq);
