@@ -125,6 +125,7 @@ public partial class MainWindow
         string? sourceName = null)
     {
         if (inspectorController.TransferPreparing) return;
+        CancelAutoAdjust();
         try
         {
             BeginTransferPrepare();

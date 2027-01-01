@@ -521,7 +521,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
     private void EnsureEditorNotBusyForAgent()
     {
         if (documentController.Exporting || documentController.Closing || workspaceController.AiJob.State.IsRunning ||
-            canvasController.Transform.Active || contentChangedPromptActive)
+            documentController.AutoAdjusting || canvasController.Transform.Active || contentChangedPromptActive)
             throw new AgentRpcException(AgentIpcErrorCode.Busy, "Editor is currently busy or in geometry draft.");
     }
 

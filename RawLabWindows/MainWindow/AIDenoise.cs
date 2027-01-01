@@ -24,7 +24,7 @@ public partial class MainWindow
     private bool CanRemoveDownloadedAIModel => workspaceController.CanRemoveDownloadedAIModel(
         previewController.Scheduler.Busy,
         documentController.Exporting,
-        documentController.AutoExposing,
+        documentController.AutoAdjusting,
         inspectorController.TransferPreparing,
         documentController.Closing);
 

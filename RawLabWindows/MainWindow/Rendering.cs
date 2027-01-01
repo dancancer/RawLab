@@ -31,8 +31,8 @@ public partial class MainWindow
         SetExactReady: value => documentController.ExactReady = value,
         GetRenderFailed: () => documentController.RenderFailed,
         SetRenderFailed: value => documentController.RenderFailed = value,
-        GetAutoExposing: () => documentController.AutoExposing,
-        SetAutoExposing: value => documentController.AutoExposing = value,
+        GetAutoAdjusting: () => documentController.AutoAdjusting,
+        SetAutoAdjusting: value => documentController.AutoAdjusting = value,
         GetAppPaths: () => documentController.Paths,
         GetAiDiagnostics: () => workspaceController.AiDiagnostics,
         GetAiPreference: () => workspaceController.AiPreference,
@@ -123,6 +123,7 @@ public partial class MainWindow
     internal void OpenFile(string path, BitmapSource? placeholder = null)
     {
         if (documentController.Exporting || documentController.Closing || IsAgentTakeoverLocked) return;
+        CancelAutoAdjust();
         try
         {
             path = workspaceController.Collection.CanonicalPath(Path.GetFullPath(path));
@@ -161,6 +162,7 @@ public partial class MainWindow
             ClearTransferNoticesOnSourceChange();
             ClearExternalReloadOnSourceChange();
             ClearSingleExportSizeEstimateCache();
+            CancelAutoAdjust();
             ResetAITask();
             CancelProcessingMigration();
             CancelCanvasProbeInputs();
@@ -420,56 +422,6 @@ public partial class MainWindow
     }
 
     private int RequestedGpuMode => WorkspaceLibraryController.RequestedGpuModeForGpuIndex(GpuMode.SelectedIndex);
-
-    private bool CanAutoExpose =>
-        !documentController.Closing && documentController.File != null && previewController.Result != null &&
-        !AIBlocksOutput && !documentController.AutoExposing && !documentController.Exporting &&
-        !IsAgentTakeoverLocked &&
-        !previewController.Scheduler.Busy && !canvasController.Transform.Active &&
-        (!documentController.Settings.IsHDREditing || RequestedGpuMode != 2);
-
-    private async void AutoExposureClicked(object sender, RoutedEventArgs e)
-    {
-        if (documentController.File == null || !CanAutoExpose) return;
-        var path = documentController.File;
-        var snapshot = documentController.Settings.Clone();
-        var revision = documentController.EditRevision;
-        var photoRevision = documentController.OpenRevision;
-        var gpuMode = snapshot.IsHDREditing ? RequestedGpuMode : 1;
-        var aiBackend = RequestedAIBackend;
-        var aiDevice = workspaceController.AiPreference.DeviceID;
-        documentController.AutoExposing = true;
-        RefreshControls();
-        try
-        {
-            var ev = await Task.Run(() =>
-            {
-                using var meter = CreateRenderEngine(gpuMode: gpuMode, aiBackend: aiBackend, aiDeviceID: aiDevice);
-                return meter.AutoExposure(path, snapshot);
-            });
-            if (documentController.Closing || documentController.File != path || documentController.OpenRevision != photoRevision ||
-                documentController.EditRevision != revision || !snapshot.Capture().SameAs(documentController.Settings.Capture()) ||
-                (snapshot.IsHDREditing && RequestedGpuMode != gpuMode)) return;
-            var exposure = documentController.Settings.IsHDREditing
-                ? ev
-                : NumericRange.For(ParameterSpec.All[(int)Parameter.Exposure]).Clamp(ev);
-            if (documentController.Settings.IsHDREditing && documentController.Settings[Parameter.Exposure] == exposure) return;
-            documentController.Settings.Set(Parameter.Exposure, exposure);
-            MarkEdited();
-            Schedule();
-        }
-        catch (Exception error)
-        {
-            if (!documentController.Closing && documentController.File == path &&
-                documentController.OpenRevision == photoRevision && documentController.EditRevision == revision && !HandleAIFailure(error))
-                Report(error);
-        }
-        finally
-        {
-            documentController.AutoExposing = false;
-            if (!documentController.Closing) RefreshControls();
-        }
-    }
 
     private void AsShotClicked(object sender, RoutedEventArgs e)
     {

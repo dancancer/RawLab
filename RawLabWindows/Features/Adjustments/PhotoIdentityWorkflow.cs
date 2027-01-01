@@ -71,6 +71,7 @@ public partial class MainWindow
         if (cloudOpenPending)
         {
             cloudOpenPending = false;
+            RefreshAutoAdjustControls();
             RefreshRenderIndicator();
         }
     }
@@ -84,10 +85,12 @@ public partial class MainWindow
         }
 
         CancelPendingCloudOpen();
+        CancelAutoAdjust();
         var generation = Interlocked.Increment(ref cloudOpenGeneration);
         var cts = new CancellationTokenSource();
         cloudOpenCts = cts;
         cloudOpenPending = true;
+        RefreshAutoAdjustControls();
         RefreshRenderIndicator(atOnce: true);
         SetStatus(() => Loc.Text("正在显影…"));
 
@@ -139,6 +142,7 @@ public partial class MainWindow
                     cloudOpenCts = null;
                     cts.Dispose();
                 }
+                RefreshAutoAdjustControls();
                 RefreshRenderIndicator();
 
                 if (documentController.Exporting || IsAgentTakeoverLocked)
@@ -171,15 +175,18 @@ public partial class MainWindow
 
     private PhotoContentChangedDecision? ConfirmContentChangedOnOpen(string input)
     {
+        CancelAutoAdjust();
         if (documentController.ConfirmContentChangedDecision != null)
         {
             contentChangedPromptActive = true;
+            RefreshAutoAdjustControls();
             try { return documentController.ConfirmContentChangedDecision(input); }
-            finally { contentChangedPromptActive = false; }
+            finally { contentChangedPromptActive = false; RefreshAutoAdjustControls(); }
         }
         if (!IsLoaded || !IsVisible) return null;
 
         contentChangedPromptActive = true;
+        RefreshAutoAdjustControls();
         try
         {
             var dialog = new Window
@@ -238,21 +245,25 @@ public partial class MainWindow
         finally
         {
             contentChangedPromptActive = false;
+            RefreshAutoAdjustControls();
         }
     }
 
     private (bool? Adopt, bool Prompted) ConfirmBatchContentChanged(int count, IReadOnlyList<string> paths, Window? owner = null)
     {
+        CancelAutoAdjust();
         if (documentController.ConfirmBatchContentChangedDecision != null)
         {
             contentChangedPromptActive = true;
+            RefreshAutoAdjustControls();
             try { return (documentController.ConfirmBatchContentChangedDecision(count, paths), true); }
-            finally { contentChangedPromptActive = false; }
+            finally { contentChangedPromptActive = false; RefreshAutoAdjustControls(); }
         }
         var host = owner ?? this;
         if (!host.IsLoaded || !host.IsVisible) return (null, false);
 
         contentChangedPromptActive = true;
+        RefreshAutoAdjustControls();
         try
         {
             var dialog = new Window
@@ -299,6 +310,7 @@ public partial class MainWindow
         finally
         {
             contentChangedPromptActive = false;
+            RefreshAutoAdjustControls();
         }
     }
 

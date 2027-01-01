@@ -36,7 +36,7 @@ RawLab edits your photos completely offline and never touches the original files
 ### Five Steps to Your First Export
 
 1. **Open a photo or folder**: Press `Cmd+O` on Mac (`Ctrl+O` on Windows) or drag a folder straight into the window. Previously edited photos keep their saved look unchanged.
-2. **Balance light and white balance**: Expand **Light** on the right. If the frame is too dark or bright, press `Cmd+U` (or click the magic wand at the top of the inspector) for **Auto Adjust** on Mac, or press `Ctrl+U` for **Auto Exposure** on Windows, then pull **Highlights** down or lift **Shadows** up — slider values you are used to in Lightroom give a close result here. Press `W` and click a neutral gray area if the color feels too warm or cool.
+2. **Balance light and white balance**: Expand **Light** on the right. If the frame is too dark or bright, press `Cmd+U` on Mac (`Ctrl+U` on Windows) or click the magic wand at the top of the inspector for **Auto Adjust**, then pull **Highlights** down or lift **Shadows** up — slider values you are used to in Lightroom give a close result here. Press `W` and click a neutral gray area if the color feels too warm or cool.
 3. **Choose a look or master recipe**: Open **Looks** and try one of the 24 film looks or 13 master recipes. Master recipes keep your own Exposure, Temperature, Tint, Highlights, and Shadows intact while layering their color style on top. Drag **Strength (0–200%)** to dial the look in.
 4. **Compare against the original**: Hold `\` at any time to see the unedited photo, or press `Shift+Y` to drag a before/after split line across the canvas.
 5. **Export your finished photo**: Press `Cmd/Ctrl+Shift+E`, choose JPEG, PNG, TIFF, or rendered DNG, and save. Press `Cmd/Ctrl+Z` anytime to undo a step, or `Cmd/Ctrl+Shift+R` to reset the photo.
@@ -300,7 +300,7 @@ In RawLab 0.20, the basic sliders have been rebuilt so your muscle memory from L
 
 ### Light Controls & Tone Curve
 
-1. **Exposure & tone**: Drag **Exposure** (`±5 EV` in SDR, `±4 EV` in HDR). For a quick starting point, press `Cmd+U` (or click the magic wand at the top of the inspector) for **Auto Adjust** on Mac (sets exposure, white balance, contrast, highlights, shadows, whites, blacks, and vibrance together; not yet available in HDR mode), or press `Ctrl+U` for **Auto Exposure** on Windows. Pull **Highlights** down to hold sky and cloud detail, lift **Shadows** to open dark foregrounds, and set **Whites**, **Blacks**, and **Contrast**.
+1. **Exposure & tone**: Drag **Exposure** (`±5 EV` in SDR, `±4 EV` in HDR). For a quick starting point, press `Cmd+U` on Mac (`Ctrl+U` on Windows) or click the magic wand at the top of the inspector for **Auto Adjust** (sets exposure, white balance, contrast, highlights, shadows, whites, blacks, and vibrance together; not yet available in HDR mode). Pull **Highlights** down to hold sky and cloud detail, lift **Shadows** to open dark foregrounds, and set **Whites**, **Blacks**, and **Contrast**.
 2. **Tone Curve**: Switch between **RGB**, individual **Red / Green / Blue** channels, **Luminosity** (adjusts brightness without shifting saturation), and **4-band Parametric** sliders. Drag black or white endpoints freely along either edge to create matte blacks or soft film highlights, or click the target button and drag directly up or down on the photo. Press `Cmd/Ctrl+Z` to step back, or double-click any slider to reset it.
 
 ![RawLab for Mac Light panel and Tone Curve interactive graph](../images/manual/mac-light-curve-en.jpg)
@@ -782,7 +782,7 @@ Your edits, named snapshots, and presets are saved locally on your device:
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Open photo / Quick export | `Cmd+O` / `Cmd+Shift+E` | `Ctrl+O` / `Ctrl+Shift+E` |
-| Auto Adjust (Mac) / Auto Exposure (Windows) | `Cmd+U` | `Ctrl+U` |
+| Auto Adjust | `Cmd+U` | `Ctrl+U` |
 | Undo / Redo | `Cmd+Z` / `Cmd+Shift+Z` (`Cmd+Y`) | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Copy / Paste / Reset Adjustments | `Cmd+Shift+C` / `V` / `R` | `Ctrl+Shift+C` / `V` / `R` |
 | Open Global Settings | `Cmd+,` | `Ctrl+,` |

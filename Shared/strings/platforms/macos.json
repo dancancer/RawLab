@@ -7708,14 +7708,6 @@
       "ja": "HDR モードではスポット修復を使用できません。",
       "zh-Hans": "HDR 模式暂不支持污点修复。"
     },
-    "HDR 模式暂不支持自动调整。": {
-      "de": "Automatische Anpassung wird im HDR-Modus derzeit nicht unterstützt.",
-      "en": "Auto-adjust is not yet supported in HDR mode.",
-      "es": "El ajuste automático aún no es compatible con el modo HDR.",
-      "fr": "Le réglage automatique n’est pas encore pris en charge en mode HDR.",
-      "ja": "HDR モードでは自動調整に対応していません。",
-      "zh-Hans": "HDR 模式暂不支持自动调整。"
-    },
     "HDR 照片用 HDR JPEG，其余用 JPEG": {
       "de": "HDR JPEG für HDR-Fotos, JPEG für die übrigen",
       "en": "HDR JPEG for HDR photos, JPEG for the rest",
@@ -7875,14 +7867,6 @@
       "fr": "La tâche est figée. Les retouches ultérieures ne modifieront pas cet export.",
       "ja": "タスクを確定しました。その後の編集は今回の書き出しに影響しません。",
       "zh-Hans": "任务已冻结。之后的照片编辑不会改变本次导出。"
-    },
-    "伪红外模式暂不支持自动调整。": {
-      "de": "Automatische Anpassung wird im Legacy-Falschfarben-X3F-Modus nicht unterstützt.",
-      "en": "Auto-adjust is not supported in legacy X3F mode.",
-      "es": "El ajuste automático no es compatible con el modo X3F heredado.",
-      "fr": "Le réglage automatique n’est pas pris en charge en mode X3F ancien.",
-      "ja": "旧版 X3F モードでは自動調整に対応していません。",
-      "zh-Hans": "伪红外模式暂不支持自动调整。"
     },
     "使用可调降噪": {
       "de": "Einstellbare Rauschreduzierung verwenden",
@@ -8748,14 +8732,6 @@
       "ja": "調整を復元できません: {0}",
       "zh-Hans": "无法恢复调整：{0}"
     },
-    "无法自动调整：{0}": {
-      "de": "Automatische Anpassung fehlgeschlagen: {0}",
-      "en": "Unable to auto-adjust: {0}",
-      "es": "No se puede realizar el ajuste automático: {0}",
-      "fr": "Impossible d’appliquer le réglage automatique : {0}",
-      "ja": "自動調整できません: {0}",
-      "zh-Hans": "无法自动调整：{0}"
-    },
     "无法计算直方图": {
       "de": "Histogramm kann nicht berechnet werden",
       "en": "Unable to calculate histogram",
@@ -8987,14 +8963,6 @@
       "fr": "Retouche d’une photo d’un autre dossier",
       "ja": "別のフォルダの写真を編集中",
       "zh-Hans": "正在编辑另一目录的照片"
-    },
-    "正在自动调整…": {
-      "de": "Automatische Anpassung läuft…",
-      "en": "Auto-adjusting…",
-      "es": "Ajustando automáticamente…",
-      "fr": "Réglage automatique en cours…",
-      "ja": "自動調整中…",
-      "zh-Hans": "正在自动调整…"
     },
     "正在预览镜头校正…": {
       "de": "Vorschau der Objektivkorrektur…",
@@ -9228,14 +9196,6 @@
       "ja": "調整を提案",
       "zh-Hans": "生成建议"
     },
-    "画面几乎全黑或暂不支持自动调整。": {
-      "de": "Das Bild ist nahezu vollständig schwarz oder wird für die automatische Anpassung nicht unterstützt.",
-      "en": "The image is nearly black or not supported for auto-adjust.",
-      "es": "La imagen está casi completamente negra o no es compatible con el ajuste automático.",
-      "fr": "L’image est presque entièrement noire ou n’est pas prise en charge par le réglage automatique.",
-      "ja": "画像がほぼ真っ黒であるか、自動調整に対応していません。",
-      "zh-Hans": "画面几乎全黑或暂不支持自动调整。"
-    },
     "画面锐度估算": {
       "de": "Bildschärfe-Schätzung",
       "en": "Image sharpness estimate",
@@ -9379,22 +9339,6 @@
       "fr": "Masque auto (détection des contours)",
       "ja": "自動マスク（エッジ検出）",
       "zh-Hans": "自动蒙版（边缘感知）"
-    },
-    "自动调整": {
-      "de": "Automatisch anpassen",
-      "en": "Auto Adjust",
-      "es": "Ajuste automático",
-      "fr": "Réglage automatique",
-      "ja": "自動調整",
-      "zh-Hans": "自动调整"
-    },
-    "自动调整仅支持处理版本 v3 及以上。": {
-      "de": "Automatische Anpassung erfordert Verarbeitungsversion v3 oder höher.",
-      "en": "Auto Adjust requires Processing v3 or later.",
-      "es": "El ajuste automático requiere la versión de procesamiento v3 o superior.",
-      "fr": "Le réglage automatique nécessite la version de traitement v3 ou ultérieure.",
-      "ja": "自動調整には処理バージョン v3 以降が必要です。",
-      "zh-Hans": "自动调整仅支持处理版本 v3 及以上。"
     },
     "色相、饱和度和明度": {
       "de": "Farbton, Sättigung und Helligkeit",

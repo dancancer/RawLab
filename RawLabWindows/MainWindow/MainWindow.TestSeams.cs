@@ -79,7 +79,7 @@ public partial class MainWindow
     internal bool ClosingFlag { get => documentController.Closing; set => documentController.Closing = value; }
     internal bool CloseFinished => documentController.CloseFinished;
     internal bool UpdateQuitApproved { get => workspaceController.UpdateQuitApproved; set => workspaceController.UpdateQuitApproved = value; }
-    internal bool AutoExposing { get => documentController.AutoExposing; set => documentController.AutoExposing = value; }
+    internal bool AutoAdjusting { get => documentController.AutoAdjusting; set => documentController.AutoAdjusting = value; }
     internal bool TransferPreparing { get => inspectorController.TransferPreparing; set => inspectorController.TransferPreparing = value; }
     internal bool AnalyticsDisposed => documentController.AnalyticsDisposed;
     internal bool ReadingFolder => workspaceController.ReadingFolder;
