@@ -517,7 +517,9 @@ int processRequest(
     }
     sony2fuji_session_destroy(session);
     if (status != SONY2FUJI_STATUS_OK) {
-        if ((status == SONY2FUJI_STATUS_UNSUPPORTED || status == SONY2FUJI_STATUS_PROCESSING_ERROR) &&
+        if ((status == SONY2FUJI_STATUS_UNSUPPORTED ||
+             status == SONY2FUJI_STATUS_PROCESSING_ERROR ||
+             status == SONY2FUJI_STATUS_IO_ERROR) &&
             isRasterPhotoByContent(request.input_path)) {
             std::cerr << "Error: direct '<input> -o <output>' mode only handles RAW files. "
                          "For regular photos (JPEG, PNG, TIFF, HEIC), use --recipe instead, e.g.:\n"
