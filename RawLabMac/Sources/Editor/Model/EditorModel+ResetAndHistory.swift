@@ -267,6 +267,8 @@ extension EditorModel {
     }
 
     private func saveEditsOrConfirmDeparture(confirmTitleKey: String) -> Bool {
+        // 先结束正在进行的交互手势，避免照片正常时误把拖动中的修改判为保存失败
+        if scheduler.interacting { setInteracting(false) }
         if saveEdits() { return true }
         guard !unsavedDeparturePromptActive else { return false }
         unsavedDeparturePromptActive = true
@@ -277,7 +279,8 @@ extension EditorModel {
         let discard: Bool
         if let prompt = confirmDiscardUnsavedChanges {
             discard = prompt(confirmTitle, reason)
-        } else if let app = NSApp, app.windows.contains(where: \.isVisible) {
+        } else if let app = NSApp, app.isRunning {
+            app.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = L10n.text("调整没有保存")

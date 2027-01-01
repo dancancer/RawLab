@@ -92,9 +92,27 @@ struct CloseMissingPhotoTests {
                 presetDirectory: root.appendingPathComponent("presets")
             )
 
-            // 1. 打开照片 A，保存基线调整，再删除照片 A
+            // 1. 照片还在且正处于交互拖动中：关闭前应先结束交互并保存，不误弹确认框
             model.open(photoA)
             try waitForRender(model, "打开照片 A")
+            var prompts: [(title: String, reason: String?)] = []
+            var nextChoice = false
+            model.confirmDiscardUnsavedChanges = { title, reason in
+                prompts.append((title, reason))
+                return nextChoice
+            }
+            model.setInteracting(true)
+            model.settings.exposure = 0.75
+            model.edited()
+            try check(model.dirty && model.scheduler.interacting, "拖动滑杆期间应处于未保存的交互状态")
+            try check(model.saveEditsOrConfirmClose(), "照片存在且正在交互时关闭应先结束交互并保存成功")
+            try check(prompts.isEmpty && !model.dirty && !model.scheduler.interacting,
+                      "照片存在且正在交互时关闭不应弹确认框并应结束交互")
+            let persistedStore = try MacEditPersistence(directory: editDir)
+            try check(persistedStore.state(for: photoA)?.settings.exposure == 0.75,
+                      "照片存在且正在交互时关闭应把调整写入编辑库")
+
+            // 1b. 保存基线调整后删除照片 A
             model.settings.exposure = 0.4
             model.edited()
             try check(model.saveEdits(), "基线调整应成功保存")
@@ -116,13 +134,6 @@ struct CloseMissingPhotoTests {
 
             let appDelegate = RawLabMacDelegate()
             appDelegate.model = model
-
-            var prompts: [(title: String, reason: String?)] = []
-            var nextChoice = false
-            model.confirmDiscardUnsavedChanges = { title, reason in
-                prompts.append((title, reason))
-                return nextChoice
-            }
 
             // 2. 没有未保存调整时：删掉照片后直接关窗口和退出，不弹确认框
             try check(!model.dirty, "删除照片后尚无未保存调整")
