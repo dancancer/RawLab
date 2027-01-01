@@ -565,6 +565,8 @@ class BuildEnvironmentTests(unittest.TestCase):
             (build_dir / "CMakeCache.txt").write_text("SONY2FUJI_ENABLE_X3F:BOOL=OFF\n")
             (build_dir / "dng_jxl_tests").write_text("#!/bin/sh\nexit 0\n")
             (build_dir / "dng_jxl_tests").chmod(0o755)
+            (build_dir / "sony2fuji").write_text("#!/bin/sh\necho 'RawLab 0.20.0 (build 44)'\n")
+            (build_dir / "sony2fuji").chmod(0o755)
             (build_dir / "hdr-codec/lib").mkdir(parents=True)
             (build_dir / "raw-jpeg/install/lib").mkdir(parents=True)
 
@@ -604,6 +606,8 @@ class BuildEnvironmentTests(unittest.TestCase):
                 "swiftc": "#!/bin/bash\nout=''\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=\"$2\"; shift 2 ;; *) shift ;; esac; done\nmkdir -p \"$(dirname \"$out\")\"\ntouch \"$out\"\nchmod +x \"$out\"\n",
                 "sips": "#!/bin/bash\nout=''\nwhile [ $# -gt 0 ]; do case \"$1\" in --out) out=\"$2\"; shift 2 ;; *) shift ;; esac; done\ntouch \"$out\"\n",
                 "otool": "#!/bin/sh\nexit 0\n",
+                "install_name_tool": "#!/bin/sh\nexit 0\n",
+                "strip": "#!/bin/sh\nexit 0\n",
                 "codesign": "#!/bin/sh\nexit 0\n",
             }
             for name, content in tool_scripts.items():
@@ -641,6 +645,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             for sp in stale_paths:
                 self.assertFalse(sp.exists(), f"Stale artifact survived non-release build: {sp}")
             self.assertTrue((app / "Contents/MacOS/RawLabMac").is_file())
+            self.assertTrue((app / "Contents/MacOS/sony2fuji").is_file())
             self.assertTrue((app / "Contents/Resources/bundled-looks.json").is_file())
             self.assertTrue((app / "Contents/Resources/ai-model-catalog.json").is_file())
             self.assertTrue((app / "Contents/Frameworks/Sparkle.framework").is_dir())
@@ -733,6 +738,8 @@ class BuildEnvironmentTests(unittest.TestCase):
         (build_dir / "CMakeCache.txt").write_text("SONY2FUJI_ENABLE_X3F:BOOL=OFF\n")
         (build_dir / "dng_jxl_tests").write_text("#!/bin/sh\nexit 0\n")
         (build_dir / "dng_jxl_tests").chmod(0o755)
+        (build_dir / "sony2fuji").write_text("#!/bin/sh\necho 'RawLab 0.20.0 (build 44)'\n")
+        (build_dir / "sony2fuji").chmod(0o755)
         probe_log = root / "dualdn-probe.log"
         (build_dir / "dualdn_probe").write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{probe_log}"\n')
         (build_dir / "dualdn_probe").chmod(0o755)
@@ -802,6 +809,8 @@ class BuildEnvironmentTests(unittest.TestCase):
             "swiftc": "#!/bin/bash\nout=''\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) out=\"$2\"; shift 2 ;; *) shift ;; esac; done\nmkdir -p \"$(dirname \"$out\")\"\ntouch \"$out\"\nchmod +x \"$out\"\n",
             "sips": "#!/bin/bash\nout=''\nwhile [ $# -gt 0 ]; do case \"$1\" in --out) out=\"$2\"; shift 2 ;; *) shift ;; esac; done\ntouch \"$out\"\n",
             "otool": "#!/bin/sh\nexit 0\n",
+            "install_name_tool": "#!/bin/sh\nexit 0\n",
+            "strip": "#!/bin/sh\nexit 0\n",
             "codesign": "#!/bin/sh\nexit 0\n",
         }
         for name, content in tool_scripts.items():
@@ -1108,6 +1117,46 @@ class BuildEnvironmentTests(unittest.TestCase):
             )
             self.assertEqual(res2.stdout, str(expected_bin))
             self.assertEqual(calls.read_text(), "", "prebuilt cache must skip swift build entirely")
+
+    @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
+    def test_build_strips_relinks_and_signs_bundled_cli_before_app(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts, _ort_root, _model, _cmake_log, _probe, base_env = self._prepare_fake_mac_build_workspace(root)
+            shutil.copy2(ROOT / "RawLabMac/scripts/sign-bundle.sh", scripts / "scripts/sign-bundle.sh")
+            order_log = root / "order.log"
+            rpath_log = root / "rpath.log"
+            tools = root / "tools"
+            (tools / "strip").write_text(f'#!/bin/bash\nprintf "strip %s\\n" "$*" >> "{order_log}"\n')
+            (tools / "install_name_tool").write_text(
+                f'#!/bin/bash\nprintf "install_name_tool %s\\n" "$*" >> "{rpath_log}"\n'
+            )
+            (tools / "file").write_text('#!/bin/bash\necho "Mach-O 64-bit executable arm64"\n')
+            (tools / "codesign").write_text(
+                f'#!/bin/bash\n'
+                f'if [[ "$1" == "--verify" ]]; then exit 0; fi\n'
+                f'printf "codesign %s\\n" "${{@: -1}}" >> "{order_log}"\n'
+            )
+            for name in ("strip", "install_name_tool", "file", "codesign"):
+                (tools / name).chmod(0o755)
+            app = root / "out/RawLab Mac.app"
+            res = subprocess.run(
+                ["bash", str(scripts / "build.sh")], cwd=root,
+                env={**base_env, "RAWLAB_APP_PATH": str(app)},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            cli = app / "Contents/MacOS/sony2fuji"
+            self.assertTrue(cli.is_file())
+            self.assertIn(f"install_name_tool -add_rpath @executable_path/../Frameworks {cli}",
+                          rpath_log.read_text().splitlines())
+            events = order_log.read_text().splitlines()
+            strip_idx = events.index(f"strip {cli}")
+            sign_cli_idx = events.index(f"codesign {cli}")
+            sign_app_idx = events.index(f"codesign {app}")
+            self.assertLess(strip_idx, sign_cli_idx)
+            self.assertLess(sign_cli_idx, sign_app_idx)
+            self.assertNotIn(f"codesign {app / 'Contents/MacOS/RawLabMac'}", events)
 
 
 if __name__ == "__main__":

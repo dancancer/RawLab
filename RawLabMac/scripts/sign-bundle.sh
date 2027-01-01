@@ -6,7 +6,7 @@ if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then IDENTITY="${RAWLAB_CODESIGN_IDENTITY:?Mi
 SIGN_FLAGS=(--force --sign "$IDENTITY" --timestamp=none)
 if [ "${RAWLAB_RELEASE:-0}" = 1 ] && [ -n "${RAWLAB_UPDATE_TEAM_ID:-}" ]; then SIGN_FLAGS=(--force --sign "$IDENTITY" --options runtime --timestamp); fi
 if [ -n "${RAWLAB_CODESIGN_KEYCHAIN:-}" ]; then SIGN_FLAGS+=(--keychain "$RAWLAB_CODESIGN_KEYCHAIN"); fi
-# 先签实际 Mach-O 文件，再按目录深度签嵌套 bundle，最后签应用。不能用 --deep 代替逐层签名。
+# 先签 Frameworks 里的 Mach-O 与嵌套 bundle，再签 Contents/MacOS 里的辅助可执行文件，最后签应用本体。不能用 --deep 代替逐层签名。
 while IFS= read -r -d '' binary; do
     if file -b "$binary" | grep -q 'Mach-O'; then codesign "${SIGN_FLAGS[@]}" --preserve-metadata=entitlements "$binary"; fi
 done < <(find "$APP/Contents/Frameworks" -type f -print0)
@@ -21,6 +21,11 @@ for path in sorted((p for p in root.rglob('*') if p.is_dir() and not p.is_symlin
     sys.stdout.buffer.write(str(path).encode() + b'\0')
 PY
 )
+MAIN_EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist" 2>/dev/null || true)"
+while IFS= read -r -d '' binary; do
+    if [ -n "$MAIN_EXECUTABLE" ] && [ "$(basename "$binary")" = "$MAIN_EXECUTABLE" ]; then continue; fi
+    if file -b "$binary" | grep -q 'Mach-O'; then codesign "${SIGN_FLAGS[@]}" --preserve-metadata=entitlements "$binary"; fi
+done < <(find "$APP/Contents/MacOS" -maxdepth 1 -type f -print0)
 codesign "${SIGN_FLAGS[@]}" "$APP"
 codesign --verify --deep --strict --all-architectures "$APP"
 if [ "${RAWLAB_RELEASE:-0}" = 1 ]; then
