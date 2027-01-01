@@ -2436,6 +2436,112 @@ void testRasterRelativeWbUnifiedCrossPlatformInterop() {
     }
 }
 
+// 库里有 200 条记录、edits.json 里只有 128 条且被外部改了其中 1 条时，同步后仍保留全部 200 条且外部修改生效。
+void testExternalEditsJsonReconcilePreservesUnlistedDbRecords() {
+    TempDirGuard guard("rawlab-gui-store-reconcile-200");
+    for (const bool windows : {false, true}) {
+        const auto dataDir = guard.dir / (windows ? "win-200" : "mac-200");
+        GuiStoreOptions opts;
+        opts.targetPlatform = windows ? GuiStorePlatform::Windows : GuiStorePlatform::MacOS;
+        opts.readIdentity = [](const std::string& path, GuiStorePlatform) {
+            GuiStoreFileIdentity id;
+            id.path = path;
+            id.size = 4096;
+            id.macModified = 760000000.0;
+            id.macFileNumber = 1001;
+            id.winModifiedTicks = 638600000000000000LL;
+            id.winCreatedTicks = 638500000000000000LL;
+            id.winFileId = "abcd1234-00000001-00000009";
+            return id;
+        };
+
+        auto photoKeyAt = [&](int idx) -> std::string {
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "IMG_%04d.ARW", idx);
+            return windows
+                ? ("C:\\Photos\\" + std::string(buf))
+                : pathToUtf8(guard.dir / buf);
+        };
+
+        // 先通过 sync_photo_edit 写入 200 条记录：前 128 条会镜像进 edits.json，第 129~200 条仅存在于 edits.db。
+        for (int i = 0; i < 200; ++i) {
+            const Json req = {
+                {"data_dir", pathToUtf8(dataDir)},
+                {"photo_path", photoKeyAt(i)},
+                {"is_raster", false},
+                {"auto_snapshot", false},
+                {"adjustments", {{"exposure", static_cast<double>(i) * 0.01}}},
+            };
+            const auto res = syncPhotoEditFromRequestJson(req.dump(), opts);
+            assert(res.ok);
+        }
+
+        // 给第 150 条（不在 edits.json 里）写一条迁移回执，验证外部重导也不会清空未列出的回执。
+        {
+            auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(
+                dataDir,
+                windows ? sony2fuji::store::StorePlatform::Windows : sony2fuji::store::StorePlatform::MacOS);
+            db->upsertProcessingMigration(photoKeyAt(150), R"({"status":"kept","targetVersion":3})");
+        }
+
+        const auto editsJsonPath = dataDir / "Edits" / "edits.json";
+        Json diskDoc = Json::parse(readRaw(editsJsonPath));
+        const char* const recordsKey = windows ? "Records" : "records";
+        assert(diskDoc.at(recordsKey).size() == 128u);
+
+        // 外部直接修改 edits.json 中的第 10 条记录。
+        const std::string editedInJsonKey = photoKeyAt(10);
+        if (windows) {
+            diskDoc[recordsKey][editedInJsonKey]["Settings"]["Values"][1] = 1.75;
+        } else {
+            diskDoc[recordsKey][editedInJsonKey]["state"]["settings"]["exposure"] = 1.75;
+        }
+        writeRaw(editsJsonPath, diskDoc.dump(2));
+
+        // 触发一次 sync_photo_edit（修改第 199 条），驱动 reconcileExternalEditsJsonLocked。
+        const Json triggerReq = {
+            {"data_dir", pathToUtf8(dataDir)},
+            {"photo_path", photoKeyAt(199)},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {{"exposure", -0.85}}},
+        };
+        const auto triggerRes = syncPhotoEditFromRequestJson(triggerReq.dump(), opts);
+        assert(triggerRes.ok);
+
+        // 打开数据库核对：200 条记录全部保留，第 10 条外部修改生效，第 129~198 条原值未丢，第 199 条新同步生效。
+        auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(
+            dataDir,
+            windows ? sony2fuji::store::StorePlatform::Windows : sony2fuji::store::StorePlatform::MacOS);
+        const Json listed = Json::parse(db->listEditsJson());
+        assert(listed.at("keys").size() == 200u);
+
+        auto readRecordExposure = [](const sony2fuji::store::EditRecordEntry& rec) -> double {
+            const Json st = Json::parse(rec.canonicalStateJson).at("settings");
+            if (st.contains("exposure")) {
+                return st.at("exposure").get<double>();
+            }
+            return st.at("Values").at(1).get<double>();
+        };
+
+        sony2fuji::store::EditRecordEntry rec10;
+        assert(db->getEdit(editedInJsonKey, false, rec10));
+        assert(std::abs(readRecordExposure(rec10) - 1.75) < 1e-6);
+
+        sony2fuji::store::EditRecordEntry rec150;
+        assert(db->getEdit(photoKeyAt(150), false, rec150));
+        assert(std::abs(readRecordExposure(rec150) - 1.50) < 1e-6);
+
+        std::string mig150;
+        assert(db->getProcessingMigration(photoKeyAt(150), mig150));
+        assert(Json::parse(mig150).at("status") == "kept");
+
+        sony2fuji::store::EditRecordEntry rec199;
+        assert(db->getEdit(photoKeyAt(199), false, rec199));
+        assert(std::abs(readRecordExposure(rec199) - (-0.85)) < 1e-6);
+    }
+}
+
 int main() {
     testPresetLifecycleAndUnreadablePreservation();
     testHdrVersionsAndValidation();
@@ -2457,6 +2563,7 @@ int main() {
     testLinuxDesktopPresetAndPhotoEditSync();
     testV27SnapshotAndWindowsSnakeCaseCaptureSharpeningStore();
     testV28RasterMaskSyncAndSnapshots();
+    testExternalEditsJsonReconcilePreservesUnlistedDbRecords();
     std::cout << "gui_store_tests passed\n";
     return 0;
 }
