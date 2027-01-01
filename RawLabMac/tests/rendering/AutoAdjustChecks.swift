@@ -42,6 +42,86 @@ private func makeDarkGreenPNG(to url: URL) throws {
     }
 }
 
+/// 生成带高频细密纹理（细条纹、棋盘格、亮暗点阵和局部偏色）的合成 PNG，
+/// 不同预览缩放长边会因采样混叠产生不同测光；用来验证栅格估算始终走全尺寸。
+private func makeFineTexturedPNG(to url: URL) throws {
+    let w = 1200, h = 900
+    var bytes = [UInt8](repeating: 255, count: w * h * 4)
+    for y in 0..<h {
+        for x in 0..<w {
+            let fx = Double(x) / Double(w - 1)
+            let fy = Double(y) / Double(h - 1)
+            let stripe = ((x % 3) == 0) ? 1.0 : 0.0
+            let checker = (((x / 2) + (y / 2)) & 1) == 0 ? 1.0 : 0.0
+            let fineDot = ((x % 5) == 1 && (y % 5) == 2) ? 1.0 : 0.0
+            let base = 0.05 + 0.16 * fx + 0.10 * fy
+            let r = min(1.0, max(0.0, base * (0.72 + 0.65 * stripe) + 0.55 * fineDot))
+            let g = min(1.0, max(0.0, base * (0.88 + 0.55 * checker) + 0.12 * stripe))
+            let b = min(1.0, max(0.0, base * (0.66 + 0.70 * (1.0 - checker)) + 0.35 * fineDot))
+            let i = (y * w + x) * 4
+            bytes[i + 0] = UInt8(min(255, max(0, Int((r * 255.0).rounded()))))
+            bytes[i + 1] = UInt8(min(255, max(0, Int((g * 255.0).rounded()))))
+            bytes[i + 2] = UInt8(min(255, max(0, Int((b * 255.0).rounded()))))
+        }
+    }
+    let img = CGImage(
+        width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+        provider: CGDataProvider(data: Data(bytes) as CFData)!,
+        decode: nil, shouldInterpolate: false, intent: .defaultIntent
+    )!
+    guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
+        throw AutoAdjustCheckFailure(message: "cannot create textured PNG destination")
+    }
+    CGImageDestinationAddImage(dest, img, nil)
+    guard CGImageDestinationFinalize(dest) else {
+        throw AutoAdjustCheckFailure(message: "cannot write textured PNG fixture")
+    }
+}
+
+private func checkRasterFullSizeIndependenceAndCachePreservation(dir: URL) throws {
+    let textured = dir.appendingPathComponent("fine-textured.png")
+    try makeFineTexturedPNG(to: textured)
+    let settings = try RenderEngine.defaultSettings(for: textured, sourceIsHDR: false)
+
+    // 1. 没有缓存（冷引擎）估算，且不得往 displayCache / thumbnailDisplayCache 写入。
+    let coldEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+    let estCold = try coldEngine.estimateAutoAdjust(textured, settings: settings)
+    try checkAuto(coldEngine.displayCache == nil && coldEngine.thumbnailDisplayCache == nil,
+                  "cold raster estimateAutoAdjust must not populate displayCache or thumbnailDisplayCache")
+
+    // 2. 预览长边 A（380 px）+ 缩略图缓存预热后估算：结果逐项相等，两份预览缓存都不被替换或清空。
+    let engineA = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+    _ = try engineA.render(textured, settings: settings, lut: nil, edge: 380, output: nil, interactive: false, viewportPreview: true)
+    _ = try engineA.render(textured, settings: settings, lut: nil, edge: MasterRecipePreviewPlan.thumbnailLongEdge, output: nil, interactive: false, viewportPreview: true)
+    let cacheA = engineA.displayCache.map { ObjectIdentifier($0.image) }
+    let edgeA = engineA.displayCache?.edge
+    let thumbA = engineA.thumbnailDisplayCache.map { ObjectIdentifier($0.image) }
+    try checkAuto(cacheA != nil && edgeA == 380 && thumbA != nil,
+                  "preview edge A and thumbnail display caches warmed before estimateAutoAdjust")
+    let estA = try engineA.estimateAutoAdjust(textured, settings: settings)
+    try checkAuto(estA == estCold,
+                  "raster estimateAutoAdjust with preview edge 380 must equal full-size estimate (cold=\(estCold), edgeA=\(estA))")
+    try checkAuto(engineA.displayCache.map { ObjectIdentifier($0.image) } == cacheA &&
+                  engineA.displayCache?.edge == edgeA &&
+                  engineA.thumbnailDisplayCache.map { ObjectIdentifier($0.image) } == thumbA,
+                  "raster estimateAutoAdjust must preserve displayCache and thumbnailDisplayCache untouched")
+
+    // 3. 预览长边 B（720 px）预热后估算：结果同样逐项相等，缓存保持原样。
+    let engineB = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+    _ = try engineB.render(textured, settings: settings, lut: nil, edge: 720, output: nil, interactive: false, viewportPreview: true)
+    let cacheB = engineB.displayCache.map { ObjectIdentifier($0.image) }
+    let edgeB = engineB.displayCache?.edge
+    try checkAuto(cacheB != nil && edgeB == 720, "preview edge B display cache warmed")
+    let estB = try engineB.estimateAutoAdjust(textured, settings: settings)
+    try checkAuto(estB == estCold && estB == estA,
+                  "raster estimateAutoAdjust with preview edge 720 must equal full-size and edge 380 estimates (cold=\(estCold), edgeB=\(estB))")
+    try checkAuto(engineB.displayCache.map { ObjectIdentifier($0.image) } == cacheB &&
+                  engineB.displayCache?.edge == edgeB,
+                  "raster estimateAutoAdjust must preserve edge B displayCache untouched")
+}
+
 private func waitForAutoAdjustIdle(_ model: EditorModel, timeout: TimeInterval = 30) throws {
     let deadline = Date().addingTimeInterval(timeout)
     while (model.autoAdjusting || model.busy) && Date() < deadline {
@@ -567,6 +647,7 @@ func runAutoAdjustChecks(root: URL, bayerDNG: URL) throws {
     try makeDarkGreenPNG(to: photoB)
 
     try checkPureMappingAndTintRange()
+    try checkRasterFullSizeIndependenceAndCachePreservation(dir: dir)
     try checkRealRasterAutoAdjust(dir: dir, photoA: photoA)
     try checkRealBayerDNGAutoAdjust(dir: dir, bayerDNG: bayerDNG)
     try checkConcurrencyCancellationAndExportDiscard(dir: dir, photoA: photoA, photoB: photoB)
