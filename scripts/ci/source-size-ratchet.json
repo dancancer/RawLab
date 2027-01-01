@@ -40,7 +40,6 @@
     "RawLabMac/Sources/Agent/EditorModel+Agent.swift": 899,
     "RawLabMac/Sources/Controls/LocalMaskInspector.swift": 1373,
     "RawLabMac/Sources/Controls/MaskCanvasOverlay.swift": 873,
-    "RawLabMac/Sources/Editor/Model/EditorModel+Rendering.swift": 903,
     "RawLabMac/Sources/Editor/View/AdjustmentDock.swift": 1018,
     "RawLabMac/Sources/Editor/View/EditorView.swift": 870,
     "RawLabMac/Sources/Export/BatchExportModel.swift": 1002,

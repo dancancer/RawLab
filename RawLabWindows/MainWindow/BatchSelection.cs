@@ -58,7 +58,7 @@ public partial class MainWindow
         {
             CancelParameterInputs();
             if (!ResolveTransformDraft()) return true;
-            if (!SaveEdits()) return false;
+            if (!SaveEditsOrConfirmSwitchPhoto()) return false;
             OpenFile(photos[0]);
         }
         else
@@ -82,7 +82,8 @@ public partial class MainWindow
         try
         {
             photo.Validate();
-            if (!ResolveTransformDraft() || !SaveEdits()) return false;
+            var switchingPhoto = !StringComparer.OrdinalIgnoreCase.Equals(documentController.File, photo.Path);
+            if (!ResolveTransformDraft() || !(switchingPhoto ? SaveEditsOrConfirmSwitchPhoto() : SaveEdits())) return false;
             if (!StringComparer.OrdinalIgnoreCase.Equals(documentController.File, photo.Path)) OpenFile(photo.Path);
             if (!StringComparer.OrdinalIgnoreCase.Equals(documentController.File, photo.Path) ||
                 documentController.CurrentEditRecord == null ||

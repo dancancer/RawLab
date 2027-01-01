@@ -50,9 +50,13 @@ extension EditorModel {
         let navigate = { [weak self] in
             guard let self else { return }
             if self.scheduler.interacting { self.setInteracting(false) }
-            guard self.saveEdits(), self.collectionFailure(id) == nil else { return }
-            self.open(photo.url)
-            guard self.file == photo.url else { return }
+            guard self.collectionFailure(id) == nil else { return }
+            if self.file == photo.url {
+                guard self.saveEdits() else { return }
+            } else {
+                self.open(photo.url)
+                guard self.file == photo.url else { return }
+            }
             self.batchSelection.beginEditing(id); self.collectionError = nil
             completion()
         }
@@ -94,14 +98,16 @@ extension EditorModel {
         return true
     }
 
-    func prepareCollectionSource(onStay: @escaping () -> Void = {}, onFailure: @escaping () -> Void = {},
+    func prepareCollectionSource(allowUnsavedDiscard: Bool = false,
+                                 onStay: @escaping () -> Void = {}, onFailure: @escaping () -> Void = {},
                                  completion: @escaping () -> Void) {
         guard !exporting else { onFailure(); return }
         guard ParameterValueField.resolvePendingInputs() else { onStay(); return }
         let ready = { [weak self] in
             guard let self else { return }
             if self.scheduler.interacting { self.setInteracting(false) }
-            guard self.saveEdits() else { onFailure(); return }
+            let saved = allowUnsavedDiscard ? self.saveEditsOrConfirmSwitchPhoto() : self.saveEdits()
+            guard saved else { onFailure(); return }
             completion()
         }
         if geometryDraft != nil { requestLeavingGeometryDraft(ready, onStay: onStay) } else { ready() }

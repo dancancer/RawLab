@@ -36,7 +36,7 @@ Window {
         if (exportDialog.opened) exportDialog.close(); if (batchExportDialog.opened) batchExportDialog.close()
         if (presetSaveDialog.opened) presetSaveDialog.close(); if (copyPasteScopeDialog.opened) copyPasteScopeDialog.close()
     }
-    readonly property bool dialogOpen: openFileDialog.visible || openFolderDialog.visible || addFolderDialog.visible || aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || aiModelDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool dialogOpen: openFileDialog.visible || openFolderDialog.visible || addFolderDialog.visible || importTransferJsonDialog.visible || exportTransferJsonDialog.visible || aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || aiModelDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
     readonly property bool modalOpen: dialogOpen || cameraLayer.opened
     readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
     // 快捷键的共同前提：没有弹窗，也没在输入框里打字；改照片的还要求没被 Agent 接管，看照片的要求照片在画面上。
@@ -55,6 +55,9 @@ Window {
     onClosing: function(close) { close.accepted = cameraLayer.allowClose() }
 
     onActiveChanged: {
+        if (developController.lookPreviews) {
+            developController.lookPreviews.setWindowActive(active)
+        }
         if (active && developController.agent) {
             developController.agent.markWindowActive()
         } else if (!active) {
@@ -197,6 +200,25 @@ Window {
             "All Files (*)"
         ]
         onAccepted: developController.openUrl(selectedFile)
+    }
+
+    FileDialog {
+        id: importTransferJsonDialog
+        objectName: "importTransferJsonDialog"
+        fileMode: FileDialog.OpenFile
+        title: developController.trKey("导入调整参数 JSON…")
+        nameFilters: ["JSON (*.json)", "All Files (*)"]
+        onAccepted: developController.workflow.importTransferJsonFromUrl(selectedFile)
+    }
+
+    FileDialog {
+        id: exportTransferJsonDialog
+        objectName: "exportTransferJsonDialog"
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "json"
+        title: developController.trKey("导出调整参数 JSON…")
+        nameFilters: ["JSON (*.json)", "All Files (*)"]
+        onAccepted: developController.workflow.exportTransferJsonToUrl(selectedFile)
     }
 
     Shortcut { sequence: "Ctrl+O"; enabled: root.editKeysEnabled; onActivated: openFileDialog.open() }
@@ -352,6 +374,18 @@ Window {
                 onExportRequested: exportDialog.open()
                 onBatchExportRequested: batchExportDialog.open()
                 onCopyAdjustmentsRequested: copyPasteScopeDialog.openForCopy()
+                onImportTransferJsonRequested: {
+                    const folder = developController.workflow.defaultTransferJsonFolderUrl()
+                    if (folder.toString().length > 0) importTransferJsonDialog.currentFolder = folder
+                    importTransferJsonDialog.open()
+                }
+                onExportTransferJsonRequested: {
+                    const folder = developController.workflow.defaultTransferJsonFolderUrl()
+                    const fileUrl = developController.workflow.defaultTransferJsonUrl()
+                    if (folder.toString().length > 0) exportTransferJsonDialog.currentFolder = folder
+                    if (fileUrl.toString().length > 0) exportTransferJsonDialog.selectedFile = fileUrl
+                    exportTransferJsonDialog.open()
+                }
                 onSavePresetRequested: presetSaveDialog.openForNewPreset()
                 onQuitRequested: Qt.quit()
                 onToggleLibraryRequested: root.toggleLibrary()

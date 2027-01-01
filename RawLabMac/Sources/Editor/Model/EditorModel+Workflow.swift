@@ -98,7 +98,7 @@ extension EditorModel {
         if hasActiveInteractiveCurveOrGrading { cancelAdjustmentInteraction() }
         if scheduler.interacting { setInteracting(false) }
         AnalogBridge.trimMemory()
-        guard saveEdits() else { return }
+        guard saveEditsOrConfirmSwitchPhoto() else { return }
         let session: AdjustmentTransferSession
         do {
             session = try requireAdjustmentSession()
@@ -299,7 +299,7 @@ extension EditorModel {
         RenderEngine.warmDefaultLensDatabase()
         resetAITask()
         cancelViewportResize()
-        clearMasterRecipePreviews()
+        clearAllLookPreviews()
         committedEdit = restoredRecord
         let restored = restoredRecord.state
         openBaselineCaptureSharpening = resolvedOpenBaselineCaptureSharpening(
@@ -334,6 +334,7 @@ extension EditorModel {
         updatingMetadata = false
         normalizeAdjustmentNavigation()
         dirty = false
+        saveError = nil
         saveStatusKey = restored == nil ? "" : "已恢复上次调整"
         processingMigrationReceipt = try? editStore?.processingMigration(for: url)
         clearSaveStatusLater()

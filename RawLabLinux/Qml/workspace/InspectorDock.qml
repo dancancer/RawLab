@@ -378,8 +378,11 @@ Rectangle {
                 spacing: 12
 
                 LooksPanel {
+                    id: looksPanel
                     Layout.fillWidth: true
                     visible: root.activeGroup === "looks"
+                    panelActive: root.visible && root.editingModeActive && root.activeGroup === "looks"
+                    scrollViewport: inspectorScrollView
                     controller: root.controller
                     onSavePresetRequested: root.savePresetRequested()
                     onFocusFinished: root.popupClosed()

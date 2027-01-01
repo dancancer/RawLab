@@ -649,7 +649,10 @@
                   <Button x:Name="LookSearchClear" DockPanel.Dock="Right" Content="×" Padding="5,0" Visibility="Collapsed" Click="ClearLookSearch" AutomationProperties.Name="{DynamicResource '清除搜索'}" AutomationProperties.AutomationId="looks.search.clear"/>
                   <TextBox x:Name="LookSearch" MinHeight="30" VerticalContentAlignment="Center" TextChanged="LookSearchChanged" ToolTip="{DynamicResource '搜索外观'}" AutomationProperties.Name="{DynamicResource '搜索外观'}" AutomationProperties.AutomationId="looks.search"/>
                 </DockPanel>
-                <Button x:Name="LookImport" Content="{DynamicResource '导入外观'}" Click="ImportClicked" HorizontalAlignment="Left" Style="{StaticResource ToolButton}" AutomationProperties.AutomationId="looks.import"/>
+                <DockPanel Margin="0,4,0,0">
+                  <ToggleButton x:Name="FilmLivePreviewToggle" DockPanel.Dock="Right" Click="LiveLookPreviewToggleClicked" Background="Transparent" Padding="6,3" MinHeight="28" Margin="4,0,0,0" ToolTip="{DynamicResource '用当前照片显示每种外观的效果'}" AutomationProperties.Name="{DynamicResource '实时预览'}" AutomationProperties.AutomationId="looks.livePreviewToggle"><local:EditorIcon Kind="Photo" Width="16" Height="16"/></ToggleButton>
+                  <Button x:Name="LookImport" Content="{DynamicResource '导入外观'}" Click="ImportClicked" HorizontalAlignment="Left" Style="{StaticResource ToolButton}" AutomationProperties.AutomationId="looks.import"/>
+                </DockPanel>
               </StackPanel>
               <StackPanel Grid.Row="1">
                 <UniformGrid x:Name="FilmStrip" Columns="3" VerticalAlignment="Top"/>
@@ -663,7 +666,10 @@
             </Grid>
             <Border x:Name="MasterRecipePanel" Visibility="Collapsed">
               <StackPanel>
-                <Button x:Name="ApplyRecipeFromOriginalButton" Content="{DynamicResource '从原片套用'}" ToolTip="{DynamicResource '把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方'}" Click="ApplyRecipeFromOriginalClicked" HorizontalAlignment="Left" Style="{StaticResource ToolButton}" Margin="0,0,0,6" AutomationProperties.Name="{DynamicResource '从原片套用'}" AutomationProperties.AutomationId="recipe.applyFromOriginal"/>
+                <DockPanel Margin="0,0,0,6">
+                  <ToggleButton x:Name="RecipeLivePreviewToggle" DockPanel.Dock="Right" Click="LiveLookPreviewToggleClicked" Background="Transparent" Padding="6,3" MinHeight="28" Margin="4,0,0,0" ToolTip="{DynamicResource '用当前照片显示每种外观的效果'}" AutomationProperties.Name="{DynamicResource '实时预览'}" AutomationProperties.AutomationId="recipe.livePreviewToggle"><local:EditorIcon Kind="Photo" Width="16" Height="16"/></ToggleButton>
+                  <Button x:Name="ApplyRecipeFromOriginalButton" Content="{DynamicResource '从原片套用'}" ToolTip="{DynamicResource '把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方'}" Click="ApplyRecipeFromOriginalClicked" HorizontalAlignment="Left" Style="{StaticResource ToolButton}" AutomationProperties.Name="{DynamicResource '从原片套用'}" AutomationProperties.AutomationId="recipe.applyFromOriginal"/>
+                </DockPanel>
                 <UniformGrid x:Name="RecipeStrip" Columns="3" VerticalAlignment="Top"/>
               </StackPanel>
             </Border>

@@ -120,6 +120,12 @@ QString AdjustmentTransferBridge::extractTransferError(sony2fuji_blob& errBlob, 
             if (reason == QStringLiteral("unrepresentable")) {
                 return QStringLiteral("部分参数超出目标照片可表示范围");
             }
+            if (reason == QStringLiteral("unsupported_version")) {
+                return QStringLiteral("此调整参数文件版本过新，当前 RawLab 版本暂不支持。");
+            }
+            if (reason == QStringLiteral("invalid_payload") || reason == QStringLiteral("empty_scope")) {
+                return QStringLiteral("所选文件不是有效的调整参数 JSON，或包含不支持的字段。");
+            }
             if (!msg.isEmpty()) return msg;
             if (!reason.isEmpty()) return reason;
         }

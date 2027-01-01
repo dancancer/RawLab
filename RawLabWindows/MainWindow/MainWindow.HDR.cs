@@ -258,7 +258,7 @@ public partial class MainWindow
             ResetAITask();
             ClearReferenceView(evictCache: true);
             documentController.Settings = candidate;
-            if (candidate.IsHDREditing) ClearMasterRecipePreviews();
+            if (candidate.IsHDREditing) ClearLookPreviews();
             MarkEdited();
             if (!await FlushSaveEditsAsync()) { documentController.Settings = before; RefreshControls(); return; }
             previewController.HdrModeSwitching = false;

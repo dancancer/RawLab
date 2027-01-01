@@ -81,6 +81,13 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/CatalogModels.cpp
     Bridge/Recipes/MasterRecipeHelpers.h
     Bridge/Recipes/MasterRecipeHelpers.cpp
+    Bridge/Recipes/LookPreviewCache.h
+    Bridge/Recipes/LookPreviewCache.cpp
+    Bridge/Recipes/LookPreviewController.h
+    Bridge/Recipes/LookPreviewController.cpp
+    Bridge/Recipes/LookPreviewImageItem.h
+    Bridge/Recipes/LookPreviewImageItem.cpp
+    Bridge/Recipes/DevelopWorker+LookPreviews.cpp
     Bridge/CanonicalRecipeBuilder.cpp
     Bridge/EditHistoryLedger.h
     Bridge/EditHistoryLedger.cpp
@@ -174,6 +181,7 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/Workflow/WorkflowController.h
     Bridge/Workflow/WorkflowController.cpp
     Bridge/Workflow/WorkflowController+BatchExport.cpp
+    Bridge/Workflow/WorkflowController+TransferJson.cpp
     Bridge/Loupe/ExifMetadataFormatter.h
     Bridge/Loupe/ExifMetadataFormatter.cpp
     Bridge/Loupe/LoupeController.h
@@ -334,6 +342,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Camera"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/ObjectMask"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Recipes"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/SubjectMask"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Updates"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
@@ -388,6 +397,24 @@ target_compile_definitions(master_recipe_v6_tests PRIVATE
 )
 target_link_libraries(master_recipe_v6_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME master_recipe_v6_tests COMMAND master_recipe_v6_tests)
+
+qt_add_executable(look_previews_tests tests/recipes/look_previews_tests.cpp)
+target_compile_options(look_previews_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(look_previews_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(look_previews_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME look_previews_tests COMMAND look_previews_tests)
+
+qt_add_executable(look_previews_resume_tests tests/recipes/look_previews_resume_tests.cpp)
+target_compile_options(look_previews_resume_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(look_previews_resume_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(look_previews_resume_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME look_previews_resume_tests COMMAND look_previews_resume_tests)
 
 qt_add_executable(workspace_hotreload_tests tests/workspace_hotreload_tests.cpp)
 target_compile_options(workspace_hotreload_tests PRIVATE -Wall -Wextra)
