@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.rawlab.android.adjustments.*
+import com.rawlab.android.engine.estimateAutoAdjust
 import com.rawlab.android.editor.render.RenderQueue
 import com.rawlab.android.editor.render.SerialWorkQueue
 import com.rawlab.android.editor.render.Work
@@ -96,8 +97,25 @@ class EditorAsyncOperationTest {
         } finally { release.countDown(); main { owner.clear() }; source.delete(); look.delete() }
     }
 
-    @Test fun repeatedUnchangedAutoExposureKeepsAnExactDraftApplicable() {
-        val source = fixture(); val owner = ViewModelStore()
+    private fun darkGreenFixture(): File = File(context.cacheDir, "async-dark-green-${UUID.randomUUID()}.png").also { file ->
+        val w = 160; val h = 120
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val fx = x.toDouble() / (w - 1)
+                val base = 0.03 + 0.22 * fx
+                val r = (base * 0.90 * 255.0).toInt().coerceIn(0, 255)
+                val g = (base * 1.12 * 255.0).toInt().coerceIn(0, 255)
+                val b = (base * 0.90 * 255.0).toInt().coerceIn(0, 255)
+                bmp.setPixel(x, y, (0xff shl 24) or (r shl 16) or (g shl 8) or b)
+            }
+        }
+        file.outputStream().use { stream -> bmp.compress(Bitmap.CompressFormat.PNG, 100, stream) }
+        bmp.recycle()
+    }
+
+    @Test fun repeatedUnchangedAutoAdjustKeepsExactPreviewAndSingleUndoStep() {
+        val source = darkGreenFixture(); val owner = ViewModelStore()
         try {
             lateinit var model: EditorViewModel
             main { model = EditorViewModel(context.applicationContext as Application); owner.put("editor", model)
@@ -105,43 +123,32 @@ class EditorAsyncOperationTest {
             ready(model)
             main { model.edit(model.state.value.edits.copy(exposure = 1.25f)) }
             ready(model)
-            main { model.beginDraft(AdjustmentGroup.EXPOSURE) }
-            await { model.state.value.draftReady }
-            main { model.autoExposure() }
-            await { model.state.value.draftReady }
-            val exposure = model.state.value.visibleEdits.exposure
+            val before = model.state.value.edits
+            val txBefore = model.adjustmentTransactions.size
+            main { model.autoAdjust() }
+            await { !model.state.value.autoAdjusting && model.state.value.canExport }
+            val afterFirst = model.state.value.edits
             val preview = model.state.value.preview
-            assertNotEquals(1.25f, exposure)
-            assertTrue(model.state.value.canApplyDraft)
-            main { model.autoExposure(); assertFalse(model.state.value.canApplyDraft) }
-            await { !model.state.value.rendering }
-            assertEquals(exposure, model.state.value.visibleEdits.exposure)
+            assertNotEquals(before, afterFirst)
+            assertTrue("dark green photo should lift exposure", afterFirst.exposure > 0f)
+            assertEquals("first autoAdjust records exactly one undo step", txBefore + 1, model.adjustmentTransactions.size)
+
+            main { model.autoAdjust(); assertTrue(model.state.value.autoAdjusting); assertFalse(model.state.value.canAutoAdjust) }
+            await { !model.state.value.autoAdjusting && !model.state.value.rendering }
+            assertEquals(afterFirst, model.state.value.edits)
             assertSame(preview, model.state.value.preview)
-            assertTrue("An unchanged auto result retains the accepted exact preview", model.state.value.exact)
-            assertTrue(model.state.value.canApplyDraft)
-            assertTrue(callbackResult<Boolean> { model.applyDraft(it) })
-            assertNull(model.state.value.draft)
-            assertEquals(exposure, model.state.value.edits.exposure)
+            assertTrue("An unchanged auto-adjust result retains the accepted exact preview", model.state.value.exact)
+            assertEquals("second identical autoAdjust does not push duplicate history", txBefore + 1, model.adjustmentTransactions.size)
+
+            val undone = callbackResult<List<AdjustmentOutcome>> { model.undoAdjustment(it) }
+            assertEquals(AdjustmentStatus.APPLIED, undone.single().status)
             ready(model)
-            main { model.beginDraft(AdjustmentGroup.EXPOSURE)
-                model.changeDraft(model.state.value.visibleEdits.copy(exposure = exposure + .25f), interactive = true) }
-            await { !model.state.value.rendering }
-            main { model.changeDraft(model.state.value.visibleEdits.copy(exposure = exposure), interactive = true) }
-            await { !model.state.value.rendering }
-            assertFalse(model.state.value.exact)
-            val interactivePreview = model.state.value.preview
-            main { model.autoExposure() }
-            await { !model.state.value.rendering }
-            assertEquals(exposure, model.state.value.visibleEdits.exposure)
-            assertSame(interactivePreview, model.state.value.preview)
-            assertFalse("Auto exposure must not promote an interactive preview to exact", model.state.value.exact)
-            assertFalse(model.state.value.canApplyDraft)
-            main { model.discardDraft() }
+            assertEquals(before, model.state.value.edits)
         } finally { main { owner.clear() }; source.delete() }
     }
 
-    @Test fun backgroundDiscardsPendingAutoExposureWithoutChangingSavedDraft() {
-        val source = fixture(); val owner = ViewModelStore()
+    @Test fun backgroundDiscardsPendingAutoAdjustWithoutChangingSavedEdits() {
+        val source = darkGreenFixture(); val owner = ViewModelStore()
         val entered = CountDownLatch(1); val release = CountDownLatch(1)
         try {
             lateinit var model: EditorViewModel
@@ -153,25 +160,78 @@ class EditorAsyncOperationTest {
             val photo = model.state.value.photo!!
             val before = model.state.value.edits
             val computed = com.rawlab.android.engine.NativeProcessor(com.rawlab.android.engine.NativeProcessor.CPU).use {
-                it.autoExposure(photo.file, before, photo.inputKind)
+                com.rawlab.android.engine.applyingAutoAdjust(
+                    it.estimateAutoAdjust(photo.file, before, photo.inputKind), before, isRaw = false,
+                )
             }
-            assertTrue("The pending result would change exposure", kotlin.math.abs(computed - before.exposure) > .01f)
-            main { model.beginDraft(AdjustmentGroup.EXPOSURE) }
-            await { !model.state.value.rendering }
-            val draft = model.state.value.draft
+            assertNotEquals("The pending auto-adjust result would change edits", before, computed)
             val persisted = EditStore(File(context.filesDir, "edits")).readState(photo.identity, isX3f = false)
             (field(model, "queue") as RenderQueue<*, *>).performAfterPending {
                 entered.countDown(); check(release.await(30, TimeUnit.SECONDS))
             }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
-            main { model.autoExposure(); model.onBackground() }
+            main { model.autoAdjust(); model.onBackground() }
             release.countDown()
-            await { !model.state.value.rendering && !model.state.value.committingAdjustments }
-            assertEquals(draft, model.state.value.draft)
+            await { !model.state.value.autoAdjusting && !model.state.value.rendering && !model.state.value.committingAdjustments }
+            assertNull(model.state.value.error)
             assertEquals(before, model.state.value.edits)
             assertEquals(persisted, EditStore(File(context.filesDir, "edits")).readState(photo.identity, isX3f = false))
-            main { model.discardDraft() }
         } finally { release.countDown(); main { owner.clear() }; source.delete() }
+    }
+
+    @Test fun nativeAutoAdjustMatchesFullSizeAcrossPreviewEdgesAndHandlesBayerDng() {
+        val textured = File(context.cacheDir, "auto-adjust-textured-${UUID.randomUUID()}.jpg")
+        val dng = File(context.cacheDir, "auto-adjust-bayer-${UUID.randomUUID()}.dng")
+        try {
+            val w = 1200; val h = 900
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val fx = x.toDouble() / (w - 1)
+                    val fy = y.toDouble() / (h - 1)
+                    val stripe = if (x % 3 == 0) 1.0 else 0.0
+                    val checker = if (((x / 2) + (y / 2)) and 1 == 0) 1.0 else 0.0
+                    val base = 0.05 + 0.16 * fx + 0.10 * fy
+                    val r = ((base * (0.72 + 0.65 * stripe)) * 255.0).toInt().coerceIn(0, 255)
+                    val g = ((base * (0.88 + 0.55 * checker)) * 255.0).toInt().coerceIn(0, 255)
+                    val b = ((base * (0.66 + 0.70 * (1.0 - checker))) * 255.0).toInt().coerceIn(0, 255)
+                    bmp.setPixel(x, y, (0xff shl 24) or (r shl 16) or (g shl 8) or b)
+                }
+            }
+            textured.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+            bmp.recycle()
+            instrumentation.context.assets.open("bayer-demosaic.dng").use { from ->
+                dng.outputStream().use { from.copyTo(it) }
+            }
+
+            val defaults = com.rawlab.android.settings.EditSettings()
+            val cold = com.rawlab.android.engine.NativeProcessor(com.rawlab.android.engine.NativeProcessor.CPU).use {
+                it.estimateAutoAdjust(textured, defaults, com.rawlab.android.format.PhotoInputKind.RASTER)
+            }
+            val afterEdge380 = com.rawlab.android.engine.NativeProcessor(com.rawlab.android.engine.NativeProcessor.CPU).use {
+                it.preview(textured, null, defaults, 380, false, com.rawlab.android.format.PhotoInputKind.RASTER)
+                it.estimateAutoAdjust(textured, defaults, com.rawlab.android.format.PhotoInputKind.RASTER)
+            }
+            val afterEdge720 = com.rawlab.android.engine.NativeProcessor(com.rawlab.android.engine.NativeProcessor.CPU).use {
+                it.preview(textured, null, defaults, 720, false, com.rawlab.android.format.PhotoInputKind.RASTER)
+                it.estimateAutoAdjust(textured, defaults, com.rawlab.android.format.PhotoInputKind.RASTER)
+            }
+            assertEquals(cold, afterEdge380)
+            assertEquals(cold, afterEdge720)
+
+            com.rawlab.android.engine.NativeProcessor(com.rawlab.android.engine.NativeProcessor.CPU).use { processor ->
+                val rawClean = processor.estimateAutoAdjust(dng, defaults, com.rawlab.android.format.PhotoInputKind.RAW)
+                val rawDirty = processor.estimateAutoAdjust(
+                    dng,
+                    defaults.copy(exposure = 2.0f, contrast = 1.4f, highlights = 0.5f, shadows = -0.3f),
+                    com.rawlab.android.format.PhotoInputKind.RAW,
+                )
+                assertEquals(rawClean, rawDirty)
+            }
+        } finally {
+            textured.delete()
+            dng.delete()
+        }
     }
 
     @Test fun completedPreviewIsCachedAfterDelayedSave() {

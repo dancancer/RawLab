@@ -80,11 +80,10 @@ bool loadSavedEditIfAny(
     if (dataDir.isEmpty()) {
         return false;
     }
-    thread_local EditStoreBridge tlBridge;
-    if (tlBridge.dataDir() != dataDir) {
-        tlBridge.setDataDir(dataDir);
-    }
-    return tlBridge.loadPhotoEdit(canonicalPath, catalog, outState, nullptr, true);
+    // 复用按数据目录共享的常驻句柄，避免 thread_local 长期占用临时测试目录句柄。
+    EditStoreBridge bridge;
+    bridge.setDataDir(dataDir);
+    return bridge.loadPhotoEdit(canonicalPath, catalog, outState, nullptr, true, false);
 }
 
 QImage renderThumbnailWithSession(

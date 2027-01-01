@@ -18,31 +18,26 @@ void adoptCarriedFields(DarkroomState& dst, const DarkroomState& src);
 QString DevelopController::trKey(const QString& key) const { return localizedText(key); }
 
 void DevelopController::setDataDir(const QString& dirPath) {
+    if (photoIdentity_) photoIdentity_->deactivateCurrentStore();
     (void)editStore_.drainPendingSaves(5000);
     editStore_.setDataDir(dirPath);
     reloadCaptureSharpeningDefaults();
     workspaceModel_.setDataDir(editStore_.dataDir());
     workspaceModel_.loadWorkspace();
     syncFolderViewFieldsFromWorkspace();
-    if (storeWatcher_) {
-        storeWatcher_->setDataDir(editStore_.dataDir());
-    }
-    if (workflow_) {
-        workflow_->setDataDir(editStore_.dataDir());
-        workflow_->onFolderChanged();
-    }
+    if (storeWatcher_) storeWatcher_->setDataDir(editStore_.dataDir());
+    if (workflow_) { workflow_->setDataDir(editStore_.dataDir()); workflow_->onFolderChanged(); }
     if (loupe_) loupe_->setDataDir(editStore_.dataDir());
     if (agent_) agent_->setDataDir(editStore_.dataDir());
     if (ai_) ai_->setDataDir(editStore_.dataDir());
     if (lookPreviews_) lookPreviews_->setDataDir(editStore_.dataDir());
+    if (photoIdentity_) photoIdentity_->activateCurrentStore();
     emit persistenceChanged();
     emit folderChanged();
 }
 
 void DevelopController::scheduleSave(bool interactive) {
-    if (!hasPhoto_ || currentPath_.isEmpty()) {
-        return;
-    }
+    if (!hasPhoto_ || currentPath_.isEmpty() || editingBlockedByIdentityDecision()) return;
     dirtySave_ = true;
     ++editGeneration_;
     if (!interactive && autoSaveTimerEnabled_ && !externalReloadBannerVisible_) {
@@ -52,7 +47,7 @@ void DevelopController::scheduleSave(bool interactive) {
 
 void DevelopController::enqueueAsyncSaveCurrent() {
     saveTimer_.stop();
-    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty() || externalReloadBannerVisible_ || refuseUnreadEditsSave(true)) return;
+    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty() || externalReloadBannerVisible_ || editingBlockedByIdentityDecision() || refuseUnreadEditsSave(true)) return;
     const QString pathSnapshot = currentPath_;
     const DarkroomState stateSnapshot = state_;
     const bool rasterSnapshot = isRasterPhoto_;
@@ -102,7 +97,7 @@ void DevelopController::handleAsyncSaveCompleted(
 ) {
     handledSaveEpoch_ = epoch;
     if (ok && !skipped && writeStamp.valid && storeWatcher_) {
-        storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
+        storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq);
     }
     if (!skipped &&
         savedPhotoEpoch == photoEpoch_ &&
@@ -141,7 +136,7 @@ bool DevelopController::flushPendingSave() { return flushPendingSaveInternal(tru
 bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     saveTimer_.stop();
     (void)editStore_.drainPendingSaves(5000);
-    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty()) return true;
+    if (!dirtySave_ || !hasPhoto_ || currentPath_.isEmpty() || editingBlockedByIdentityDecision()) return true;
     if (refuseUnreadEditsSave(emitSignals)) return false;
     if (hasPendingExternalState_) adoptCarriedFields(state_, pendingExternalState_);
     (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
@@ -153,7 +148,7 @@ bool DevelopController::flushPendingSaveInternal(bool emitSignals) {
     );
     dirtySave_ = !ok;
     if (ok && writeStamp.valid && storeWatcher_) {
-        storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
+        storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq);
     }
     if (ok) {
         lastCommittedState_ = stateSnapshot;
@@ -331,6 +326,7 @@ void DevelopController::startExport(
 
     ++pendingExports_;
     exporting_ = true;
+    if (photoIdentity_) photoIdentity_->setSingleExportPaused(true);
     if (lookPreviews_) lookPreviews_->onBusyWorkStarted();
     if (agent_) agent_->clearStatusNotice();
     exportStatusMessage_ = trKey(QStringLiteral("正在导出…"));
@@ -360,7 +356,10 @@ void DevelopController::handleExportFinished(
     }
     emit exportStateChanged();
     emit exportFinished(success, outputPath, exportStatusMessage_);
-    if (!exporting_ && lookPreviews_) lookPreviews_->onEditorIdle();
+    if (!exporting_) {
+        if (photoIdentity_) photoIdentity_->setSingleExportPaused(false);
+        if (lookPreviews_) lookPreviews_->onEditorIdle();
+    }
 }
 
 void DevelopController::toggleFitActual() {

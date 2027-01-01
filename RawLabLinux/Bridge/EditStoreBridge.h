@@ -1,8 +1,8 @@
 #pragma once
 
 #include "CatalogModels.h"
+#include "Store/SharedEditStore.h"
 
-#include <QByteArray>
 #include <QString>
 
 #include <atomic>
@@ -10,7 +10,9 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -19,8 +21,26 @@ namespace rawlab {
 
 struct EditWriteStamp {
     uint64_t editsNotifySeq = 0u;
-    QByteArray editsJsonSha256;
     bool valid = false;
+};
+
+enum class PhotoIdentityResolutionKind {
+    None,
+    Exact,
+    Relinked,
+    Copied,
+    NeedsDecision
+};
+
+struct PhotoIdentityResolutionInfo {
+    PhotoIdentityResolutionKind resolution = PhotoIdentityResolutionKind::None;
+    bool found = false;
+    QString matchedFromKey;
+    int copiedSnapshotCount = 0;
+    QString currentFingerprint;
+    bool marksCopied = false;
+
+    bool needsDecision() const noexcept { return resolution == PhotoIdentityResolutionKind::NeedsDecision; }
 };
 
 struct EditProvenanceRecord {
@@ -55,8 +75,13 @@ public:
     EditStoreBridge(const EditStoreBridge&) = delete;
     EditStoreBridge& operator=(const EditStoreBridge&) = delete;
 
-    QString dataDir() const { return dataDir_; }
+    QString dataDir() const;
     void setDataDir(const QString& dirPath);
+    std::shared_ptr<SharedEditStore> sharedStore(QString* errorOut = nullptr);
+    void releaseSharedStore();
+
+    std::optional<bool> sessionContentChangedDecision() const;
+    void setSessionContentChangedDecision(std::optional<bool> adoptPrevious);
 
     static void parseRecordJsonIntoState(
         const QJsonObject& record,
@@ -69,7 +94,26 @@ public:
         const CatalogRepository& catalog,
         DarkroomState& outState,
         QString* errorOut = nullptr,
-        bool preferNativeDb = false
+        bool preferNativeDb = false,
+        bool allowCloudDownload = false,
+        PhotoIdentityResolutionInfo* outResolution = nullptr
+    );
+
+    bool resolvePhotoIdentityOnly(
+        const QString& photoPath,
+        bool allowCloudDownload,
+        PhotoIdentityResolutionInfo& outResolution,
+        QString* errorOut = nullptr
+    );
+
+    bool applyContentChangedDecision(
+        const QString& photoPath,
+        const QString& currentFingerprint,
+        bool adoptPrevious,
+        const CatalogRepository& catalog,
+        DarkroomState* outState = nullptr,
+        PhotoIdentityResolutionInfo* outResolution = nullptr,
+        QString* errorOut = nullptr
     );
 
     bool savePhotoEdit(
@@ -142,18 +186,12 @@ private:
 
     void ensureSaveThreadLocked();
     void saveWorkerLoop();
-    QString editsJsonPath() const;
-    QString clientJsonLockPath() const;
-    bool ensureNativeMigrated(QString* errorOut);
-    bool readRecordFromDiskJson(
+    static QString editsJsonPathFor(const QString& dataDir);
+    static bool readRecordFromDiskJson(
+        const QString& dataDir,
         const QString& canonicalPath,
         QJsonObject& outRecord,
         bool& outFound,
-        QString* errorOut
-    );
-    bool mergeRecordIntoDiskJson(
-        const QString& canonicalPath,
-        const QJsonObject* updatedRecordOrNull,
         QString* errorOut
     );
     static bool buildMergedRecordJson(
@@ -164,10 +202,10 @@ private:
         QJsonObject& outRecord
     );
 
+    // 仅保护 dataDir_ 与 sharedStore_ 成员本身；绝不包住 resolve / backfill / backup 等慢盘调用。
     mutable std::mutex ioMutex_;
     QString dataDir_;
-    bool migratedOnce_ = false;
-    QByteArray lastWrittenJsonSha256_;
+    std::shared_ptr<SharedEditStore> sharedStore_;
 
     mutable std::mutex saveQueueMutex_;
     std::condition_variable saveQueueCv_;

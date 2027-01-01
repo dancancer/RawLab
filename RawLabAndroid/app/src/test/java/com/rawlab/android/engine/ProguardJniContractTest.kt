@@ -60,6 +60,7 @@ class ProguardJniContractTest {
         assertTrue(proguard.contains("native <methods>;"))
         for (host in listOf(
             "com.rawlab.android.engine.NativeProcessor",
+            "com.rawlab.android.engine.NativeAutoAdjustBridge",
             "com.rawlab.android.engine.NativeLookBridge",
             "com.rawlab.android.engine.NativeDcpBridge",
             "com.rawlab.android.engine.NativeHDRBridge",
