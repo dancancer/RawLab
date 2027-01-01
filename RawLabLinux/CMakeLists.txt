@@ -397,6 +397,15 @@ target_compile_definitions(master_recipe_v6_tests PRIVATE
 target_link_libraries(master_recipe_v6_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME master_recipe_v6_tests COMMAND master_recipe_v6_tests)
 
+qt_add_executable(look_previews_tests tests/recipes/look_previews_tests.cpp)
+target_compile_options(look_previews_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(look_previews_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(look_previews_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME look_previews_tests COMMAND look_previews_tests)
+
 qt_add_executable(workspace_hotreload_tests tests/workspace_hotreload_tests.cpp)
 target_compile_options(workspace_hotreload_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(workspace_hotreload_tests PRIVATE
