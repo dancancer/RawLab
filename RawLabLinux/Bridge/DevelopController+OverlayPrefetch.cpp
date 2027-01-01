@@ -344,6 +344,7 @@ void DevelopController::scheduleDetailRoiDebounced() {
         clearDetailRoiOverlay();
         return;
     }
+    if (lookPreviews_) lookPreviews_->onBusyWorkStarted();
     detailRoiTimer_.start();
 }
 
@@ -400,6 +401,7 @@ void DevelopController::requestDetailRoiNow() {
     job.roiNormX1 = normRect.right();
     job.roiNormY1 = normRect.bottom();
     job.roiMaxLongEdge = reqEdge;
+    if (lookPreviews_) lookPreviews_->onBusyWorkStarted();
     worker_->enqueueDetailRoi(std::move(job));
 }
 
@@ -412,6 +414,7 @@ void DevelopController::handleWorkerDetailRoi(const std::shared_ptr<const Detail
         return;
     }
     viewport_->submitDetailRoi(roi);
+    if (lookPreviews_) lookPreviews_->onEditorIdle();
 }
 
 void DevelopController::clearMaskPreviews(bool restoreViewport) {
@@ -436,6 +439,8 @@ void DevelopController::clearMaskPreviews(bool restoreViewport) {
         viewport_->submitFrame(latestEditedFrame_, true);
         if (!fitMode_) {
             scheduleDetailRoiDebounced();
+        } else if (lookPreviews_) {
+            lookPreviews_->onEditorIdle();
         }
     }
 }
@@ -444,6 +449,7 @@ void DevelopController::scheduleActiveMaskPreview() {
     if (!hasPhoto_ || !worker_ || (!captureSharpeningMaskPreviewActive_ && !sharpenMaskPreviewActive_)) {
         return;
     }
+    if (lookPreviews_) lookPreviews_->onBusyWorkStarted();
     DevelopJob job{};
     job.type = captureSharpeningMaskPreviewActive_
         ? DevelopJob::Type::CaptureSharpeningMask
