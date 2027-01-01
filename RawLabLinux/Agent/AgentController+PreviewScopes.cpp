@@ -152,9 +152,11 @@ void AgentController::handleRenderPreview(const QJsonObject& params, AgentIpcSer
     }
     DarkroomState candidate = owner_->state_;
     if (!rawChanges.isEmpty()) {
+        const bool aiPreparing = owner_->ai_ != nullptr &&
+            (owner_->ai_->phase() == AiDenoiseController::Phase::Preparing || owner_->ai_->requested());
         const AgentApplyResult pvRes = AgentParameterMapper::applyChanges(
             rawChanges, candidate, owner_->catalog_, mode, units, true,
-            owner_->isRasterPhoto_, asShot, session_.windowId()
+            owner_->isRasterPhoto_, asShot, session_.windowId(), std::nullopt, aiPreparing
         );
         if (pvRes.maskRefused) {
             const QString detailSuffix = pvRes.maskRefusalDetail.isEmpty()

@@ -327,9 +327,8 @@ public enum AgentV25ParameterMapper {
 
         for (rawFieldID, rawVal) in rawChanges {
             let fieldID = AgentV25AdvancedMapper.resolveCanonicalFieldID(rawFieldID)
-            guard fieldID != "local.masks", let desc = AdjustmentFieldSpec.v25ParametersById[fieldID] else {
-                continue
-            }
+            if AgentV25AdvancedMapper.sanitizeDenoiseField(fieldID, rawVal: rawVal, mode: mode, isHDREditing: isHDREditing, sanitized: &sanitized, nextState: &nextState, clampedFields: &clampedFields) { continue }
+            guard fieldID != "local.masks", let desc = AdjustmentFieldSpec.v25ParametersById[fieldID] else { continue }
             guard !desc.readonly else {
                 continue
             }
@@ -452,7 +451,7 @@ public enum AgentV25ParameterMapper {
         )
     }
 
-    private static func isNonFiniteInput(_ value: Any) -> Bool {
+    static func isNonFiniteInput(_ value: Any) -> Bool {
         if let str = value as? String {
             let low = str.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             return ["nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"].contains(low)
@@ -642,12 +641,13 @@ public enum AgentV25ParameterMapper {
     @discardableResult
     public static func applyChanges(
         _ rawChanges: [String: Any], to settings: inout Adjustments, filmID: inout String, films: [Film],
-        mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil,
-        isRaster: Bool = false, disambiguateDiffTargets: Bool = true
+        mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil, isRaster: Bool = false,
+        disambiguateDiffTargets: Bool = true, waveletAvailable: Bool? = nil, aiDenoisePreparing: Bool = false
     ) throws -> [String] {
         var ignoredLeftOut: [String] = []
-        return try applyChanges(rawChanges, to: &settings, filmID: &filmID, films: films, mode: mode, units: units,
-                                asShotWB: asShotWB, isRaster: isRaster, disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &ignoredLeftOut)
+        return try applyChanges(rawChanges, to: &settings, filmID: &filmID, films: films, mode: mode, units: units, asShotWB: asShotWB,
+                                isRaster: isRaster, disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &ignoredLeftOut,
+                                waveletAvailable: waveletAvailable, aiDenoisePreparing: aiDenoisePreparing)
     }
 
     public static func isLookReferenceKnown(_ val: Any, films: [Film], heldFilmID: String) -> Bool {
@@ -658,12 +658,11 @@ public enum AgentV25ParameterMapper {
     @discardableResult
     public static func applyChanges(
         _ rawChanges: [String: Any], to settings: inout Adjustments, filmID: inout String, films: [Film],
-        mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil,
-        isRaster: Bool = false, disambiguateDiffTargets: Bool = true, leftOut: inout [String]
+        mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil, isRaster: Bool = false,
+        disambiguateDiffTargets: Bool = true, leftOut: inout [String],
+        waveletAvailable: Bool? = nil, aiDenoisePreparing: Bool = false
     ) throws -> [String] {
-        if mode != "diff" && mode != "replace" && mode != "absolute" {
-            throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)")
-        }
+        if mode != "diff" && mode != "replace" && mode != "absolute" { throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)") }
         let storedMasks = settings.localMasks ?? .init()
         let maskResolution = AgentV25AdvancedMapper.resolveMaskEdit(
             in: rawChanges, stored: storedMasks, isHDREditing: settings.isHDREditing
@@ -691,7 +690,7 @@ public enum AgentV25ParameterMapper {
             isHDREditing: settings.isHDREditing,
             disambiguateDiffTargets: disambiguateDiffTargets
         )
-        if clampReport.clampedOrScrubbedFields.contains("looks.reference") { leftOut.append("looks.reference") }
+        for f in clampReport.clampedOrScrubbedFields where f == "looks.reference" || (AgentV25AdvancedMapper.denoiseFieldIDs.contains(f) && clampReport.sanitizedChanges[f] == nil) { leftOut.append(f) }
 
         var normalizedChanges: [String: Any] = [:]
         for fieldID in clampReport.sanitizedChanges.keys {
@@ -872,7 +871,7 @@ public enum AgentV25ParameterMapper {
                 }
             }
         }
-        AgentV25AdvancedMapper.applyGeometryBatch(from: normalizedChanges, to: &settings)
+        AgentV25AdvancedMapper.applyBatchFields(from: normalizedChanges, to: &settings, leftOut: &leftOut, waveletAvailable: waveletAvailable, aiDenoisePreparing: aiDenoisePreparing)
         if !maskResolution.isRefused, maskResolution.hasChanges, let nextMasks = maskResolution.stack {
             settings.localMaskSettings = nextMasks
         }
