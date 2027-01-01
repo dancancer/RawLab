@@ -186,11 +186,11 @@ class CliClarityTests(unittest.TestCase):
         self._export_raster_fixture(png_path, tif_path, "tiff")
         _write_heic_fixture(png_path, heic_path)
 
-        # 扩展名写错成 .arw 的普通照片，依然按内容识别为普通照片并提示 --recipe。
+        # JPEG/PNG 即使扩展名写错成 .arw，仍按内容识别并提示 --recipe。
         jpg_as_arw = self.root / "disguised_jpg.arw"
-        tif_as_arw = self.root / "disguised_tif.arw"
+        png_as_arw = self.root / "disguised_png.arw"
         shutil.copyfile(jpg_path, jpg_as_arw)
-        shutil.copyfile(tif_path, tif_as_arw)
+        shutil.copyfile(png_path, png_as_arw)
 
         extracted_example = None
         for label, path in (
@@ -199,7 +199,7 @@ class CliClarityTests(unittest.TestCase):
             ("tiff", tif_path),
             ("heic", heic_path),
             ("jpeg-as-arw", jpg_as_arw),
-            ("tiff-as-arw", tif_as_arw),
+            ("png-as-arw", png_as_arw),
         ):
             with self.subTest(kind=label):
                 out_file = self.root / f"out_{label}.jpg"
@@ -228,14 +228,17 @@ class CliClarityTests(unittest.TestCase):
     def test_corrupted_raw_still_reports_original_error(self) -> None:
         broken_text = self.root / "broken.ARW"
         broken_text.write_bytes(b"not a raw file")
-        broken_tiff = self.root / "broken_tiff.ARW"
-        broken_tiff.write_bytes(b"II*\x00\x08\x00\x00\x00\xff\xff\xff\xffcorrupt")
+        broken_tiff_arw = self.root / "broken_tiff.ARW"
+        broken_tiff_arw.write_bytes(b"II*\x00\x08\x00\x00\x00\xff\xff\xff\xffcorrupt")
+        broken_tiff_nef = self.root / "broken_tiff.NEF"
+        broken_tiff_nef.write_bytes(b"MM\x00*\x00\x00\x00\x08\xff\xff\xff\xffcorrupt")
         broken_dng = self.root / "broken.DNG"
         _write_corrupt_dng(broken_dng)
 
         for label, path in (
             ("text", broken_text),
-            ("corrupt-tiff-raw", broken_tiff),
+            ("corrupt-tiff-arw", broken_tiff_arw),
+            ("corrupt-tiff-nef", broken_tiff_nef),
             ("corrupt-dng", broken_dng),
         ):
             with self.subTest(kind=label):
