@@ -238,14 +238,12 @@ public sealed class LookPreviewWpfTests
             // 4. TIFF + LUT
             AssertCase("TIFF+LUT", tiffPath, jpegAdj, isRaw: false, lutPath);
 
-            // 5. HDR 照片转普通 SDR 编辑模式
+            // 5. HDR 照片转普通 SDR 编辑模式（样片缺失必须报错，不允许静默跳过）
             var hdrHeic = Path.Combine(TestInputs.Repo(), "lutools", "tests", "fixtures", "hdr", "chart-iso-gainmap.heic");
-            if (File.Exists(hdrHeic))
-            {
-                var hdrSdr = new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Sdr } };
-                hdrSdr.Set(Parameter.Strength, 0.6);
-                AssertCase("HDR-as-SDR+LUT", hdrHeic, hdrSdr, isRaw: false, lutPath);
-            }
+            Assert.True(File.Exists(hdrHeic), $"Missing HDR fixture: {hdrHeic}");
+            var hdrSdr = new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Sdr } };
+            hdrSdr.Set(Parameter.Strength, 0.6);
+            AssertCase("HDR-as-SDR+LUT", hdrHeic, hdrSdr, isRaw: false, lutPath);
         }
         finally
         {
@@ -441,6 +439,244 @@ public sealed class LookPreviewWpfTests
                 Console.WriteLine($"[LOOK_PERF] SliderDragDelta: closed={closedAvg:0.0}ms, open={openAvg:0.0}ms, diff={openAvg - closedAvg:+0.0;-0.0}ms");
                 Assert.True(openAvg < closedAvg * 2.5 + 40.0,
                     $"Slider drag regressed with film panel open: closed={closedAvg:0.0}ms, open={openAvg:0.0}ms");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    });
+
+    [StaFact]
+    public void LiveLookPreviewSwitch_TogglesBothPanelsPersistsNoUndoOrDirtyAndCapturesScreenshots() => WpfTestHost.Run(() =>
+    {
+        Loc.Initialize("zh-Hans");
+        var tempDir = Path.Combine(Path.GetTempPath(), "rawlab-live-switch-wpf-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var rawPath = ResolveRawFixture();
+            var secondPhoto = WriteEncodedBitmap(Path.Combine(tempDir, "second.jpg"), CreateRichTestBitmap(480, 320), new JpegBitmapEncoder { QualityLevel = 90 });
+
+            var window = TestWindowState.CreateIsolatedWindow(tempDir, width: 1280, height: 820);
+            window.GpuMode.SelectedIndex = 1;
+            window.Show();
+            try
+            {
+                // 没打开照片时也能切换开关并同步两处按钮。
+                Assert.True(window.LiveLookPreviewsEnabledForTests);
+                Assert.Equal(Loc.Text("实时预览"), AutomationProperties.GetName(window.FilmLivePreviewToggle));
+                Assert.Equal(Loc.Text("实时预览"), AutomationProperties.GetName(window.RecipeLivePreviewToggle));
+                Assert.Equal(Loc.Text("用当前照片显示每种外观的效果"), window.FilmLivePreviewToggle.ToolTip);
+                Assert.Equal(Loc.Text("用当前照片显示每种外观的效果"), window.RecipeLivePreviewToggle.ToolTip);
+                Assert.True(window.FilmLivePreviewToggle.IsChecked);
+                Assert.True(window.RecipeLivePreviewToggle.IsChecked);
+
+                window.SetLiveLookPreviewsEnabledForTests(false);
+                Assert.False(window.FilmLivePreviewToggle.IsChecked);
+                Assert.False(window.RecipeLivePreviewToggle.IsChecked);
+                window.SetLiveLookPreviewsEnabledForTests(true);
+                Assert.True(window.FilmLivePreviewToggle.IsChecked);
+                Assert.True(window.RecipeLivePreviewToggle.IsChecked);
+
+                window.OpenFile(rawPath);
+                PumpUntil(window.Dispatcher, () => window.CurrentFile == rawPath && window.CurrentResult != null && !window.SchedulerBusy);
+
+                window.SelectToolForTests(EditorAdjustmentTool.Film);
+                window.RefreshControlsForTests();
+                window.UpdateLayout();
+                Pump(window.Dispatcher, 30);
+                var visibleFilms = window.VisibleFilmPreviewIdsForTests.ToArray();
+                Assert.NotEmpty(visibleFilms);
+                PumpUntil(window.Dispatcher, () =>
+                    visibleFilms.All(id => window.TryGetFilmPreviewImageForTests(id) is { Visibility: Visibility.Visible, Stretch: Stretch.UniformToFill, Source: not null }),
+                    timeoutMs: 25_000);
+
+                var shotDir = Environment.GetEnvironmentVariable("RAWLAB_SWITCH_SCREENSHOT_DIR");
+                void CaptureIfRequested(string fileName)
+                {
+                    if (string.IsNullOrWhiteSpace(shotDir)) return;
+                    Pump(window.Dispatcher, 100);
+                    window.UpdateLayout();
+                    var root = (FrameworkElement)window.Content;
+                    SaveVisualPng(root, (int)Math.Round(root.ActualWidth), (int)Math.Round(root.ActualHeight), Path.Combine(shotDir, fileName));
+                }
+
+                CaptureIfRequested("windows-films-on.png");
+
+                var heightBeforeOff = window.FilmButtons[visibleFilms[0]].ActualHeight;
+                var scrollBeforeOff = window.ToolsScroller.VerticalOffset;
+                var dirtyBefore = window.EditDirty;
+                var revBefore = window.EditRevision;
+
+                // 通过真实点击关闭胶片栏的开关：两处同步关闭，立刻退回占位，不跳动，不改脏状态，不产生撤销步。
+                window.FilmLivePreviewToggle.IsChecked = false;
+                window.FilmLivePreviewToggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Pump(window.Dispatcher, 40);
+                window.UpdateLayout();
+
+                Assert.False(window.LiveLookPreviewsEnabledForTests);
+                Assert.False(window.FilmLivePreviewToggle.IsChecked);
+                Assert.False(window.RecipeLivePreviewToggle.IsChecked);
+                Assert.Equal(dirtyBefore, window.EditDirty);
+                Assert.Equal(revBefore, window.EditRevision);
+                Assert.Equal(heightBeforeOff, window.FilmButtons[visibleFilms[0]].ActualHeight, precision: 2);
+                Assert.Equal(scrollBeforeOff, window.ToolsScroller.VerticalOffset, precision: 2);
+                Assert.All(visibleFilms, id =>
+                    Assert.Equal(Stretch.Uniform, window.TryGetFilmPreviewImageForTests(id)!.Stretch));
+                CaptureIfRequested("windows-films-off.png");
+
+                // 切到大师配方面板：同样无实时小图。
+                window.SelectToolForTests(EditorAdjustmentTool.MasterRecipe);
+                window.RefreshControlsForTests();
+                window.UpdateLayout();
+                Pump(window.Dispatcher, 80);
+                Assert.Equal(0, window.LookPreviewsForTests?.CachedCount ?? 0);
+                Assert.Equal(Stretch.Uniform, window.TryGetMasterRecipePreviewImageForTests(MasterRecipe.All[0].Id)!.Stretch);
+                CaptureIfRequested("windows-recipes-off.png");
+
+                // 关闭状态下改参数、换照片、滚动均不触发任何小图计算。
+                window.Settings.Set(Parameter.Exposure, 0.4);
+                window.RefreshControlsForTests();
+                window.ToolsScroller.ScrollToVerticalOffset(40);
+                window.UpdateLayout();
+                Pump(window.Dispatcher, 120);
+                Assert.Equal(0, window.LookPreviewsForTests?.CachedCount ?? 0);
+
+                // 切回原图并从大师配方栏重新打开开关：不滚动、不重开面板立刻出图。
+                window.ToolsScroller.ScrollToHome();
+                window.Settings.Set(Parameter.Exposure, 0.0);
+                window.RefreshControlsForTests();
+                PumpUntil(window.Dispatcher, () => !window.SchedulerBusy);
+
+                window.RecipeLivePreviewToggle.IsChecked = true;
+                window.RecipeLivePreviewToggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Assert.True(window.LiveLookPreviewsEnabledForTests);
+                Assert.True(window.FilmLivePreviewToggle.IsChecked);
+                Assert.True(window.RecipeLivePreviewToggle.IsChecked);
+                PumpUntil(window.Dispatcher, () =>
+                    MasterRecipe.All.Take(6).All(r =>
+                        window.TryGetMasterRecipePreviewImageForTests(r.Id) is { Visibility: Visibility.Visible, Stretch: Stretch.UniformToFill, Source: not null }),
+                    timeoutMs: 25_000);
+                CaptureIfRequested("windows-recipes-on.png");
+
+                // 关闭并持久化后，用同一份 AppPaths 重建窗口应记住关闭状态。
+                window.SetLiveLookPreviewsEnabledForTests(false, persist: true);
+                var savedPaths = window.Paths;
+                window.OpenFile(secondPhoto);
+                Pump(window.Dispatcher, 80);
+                Assert.Equal(0, window.LookPreviewsForTests?.CachedCount ?? 0);
+
+                var reopened = new MainWindow(savedPaths, new UsageAnalytics(savedPaths.UsageSettingsPath, new UnavailableUsageAnalyticsTransport()));
+                try
+                {
+                    Assert.False(reopened.LiveLookPreviewsEnabledForTests);
+                    Assert.False(reopened.FilmLivePreviewToggle.IsChecked);
+                    Assert.False(reopened.RecipeLivePreviewToggle.IsChecked);
+                }
+                finally
+                {
+                    reopened.Close();
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    });
+
+    [StaFact]
+    public void ReimportingOverwrittenExternalLut_InvalidatesCachedFilmPreview() => WpfTestHost.Run(() =>
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "rawlab-film-overwrite-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var rawPath = ResolveRawFixture();
+            var customLut = Path.Combine(tempDir, "OverwriteTest.cube");
+            // 写入第一版：标准 F-Log2 2x2x2 LUT（保持原色）。
+            File.WriteAllText(customLut, """
+                # Gamma: FLog2 to ETERNA
+                # Gamut: FGamut to ITUR BT709
+                TITLE "Identity"
+                LUT_3D_SIZE 2
+                DOMAIN_MIN 0.0 0.0 0.0
+                DOMAIN_MAX 1.0 1.0 1.0
+                0.0 0.0 0.0
+                1.0 0.0 0.0
+                0.0 1.0 0.0
+                1.0 1.0 0.0
+                0.0 0.0 1.0
+                1.0 0.0 1.0
+                0.0 1.0 1.0
+                1.0 1.0 1.0
+                """);
+
+            var window = TestWindowState.CreateIsolatedWindow(tempDir, width: 1280, height: 820);
+            window.GpuMode.SelectedIndex = 1;
+            window.Show();
+            try
+            {
+                window.OpenFile(rawPath);
+                PumpUntil(window.Dispatcher, () => window.CurrentFile == rawPath && window.CurrentResult != null && !window.SchedulerBusy);
+
+                var import1 = window.ImportLookFiles([customLut]);
+                PumpUntil(window.Dispatcher, () => import1.IsCompleted);
+                Assert.Empty(import1.Result);
+
+                window.SelectToolForTests(EditorAdjustmentTool.Film);
+                window.RefreshControlsForTests();
+                window.UpdateLayout();
+                window.ToolsScroller.ScrollToBottom();
+                window.UpdateLayout();
+                Pump(window.Dispatcher, 40);
+
+                PumpUntil(window.Dispatcher, () =>
+                    window.TryGetFilmPreviewImageForTests(customLut) is { Visibility: Visibility.Visible, Stretch: Stretch.UniformToFill, Source: BitmapSource },
+                    timeoutMs: 25_000);
+                var firstBitmap = Assert.IsAssignableFrom<BitmapSource>(window.TryGetFilmPreviewImageForTests(customLut)!.Source);
+                var firstBytes = ToBgraBytes(firstBitmap);
+
+                // 原地覆盖同一路径 LUT 为全暗色，并重新导入。
+                File.WriteAllText(customLut, """
+                    # Gamma: FLog2 to ETERNA
+                    # Gamut: FGamut to ITUR BT709
+                    TITLE "Darkened"
+                    LUT_3D_SIZE 2
+                    DOMAIN_MIN 0.0 0.0 0.0
+                    DOMAIN_MAX 1.0 1.0 1.0
+                    0.0 0.0 0.0
+                    0.15 0.0 0.0
+                    0.0 0.15 0.0
+                    0.15 0.15 0.0
+                    0.0 0.0 0.15
+                    0.15 0.0 0.15
+                    0.0 0.15 0.15
+                    0.15 0.15 0.15
+                    """);
+
+                var import2 = window.ImportLookFiles([customLut]);
+                PumpUntil(window.Dispatcher, () => import2.IsCompleted);
+                Assert.Empty(import2.Result);
+                window.UpdateLayout();
+
+                PumpUntil(window.Dispatcher, () =>
+                    window.TryGetFilmPreviewImageForTests(customLut) is { Visibility: Visibility.Visible, Stretch: Stretch.UniformToFill, Source: BitmapSource next } &&
+                    !ReferenceEquals(next, firstBitmap),
+                    timeoutMs: 25_000);
+                var secondBitmap = Assert.IsAssignableFrom<BitmapSource>(window.TryGetFilmPreviewImageForTests(customLut)!.Source);
+                var secondBytes = ToBgraBytes(secondBitmap);
+                Assert.NotSame(firstBitmap, secondBitmap);
+                Assert.False(firstBytes.SequenceEqual(secondBytes), "Overwritten LUT re-import must refresh cached film preview pixels.");
             }
             finally
             {

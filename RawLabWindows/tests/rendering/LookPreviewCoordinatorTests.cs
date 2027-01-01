@@ -355,6 +355,341 @@ public sealed class LookPreviewCoordinatorTests
         Assert.True(Volatile.Read(ref evictions) >= 2);
     }
 
+    [Fact]
+    public async Task Coordinator_DebouncesRapidBaselineChanges_AndImmediateBypassesDebounce()
+    {
+        var renderedSources = new ConcurrentBag<string>();
+        using (var debounced = new LookPreviewCoordinator<string>(
+            renderItem: (req, _) =>
+            {
+                renderedSources.Add(req.SourceId);
+                return $"{req.SourceId}:{req.ItemId}";
+            },
+            onPreviewReady: (_, _) => { },
+            onPreviewCleared: _ => { },
+            onDomainReset: _ => { },
+            dispatchUi: action => action(),
+            debounceMs: 80))
+        {
+            var settings = new Adjustments();
+            var films = new[] { "f0", "f1" };
+            var visible = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "f0", "f1" };
+            debounced.Sync(MakeFilmOnlyState("photo1.ARW", settings, films, visible), immediate: false);
+            debounced.Sync(MakeFilmOnlyState("photo2.ARW", settings, films, visible), immediate: false);
+            debounced.Sync(MakeFilmOnlyState("photo3.ARW", settings, films, visible), immediate: false);
+            await debounced.CurrentRunTask;
+
+            Assert.Equal(2, debounced.CachedCountFor(LookPreviewDomain.Film));
+            Assert.Equal("photo3.ARW", debounced.FilmKey?.SourceId);
+            Assert.All(renderedSources, src => Assert.Equal("photo3.ARW", src));
+        }
+
+        var immediateCount = 0;
+        using var immediateCoord = new LookPreviewCoordinator<string>(
+            renderItem: (req, _) =>
+            {
+                Interlocked.Increment(ref immediateCount);
+                return $"{req.SourceId}:{req.ItemId}";
+            },
+            onPreviewReady: (_, _) => { },
+            onPreviewCleared: _ => { },
+            onDomainReset: _ => { },
+            dispatchUi: action => action(),
+            debounceMs: 5_000);
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        immediateCoord.Sync(MakeFilmOnlyState("photo-open.ARW", new Adjustments(), ["f0", "f1"], new HashSet<string> { "f0", "f1" }), immediate: true);
+        await immediateCoord.CurrentRunTask;
+        sw.Stop();
+
+        Assert.Equal(2, Volatile.Read(ref immediateCount));
+        Assert.True(sw.ElapsedMilliseconds < 2_500, $"Expected immediate sync to bypass 5000ms debounce, took {sw.ElapsedMilliseconds}ms");
+    }
+
+    [Fact]
+    public async Task Coordinator_DropsStaleInFlightAndQueuedUiUpdatesOnPhotoSwitch()
+    {
+        var enteredSecond = new ManualResetEventSlim(false);
+        var releaseStale = new ManualResetEventSlim(false);
+        var sawCancellation = false;
+        var delivered = new ConcurrentQueue<(LookPreviewItemId Item, string Image)>();
+        var deferredUi = new ConcurrentQueue<Action>();
+        var resets = new ConcurrentBag<LookPreviewDomain>();
+
+        using var coordinator = new LookPreviewCoordinator<string>(
+            renderItem: (req, token) =>
+            {
+                if (req.SourceId == "photoA.ARW" && req.ItemId == "f1")
+                {
+                    enteredSecond.Set();
+                    releaseStale.Wait(TimeSpan.FromSeconds(5));
+                    sawCancellation = token.IsCancellationRequested;
+                    // 故意不抛取消异常，验证迟到返回值也被拦下。
+                    return "STALE-PHOTO-A";
+                }
+                return $"{req.SourceId}:{req.ItemId}";
+            },
+            onPreviewReady: (item, img) => delivered.Enqueue((item, img)),
+            onPreviewCleared: _ => { },
+            onDomainReset: domain => resets.Add(domain),
+            dispatchUi: action => deferredUi.Enqueue(action),
+            debounceMs: 0);
+
+        var settings = new Adjustments();
+        var films = new[] { "f0", "f1" };
+        var visible = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "f0", "f1" };
+
+        coordinator.Sync(MakeFilmOnlyState("photoA.ARW", settings, films, visible), immediate: true);
+        var taskA = coordinator.CurrentRunTask;
+        Assert.True(enteredSecond.Wait(TimeSpan.FromSeconds(5)));
+
+        // 在 f0 的 UI 回调仍积压在 deferredUi、f1 正在渲染时立刻清空换图。
+        coordinator.Clear();
+        Assert.Equal(0, coordinator.CachedCount);
+        while (deferredUi.TryDequeue(out var action)) action();
+        Assert.Empty(delivered);
+        Assert.Contains(LookPreviewDomain.Film, resets);
+
+        releaseStale.Set();
+        await taskA;
+        Assert.True(sawCancellation);
+        while (deferredUi.TryDequeue(out var action)) action();
+        Assert.Empty(delivered);
+
+        coordinator.Sync(MakeFilmOnlyState("photoB.ARW", settings, films, visible), immediate: true);
+        await coordinator.CurrentRunTask;
+        while (deferredUi.TryDequeue(out var action)) action();
+
+        Assert.Equal(2, delivered.Count);
+        Assert.All(delivered, d => Assert.StartsWith("photoB.ARW:", d.Image, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Coordinator_ClearsImmediatelyOnHdrEntryAndMidBatchMemoryPressure()
+    {
+        var underPressure = false;
+        var resets = new ConcurrentBag<LookPreviewDomain>();
+        var evictions = 0;
+
+        using (var coord = new LookPreviewCoordinator<string>(
+            renderItem: (req, _) => $"{req.SourceId}:{req.ItemId}",
+            onPreviewReady: (_, _) => { },
+            onPreviewCleared: _ => { },
+            onDomainReset: d => resets.Add(d),
+            dispatchUi: action => action(),
+            isUnderMemoryPressure: () => Volatile.Read(ref underPressure),
+            debounceMs: 0,
+            onEvictResources: () => Interlocked.Increment(ref evictions)))
+        {
+            var sdr = new Adjustments();
+            var films = new[] { "f0", "f1" };
+            var visible = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "f0", "f1" };
+            coord.Sync(MakeFilmOnlyState("photoA.ARW", sdr, films, visible), immediate: true);
+            await coord.CurrentRunTask;
+            Assert.Equal(2, coord.CachedCount);
+
+            // 切进 HDR（两键为 null）：立即清空并回收引擎。
+            var hdr = new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Hdr } };
+            coord.Sync(MakeFilmOnlyState("photoA.ARW", hdr, films, visible, filmVisible: false), immediate: true);
+            Assert.Equal(0, coord.CachedCount);
+            Assert.Null(coord.FilmKey);
+            Assert.Contains(LookPreviewDomain.Film, resets);
+            Assert.True(Volatile.Read(ref evictions) >= 1);
+        }
+
+        // 算到一半内存吃紧：立即中止、清空缓存并回收资源。
+        var midCalls = 0;
+        var midResets = 0;
+        var midEvictions = 0;
+        using var midCoord = new LookPreviewCoordinator<string>(
+            renderItem: (req, _) =>
+            {
+                if (Interlocked.Increment(ref midCalls) == 2)
+                    Volatile.Write(ref underPressure, true);
+                return $"{req.SourceId}:{req.ItemId}";
+            },
+            onPreviewReady: (_, _) => { },
+            onPreviewCleared: _ => { },
+            onDomainReset: _ => Interlocked.Increment(ref midResets),
+            dispatchUi: action => action(),
+            isUnderMemoryPressure: () => Volatile.Read(ref underPressure),
+            debounceMs: 0,
+            onEvictResources: () => Interlocked.Increment(ref midEvictions));
+
+        var manyFilms = Enumerable.Range(0, 6).Select(i => $"f{i}").ToArray();
+        midCoord.Sync(MakeFilmOnlyState("photoA.ARW", new Adjustments(), manyFilms, new HashSet<string>(manyFilms)), immediate: true);
+        await midCoord.CurrentRunTask;
+
+        Assert.Equal(2, Volatile.Read(ref midCalls));
+        Assert.Equal(0, midCoord.CachedCount);
+        Assert.Null(midCoord.FilmKey);
+        Assert.True(Volatile.Read(ref midResets) >= 1);
+        Assert.True(Volatile.Read(ref midEvictions) >= 1);
+    }
+
+    [Fact]
+    public async Task Coordinator_SkipsAllWorkWhenPanelClosed_AndReusesMasterRecipeCacheOnSameKeySync()
+    {
+        var renderCalls = 0;
+        var resets = 0;
+        using var coordinator = new LookPreviewCoordinator<string>(
+            renderItem: (req, _) =>
+            {
+                Interlocked.Increment(ref renderCalls);
+                return $"{req.SourceId}:{req.ItemId}";
+            },
+            onPreviewReady: (_, _) => { },
+            onPreviewCleared: _ => { },
+            onDomainReset: _ => Interlocked.Increment(ref resets),
+            dispatchUi: action => action(),
+            debounceMs: 0);
+
+        var settings = new Adjustments();
+        var closedState = new LookPreviewSyncState(
+            MasterRecipeKey: LookPreviewPlanner.MakeMasterRecipeKey("photoA.ARW", settings, isRaw: true),
+            BaseSettings: settings,
+            MasterPanelVisible: false,
+            VisibleMasterRecipeIds: null,
+            FilmKey: LookPreviewPlanner.MakeFilmKey("photoA.ARW", settings, isRaw: true),
+            FilmPanelVisible: false,
+            OrderedFilmIds: ["f0", "f1"],
+            VisibleFilmIds: new HashSet<string> { "f0", "f1" },
+            YieldForPriorityWork: false,
+            IsRaw: true);
+
+        coordinator.Sync(closedState, immediate: true);
+        await coordinator.CurrentRunTask;
+        Assert.Equal(0, Volatile.Read(ref renderCalls));
+        Assert.Equal(0, coordinator.CachedCount);
+
+        // 打开大师配方面板渲染 13 项，随后切配方/改强度/对比度（同基线键）再次同步不得重算。
+        coordinator.Sync(closedState with { MasterPanelVisible = true }, immediate: true);
+        await coordinator.CurrentRunTask;
+        Assert.Equal(MasterRecipe.All.Count, Volatile.Read(ref renderCalls));
+
+        var edited = settings.Clone();
+        edited.ApplyMasterRecipe(MasterRecipe.All[2]);
+        edited.Set(Parameter.Strength, 0.5);
+        edited.Set(Parameter.Contrast, 1.2);
+        var sameMasterKey = LookPreviewPlanner.MakeMasterRecipeKey("photoA.ARW", edited, isRaw: true)!;
+        Assert.Equal(closedState.MasterRecipeKey, sameMasterKey);
+
+        coordinator.Sync(closedState with { MasterRecipeKey = sameMasterKey, BaseSettings = edited, MasterPanelVisible = true }, immediate: true);
+        await coordinator.CurrentRunTask;
+        Assert.Equal(MasterRecipe.All.Count, Volatile.Read(ref renderCalls));
+        Assert.Equal(0, Volatile.Read(ref resets));
+    }
+
+    [Fact]
+    public async Task Coordinator_EvictsResourcesOnDispose_AndReleasesGateWhenSessionDisposeThrows()
+    {
+        var evictions = 0;
+        var throwOnFirstDispose = true;
+        var secondRunRendered = 0;
+
+        var coordinator = new LookPreviewCoordinator<string>(
+            createSession: _ => new ThrowingDisposeSession(
+                render: (req, _) =>
+                {
+                    if (!Volatile.Read(ref throwOnFirstDispose))
+                        Interlocked.Increment(ref secondRunRendered);
+                    return $"{req.SourceId}:{req.ItemId}";
+                },
+                shouldThrowOnDispose: () =>
+                {
+                    var should = Volatile.Read(ref throwOnFirstDispose);
+                    Volatile.Write(ref throwOnFirstDispose, false);
+                    return should;
+                }),
+            onPreviewReady: (_, _) => { },
+            onPreviewCleared: _ => { },
+            onDomainReset: _ => { },
+            dispatchUi: action => action(),
+            debounceMs: 0,
+            onEvictResources: () => Interlocked.Increment(ref evictions));
+
+        var s = new Adjustments();
+        coordinator.Sync(MakeFilmOnlyState("photoA.ARW", s, ["f0"], new HashSet<string> { "f0" }), immediate: true);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => coordinator.CurrentRunTask);
+
+        // 即使前一次 session.Dispose() 抛出异常，锁也必须已释放，后续同步不会卡死。
+        coordinator.Sync(MakeFilmOnlyState("photoB.ARW", s, ["f0"], new HashSet<string> { "f0" }), immediate: true);
+        var completed = await Task.WhenAny(coordinator.CurrentRunTask, Task.Delay(TimeSpan.FromSeconds(5)));
+        Assert.Same(coordinator.CurrentRunTask, completed);
+        Assert.Equal(1, Volatile.Read(ref secondRunRendered));
+
+        var beforeDisposeEvictions = Volatile.Read(ref evictions);
+        coordinator.Dispose();
+        Assert.Equal(beforeDisposeEvictions + 1, Volatile.Read(ref evictions));
+    }
+
+    [Fact]
+    public async Task LivePreviewSwitchOff_BlocksAllWorkDropsInFlight_AndReEnableRendersImmediately()
+    {
+        var renderCount = 0;
+        var entered = new ManualResetEventSlim(false);
+        var release = new ManualResetEventSlim(false);
+        var delivered = new ConcurrentDictionary<LookPreviewItemId, string>();
+        var blockFirst = true;
+
+        using var coordinator = new LookPreviewCoordinator<string>(
+            renderItem: (req, _) =>
+            {
+                Interlocked.Increment(ref renderCount);
+                if (Volatile.Read(ref blockFirst) && req.ItemId == "f0")
+                {
+                    entered.Set();
+                    release.Wait(TimeSpan.FromSeconds(5));
+                    // 故意忽略取消并返回，验证关开关后算完也不会再出现。
+                    return "SHOULD-BE-DROPPED";
+                }
+                return $"{req.SourceId}:{req.ItemId}";
+            },
+            onPreviewReady: (item, img) => delivered[item] = img,
+            onPreviewCleared: item => delivered.TryRemove(item, out _),
+            onDomainReset: domain =>
+            {
+                foreach (var k in delivered.Keys.Where(k => k.Domain == domain).ToArray())
+                    delivered.TryRemove(k, out _);
+            },
+            dispatchUi: action => action(),
+            debounceMs: 0);
+
+        var s0 = new Adjustments();
+        var films = new[] { "f0", "f1", "f2" };
+        var visible = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "f0", "f1" };
+
+        coordinator.Sync(MakeFilmOnlyState("photoA.ARW", s0, films, visible), immediate: true);
+        var inFlight = coordinator.CurrentRunTask;
+        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+
+        // 正在算时关开关：清空并传两栏不可见，释放后那张算完也不能出现。
+        coordinator.Clear();
+        release.Set();
+        await inFlight;
+        Assert.Empty(delivered);
+        Assert.Equal(0, coordinator.CachedCount);
+
+        var callsAfterOff = Volatile.Read(ref renderCount);
+        Volatile.Write(ref blockFirst, false);
+
+        // 关开关后改参数、换照片、滚动、让路恢复：计算次数严格保持 0。
+        var s1 = s0.Clone();
+        s1.Set(Parameter.Exposure, 0.6);
+        coordinator.Sync(MakeFilmOnlyState("photoA.ARW", s1, films, new HashSet<string> { "f1", "f2" }, filmVisible: false), immediate: true);
+        await coordinator.CurrentRunTask;
+        coordinator.Sync(MakeFilmOnlyState("photoB.ARW", s1, films, visible, filmVisible: false), immediate: true);
+        await coordinator.CurrentRunTask;
+        Assert.Equal(callsAfterOff, Volatile.Read(ref renderCount));
+        Assert.Empty(delivered);
+
+        // 重新打开开关：可见项立刻出图。
+        coordinator.Sync(MakeFilmOnlyState("photoB.ARW", s1, films, visible, filmVisible: true), immediate: true);
+        await coordinator.CurrentRunTask;
+        Assert.Equal("photoB.ARW:f0", delivered[new LookPreviewItemId(LookPreviewDomain.Film, "f0")]);
+        Assert.Equal("photoB.ARW:f1", delivered[new LookPreviewItemId(LookPreviewDomain.Film, "f1")]);
+    }
+
     private sealed class TrackingSession(Func<LookPreviewRenderRequest, CancellationToken, string?> render)
         : ILookPreviewBatchSession<string>
     {
@@ -362,5 +697,20 @@ public sealed class LookPreviewCoordinatorTests
             render(request, cancellationToken);
 
         public void Dispose() { }
+    }
+
+    private sealed class ThrowingDisposeSession(
+        Func<LookPreviewRenderRequest, CancellationToken, string?> render,
+        Func<bool> shouldThrowOnDispose)
+        : ILookPreviewBatchSession<string>
+    {
+        public string? Render(LookPreviewRenderRequest request, CancellationToken cancellationToken) =>
+            render(request, cancellationToken);
+
+        public void Dispose()
+        {
+            if (shouldThrowOnDispose())
+                throw new InvalidOperationException("simulated session dispose failure");
+        }
     }
 }

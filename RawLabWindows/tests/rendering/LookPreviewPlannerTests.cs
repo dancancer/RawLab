@@ -134,10 +134,96 @@ public sealed class LookPreviewPlannerTests
         exposureChanged.Set(Parameter.Exposure, 0.5);
         Assert.NotEqual(expectedKey, LookPreviewPlanner.MakeMasterRecipeKey("photo.ARW", exposureChanged, isRaw: true));
 
-        var raster = new Adjustments { ExposureMode = 0, Lens = new LensSettings(Distortion: true) };
+        // 配方键对裁切/方向、镜头、曝光方式、处理版本、X3F 模式均敏感。
+        var cropped = baseline.Clone();
+        cropped.Geometry = new GeometrySettings(CropX: 0.1, CropY: 0.05, CropWidth: 0.8, CropHeight: 0.85, QuarterTurns: 1);
+        Assert.NotEqual(expectedKey, LookPreviewPlanner.MakeMasterRecipeKey("photo.ARW", cropped, isRaw: true));
+
+        var lensed = baseline.Clone();
+        lensed.Lens = new LensSettings(Distortion: true, Tca: true, Vignetting: true);
+        Assert.NotEqual(expectedKey, LookPreviewPlanner.MakeMasterRecipeKey("photo.ARW", lensed, isRaw: true));
+
+        var expMode = baseline.Clone();
+        expMode.ExposureMode = 2;
+        Assert.NotEqual(expectedKey, LookPreviewPlanner.MakeMasterRecipeKey("photo.ARW", expMode, isRaw: true));
+
+        var legacyProc = baseline.Clone();
+        legacyProc.Processing = ProcessingIdentity.C5;
+        Assert.NotEqual(expectedKey, LookPreviewPlanner.MakeMasterRecipeKey("photo.ARW", legacyProc, isRaw: true));
+
+        var x3fLegacy = baseline.Clone();
+        x3fLegacy.X3fMode = X3fMode.Legacy;
+        Assert.NotEqual(expectedKey, LookPreviewPlanner.MakeMasterRecipeKey("photo.ARW", x3fLegacy, isRaw: true));
+
+        // 普通栅格图：归一化 RAW 字段，同时对自定义色温敏感。
+        var raster = new Adjustments
+        {
+            ExposureMode = 0,
+            X3fMode = X3fMode.Normal,
+            Lens = new LensSettings(Distortion: true, Tca: true, Vignetting: true),
+            Processing = ProcessingIdentity.C5
+        };
         var rasterKey = LookPreviewPlanner.MakeMasterRecipeKey("photo.JPG", raster, isRaw: false)!;
+        Assert.Null(rasterKey.CustomTemperature);
         Assert.Equal(2, rasterKey.ExposureMode);
+        Assert.Equal(X3fMode.Legacy, rasterKey.X3fMode);
         Assert.Equal(new LensSettings(), rasterKey.Lens);
+
+        var rasterWarmed = raster.Clone();
+        rasterWarmed.SetRasterWhiteBalance(Parameter.Temperature, 5400);
+        var warmedKey = LookPreviewPlanner.MakeMasterRecipeKey("photo.JPG", rasterWarmed, isRaw: false)!;
+        Assert.NotEqual(rasterKey, warmedKey);
+        Assert.Equal(5400.0, warmedKey.CustomTemperature);
+    }
+
+    [Fact]
+    public void BuildMasterRecipePreviewSettings_StripsHeavyPostStagesWithoutMutatingInput()
+    {
+        var baseline = new Adjustments
+        {
+            Processing = ProcessingIdentity.C5,
+            X3fMode = X3fMode.Normal,
+            ExposureMode = 0,
+            HDR = new HDRSettings { Mode = HDRMode.Sdr },
+            HDRCameraAIEnabled = true,
+            ProRAWDecodeVersion = Adjustments.CurrentProRAWDecodeVersion,
+            AIDenoiseEnabled = true,
+            Denoise = DenoiseSettings.Clean,
+            DisplayChromaDenoise = 2,
+            SharpenV2 = new SharpenV2Settings(LuminanceV2: true, Radius: 2.0, Detail: 60, Masking: 30),
+            LocalMasks = new LocalMaskStackSettings([new LocalMaskLayer(id: "mask-1", name: "Foreground")]),
+            SpotHeal = new SpotHealSettings([new SpotHealItem(id: "spot-1")]),
+            PointColor = new PointColorSettings([new PointColorSwatch(SrcHue: 120, HueShift: -15)]),
+            BwMixer = new BwMixerSettings(true, new BwMixerWeights(Orange: 25)),
+            Geometry = new GeometrySettings(CropX: 0.1, CropY: 0.1, CropWidth: 0.8, CropHeight: 0.8, QuarterTurns: 1),
+            Lens = new LensSettings(Distortion: true, Tca: true, Vignetting: true)
+        };
+        baseline.ResolveWhiteBalance((5300, 6));
+        baseline.Set(Parameter.Temperature, 6900);
+        baseline.Set(Parameter.Sharpening, 0.75);
+        baseline.Set(Parameter.ToneCurve, 0.4);
+        var beforeSnapshot = baseline.Capture();
+
+        var recipe = MasterRecipe.All[0];
+        var preview = LookPreviewPlanner.BuildMasterRecipePreviewSettings(baseline, recipe, isRaw: true);
+
+        Assert.True(baseline.Capture().SameAs(beforeSnapshot));
+        Assert.Null(preview.HDR);
+        Assert.False(preview.HDRCameraAIEnabled);
+        Assert.Null(preview.ProRAWDecodeVersion);
+        Assert.False(preview.AIDenoiseEnabled);
+        Assert.Equal(new DenoiseSettings(), preview.Denoise);
+        Assert.Equal(0, preview.DisplayChromaDenoise);
+        Assert.Equal(0.0, preview[Parameter.Sharpening]);
+        Assert.True(preview.SharpenV2.IsDefault);
+        Assert.True(preview.LocalMasks.IsDefault);
+        Assert.True(preview.SpotHeal.IsDefault);
+        Assert.True(preview.PointColor.IsDefault);
+        Assert.True(preview.BwMixer.IsDefault);
+        Assert.Equal(6900.0, preview[Parameter.Temperature]);
+        Assert.Equal(baseline.Geometry, preview.Geometry);
+        Assert.Equal(baseline.Lens, preview.Lens);
+        Assert.Equal(recipe.Id, preview.MasterRecipeID);
     }
 
     [Fact]
@@ -229,6 +315,88 @@ public sealed class LookPreviewPlannerTests
         Assert.True(switchSync.Changed);
         Assert.True(switchSync.ClearedUi);
         Assert.Equal(0, cache.CountFor(LookPreviewDomain.Film));
+    }
+
+    [Fact]
+    public void Cache_RejectsStaleGenerationAfterCancelInFlightPhotoSwitchAndClear()
+    {
+        var cache = new LookPreviewCache<string>();
+        var s = new Adjustments();
+        var masterKeyA = LookPreviewPlanner.MakeMasterRecipeKey("photoA.ARW", s, isRaw: true)!;
+        var masterKeyB = LookPreviewPlanner.MakeMasterRecipeKey("photoB.ARW", s, isRaw: true)!;
+        var filmKeyA = LookPreviewPlanner.MakeFilmKey("photoA.ARW", s, isRaw: true)!;
+        var filmKeyB = LookPreviewPlanner.MakeFilmKey("photoB.ARW", s, isRaw: true)!;
+
+        cache.SyncMasterRecipeKey(masterKeyA);
+        cache.SyncFilmKey(filmKeyA);
+        var masterGen1 = cache.MasterRecipeGeneration;
+        var filmGen1 = cache.FilmGeneration;
+        Assert.True(cache.AcceptMasterRecipe("r0", MasterRecipe.All[0].Id, masterGen1, masterKeyA, null, out _));
+        Assert.True(cache.AcceptFilm("f0", "f0", filmGen1, filmKeyA, null, out _));
+
+        // 取消在途渲染后，旧代号结果写不进去。
+        cache.CancelInFlight();
+        Assert.False(cache.AcceptMasterRecipe("stale-r1", MasterRecipe.All[1].Id, masterGen1, masterKeyA, null, out _));
+        Assert.False(cache.AcceptFilm("stale-f1", "f1", filmGen1, filmKeyA, null, out _));
+        Assert.Equal(2, cache.TotalCount);
+
+        // 换照片后，上一张照片的旧代号写不进去。
+        var masterGenBeforeSwitch = cache.MasterRecipeGeneration;
+        var filmGenBeforeSwitch = cache.FilmGeneration;
+        cache.SyncMasterRecipeKey(masterKeyB);
+        cache.SyncFilmKey(filmKeyB);
+        Assert.False(cache.AcceptMasterRecipe("late-a", MasterRecipe.All[0].Id, masterGenBeforeSwitch, masterKeyA, null, out _));
+        Assert.False(cache.AcceptFilm("late-fa", "f0", filmGenBeforeSwitch, filmKeyA, null, out _));
+
+        // 清空后，清空前代号写不进去。
+        var masterGenB = cache.MasterRecipeGeneration;
+        var filmGenB = cache.FilmGeneration;
+        Assert.True(cache.Clear());
+        Assert.Null(cache.MasterRecipeKey);
+        Assert.Null(cache.FilmKey);
+        Assert.Equal(0, cache.TotalCount);
+        Assert.False(cache.AcceptMasterRecipe("after-clear-r", MasterRecipe.All[0].Id, masterGenB, masterKeyB, null, out _));
+        Assert.False(cache.AcceptFilm("after-clear-f", "f0", filmGenB, filmKeyB, null, out _));
+    }
+
+    [Fact]
+    public void InspectorPreferenceStore_PersistsLiveLookPreviewsAndDefaultsTrueOnMissingLegacyOrCorrupt()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "rawlab-live-pref-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "inspector.json");
+            var store = new InspectorPreferenceStore(path);
+
+            // 没存过默认打开。
+            Assert.True(store.ReadLiveLookPreviews());
+
+            // 旧文件缺少 liveLookPreviews 字段时默认打开。
+            File.WriteAllText(path, """{"expansionMode":"multiByType","photoMargins":true}""");
+            Assert.True(store.ReadLiveLookPreviews());
+            Assert.Equal(InspectorExpansionMode.MultiByType, store.ReadMode());
+            Assert.True(store.ReadPhotoMargins());
+
+            // 关闭后持久化，新建 store 读回仍为关闭，且不丢其他习惯字段。
+            store.SaveLiveLookPreviews(false);
+            var reloaded = new InspectorPreferenceStore(path);
+            Assert.False(reloaded.ReadLiveLookPreviews());
+            Assert.Equal(InspectorExpansionMode.MultiByType, reloaded.ReadMode());
+            Assert.True(reloaded.ReadPhotoMargins());
+
+            // 重新打开后读回为打开。
+            reloaded.SaveLiveLookPreviews(true);
+            Assert.True(new InspectorPreferenceStore(path).ReadLiveLookPreviews());
+
+            // 写坏的文件当作打开。
+            File.WriteAllText(path, "{corrupt json");
+            Assert.True(new InspectorPreferenceStore(path).ReadLiveLookPreviews());
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
     }
 
     [StaFact]
