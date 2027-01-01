@@ -3,6 +3,7 @@
 #include "ipc_takeover_client.h"
 #include "sony2fuji/gui_store.h"
 #include "sony2fuji/processing_version.h"
+#include "sony2fuji/ffi/sony2fuji_photo_identity.h"
 
 #include <chrono>
 #include <filesystem>
@@ -284,6 +285,8 @@ int dispatchSnapshotOp(
             }
             rendition = req.at("rendition").get<std::string>();
         }
+        OwnedBlob resolved;
+        (void)sony2fuji_edits_resolve(rawStore, photoKey.c_str(), nullptr, 1, &resolved.value);
         opSt = sony2fuji_edits_snapshots_list(rawStore, photoKey.c_str(), rendition.c_str(), &blob.value);
         if (opSt == SONY2FUJI_STATUS_OK) result = Json::parse(blob.str());
     } else if (opts.snapshotsCreate) {
@@ -296,7 +299,10 @@ int dispatchSnapshotOp(
         OwnedBlob current;
         int32_t found = 0;
         if (createReq.contains("photo_key") && createReq.at("photo_key").is_string()) {
-            (void)sony2fuji_edits_get(rawStore, createReq.at("photo_key").get<std::string>().c_str(), 0, &found, &current.value);
+            const std::string pk = createReq.at("photo_key").get<std::string>();
+            OwnedBlob resolved;
+            (void)sony2fuji_edits_resolve(rawStore, pk.c_str(), nullptr, 1, &resolved.value);
+            (void)sony2fuji_edits_get(rawStore, pk.c_str(), 0, &found, &current.value);
         }
         const auto completed = gui_store::completeSnapshotImageMasks(
             createReq.dump(-1, ' ', false, Json::error_handler_t::replace), current.str());

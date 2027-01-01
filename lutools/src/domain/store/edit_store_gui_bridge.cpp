@@ -1,5 +1,6 @@
 #include "domain/store/edit_store_internal.h"
 #include "domain/store/edit_store_sqlite_raii.h"
+#include "domain/store/edit_store_identity_sql.h"
 #include "base/sha256.h"
 
 #include <algorithm>
@@ -17,7 +18,9 @@ namespace {
 // 记录 edits.json 与库最近一次一致的时刻（取当前时间与库内最大 updated_at_ms 中的较大者）。
 void recordBridgeJsonSyncedAtMs(sqlite3* editsDb) {
     int64_t maxUpdatedAt = 0;
-    SqliteStmt maxSt(editsDb, "SELECT COALESCE(MAX(updated_at_ms), 0) FROM edit_records;");
+    SqliteStmt maxSt(editsDb,
+        "SELECT MAX((SELECT COALESCE(MAX(updated_at_ms), 0) FROM edit_records), "
+        "(SELECT COALESCE(MAX(updated_at_ms), 0) FROM edit_fingerprints));");
     if (maxSt.stepRow(editsDb)) {
         maxUpdatedAt = maxSt.colInt64(0);
     }
@@ -439,30 +442,32 @@ void EditStoreSqlite::syncEditWithJsonBridge(
                     autoSnapshot,
                     snapCreated);
             }
+            int64_t savedBridgeTs = update.updatedAtMs;
+            const std::string bridgeIdStr = update.identityJson.empty() ? "{}" : update.identityJson;
+            const std::string bridgeFp = syncSingleRowFingerprintForSaveInTxLocked(
+                effectivePhotoKey, lookupKey, bridgeIdStr, savedBridgeTs, false);
             {
                 SqliteStmt upSt(editsDb_,
-                    "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, "
-                    "canonical_state_json, unknown_slices_json, raw_unusable_blob, is_unusable, "
-                    "deleted_tombstone, updated_at_ms, source_kind, source_note, source_timestamp_ms) "
-                    "VALUES(?1, ?2, ?3, ?4, ?5, ?6, NULL, 0, 0, ?7, ?8, ?9, ?10) "
-                    "ON CONFLICT(photo_key) DO UPDATE SET "
-                    "lookup_key=excluded.lookup_key, platform_kind=excluded.platform_kind, "
+                    "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, canonical_state_json, "
+                    "unknown_slices_json, raw_unusable_blob, is_unusable, deleted_tombstone, updated_at_ms, source_kind, "
+                    "source_note, source_timestamp_ms) VALUES(?1,?2,?3,?4,?5,?6,NULL,0,0,?7,?8,?9,?10) "
+                    "ON CONFLICT(photo_key) DO UPDATE SET lookup_key=excluded.lookup_key, platform_kind=excluded.platform_kind, "
                     "identity_json=excluded.identity_json, canonical_state_json=excluded.canonical_state_json, "
-                    "unknown_slices_json=excluded.unknown_slices_json, raw_unusable_blob=NULL, "
-                    "is_unusable=0, deleted_tombstone=0, updated_at_ms=excluded.updated_at_ms, "
-                    "source_kind=excluded.source_kind, source_note=excluded.source_note, "
+                    "unknown_slices_json=excluded.unknown_slices_json, raw_unusable_blob=NULL, is_unusable=0, deleted_tombstone=0, "
+                    "updated_at_ms=excluded.updated_at_ms, source_kind=excluded.source_kind, source_note=excluded.source_note, "
                     "source_timestamp_ms=excluded.source_timestamp_ms;");
                 upSt.bindText(1, effectivePhotoKey);
                 upSt.bindText(2, lookupKey);
                 upSt.bindText(3, isWindows ? "windows" : "macos");
-                upSt.bindText(4, update.identityJson.empty() ? "{}" : update.identityJson);
+                upSt.bindText(4, bridgeIdStr);
                 upSt.bindText(5, update.canonicalStateJson.empty() ? "{}" : update.canonicalStateJson);
                 upSt.bindText(6, dumpCompactJson(unkStored));
-                upSt.bindInt64(7, update.updatedAtMs);
+                upSt.bindInt64(7, savedBridgeTs);
                 upSt.bindText(8, nextProv.sourceKind);
                 upSt.bindText(9, nextProv.sourceNote);
                 upSt.bindInt64(10, nextProv.sourceTimestampMs);
                 upSt.stepDone(editsDb_);
+                commitSavedRowFingerprintInTxLocked(isWindows, effectivePhotoKey, lookupKey, bridgeIdStr, bridgeFp, savedBridgeTs);
             }
             if (update.clearMigration) {
                 SqliteStmt delMig(editsDb_,

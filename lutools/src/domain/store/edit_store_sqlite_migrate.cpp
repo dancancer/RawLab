@@ -57,7 +57,11 @@ public:
         : db_(db)
         , syncedAtMs_(readBridgeJsonSyncedAtMs(db))
         , checkNewerEditStmt_(db,
-            "SELECT updated_at_ms FROM edit_records WHERE lookup_key = ?1 ORDER BY updated_at_ms DESC LIMIT 1;")
+            "SELECT updated_at_ms FROM edit_records WHERE lookup_key = ?1 "
+            "UNION ALL SELECT f.updated_at_ms FROM edit_fingerprints f "
+            "WHERE f.lookup_key = ?1 AND f.identity_json != '{}' "
+            "AND NOT EXISTS (SELECT 1 FROM edit_records r WHERE r.lookup_key = ?1) "
+            "ORDER BY 1 DESC LIMIT 1;")
         , delCaseDiffEditStmt_(db,
             "DELETE FROM edit_records WHERE lookup_key = ?1 AND photo_key != ?2;")
         , insertEditStmt_(db,
@@ -90,6 +94,7 @@ public:
         bool deletedTombstone,
         int64_t updatedAtMs) {
         // 库里在上次写出 edits.json 之后又改过的记录以库为准，跳过文件中的旧条目（要在删大小写不同旧行之前判断）。
+        // 之后被重置的照片在 edit_records 里没有行，只在 edit_fingerprints 里留着重置时刻，同样以库为准。
         checkNewerEditStmt_.reset();
         checkNewerEditStmt_.bindText(1, lookupKey);
         if (checkNewerEditStmt_.stepRow(db_) && checkNewerEditStmt_.colInt64(0) > syncedAtMs_) {

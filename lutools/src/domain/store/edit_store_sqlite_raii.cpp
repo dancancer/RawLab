@@ -97,10 +97,23 @@ void SqliteStmt::stepDone(sqlite3* db) {
     }
 }
 
+namespace {
+std::atomic<uint64_t> g_sqliteTextBytesRead{0};
+}
+
+uint64_t sqliteTextBytesReadForTesting() noexcept {
+    return g_sqliteTextBytesRead.load(std::memory_order_relaxed);
+}
+
+void resetSqliteTextBytesReadForTesting() noexcept {
+    g_sqliteTextBytesRead.store(0u, std::memory_order_relaxed);
+}
+
 std::string SqliteStmt::colText(int col) const {
     const unsigned char* p = sqlite3_column_text(stmt_, col);
     const int bytes = sqlite3_column_bytes(stmt_, col);
     if (!p || bytes <= 0) return "";
+    g_sqliteTextBytesRead.fetch_add(static_cast<uint64_t>(bytes), std::memory_order_relaxed);
     return std::string(reinterpret_cast<const char*>(p), static_cast<size_t>(bytes));
 }
 
@@ -356,7 +369,11 @@ DbOpenOutcome validateExistingStoreSchema(
             }
             hasProvenanceCols = hasKind && hasNote && hasTs;
         }
-        outSchemaReady = (schemaVer == "2") && hasSnapshotsTable && hasProvenanceCols;
+        SqliteStmt stIdentity(db,
+            "SELECT count(*) FROM sqlite_master WHERE type='table' "
+            "AND name IN ('edit_fingerprints','displaced_edits');");
+        const bool hasIdentityTables = stIdentity.stepRow(db) && stIdentity.colInt(0) == 2;
+        outSchemaReady = (schemaVer == "2") && hasSnapshotsTable && hasProvenanceCols && hasIdentityTables;
         return DbOpenOutcome::Ok;
     }
 

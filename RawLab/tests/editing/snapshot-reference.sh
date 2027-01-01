@@ -19,6 +19,8 @@ for source in \
     domain/store/edit_store_sqlite_snapshots \
     domain/store/edit_store_sqlite_presets \
     domain/store/edit_store_sqlite_edits \
+    domain/store/edit_store_sqlite_identity \
+    domain/store/edit_store_sqlite_identity_index \
     domain/store/edit_store_gui_bridge \
     base/atomic_output_transaction \
     platform/file_lock \
