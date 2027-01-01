@@ -196,6 +196,8 @@ set(CORE_SOURCES
     src/domain/store/edit_store_sqlite_snapshots.cpp
     src/domain/store/edit_store_sqlite_presets.cpp
     src/domain/store/edit_store_sqlite_edits.cpp
+    src/domain/store/edit_store_sqlite_identity.cpp
+    src/domain/store/edit_store_sqlite_identity_index.cpp
     src/domain/store/edit_store_gui_bridge.cpp
     src/domain/store/gui_store.cpp
     src/domain/store/gui_store_capture_sharpening.cpp
