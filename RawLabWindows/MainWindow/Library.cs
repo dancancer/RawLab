@@ -111,6 +111,7 @@ public partial class MainWindow
                 {
                     if (!inspectorController.Films.Any(f => StringComparer.OrdinalIgnoreCase.Equals(f.Path, look.Path)))
                         inspectorController.Films.Add(new(look.Name, look.Path, null, AppearanceUnverified: look.AppearanceUnverified, CompatibilityMode: look.CompatibilityMode));
+                    InvalidateFilmLookPreview(look.Path);
                 }
                 try
                 {

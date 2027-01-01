@@ -517,19 +517,25 @@ public sealed class LookPreviewCoordinator<TImage> : IDisposable where TImage : 
         }
         finally
         {
-            session?.Dispose();
-            if (gateHeld)
-                renderGate.Release();
-            lock (gate)
+            try
             {
-                if (ReferenceEquals(activeCts, cts))
-                {
-                    activeCts = null;
-                    runningItem = null;
-                    runningItemWasVisible = false;
-                }
+                session?.Dispose();
             }
-            cts.Dispose();
+            finally
+            {
+                if (gateHeld)
+                    renderGate.Release();
+                lock (gate)
+                {
+                    if (ReferenceEquals(activeCts, cts))
+                    {
+                        activeCts = null;
+                        runningItem = null;
+                        runningItemWasVisible = false;
+                    }
+                }
+                cts.Dispose();
+            }
         }
     }
 
