@@ -490,7 +490,8 @@ sony2fuji_status sony2fuji_gpu_query_surface_caps(
     std::memset(out_caps, 0, structSize);
     out_caps->version = SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION;
     out_caps->struct_size = structSize;
-    if (gpu_mode == static_cast<uint32_t>(SONY2FUJI_GPU_OFF)) {
+    if (sony2fuji::Pipeline::resolveEffectiveGpuMode(
+            toCoreGpuMode(static_cast<sony2fuji_gpu_mode>(gpu_mode))) == sony2fuji::GpuMode::Off) {
         return SONY2FUJI_STATUS_OK;
     }
     const auto caps = sony2fuji::queryPhotoGpuSurfaceCaps();

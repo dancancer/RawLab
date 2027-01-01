@@ -20,7 +20,7 @@ export RAWLAB_DATA_DIR="$SHOT_DIR/xdg-data"
 rm -rf "$RAWLAB_DATA_DIR"
 
 echo "running RawLabLinux ctest suite (offscreen)"
-QT_QPA_PLATFORM=offscreen LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir "$BUILD_DIR" --output-on-failure
+QT_QPA_PLATFORM=offscreen LIBGL_ALWAYS_SOFTWARE=1 RAWLAB_ALLOW_SOFTWARE_GLES=1 ctest --test-dir "$BUILD_DIR" --output-on-failure
 
 launcher=()
 if command -v xvfb-run >/dev/null 2>&1; then

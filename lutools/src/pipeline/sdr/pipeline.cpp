@@ -1,4 +1,5 @@
 #include "pipeline/sdr/pipeline.h"
+#include "base/gpu_software_filter.h"
 #include "domain/effects/photo_local_masks_brush_cache.h"
 #include "domain/effects/raster_mask_codec.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
@@ -80,6 +81,7 @@ Pipeline::Pipeline()
       rawCache_(std::make_shared<PipelineRawCache>()),
       viewportCache_(std::make_shared<PipelineViewportCache>()),
       fieldCaches_(std::make_shared<PipelineFieldCaches>()) {
+    gpuConfig_.mode = resolveEffectiveGpuMode(gpuConfig_.mode);
     gLivePipelineCount.fetch_add(1u, std::memory_order_relaxed);
 }
 
@@ -119,8 +121,17 @@ HdrProgress Pipeline::getHdrProgress() const noexcept {
     return fieldCaches_ ? fieldCaches_->hdrProgress : HdrProgress{};
 }
 
+GpuMode Pipeline::resolveEffectiveGpuMode(GpuMode mode) noexcept {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+    if (mode == GpuMode::Auto && !softwareGlesAllowedInAutoByEnv() && glesIsSoftwareRenderer()) {
+        return GpuMode::Off;
+    }
+#endif
+    return mode;
+}
+
 void Pipeline::setGpuConfig(GpuMode mode) {
-    gpuConfig_.mode = mode;
+    gpuConfig_.mode = resolveEffectiveGpuMode(mode);
 #if defined(SONY2FUJI_ENABLE_METAL)
     if (gpuConfig_.mode == GpuMode::Off && runtime_) runtime_->metalRenderer.reset();
 #endif

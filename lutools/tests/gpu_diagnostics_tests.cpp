@@ -664,6 +664,59 @@ int main() {
     }
 
     sony2fuji_session_destroy(session);
+
+#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES)
+    if (const char* sw = std::getenv("LIBGL_ALWAYS_SOFTWARE"); sw && *sw && *sw != '0') {
+        struct ScopedAllowSwReset {
+            bool hadPrev = false;
+            std::string prev;
+            ScopedAllowSwReset() {
+                if (const char* cur = std::getenv("RAWLAB_ALLOW_SOFTWARE_GLES")) {
+                    hadPrev = true;
+                    prev = cur;
+                }
+                ::unsetenv("RAWLAB_ALLOW_SOFTWARE_GLES");
+            }
+            ~ScopedAllowSwReset() {
+                if (hadPrev) ::setenv("RAWLAB_ALLOW_SOFTWARE_GLES", prev.c_str(), 1);
+                else ::unsetenv("RAWLAB_ALLOW_SOFTWARE_GLES");
+            }
+        } clearAllowSw;
+
+        const uint32_t dmabufBit = 1u << static_cast<uint32_t>(SONY2FUJI_GPU_SURFACE_LINUX_DMABUF);
+        sony2fuji_gpu_surface_caps_v1 autoCaps{SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION, sizeof(autoCaps), 0u, 0u, 0};
+        assert(sony2fuji_gpu_query_surface_caps(SONY2FUJI_GPU_AUTO, &autoCaps) == SONY2FUJI_STATUS_OK);
+        assert((autoCaps.supported_surface_kinds & dmabufBit) == 0u);
+        sony2fuji_gpu_surface_caps_v1 forceCaps{SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION, sizeof(forceCaps), 0u, 0u, 0};
+        assert(sony2fuji_gpu_query_surface_caps(SONY2FUJI_GPU_FORCE, &forceCaps) == SONY2FUJI_STATUS_OK);
+        assert((forceCaps.supported_surface_kinds & dmabufBit) != 0u);
+
+        sony2fuji_session* swSess = nullptr;
+        assert(sony2fuji_session_create(&swSess) == SONY2FUJI_STATUS_OK);
+        sony2fuji_buffer out{};
+        assert(sony2fuji_process(swSess, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+        sony2fuji_release_buffer(&out);
+        assert(sony2fuji_session_get_last_backend(swSess) == SONY2FUJI_BACKEND_CPU);
+
+        setGpuMode(swSess, SONY2FUJI_GPU_FORCE);
+        assert(sony2fuji_process(swSess, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+        sony2fuji_release_buffer(&out);
+        assert(sony2fuji_session_get_last_backend(swSess) == SONY2FUJI_BACKEND_GLES);
+
+        setGpuMode(swSess, SONY2FUJI_GPU_AUTO);
+        assert(sony2fuji_process(swSess, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+        sony2fuji_release_buffer(&out);
+        assert(sony2fuji_session_get_last_backend(swSess) == SONY2FUJI_BACKEND_CPU);
+
+        ::setenv("RAWLAB_ALLOW_SOFTWARE_GLES", "1", 1);
+        setGpuMode(swSess, SONY2FUJI_GPU_AUTO);
+        assert(sony2fuji_process(swSess, &bufferReq, &out) == SONY2FUJI_STATUS_OK);
+        sony2fuji_release_buffer(&out);
+        assert(sony2fuji_session_get_last_backend(swSess) == SONY2FUJI_BACKEND_GLES);
+        sony2fuji_session_destroy(swSess);
+    }
+#endif
+
     std::cout << "PASS: gpu_diagnostics\n";
     return 0;
 }

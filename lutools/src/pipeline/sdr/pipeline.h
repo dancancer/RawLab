@@ -195,6 +195,7 @@ public:
     HdrProgress getHdrProgress() const noexcept;
 
     void setGpuConfig(GpuMode mode);
+    static GpuMode resolveEffectiveGpuMode(GpuMode mode) noexcept;
     GpuMode gpuMode() const noexcept { return gpuConfig_.mode; }
 
     RenderStatus setProcessingVersion(ProcessingVersion version);
