@@ -254,8 +254,8 @@ void EditStoreSqlite::reconcileExternalEditsJsonLocked(bool isWindows) {
         }
     }
 
+    // 外部改过 edits.json（最多只镜像 128 条）时，按既有规则合并文件里的记录与回执，保留库中其余记录不清空。
     SqliteTx tx(editsDb_);
-    execSql(editsDb_, "DELETE FROM edit_records; DELETE FROM processing_migrations; DELETE FROM store_meta WHERE key='root_unknown_json';");
     migrateLegacyEditsInTxLocked();
     tx.commit();
 }
