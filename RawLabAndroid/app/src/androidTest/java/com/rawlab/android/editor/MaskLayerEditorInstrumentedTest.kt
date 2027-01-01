@@ -241,7 +241,7 @@ class MaskLayerEditorInstrumentedTest {
         compose.waitUntilDraftReady(model, timeoutMs = 20_000L)
         compose.onNodeWithTag("mask.isolate.banner").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("mask.isolate.showAll").performScrollTo().assertIsDisplayed().assertIsEnabled()
-        compose.onNodeWithTag("mask.layerIsolated.0").assertExists()
+        compose.onNodeWithTag("mask.layerIsolated.0", useUnmergedTree = true).assertExists()
 
         // 提示条不能把照片挤没，画布尺寸保持不变。
         val canvasDuringSolo = compose.onNodeWithTag("photo-canvas").fetchSemanticsNode().size

@@ -136,7 +136,7 @@ internal fun MaskLayerActionsDropdownMenu(
         HorizontalDivider()
         DropdownMenuItem(
             text = { Text(stringResource(R.string.mask_layer_show_only)) },
-            leadingIcon = { if (isIsolated) Icon(Icons.Outlined.Check, contentDescription = null) },
+            leadingIcon = if (isIsolated) ({ Icon(Icons.Outlined.Check, contentDescription = null) }) else null,
             onClick = {
                 onDismissRequest()
                 onToggleIsolate(layerId)
