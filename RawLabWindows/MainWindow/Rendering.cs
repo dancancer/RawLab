@@ -31,8 +31,8 @@ public partial class MainWindow
         SetExactReady: value => documentController.ExactReady = value,
         GetRenderFailed: () => documentController.RenderFailed,
         SetRenderFailed: value => documentController.RenderFailed = value,
-        GetAutoExposing: () => documentController.AutoExposing,
-        SetAutoExposing: value => documentController.AutoExposing = value,
+        GetAutoAdjusting: () => documentController.AutoAdjusting,
+        SetAutoAdjusting: value => documentController.AutoAdjusting = value,
         GetAppPaths: () => documentController.Paths,
         GetAiDiagnostics: () => workspaceController.AiDiagnostics,
         GetAiPreference: () => workspaceController.AiPreference,
@@ -123,25 +123,50 @@ public partial class MainWindow
     internal void OpenFile(string path, BitmapSource? placeholder = null)
     {
         if (documentController.Exporting || documentController.Closing || IsAgentTakeoverLocked) return;
-        CloseQuickPresets();
-        CancelParameterInputs();
-        var sourceChanged = false;
+        CancelAutoAdjust();
         try
         {
             path = workspaceController.Collection.CanonicalPath(Path.GetFullPath(path));
-            if (!LibraryEntry.IsImage(path)) throw new InvalidOperationException(Loc.Text("请选择支持的照片文件。"));
-            HDRSourceInfo? openedHDR = null;
-            if (PhotoInput.IsHDRContainer(path)) PhotoInput.ProbeHDR(path, out openedHDR);
-            else if (PhotoInput.IsRaw(path)) PhotoInput.ProbeCameraRaw(path, out openedHDR);
-            CancelViewingInput();
-            if (!ResolveTransformDraft() || !SaveEditsOrConfirmSwitchPhoto()) return;
+        }
+        catch (Exception ex)
+        {
+            Report(ex);
+            return;
+        }
+        if (TryBeginCloudOnlyOpen(path, placeholder)) return;
+        CloseQuickPresets();
+        CancelParameterInputs();
+        CompleteOpenFile(path, placeholder, preProbedHdr: null, preResolved: null, preResolvedError: null, alreadyPreparedForSwitch: false);
+    }
+
+    private void CompleteOpenFile(
+        string path,
+        BitmapSource? placeholder,
+        HDRSourceInfo? preProbedHdr,
+        PhotoIdentityResolution? preResolved,
+        Exception? preResolvedError,
+        bool alreadyPreparedForSwitch)
+    {
+        var sourceChanged = false;
+        try
+        {
+            HDRSourceInfo? openedHDR = preProbedHdr;
+            if (!alreadyPreparedForSwitch)
+            {
+                if (!LibraryEntry.IsImage(path)) throw new InvalidOperationException(Loc.Text("请选择支持的照片文件。"));
+                if (PhotoInput.IsHDRContainer(path)) PhotoInput.ProbeHDR(path, out openedHDR);
+                else if (PhotoInput.IsRaw(path)) PhotoInput.ProbeCameraRaw(path, out openedHDR);
+                CancelViewingInput();
+                if (!ResolveTransformDraft() || !SaveEditsOrConfirmSwitchPhoto()) return;
+            }
             ClearTransferNoticesOnSourceChange();
             ClearExternalReloadOnSourceChange();
             ClearSingleExportSizeEstimateCache();
+            CancelAutoAdjust();
             ResetAITask();
             CancelProcessingMigration();
             CancelCanvasProbeInputs();
-            RestoreEdits(path);
+            RestoreEdits(path, preResolved, preResolvedError);
             previewController.HdrSource = openedHDR;
             CancelViewingInput();
             previewController.ResetForNewSource(placeholder);
@@ -397,56 +422,6 @@ public partial class MainWindow
     }
 
     private int RequestedGpuMode => WorkspaceLibraryController.RequestedGpuModeForGpuIndex(GpuMode.SelectedIndex);
-
-    private bool CanAutoExpose =>
-        !documentController.Closing && documentController.File != null && previewController.Result != null &&
-        !AIBlocksOutput && !documentController.AutoExposing && !documentController.Exporting &&
-        !IsAgentTakeoverLocked &&
-        !previewController.Scheduler.Busy && !canvasController.Transform.Active &&
-        (!documentController.Settings.IsHDREditing || RequestedGpuMode != 2);
-
-    private async void AutoExposureClicked(object sender, RoutedEventArgs e)
-    {
-        if (documentController.File == null || !CanAutoExpose) return;
-        var path = documentController.File;
-        var snapshot = documentController.Settings.Clone();
-        var revision = documentController.EditRevision;
-        var photoRevision = documentController.OpenRevision;
-        var gpuMode = snapshot.IsHDREditing ? RequestedGpuMode : 1;
-        var aiBackend = RequestedAIBackend;
-        var aiDevice = workspaceController.AiPreference.DeviceID;
-        documentController.AutoExposing = true;
-        RefreshControls();
-        try
-        {
-            var ev = await Task.Run(() =>
-            {
-                using var meter = CreateRenderEngine(gpuMode: gpuMode, aiBackend: aiBackend, aiDeviceID: aiDevice);
-                return meter.AutoExposure(path, snapshot);
-            });
-            if (documentController.Closing || documentController.File != path || documentController.OpenRevision != photoRevision ||
-                documentController.EditRevision != revision || !snapshot.Capture().SameAs(documentController.Settings.Capture()) ||
-                (snapshot.IsHDREditing && RequestedGpuMode != gpuMode)) return;
-            var exposure = documentController.Settings.IsHDREditing
-                ? ev
-                : NumericRange.For(ParameterSpec.All[(int)Parameter.Exposure]).Clamp(ev);
-            if (documentController.Settings.IsHDREditing && documentController.Settings[Parameter.Exposure] == exposure) return;
-            documentController.Settings.Set(Parameter.Exposure, exposure);
-            MarkEdited();
-            Schedule();
-        }
-        catch (Exception error)
-        {
-            if (!documentController.Closing && documentController.File == path &&
-                documentController.OpenRevision == photoRevision && documentController.EditRevision == revision && !HandleAIFailure(error))
-                Report(error);
-        }
-        finally
-        {
-            documentController.AutoExposing = false;
-            if (!documentController.Closing) RefreshControls();
-        }
-    }
 
     private void AsShotClicked(object sender, RoutedEventArgs e)
     {

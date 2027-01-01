@@ -135,10 +135,10 @@ internal sealed class WorkspaceLibraryController : IDisposable
     internal bool HasAIModel(AppPaths appPaths) =>
         aiModelManager.State.IsInstalled || ResolveAIModelDirectory(appPaths) != null;
 
-    internal bool CanRemoveDownloadedAIModel(bool schedulerBusy, bool exporting, bool autoExposing, bool transferPreparing, bool closing) =>
+    internal bool CanRemoveDownloadedAIModel(bool schedulerBusy, bool exporting, bool autoAdjusting, bool transferPreparing, bool closing) =>
         aiModelManager.State.IsDownloadedInstalled && !aiModelManager.State.IsBusy &&
         !aiJob.State.IsRunning && aiJob.Completion.IsCompleted && !schedulerBusy && !exporting &&
-        !autoExposing && !transferPreparing && !(photoPreviews?.IsPreparingAI == true) && !closing;
+        !autoAdjusting && !transferPreparing && !(photoPreviews?.IsPreparingAI == true) && !closing;
 
     internal bool CanStartAI(
         string? file,

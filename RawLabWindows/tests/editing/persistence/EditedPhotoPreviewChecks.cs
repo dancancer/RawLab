@@ -317,7 +317,7 @@ internal static class EditedPhotoPreviewChecks
                 Check(changedResource.Wait(TimeSpan.FromSeconds(5)),"Restored missing look refreshes previews");
             }
             Console.WriteLine("PASS: edited preview semantics, key invalidation, notifications, disk cache");
-        } finally {Directory.Delete(root,true);}
+        } finally {EditStore.ReleaseNativeStoresUnder(root);Directory.Delete(root,true);}
     }
     private static void Check(bool value,string message) {if(!value)throw new Exception(message);}
 }

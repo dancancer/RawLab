@@ -6,6 +6,7 @@ import SwiftUI
 extension EditorCoordinator {
 
     func openBatchSelection() {
+        cancelAutoAdjust()
         guard closeEditorDraftCleanly() else { return }
         backend?.appendCurrentBatchSelectionPhoto()
         showingBatchSelection = true
@@ -67,6 +68,7 @@ extension EditorCoordinator {
 
     func showRecentPhotos() {
         guard !editorBusy, !isEditorDraftActive, backend?.saveCurrentSettings(settings) == true else { return }
+        cancelAutoAdjust()
         showingBefore = false
         showingRecentPhotos = true
     }
@@ -82,6 +84,7 @@ extension EditorCoordinator {
     }
 
     func requestSingleExport(_ format: BatchOutputFormat) {
+        cancelAutoAdjust()
         guard closeEditorDraftCleanly() else { return }
         singleExportFormat = format
         exportLongEdge = nil
@@ -91,6 +94,7 @@ extension EditorCoordinator {
 
     func requestEditorImport(file: Bool, recent: RecentPhoto? = nil) {
         guard !editorBusy else { return }
+        cancelAutoAdjust()
         recentReselection = recent
         photoViewing.endTemporaryViewing()
         pendingFileImport = file
@@ -177,6 +181,7 @@ extension EditorCoordinator {
     }
 
     func presentCameraWorkspace() {
+        cancelAutoAdjust()
         photoViewing.endTemporaryViewing()
         preserveEditorDraft()
         showingCameraWorkspace = true

@@ -15,8 +15,6 @@ public partial class MainWindow
     private readonly Dictionary<EditorAdjustmentTool, Border> multiToolHosts = [];
     private readonly Dictionary<EditorAdjustmentTool, ParameterRow> inlineScalarRows = [];
     private readonly Dictionary<PhotoEffectTool, (Border Surface, PhotoEffectsPanel Editor)> secondaryPhotoEffectsSurfaces = [];
-    private StackPanel? exposureInlineStack;
-    private WrapPanel? autoExposureInlineWrap;
     private StackPanel? sharpeningInlineStack;
     private bool wasSharpenFineModified;
     private EditorAdjustmentTool? activeDraggingScalarTool;
@@ -34,7 +32,6 @@ public partial class MainWindow
             LookStrengthRow,
             HdrLookPanel,
             SharpenV2Panel,
-            AutoExposureButton,
             FilmPanel,
             MasterRecipePanel,
             DenoiseSurface,
@@ -87,8 +84,6 @@ public partial class MainWindow
 
     private void RestoreExclusiveInspectorLayout()
     {
-        autoExposureInlineWrap?.Children.Clear();
-        exposureInlineStack?.Children.Clear();
         sharpeningInlineStack?.Children.Clear();
         foreach (var host in multiToolHosts.Values)
         {
@@ -112,8 +107,6 @@ public partial class MainWindow
             RestoreElementToHome(LookStrengthRow, collapse: true);
         if (!inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Looks) || !hdrEditing)
             RestoreElementToHome(HdrLookPanel, collapse: true);
-        if (!inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Light))
-            RestoreElementToHome(AutoExposureButton, collapse: true);
         if (!inspectorController.IsToolExpanded(EditorAdjustmentTool.Sharpening) || hdrEditing)
             RestoreElementToHome(SharpenV2Panel, collapse: true);
         foreach (var (tool, surface) in UniqueMultiSurfaceMap())
@@ -201,17 +194,7 @@ public partial class MainWindow
         }
 
         UIElement content;
-        if (tool == EditorAdjustmentTool.Exposure)
-        {
-            exposureInlineStack ??= new StackPanel();
-            autoExposureInlineWrap ??= new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) };
-            var row = EnsureInlineScalarRow(EditorAdjustmentTool.Exposure);
-            AutoExposureButton.Visibility = Visibility.Visible;
-            ToolPaletteBuilder.ReconcilePanelChildren(autoExposureInlineWrap, [AutoExposureButton]);
-            ToolPaletteBuilder.ReconcilePanelChildren(exposureInlineStack, [row, autoExposureInlineWrap]);
-            content = exposureInlineStack;
-        }
-        else if (tool == EditorAdjustmentTool.Sharpening)
+        if (tool == EditorAdjustmentTool.Sharpening)
         {
             sharpeningInlineStack ??= new StackPanel();
             var row = EnsureInlineScalarRow(EditorAdjustmentTool.Sharpening);
@@ -1129,8 +1112,6 @@ public partial class MainWindow
                 WhiteBalanceEditor.IsEnabled = file != null && !effectiveBlocked;
                 WhiteBalanceCategory.IsEnabled = file != null && !effectiveBlocked;
                 WhiteBalanceCategory.Tag = wbSelected ? "selected" : null;
-                AutoExposureButton.Visibility = inspectorController.IsGroupExpanded(EditorAdjustmentGroup.Light) && !inspectorController.IsLocalCategoryActive && !inspectorController.QuickPresetsVisible ? Visibility.Visible : Visibility.Collapsed;
-                AutoExposureButton.IsEnabled = CanAutoExpose;
                 DenoiseEditor.Visibility = denoiseSelected ? Visibility.Visible : Visibility.Collapsed;
                 DenoiseSurface.Visibility = DenoiseEditor.Visibility;
                 DenoiseEditor.IsEnabled = file != null && !effectiveBlocked;
@@ -1422,12 +1403,14 @@ public partial class MainWindow
         var renderFailed = documentController.RenderFailed;
 
         workspaceController.PhotoPreviewsInstance?.SetPaused(schedulerBusy || exporting || workspaceController.AiJob.State.IsRunning);
+        documentController.EditStore?.SetPhotoIdentityBackfillPaused(exporting);
         if (documentController.Ready && !documentController.Syncing && !documentController.Closing)
             SyncLookPreviews();
         MenuCollection.IsEnabled = CollectionReturn.IsEnabled = !CollectionBusy;
         CollectionReturn.Visibility = workspaceController.Collection.CurrentID != null ? Visibility.Visible : Visibility.Collapsed;
         var exportReady = ShowsPhotoWorkspace && inspectorController.PendingAllReset == null && !AIBlocksOutput &&
             documentController.ExactReady && !schedulerBusy && !previewResize.IsEnabled && !exporting &&
+            !documentController.AutoAdjusting &&
             !IsAgentTakeoverLocked && result != null && LookAvailable && !canvasController.Transform.Active;
         var hdrEditing = documentController.Settings.IsHDREditing;
         ExportJpeg.IsEnabled = ExportSdrJpeg.IsEnabled = ExportPng.IsEnabled = ExportDng.IsEnabled = BatchExportMenu.IsEnabled = exportReady;
@@ -1440,7 +1423,7 @@ public partial class MainWindow
         ExportHdrJpeg.IsEnabled = exportReady && hdrEditing;
         ViewBatchMenu.IsEnabled = CurrentBatch != null;
         MenuViewBatch.IsEnabled = ViewBatchMenu.IsEnabled;
-        AutoExposureButton.IsEnabled = MenuAutoExposure.IsEnabled = CanAutoExpose;
+        RefreshAutoAdjustControls();
         MenuAsShot.IsEnabled = AsShotButton.IsEnabled;
         ExportButton.IsEnabled = ExportJpeg.IsEnabled || ExportHdrJpeg.IsEnabled || ExportSdrJpeg.IsEnabled || ExportPng.IsEnabled || ExportTiff.IsEnabled || ExportDng.IsEnabled || ViewBatchMenu.IsEnabled;
         MenuExport.IsEnabled = ExportJpeg.IsEnabled;

@@ -182,7 +182,12 @@ internal static class WpfTestHost
     {
         foreach (var window in app.Windows.OfType<Window>().ToArray())
         {
-            try { window.Close(); } catch { }
+            try
+            {
+                if (window is MainWindow main) TestWindowState.CloseAndWait(main);
+                else window.Close();
+            }
+            catch { }
         }
     }
 

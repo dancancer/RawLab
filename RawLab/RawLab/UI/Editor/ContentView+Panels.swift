@@ -219,7 +219,7 @@ extension ContentView {
             previewRendering: viewModel.previewRendering,
             previewResizePending: viewModel.previewResizePending,
             matchingProcessing: viewModel.matchingProcessing,
-            autoExposing: coordinator.autoExposing,
+            autoAdjusting: coordinator.autoAdjusting,
             isBatchExportRunning: coordinator.batchExportHandle?.isRunning == true,
             isAdjustingSlider: coordinator.isAdjustingSlider
         )

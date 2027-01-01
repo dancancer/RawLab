@@ -136,7 +136,7 @@ public partial class MainWindow
             (IsAgentTakeoverLocked && mode == WorkspaceMode.Selection) ||
             (mode == WorkspaceMode.Preview && previewController.Result == null)) return;
         if (workspaceController.WorkspaceLayout.Mode == WorkspaceMode.Editing && !SuspendInspectorTool()) return;
-        if (mode != WorkspaceMode.Editing) CancelAllCanvasProbes(includeInspectionPin: true);
+        if (mode != WorkspaceMode.Editing) { CancelAutoAdjust(); CancelAllCanvasProbes(includeInspectionPin: true); }
         CancelViewingInput();
         HistogramPopup.IsOpen = ProcessingPopup.IsOpen = false;
         workspaceController.WorkspaceLayout.SetMode(mode);

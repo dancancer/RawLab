@@ -267,7 +267,7 @@ public partial class MainWindow
             if (e.Key == Key.C && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { CopyAdjustmentsClicked(sender, e); e.Handled = true; return; }
             if (e.Key == Key.V && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { PasteAdjustmentsClicked(sender, e); e.Handled = true; return; }
             if (e.Key == Key.R && mods == (ModifierKeys.Control | ModifierKeys.Shift)) { RequestReset(new(EditorResetKind.All)); e.Handled = true; return; }
-            if (e.Key == Key.U && mods == ModifierKeys.Control) { if (CanAutoExpose) AutoExposureClicked(sender, e); e.Handled = true; return; }
+            if (e.Key == Key.U && mods == ModifierKeys.Control) { if (CanAutoAdjust) AutoAdjustClicked(sender, e); e.Handled = true; return; }
             if (e.Key == Key.O && mods == ModifierKeys.Control) { OpenClicked(sender, e); e.Handled = true; return; }
         }
         if (ShowsPhotoWorkspace && !ViewInputBlocked)
@@ -765,6 +765,7 @@ public partial class MainWindow
         if (AIBlocksOutput || !documentController.ExactReady || previewController.Scheduler.Busy ||
             previewResize.IsEnabled || documentController.Exporting || documentController.File == null ||
             documentController.Closing) return;
+        CancelAutoAdjust();
         if (Path.GetFullPath(destination).Equals(Path.GetFullPath(documentController.File), StringComparison.OrdinalIgnoreCase))
         {
             SetStatus(() => Loc.Text("不能覆盖原始文件。"), true);
@@ -855,7 +856,8 @@ public partial class MainWindow
         ClearSharpenMaskPreview(); ClearCaptureSharpeningMaskPreview();
         if (!ResolveTransformDraft() || !SaveEditsOrConfirmClose()) { e.Cancel = true; return; }
         if (Application.Current is App app) app.SetSystemPhotoAdmission(false);
-        documentController.Closing = true;
+        CancelAutoAdjust();
+        CancelPendingCloudOpen(); documentController.Closing = true;
         documentController.Dispose();
         photoFolderRefresh.Stop();
         workspaceController.Dispose();
@@ -905,8 +907,7 @@ public partial class MainWindow
             await previews.DisposeAsync();
             workspaceController.PhotoPreviewsInstance = null;
         }
-        documentController.CloseFinished = true;
-        DisposeLookPreviews();
+        documentController.CloseFinished = true; ShutdownPhotoIdentityForClose(); DisposeLookPreviews();
         previewController.Dispose();
         Closing -= WindowClosing;
         Close();

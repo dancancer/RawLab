@@ -63,6 +63,7 @@
 "HDR 显示不可用，当前显示 SDR。" = "HDR-Anzeige nicht verfügbar. SDR wird angezeigt.";
 "HDR 模式暂不支持 16-bit TIFF 导出。" = "Der 16-Bit-TIFF-Export wird im HDR-Modus nicht unterstützt.";
 "HDR 模式暂不支持此工具。" = "Dieses Werkzeug ist im HDR-Modus noch nicht verfügbar.";
+"HDR 模式暂不支持自动调整。" = "Automatische Anpassung wird im HDR-Modus derzeit nicht unterstützt.";
 "HDR 照片需要 macOS 15 或 iOS 18 及以上版本。" = "HDR-Fotos erfordern macOS 15 oder iOS 18 oder neuer.";
 "HDR 相机配置" = "HDR-Kameraprofil";
 "HDR 编辑" = "HDR-Bearbeitung";
@@ -210,6 +211,7 @@
 "传感器基准" = "Sensorreferenz";
 "传统曲线" = "Klassische Kurve";
 "传输格式" = "Übertragungsformat";
+"伪红外模式暂不支持自动调整。" = "Automatische Anpassung wird im Legacy-Falschfarben-X3F-Modus nicht unterstützt.";
 "伪红外（旧版）" = "Falsch-Infrarot (alt)";
 "估算中…" = "Wird geschätzt…";
 "估算文件大小" = "Geschätzte Dateigröße";
@@ -462,6 +464,7 @@
 "完整范围" = "Vollbereich";
 "实时取景" = "Livebild";
 "实时取景、调整参数并拍摄" = "Livebild anzeigen, Einstellungen anpassen und fotografieren";
+"实时预览" = "Live-Vorschau";
 "宽带 80nm" = "Breitband 80 nm";
 "宽度" = "Breite";
 "密码" = "Passwort";
@@ -821,6 +824,7 @@
 "无法确认上次的存储卡或拍摄时间，请选择新的起点。" = "Die vorherige Karte oder Aufnahmezeit konnte nicht bestätigt werden. Wählen Sie eine neue Startzeit.";
 "无法确认上次联机的照片范围，已暂停自动恢复。请从相机导入，手动选择需要补传的照片。不会自动补拍。" = "Die Fotos der vorherigen Aufnahmesitzung konnten nicht zugeordnet werden. Die automatische Wiederherstellung ist pausiert. Wählen Sie fehlende Fotos über „Von Kamera importieren“ manuell aus. Es werden keine Fotos automatisch aufgenommen.";
 "无法自动调整曝光：%@" = "Belichtung konnte nicht automatisch angepasst werden: %@";
+"无法自动调整：%@" = "Automatische Anpassung fehlgeschlagen: %@";
 "无法解码普通图片：%@" = "Das Bild kann nicht dekodiert werden: %@";
 "无法识别原始照片，调整尚未保存。" = "Das Originalfoto konnte nicht identifiziert werden; Anpassungen wurden nicht gespeichert.";
 "无法读取 HDR 相机配置，或配置与当前相机不匹配。" = "Das HDR-Kameraprofil ist nicht lesbar oder passt nicht zu dieser Kamera.";
@@ -1000,6 +1004,7 @@
 "正在检查预设…" = "Vorgabe wird geprüft…";
 "正在生成效果预览…" = "Vorschau wird erstellt…";
 "正在生成预览…" = "Vorschauen werden erstellt …";
+"正在自动调整…" = "Wird automatisch angepasst…";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Detaillierte Diagnoseprotokolle werden aufgezeichnet (wird nach 30 Minuten oder nach dem nächsten Neustart automatisch beendet). Reproduzieren Sie das Problem und speichern oder senden Sie das Paket.";
 "正在识别主体…" = "Motiv wird erkannt …";
 "正在识别物体…" = "Objekt wird erkannt …";
@@ -1117,6 +1122,7 @@
 "物理柔光镜" = "Optische Diffusion";
 "物理联动颗粒（画幅 × ISO × 曝光）" = "Gekoppeltes Korn (Format × ISO × EV)";
 "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。" = "Die verfügbaren Parameterbereiche können die Wirkung des Rezepts nicht vollständig erhalten. Brechen Sie ab oder bestätigen Sie separat das Zurücksetzen aller Anpassungen.";
+"用当前照片显示每种外观的效果" = "Jeden Look am aktuellen Foto zeigen";
 "用户名" = "Benutzername";
 "用户外观" = "Eigene Looks";
 "用户外观 · %@" = "Eigener Look · %@";
@@ -1126,6 +1132,7 @@
 "画笔" = "Pinsel";
 "画笔大小" = "Pinselgröße";
 "画笔模式" = "Pinselmodus";
+"画面几乎全黑或暂不支持自动调整。" = "Das Bild ist nahezu vollständig schwarz oder wird für die automatische Anpassung nicht unterstützt.";
 "画面差异较大，已保留旧版本。" = "Die Bildabweichung ist zu groß. Die bisherige Version bleibt erhalten.";
 "画面比例" = "Bildseitenverhältnis";
 "留空时使用照片元数据或相机数据库。" = "Leer lassen, um Fotometadaten oder die Kameradatenbank zu verwenden.";
@@ -1285,6 +1292,8 @@
 "自动蒙版" = "Automatisch maskieren";
 "自动裁切" = "Automatischer Zuschnitt";
 "自动裁边" = "Automatisch beschneiden";
+"自动调整" = "Automatisch anpassen";
+"自动调整仅支持处理版本 v3 及以上。" = "Automatische Anpassung erfordert Verarbeitungsversion v3 oder höher.";
 "自动（按目标照片）" = "Automatisch (pro Zielfoto)";
 "自定义" = "Benutzerdefiniert";
 "自由" = "Frei";

@@ -104,7 +104,7 @@ static class BatchFrozenChecks
             Check(sharpJob.EffectiveOutputSharpening == OutputSharpening.Off,
                 "RenderedDng forces EffectiveOutputSharpening to Off");
         }
-        finally { Directory.Delete(root, true); }
+        finally { EditStore.ReleaseNativeStoresUnder(root); Directory.Delete(root, true); }
         RunUniformX3fTargetModeChecks();
         RunCorruptJobIsolationChecks();
         RunFutureVersionJournalRefusalChecks();
@@ -263,7 +263,7 @@ static class BatchFrozenChecks
                   !renderedNormal.Lens.Distortion && !renderedNormal.Lens.Tca && !renderedNormal.Lens.Vignetting,
                 "BatchRunner checks SameFile before X3F resolution and isolates corrupt X3F probe failures per item");
         }
-        finally { Directory.Delete(root, true); }
+        finally { EditStore.ReleaseNativeStoresUnder(root); Directory.Delete(root, true); }
         Console.WriteLine("PASS: uniform batch X3F target-first mode resolution");
     }
 
@@ -322,6 +322,7 @@ static class BatchFrozenChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
         Console.WriteLine("PASS: corrupt batch journal entry isolation and save unblocking");
@@ -382,6 +383,7 @@ static class BatchFrozenChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
         Console.WriteLine("PASS: future-version batch journal refuses quarantine and overwrite");

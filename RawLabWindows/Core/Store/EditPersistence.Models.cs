@@ -253,10 +253,20 @@ public sealed record OriginalIdentity(string Path, long Length, long Modified, l
     {
         if(!SameFile(Read(Path)))throw new PhotoChangedException();
     }
+    private const ulong SameFileTimeToleranceTicks = 10UL; // 1 微秒（100ns/tick），与核心 edit_store_identity_types.h 一致
+    private static bool TicksWithinTolerance(long a, long b)
+    {
+        var diff = a >= b ? unchecked((ulong)(a - b)) : unchecked((ulong)(b - a));
+        return diff <= SameFileTimeToleranceTicks;
+    }
+
     [JsonIgnore] public string StableKey => FileID ?? System.IO.Path.GetFullPath(Path).ToUpperInvariant();
     public bool SameFile(OriginalIdentity other) => StringComparer.OrdinalIgnoreCase.Equals(Path, other.Path) && SameContent(other);
-    public bool SameContent(OriginalIdentity other) => Length == other.Length && Modified == other.Modified && Created == other.Created &&
-        (FileID==null || other.FileID==null || FileID==other.FileID);
+    public bool SameContent(OriginalIdentity other) =>
+        Length == other.Length &&
+        TicksWithinTolerance(Modified, other.Modified) &&
+        (Created <= 0 || other.Created <= 0 || Created == other.Created) &&
+        (string.IsNullOrEmpty(FileID) || string.IsNullOrEmpty(other.FileID) || string.Equals(FileID, other.FileID, StringComparison.OrdinalIgnoreCase));
 }
 
 public static class AtomicJson

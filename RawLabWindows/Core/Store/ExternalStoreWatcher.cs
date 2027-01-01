@@ -116,8 +116,6 @@ internal sealed class ExternalStoreWatcher : IDisposable
 {
     private sealed record StoreTargetStamp(
         PathStatStamp JsonStamp,
-        PathStatStamp DbStamp,
-        PathStatStamp WalStamp,
         PathStatStamp NotifyStamp,
         ulong? NotifySeq)
     {
@@ -129,10 +127,13 @@ internal sealed class ExternalStoreWatcher : IDisposable
             var dbName = isPresets ? "presets.db" : "edits.db";
             var notifyName = isPresets ? ".presets.notify" : ".edits.notify";
             var dbPath = Path.Combine(dir, dbName);
-            var walPath = dbPath + "-wal";
             var notifyPath = Path.Combine(dir, notifyName);
             ulong? seq = null;
-            if (File.Exists(dbPath) && Native.IsNativeLibraryAvailable())
+            if (!isPresets && EditStore.TryReadNotifySequenceForDirectory(dir, out var residentSeq))
+            {
+                seq = residentSeq;
+            }
+            else if (File.Exists(dbPath) && Native.IsNativeLibraryAvailable())
             {
                 var leaf = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
                 var expectedLeaf = isPresets ? "Presets" : "Edits";
@@ -155,8 +156,6 @@ internal sealed class ExternalStoreWatcher : IDisposable
             }
             return new StoreTargetStamp(
                 PathStatStamp.Capture(targetJsonPath),
-                PathStatStamp.Capture(dbPath),
-                PathStatStamp.Capture(walPath),
                 PathStatStamp.Capture(notifyPath),
                 seq);
         }

@@ -37,6 +37,7 @@ public partial class MainWindow
     internal async Task<IReadOnlyList<string>> ImportLookFiles(IEnumerable<string> paths)
     {
         if (documentController.Exporting || documentController.ForegroundBusy || canvasController.Transform.Active) return [];
+        CancelAutoAdjust();
         var input = documentController.File;
         var library = inspectorController.LookLibrary;
         var libraryLoadError = inspectorController.LookLibraryLoadError;
