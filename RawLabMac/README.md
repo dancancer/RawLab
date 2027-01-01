@@ -55,6 +55,7 @@ ctest --test-dir lutools/build-macos --output-on-failure
 
 bash RawLabMac/tests/workspace/smoke.sh
 bash RawLabMac/tests/workspace/app-icon.sh
+bash RawLabMac/tests/workspace/close-missing-photo.sh
 bash RawLabMac/tests/updates/bundle.sh
 bash RawLabMac/tests/editing/adjustments.sh
 bash RawLabMac/tests/export/export-metadata.sh
