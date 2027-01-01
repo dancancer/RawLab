@@ -65,7 +65,7 @@ extension EditorModel {
         clearCaptureSharpeningMaskPreviewCache()
         AnalogBridge.trimMemory()
         clearMaskOverlayCache()
-        clearMasterRecipePreviews()
+        clearAllLookPreviews()
         clearDetailTiles(evictCache: true, releaseEngine: releaseEngine)
         clearFocusPointCache()
         clearScopesCache()

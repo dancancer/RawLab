@@ -82,6 +82,12 @@ struct MasterRecipeDock: View {
         }
         .buttonStyle(.plain)
         .id(recipe?.id ?? "")
+        .onAppear {
+            if let recipe { model.setMasterRecipePreviewItemVisible(recipe.id, visible: true) }
+        }
+        .onDisappear {
+            if let recipe { model.setMasterRecipePreviewItemVisible(recipe.id, visible: false) }
+        }
         .accessibilityIdentifier("recipe.\(recipe?.id ?? "neutral")")
         .help(recipe.map { "\($0.title) · \(L10n.text($0.summary))" } ?? L10n.text("中性直出"))
         .accessibilityLabel(recipe.map { "\($0.title), \(L10n.text($0.subtitle))" } ?? L10n.text("无配方"))

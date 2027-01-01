@@ -57,6 +57,7 @@ final class EditorModel {
         var presetLibraryRevision: UInt64 = 0
         var gpuModePreference = MacGPUModePreference.current()
         var masterRecipePreviews: [String: NSImage] = [:]
+        var filmPreviews: [String: NSImage] = [:]
     }
 
     @Observable
@@ -531,13 +532,21 @@ final class EditorModel {
     @ObservationIgnored var adjustmentSheetExcludedSource: String?
     @ObservationIgnored var adjustmentSheetExcludedIdentity: String?
     @ObservationIgnored var pendingAdjustmentHistory: AdjustmentHistoryRequest?
-    @ObservationIgnored var masterRecipePreviewCache = MasterRecipePreviewCache<NSImage>()
+    @ObservationIgnored var lookPreviewCache = LookPreviewCache<NSImage>()
     @ObservationIgnored var masterRecipePreviewPanelVisible = false
-    @ObservationIgnored var masterRecipePreviewDebounce: DispatchWorkItem?
-    @ObservationIgnored var masterRecipePreviewRunning = false
-    @ObservationIgnored var masterRecipePreviewQueue: [MasterRecipe] = []
-    @ObservationIgnored var masterRecipePreviewBatchKey: MasterRecipePreviewKey?
-    @ObservationIgnored var masterRecipePreviewBatchGeneration: UInt64 = 0
+    @ObservationIgnored var visibleMasterRecipePreviewIDs: Set<String> = []
+    @ObservationIgnored var filmPreviewPanelVisible = false
+    @ObservationIgnored var orderedFilmPreviewIDs: [String] = []
+    @ObservationIgnored var visibleFilmPreviewIDs: Set<String> = []
+    @ObservationIgnored var filmPreviewNeighborPadding: Int = LookPreviewPlan.defaultFilmNeighborPadding
+    @ObservationIgnored var lookPreviewInspectorVisible = true
+    @ObservationIgnored var lookPreviewAppActive = true
+    @ObservationIgnored var lookPreviewDebounce: DispatchWorkItem?
+    @ObservationIgnored var lookPreviewRunning = false
+    @ObservationIgnored var lookPreviewRunningDomain: LookPreviewDomain?
+    @ObservationIgnored let lookPreviewCancelLock = NSLock()
+    @ObservationIgnored var lookPreviewCancelEpoch: UInt64 = 0
+    @ObservationIgnored private var appLifecycleObservers: [NSObjectProtocol] = []
     @ObservationIgnored var lastAdjustmentTransaction: UUID?
     @ObservationIgnored var presetStore: AdjustmentPresetStore
     @ObservationIgnored var quickPresetGeneration = UUID()
@@ -636,6 +645,24 @@ final class EditorModel {
         }
         pressureSource.resume()
         memoryPressureSource = pressureSource
+        let center = NotificationCenter.default
+        let deactivateNames: [Notification.Name] = [
+            NSApplication.didResignActiveNotification,
+            NSApplication.didHideNotification,
+        ]
+        let activateNames: [Notification.Name] = [
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didUnhideNotification,
+        ]
+        appLifecycleObservers = deactivateNames.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setLookPreviewAppActive(false)
+            }
+        } + activateNames.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setLookPreviewAppActive(true)
+            }
+        }
         aiModelManager.refresh()
         aiModelPackageState = aiModelManager.state
         aiModelStateCancellable = aiModelManager.$state.dropFirst().sink { [weak self] newState in
@@ -660,7 +687,11 @@ final class EditorModel {
             NotificationCenter.default.removeObserver(observer)
             captureSharpeningDefaultsObserver = nil
         }
-        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel(); cancelAdjacentPrefetch()
+        for observer in appLifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        appLifecycleObservers.removeAll()
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); lookPreviewDebounce?.cancel(); bumpLookPreviewCancelEpoch(); cancelAdjacentPrefetch()
         referenceRenderGeneration = UUID()
         agentIpcServer?.stop()
         agentIpcServer = nil

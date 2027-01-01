@@ -9,14 +9,17 @@ public struct Film: Identifiable, Hashable, Sendable {
     public var managedID: String?
     public var colorNotice: String?
     public var isCompatibility: Bool
+    /// 标记是否需要安装 RawLab Analog 才能渲染的外观；未安装时跳过小图计算，沿用原占位显示。
+    public var requiresAnalog: Bool
     public var isIndependentRecipe: Bool { id.hasPrefix("recipe-lut:") }
 
-    public init(name: String, url: URL, managedID: String? = nil, colorNotice: String? = nil, isCompatibility: Bool = false) {
+    public init(name: String, url: URL, managedID: String? = nil, colorNotice: String? = nil, isCompatibility: Bool = false, requiresAnalog: Bool = false) {
         self.name = name
         self.url = url
         self.managedID = managedID
         self.colorNotice = colorNotice
         self.isCompatibility = isCompatibility
+        self.requiresAnalog = requiresAnalog
     }
 
     public static func independentRecipe(_ id: String) -> Film? {

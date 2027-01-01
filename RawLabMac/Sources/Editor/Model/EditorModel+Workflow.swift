@@ -299,7 +299,7 @@ extension EditorModel {
         RenderEngine.warmDefaultLensDatabase()
         resetAITask()
         cancelViewportResize()
-        clearMasterRecipePreviews()
+        clearAllLookPreviews()
         committedEdit = restoredRecord
         let restored = restoredRecord.state
         openBaselineCaptureSharpening = resolvedOpenBaselineCaptureSharpening(

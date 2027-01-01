@@ -113,6 +113,9 @@ struct EditorView: View {
         .onChange(of: clipping, initial: true) { _, enabled in
             model.setClippingOverlayEnabled(enabled)
         }
+        .onChange(of: showInspector, initial: true) { _, visible in
+            model.setLookPreviewInspectorVisible(visible)
+        }
         .onChange(of: savedPhotoMargins, initial: true) { _, margins in
             if viewing.margins != margins {
                 viewing.margins = margins
