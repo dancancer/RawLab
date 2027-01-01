@@ -396,6 +396,25 @@ void displayReferredInputMovesLess() {
     assert(rasterEv > 0 && rasterEv < rawEv);
 }
 
+void sceneHintsUpdateFlatBeforeExposure() {
+    // 白天室外薄雾平光：不给提示时按平光大幅提亮。
+    auto dayHaze = asV5(makeScene([](float x, float) { return gray(-1.4f + 2.2f * x); }, kDaylight));
+    const auto autoDay = run(dayHaze).report;
+    assert(autoDay.exposureEv > 1.0f && autoDay.exposureEv <= 1.8f);
+    assert(!std::strcmp(note(autoDay, "exposure")->reasonCode, "flat_light"));
+    // 给了舞台提示时 dim 变为 1，平光程度应同步归零，不再按平光提亮。
+    const auto stage = run(dayHaze, AutoAdjustScene::Stage).report;
+    assert(stage.dimness == 1.0f);
+    assert(stage.exposureEv == 0.0f);
+    // 亮度落在昼夜过渡区（sceneLight 约 7）的平光画面：夜景提示会提高 dim，平光提亮随之收敛。
+    auto duskHaze = asV5(makeScene([](float x, float) { return gray(-1.4f + 2.2f * x); }, 9.75f));
+    const auto duskAuto = run(duskHaze).report;
+    const auto duskNight = run(duskHaze, AutoAdjustScene::Night).report;
+    assert(duskAuto.exposureEv > 0.5f);
+    assert(duskNight.dimness > duskAuto.dimness);
+    assert(duskNight.exposureEv < duskAuto.exposureEv);
+}
+
 void blackFramesAreRejected() {
     auto scene = makeScene([](float, float) { return RGB(0, 0, 0); });
     scene.input.pixels = scene.pixels.data();
@@ -423,6 +442,7 @@ int main() {
     version5SceneHintsStillLiftUnderexposure();
     version5SilhouettesAndHighKeyKeepTheirLight();
     version5LiftsShadeButNotFoliage();
+    sceneHintsUpdateFlatBeforeExposure();
     displayReferredInputMovesLess();
     blackFramesAreRejected();
     std::puts("auto adjust tests passed");
