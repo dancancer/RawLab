@@ -171,6 +171,7 @@ final class EditorModel {
         var busy = false
         var showsRenderProgress = false
         var autoExposing = false
+        var autoAdjusting = false
         var previewThumbnailAIRunning = false
         var aiState = AIDenoiseState.idle
         var aiModelPackageState: AIModelPackageState = .unavailable
@@ -396,6 +397,10 @@ final class EditorModel {
     }
     @ObservationIgnored var detectSubjectOperation: (CGImage, SubjectMaskRequest) throws -> LocalMaskRaster = {
         try SubjectMaskDetector.detect(in: $0, request: $1)
+    }
+    @ObservationIgnored var autoAdjustRequestToken = UUID()
+    @ObservationIgnored var autoAdjustOperation: (URL, Adjustments, sony2fuji_gpu_mode) throws -> AutoAdjustEstimate = {
+        try RenderEngine(gpuMode: $2).estimateAutoAdjust($0, settings: $1)
     }
     @ObservationIgnored var pendingSDRFallbackNotice = false
     @ObservationIgnored var sourceUsesSDRFallback = false

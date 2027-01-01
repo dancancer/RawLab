@@ -407,6 +407,7 @@ struct EditorView: View {
             HStack(spacing: 9) {
                 Text(L10n.text("调整栏")).font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 6)
+                AutoAdjustButton(model: model)
                 Button {
                     showsSnapshots.toggle()
                 } label: {

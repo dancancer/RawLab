@@ -284,6 +284,7 @@ extension EditorModel {
             canvasState.detailScale = 1
             sourceNativeSize = nil
             wbEyedropperEnabled = false; wbProbeSampling = false; wbProbeNotice = nil
+            autoAdjustRequestToken = UUID(); autoAdjusting = false
             pointColorEyedropperEnabled = false; selectedPointColorSwatchIndex = 0
             resetLocalEditsForNewSource()
             closeQuickPresets()
@@ -404,6 +405,10 @@ extension EditorModel {
     var autoExposing: Bool {
         get { statusStateSlice.autoExposing }
         set { statusStateSlice.autoExposing = newValue }
+    }
+    var autoAdjusting: Bool {
+        get { statusStateSlice.autoAdjusting }
+        set { statusStateSlice.autoAdjusting = newValue }
     }
     var previewThumbnailAIRunning: Bool {
         get { statusStateSlice.previewThumbnailAIRunning }

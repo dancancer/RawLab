@@ -101,6 +101,7 @@
 "HDR 模式暂不支持局部蒙版或污点修复。" = "Local masks and spot heal are unavailable in HDR mode.";
 "HDR 模式暂不支持此工具。" = "This tool is not available in HDR mode yet.";
 "HDR 模式暂不支持污点修复。" = "Spot heal is unavailable in HDR mode.";
+"HDR 模式暂不支持自动调整。" = "Auto-adjust is not yet supported in HDR mode.";
 "HDR 照片用 HDR JPEG，其余用 JPEG" = "HDR JPEG for HDR photos, JPEG for the rest";
 "HDR 照片需要 macOS 15 或 iOS 18 及以上版本。" = "HDR photos require macOS 15 or iOS 18 or later.";
 "HDR 相机配置" = "HDR camera profile";
@@ -243,6 +244,7 @@
 "仿制" = "Clone";
 "传感器基准" = "Sensor reference";
 "传统曲线" = "Legacy Curve";
+"伪红外模式暂不支持自动调整。" = "Auto-adjust is not supported in legacy X3F mode.";
 "伪红外（旧版）" = "False infrared (legacy)";
 "估算中…" = "Estimating…";
 "估算文件大小" = "Estimated file size";
@@ -907,6 +909,7 @@
 "无法生成预览，请检查照片、LUT 和颜色配置。" = "Unable to generate preview. Check the photo, LUT, and color settings.";
 "无法确认更新或恢复状态，请保留全部文件并联系支持。" = "The update or recovery status is uncertain. Keep all files and contact support.";
 "无法自动调整曝光：%@" = "Unable to auto-adjust exposure: %@";
+"无法自动调整：%@" = "Unable to auto-adjust: %@";
 "无法解码普通图片：%@" = "Unable to decode the image: %@";
 "无法计算直方图" = "Unable to calculate histogram";
 "无法识别原始照片，调整尚未保存。" = "Unable to Identify the Original Photo; Adjustments Were Not Saved.";
@@ -935,6 +938,7 @@
 "日系清透" = "Airy Film";
 "日系青空" = "Japanese Airy";
 "日系青空 · 高调日光" = "Japanese blue sky · high-key daylight";
+"旧处理版本暂不支持自动调整，请先升级至处理 v3 及以上。" = "Auto-adjust requires Processing v3 or later.";
 "旧版" = "Legacy";
 "旧版 FBDD" = "Legacy FBDD";
 "旧版处理流程（PV2003 / PV2010）参数不支持映射。" = "Legacy Process Version (PV2003 / PV2010) parameters are not supported.";
@@ -1119,6 +1123,7 @@
 "正在等待编辑和任务处理完成" = "Waiting for editing and task processing to finish";
 "正在等待预览、导出或批量任务结束" = "Waiting for the preview, export, or batch task to finish";
 "正在编辑另一目录的照片" = "Editing a photo in another folder";
+"正在自动调整…" = "Auto-adjusting…";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Recording detailed diagnostic logs (turns off automatically after 30 minutes or the next restart). Reproduce the issue, then save or upload.";
 "正在识别主体…" = "Finding subject…";
 "正在识别物体…" = "Finding object…";
@@ -1259,6 +1264,7 @@
 "画笔" = "Brush";
 "画笔大小" = "Brush Size";
 "画笔模式" = "Brush Mode";
+"画面几乎全黑或暂不支持自动调整。" = "The image is nearly black or not supported for auto-adjust.";
 "画面差异较大，已保留旧版本。" = "The appearance differs too much. The previous version is retained.";
 "画面比例" = "Image Aspect Ratio";
 "画面锐度估算" = "Image sharpness estimate";
@@ -1411,6 +1417,7 @@
 "自动蒙版（边缘感知）" = "Auto Mask (Edge-Aware)";
 "自动裁切" = "Automatic crop";
 "自动裁边" = "Auto Crop";
+"自动调整" = "Auto Adjust";
 "自动调整曝光" = "Auto-adjust exposure";
 "自动（按目标照片）" = "Automatic (per target photo)";
 "自定义" = "Custom";

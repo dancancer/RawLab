@@ -2419,6 +2419,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             defer { try? FileManager.default.removeItem(at: wbRoot) }
             try runRasterWhiteBalanceChecks(root: wbRoot, bayerDNG: bayerDng)
             try runMasterRecipePreviewChecks(root: wbRoot, bayerDNG: bayerDng, lensDB: lensXml, analogAssetsDir: analogDir)
+            try runAutoAdjustChecks(root: wbRoot, bayerDNG: bayerDng)
         }
     }
 }
