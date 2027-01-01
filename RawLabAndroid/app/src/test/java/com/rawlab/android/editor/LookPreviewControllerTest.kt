@@ -22,6 +22,7 @@ import com.rawlab.android.settings.HslSettings
 import com.rawlab.android.settings.HslTargetAvailability
 import com.rawlab.android.settings.HslTargetRevision
 import com.rawlab.android.settings.HslTargetSample
+import com.rawlab.android.settings.LookChoice
 import com.rawlab.android.settings.PhotoIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -30,9 +31,10 @@ import kotlinx.coroutines.cancel
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -42,7 +44,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-class MasterRecipePreviewControllerTest {
+class LookPreviewControllerTest {
 
     private fun loadCatalog(): List<MasterRecipe> {
         val rows = JSONArray(File("../../Shared/master-recipes.json").readText())
@@ -56,6 +58,18 @@ class MasterRecipePreviewControllerTest {
             Thread.sleep(10)
         }
         assertTrue("Timed out waiting for condition", predicate())
+    }
+
+    private fun tempPhoto(prefix: String): Pair<File, ImportedPhoto> {
+        val file = File.createTempFile(prefix, ".arw")
+        val photo = ImportedPhoto(
+            uri = android.net.TestUri.of("/${file.absolutePath.trimStart('/')}", scheme = "file", authority = ""),
+            name = file.name,
+            file = file,
+            identity = PhotoIdentity("file://${file.absolutePath}"),
+            inputKind = PhotoInputKind.RAW,
+        )
+        return file to photo
     }
 
     @Test
@@ -72,27 +86,20 @@ class MasterRecipePreviewControllerTest {
         val renderedIds = CopyOnWriteArrayList<String>()
         val renderedEdges = CopyOnWriteArrayList<Int>()
         val observedProgressSizes = CopyOnWriteArrayList<Int>()
-        val tempFile = File.createTempFile("recipe-preview-", ".arw")
+        val (tempFile, photo) = tempPhoto("recipe-preview-")
         try {
-            val photo = ImportedPhoto(
-                uri = android.net.TestUri.of("/${tempFile.absolutePath.trimStart('/')}", scheme = "file", authority = ""),
-                name = tempFile.name,
-                file = tempFile,
-                identity = PhotoIdentity("file://${tempFile.absolutePath}"),
-                inputKind = PhotoInputKind.RAW,
-            )
-            lateinit var controller: MasterRecipePreviewController
-            controller = MasterRecipePreviewController(
+            lateinit var controller: LookPreviewController
+            controller = LookPreviewController(
                 scope = scope,
                 workerDispatcher = workerExecutor.asCoroutineDispatcher(),
                 debounceMs = 0L,
                 recipesProvider = { catalog },
-                renderRecipe = { _, settings, _, edge, shouldContinue ->
+                renderThumbnail = { _, settings, _, edge, shouldContinue ->
                     assertTrue(shouldContinue())
                     renderedThreads += Thread.currentThread().name
                     renderedIds += requireNotNull(settings.recipeID)
                     renderedEdges += edge
-                    observedProgressSizes += controller.previews.value.size
+                    observedProgressSizes += controller.masterRecipePreviews.value.size
                     TestBitmaps.stub()
                 },
             )
@@ -100,14 +107,14 @@ class MasterRecipePreviewControllerTest {
             controller.updateContext(photo, EditSettings(), NativeProcessor.AUTO, canRender = true)
             Thread.sleep(50)
             assertTrue(renderedIds.isEmpty())
-            assertTrue(controller.previews.value.isEmpty())
+            assertTrue(controller.masterRecipePreviews.value.isEmpty())
 
-            controller.setPickerVisible(true)
-            awaitCondition { controller.previews.value.size == 13 }
+            controller.setMasterRecipePickerVisible(true)
+            awaitCondition { controller.masterRecipePreviews.value.size == 13 }
 
             assertEquals(selectable.map { it.id }, renderedIds.toList())
             assertFalse(renderedIds.contains("cinestill_800t"))
-            assertTrue(renderedEdges.all { it == MasterRecipePreviewPlanner.THUMBNAIL_LONG_EDGE })
+            assertTrue(renderedEdges.all { it == LookPreviewPlanner.THUMBNAIL_LONG_EDGE })
             assertTrue(
                 "All recipe thumbnails must render off the main thread: $renderedThreads",
                 renderedThreads.all { it.startsWith("recipe-test-worker") && !it.startsWith("recipe-test-main") },
@@ -129,17 +136,22 @@ class MasterRecipePreviewControllerTest {
             )
             Thread.sleep(60)
             assertEquals(beforeCount, renderedIds.size)
-            assertEquals(13, controller.previews.value.size)
+            assertEquals(13, controller.masterRecipePreviews.value.size)
 
-            // Changing base exposure MUST re-render thumbnails on top of user's base
+            val oldSnapshot = controller.masterRecipePreviews.value
+            // 修改同一张照片的曝光：旧小图继续显示，新图逐张替换
             controller.updateContext(
                 photo,
                 EditSettings(exposure = 0.7f, shadows = 0.2f).applyRecipe(selectable[3]),
                 NativeProcessor.AUTO,
                 canRender = true,
             )
+            assertEquals("Old recipe previews must stay visible during re-render", 13, controller.masterRecipePreviews.value.size)
             awaitCondition { renderedIds.size == beforeCount + 13 }
-            assertEquals(13, controller.previews.value.size)
+            assertEquals(13, controller.masterRecipePreviews.value.size)
+            selectable.forEach { recipe ->
+                assertNotSame(oldSnapshot[recipe.id], controller.masterRecipePreviews.value[recipe.id])
+            }
         } finally {
             scope.cancel()
             mainExecutor.shutdownNow()
@@ -155,33 +167,26 @@ class MasterRecipePreviewControllerTest {
         val workerExecutor = Executors.newSingleThreadExecutor { Thread(it, "debounce-worker") }
         val scope = CoroutineScope(SupervisorJob() + mainExecutor.asCoroutineDispatcher())
         val renderedTemps = CopyOnWriteArrayList<Float>()
-        val tempFile = File.createTempFile("recipe-debounce-", ".arw")
+        val (tempFile, photo) = tempPhoto("recipe-debounce-")
         try {
-            val photo = ImportedPhoto(
-                uri = android.net.TestUri.of("/${tempFile.absolutePath.trimStart('/')}", scheme = "file", authority = ""),
-                name = tempFile.name,
-                file = tempFile,
-                identity = PhotoIdentity("file://${tempFile.absolutePath}"),
-                inputKind = PhotoInputKind.RAW,
-            )
-            val controller = MasterRecipePreviewController(
+            val controller = LookPreviewController(
                 scope = scope,
                 workerDispatcher = workerExecutor.asCoroutineDispatcher(),
                 debounceMs = 120L,
                 recipesProvider = { catalog },
-                renderRecipe = { _, settings, _, _, _ ->
+                renderThumbnail = { _, settings, _, _, _ ->
                     renderedTemps += settings.temperature
                     TestBitmaps.stub()
                 },
             )
-            controller.setPickerVisible(true)
+            controller.setMasterRecipePickerVisible(true)
             controller.updateContext(photo, EditSettings(customWb = true, temperature = 4000f), NativeProcessor.AUTO)
             Thread.sleep(25)
             controller.updateContext(photo, EditSettings(customWb = true, temperature = 5000f), NativeProcessor.AUTO)
             Thread.sleep(25)
             controller.updateContext(photo, EditSettings(customWb = true, temperature = 6000f), NativeProcessor.AUTO)
 
-            awaitCondition { controller.previews.value.size == 3 }
+            awaitCondition { renderedTemps.size == 3 && controller.masterRecipePreviews.value.size == 3 }
             assertEquals(listOf(6000f, 6000f, 6000f), renderedTemps.toList())
         } finally {
             scope.cancel()
@@ -201,21 +206,14 @@ class MasterRecipePreviewControllerTest {
         val releaseFirst = CountDownLatch(1)
         val shouldContinueObservedAfterSwitch = AtomicInteger(-1)
         val callCount = AtomicInteger(0)
-        val tempFile = File.createTempFile("recipe-stale-", ".arw")
+        val (tempFile, photo) = tempPhoto("recipe-stale-")
         try {
-            val photo = ImportedPhoto(
-                uri = android.net.TestUri.of("/${tempFile.absolutePath.trimStart('/')}", scheme = "file", authority = ""),
-                name = tempFile.name,
-                file = tempFile,
-                identity = PhotoIdentity("file://${tempFile.absolutePath}"),
-                inputKind = PhotoInputKind.RAW,
-            )
-            val controller = MasterRecipePreviewController(
+            val controller = LookPreviewController(
                 scope = scope,
                 workerDispatcher = workerExecutor.asCoroutineDispatcher(),
                 debounceMs = 0L,
                 recipesProvider = { catalog },
-                renderRecipe = { _, _, _, _, shouldContinue ->
+                renderThumbnail = { _, _, _, _, shouldContinue ->
                     val index = callCount.incrementAndGet()
                     if (index == 1) {
                         enteredFirst.countDown()
@@ -226,17 +224,17 @@ class MasterRecipePreviewControllerTest {
                 },
             )
             controller.updateContext(photo, EditSettings(), NativeProcessor.AUTO)
-            controller.setPickerVisible(true)
+            controller.setMasterRecipePickerVisible(true)
             assertTrue(enteredFirst.await(5, TimeUnit.SECONDS))
 
             controller.onPhotoSwitch()
-            assertTrue(controller.previews.value.isEmpty())
+            assertTrue(controller.masterRecipePreviews.value.isEmpty())
 
             releaseFirst.countDown()
             Thread.sleep(100)
 
             assertEquals("shouldContinue must report false after photo switch", 0, shouldContinueObservedAfterSwitch.get())
-            assertTrue("Stale bitmap must never be published after photo switch", controller.previews.value.isEmpty())
+            assertTrue("Stale bitmap must never be published after photo switch", controller.masterRecipePreviews.value.isEmpty())
             assertEquals("Subsequent recipes must not start after cancellation", 1, callCount.get())
         } finally {
             releaseFirst.countDown()
@@ -256,21 +254,14 @@ class MasterRecipePreviewControllerTest {
         val enteredSecond = CountDownLatch(1)
         val releaseSecond = CountDownLatch(1)
         val renderedIds = CopyOnWriteArrayList<String>()
-        val tempFile = File.createTempFile("recipe-close-", ".arw")
+        val (tempFile, photo) = tempPhoto("recipe-close-")
         try {
-            val photo = ImportedPhoto(
-                uri = android.net.TestUri.of("/${tempFile.absolutePath.trimStart('/')}", scheme = "file", authority = ""),
-                name = tempFile.name,
-                file = tempFile,
-                identity = PhotoIdentity("file://${tempFile.absolutePath}"),
-                inputKind = PhotoInputKind.RAW,
-            )
-            val controller = MasterRecipePreviewController(
+            val controller = LookPreviewController(
                 scope = scope,
                 workerDispatcher = workerExecutor.asCoroutineDispatcher(),
                 debounceMs = 0L,
                 recipesProvider = { catalog },
-                renderRecipe = { _, settings, _, _, _ ->
+                renderThumbnail = { _, settings, _, _, _ ->
                     val id = requireNotNull(settings.recipeID)
                     renderedIds += id
                     if (id == catalog[1].id && renderedIds.count { it == id } == 1) {
@@ -281,17 +272,17 @@ class MasterRecipePreviewControllerTest {
                 },
             )
             controller.updateContext(photo, EditSettings(), NativeProcessor.AUTO)
-            controller.setPickerVisible(true)
+            controller.setMasterRecipePickerVisible(true)
             assertTrue(enteredSecond.await(5, TimeUnit.SECONDS))
-            awaitCondition { controller.previews.value.size == 1 }
+            awaitCondition { controller.masterRecipePreviews.value.size == 1 }
 
-            controller.setPickerVisible(false)
+            controller.setMasterRecipePickerVisible(false)
             releaseSecond.countDown()
             Thread.sleep(80)
-            assertEquals(setOf(catalog[0].id), controller.previews.value.keys)
+            assertEquals(setOf(catalog[0].id), controller.masterRecipePreviews.value.keys)
 
-            controller.setPickerVisible(true)
-            awaitCondition { controller.previews.value.size == 4 }
+            controller.setMasterRecipePickerVisible(true)
+            awaitCondition { controller.masterRecipePreviews.value.size == 4 }
             assertEquals(1, renderedIds.count { it == catalog[0].id })
         } finally {
             releaseSecond.countDown()
@@ -308,34 +299,27 @@ class MasterRecipePreviewControllerTest {
         val mainExecutor = Executors.newSingleThreadExecutor { Thread(it, "fallback-main") }
         val workerExecutor = Executors.newSingleThreadExecutor { Thread(it, "fallback-worker") }
         val scope = CoroutineScope(SupervisorJob() + mainExecutor.asCoroutineDispatcher())
-        val tempFile = File.createTempFile("recipe-fallback-", ".arw")
+        val (tempFile, photo) = tempPhoto("recipe-fallback-")
         try {
-            val photo = ImportedPhoto(
-                uri = android.net.TestUri.of("/${tempFile.absolutePath.trimStart('/')}", scheme = "file", authority = ""),
-                name = tempFile.name,
-                file = tempFile,
-                identity = PhotoIdentity("file://${tempFile.absolutePath}"),
-                inputKind = PhotoInputKind.RAW,
-            )
             val failingId = catalog[1].id
-            val controller = MasterRecipePreviewController(
+            val controller = LookPreviewController(
                 scope = scope,
                 workerDispatcher = workerExecutor.asCoroutineDispatcher(),
                 debounceMs = 0L,
                 recipesProvider = { catalog },
-                renderRecipe = { _, settings, _, _, _ ->
+                renderThumbnail = { _, settings, _, _, _ ->
                     if (settings.recipeID == failingId) throw IllegalStateException("Simulated LUT failure")
                     TestBitmaps.stub()
                 },
             )
             controller.updateContext(photo, EditSettings(), NativeProcessor.AUTO)
-            controller.setPickerVisible(true)
+            controller.setMasterRecipePickerVisible(true)
 
-            awaitCondition { controller.previews.value.size == 3 }
-            assertFalse(controller.previews.value.containsKey(failingId))
-            assertTrue(controller.previews.value.containsKey(catalog[0].id))
-            assertTrue(controller.previews.value.containsKey(catalog[2].id))
-            assertTrue(controller.previews.value.containsKey(catalog[3].id))
+            awaitCondition { controller.masterRecipePreviews.value.size == 3 }
+            assertFalse(controller.masterRecipePreviews.value.containsKey(failingId))
+            assertTrue(controller.masterRecipePreviews.value.containsKey(catalog[0].id))
+            assertTrue(controller.masterRecipePreviews.value.containsKey(catalog[2].id))
+            assertTrue(controller.masterRecipePreviews.value.containsKey(catalog[3].id))
         } finally {
             scope.cancel()
             mainExecutor.shutdownNow()
@@ -345,7 +329,134 @@ class MasterRecipePreviewControllerTest {
     }
 
     @Test
-    fun editorRendererReusesSingleNativeSessionForRecipeThumbnailsAndRespectsClose() {
+    fun samePhotoEditKeepsOldFilmPreviewsUntilReplacedAndHandlesFailureVsCancellation() {
+        val mainExecutor = Executors.newSingleThreadExecutor { Thread(it, "film-stale-main") }
+        val workerExecutor = Executors.newSingleThreadExecutor { Thread(it, "film-stale-worker") }
+        val scope = CoroutineScope(SupervisorJob() + mainExecutor.asCoroutineDispatcher())
+        val (tempFile, photo) = tempPhoto("film-stale-")
+        val ordered = listOf("neutral", "provia", "velvia")
+        val enteredSecondPassProvia = CountDownLatch(1)
+        val releaseSecondPassProvia = CountDownLatch(1)
+        val failVelviaOnSecondPass = AtomicInteger(0)
+        val secondPassEntered = AtomicInteger(0)
+        try {
+            val controller = LookPreviewController(
+                scope = scope,
+                workerDispatcher = workerExecutor.asCoroutineDispatcher(),
+                debounceMs = 0L,
+                recipesProvider = { emptyList() },
+                renderThumbnail = { _, settings, _, _, _ ->
+                    if (settings.exposure > 0.2f) {
+                        if (settings.film == "provia" && secondPassEntered.incrementAndGet() == 1) {
+                            enteredSecondPassProvia.countDown()
+                            check(releaseSecondPassProvia.await(5, TimeUnit.SECONDS))
+                        }
+                        if (settings.film == "velvia" && failVelviaOnSecondPass.get() == 1) {
+                            throw IllegalStateException("Simulated film render failure")
+                        }
+                    }
+                    TestBitmaps.stub()
+                },
+            )
+            controller.updateContext(photo, EditSettings(), NativeProcessor.AUTO, canRender = true)
+            controller.setFilmWindow(ordered, ordered.toSet())
+            controller.setFilmPickerVisible(true)
+            awaitCondition { controller.filmPreviews.value.size == 3 }
+            val initialBitmaps = controller.filmPreviews.value
+
+            // 修改同一张照片的曝光：旧小图必须继续显示，先阻塞在 provia 上模拟中途取消
+            failVelviaOnSecondPass.set(1)
+            controller.updateContext(photo, EditSettings(exposure = 0.5f), NativeProcessor.AUTO, canRender = true)
+            assertTrue(enteredSecondPassProvia.await(5, TimeUnit.SECONDS))
+            // neutral 已替换成新图，provia/velvia 仍保留旧图
+            assertNotSame(initialBitmaps["neutral"], controller.filmPreviews.value["neutral"])
+            assertSame(initialBitmaps["provia"], controller.filmPreviews.value["provia"])
+            assertSame(initialBitmaps["velvia"], controller.filmPreviews.value["velvia"])
+
+            // 模拟主画面忙而取消正在渲染的 provia：被取消不算失败，旧图继续显示
+            controller.updateContext(photo, EditSettings(exposure = 0.5f), NativeProcessor.AUTO, canRender = false)
+            releaseSecondPassProvia.countDown()
+            Thread.sleep(80)
+            assertSame("Cancelled film must keep old preview instead of reverting to icon", initialBitmaps["provia"], controller.filmPreviews.value["provia"])
+
+            // 恢复空闲：provia 重算后换新图；velvia 真正失败则退回图标（移出缓存）
+            controller.updateContext(photo, EditSettings(exposure = 0.5f), NativeProcessor.AUTO, canRender = true)
+            awaitCondition {
+                controller.filmPreviews.value["provia"] !== initialBitmaps["provia"] &&
+                    !controller.filmPreviews.value.containsKey("velvia")
+            }
+            assertEquals(setOf("neutral", "provia"), controller.filmPreviews.value.keys)
+        } finally {
+            releaseSecondPassProvia.countDown()
+            scope.cancel()
+            mainExecutor.shutdownNow()
+            workerExecutor.shutdownNow()
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun filmWindowOnlyRendersVisibleAndNeighborsAndSharedQueueSerializesBothDomainsUnderCap() {
+        val catalog = loadCatalog().selectable().take(4)
+        val mainExecutor = Executors.newSingleThreadExecutor { Thread(it, "shared-main") }
+        val workerExecutor = Executors.newFixedThreadPool(4) { Thread(it, "shared-worker") }
+        val scope = CoroutineScope(SupervisorJob() + mainExecutor.asCoroutineDispatcher())
+        val (tempFile, photo) = tempPhoto("shared-queue-")
+        val orderedFilms = (0 until 16).map { if (it == 0) "neutral" else "film-$it" }
+        val looks = orderedFilms.map { LookChoice(it, it, managed = it.startsWith("film-1")) }
+        val renderedItems = CopyOnWriteArrayList<String>()
+        val inFlight = AtomicInteger(0)
+        val maxConcurrent = AtomicInteger(0)
+        try {
+            val controller = LookPreviewController(
+                scope = scope,
+                workerDispatcher = workerExecutor.asCoroutineDispatcher(),
+                debounceMs = 0L,
+                maxCachedEntries = 6,
+                filmNeighborPadding = 2,
+                recipesProvider = { catalog },
+                renderThumbnail = { _, settings, _, _, _ ->
+                    val current = inFlight.incrementAndGet()
+                    maxConcurrent.accumulateAndGet(current, ::maxOf)
+                    try {
+                        Thread.sleep(10)
+                        renderedItems += (settings.recipeID?.let { "recipe:$it" } ?: "film:${settings.film}")
+                        TestBitmaps.stub()
+                    } finally {
+                        inFlight.decrementAndGet()
+                    }
+                },
+            )
+            controller.updateContext(photo, EditSettings(), NativeProcessor.AUTO, canRender = true, looks = looks)
+            // 同时开启大师配方与胶片列表，验证同一时间合计最多只算一张，且只算胶片可视区及前后各 2 项
+            controller.setFilmWindow(orderedFilms, setOf("neutral", "film-1"))
+            controller.setFilmPickerVisible(true)
+            controller.setMasterRecipePickerVisible(true)
+
+            awaitCondition { renderedItems.size == 8 } // 4 个窗口胶片 (0..3) + 4 个配方
+            assertEquals("Both lists combined must never render more than 1 thumbnail concurrently", 1, maxConcurrent.get())
+            assertFalse("Off-window film must not be rendered", renderedItems.any { it == "film:film-10" || it == "film:film-15" })
+            val totalCached = controller.filmPreviews.value.size + controller.masterRecipePreviews.value.size
+            assertTrue("Combined cache across both domains must respect cap (<= 6), actual=$totalCached", totalCached <= 6)
+
+            // 滑动胶片窗口到尾部：新可视项自动进入渲染
+            controller.setFilmWindow(orderedFilms, setOf("film-14", "film-15"))
+            awaitCondition {
+                controller.filmPreviews.value.containsKey("film-14") &&
+                    controller.filmPreviews.value.containsKey("film-15")
+            }
+            val totalAfterScroll = controller.filmPreviews.value.size + controller.masterRecipePreviews.value.size
+            assertTrue("Cache must stay bounded after scrolling (<= 6), actual=$totalAfterScroll", totalAfterScroll <= 6)
+        } finally {
+            scope.cancel()
+            mainExecutor.shutdownNow()
+            workerExecutor.shutdownNow()
+            tempFile.delete()
+        }
+    }
+
+    @Test
+    fun editorRendererReusesSingleNativeSessionForLookThumbnailsAndRespectsClose() {
         EditorViewModelTestHarness().use { harness ->
             val storage = harness.createStorage()
             val (file, uri) = harness.createTempPhoto("reuse-session.raw")
@@ -469,14 +580,14 @@ class MasterRecipePreviewControllerTest {
             )
             assertEquals(1, engineCreations.get())
 
-            val thumb = renderer.renderRecipeThumbnail(photo, EditSettings(film = "neutral"), NativeProcessor.AUTO)
+            val thumb = renderer.renderLookThumbnail(photo, EditSettings(film = "neutral"), NativeProcessor.AUTO)
             assertNotNull(thumb)
             assertEquals(1, engineCreations.get())
             assertEquals(Triple(192, true, false), previewCalls.last())
 
             val countBeforeCancel = previewCalls.size
             assertNull(
-                renderer.renderRecipeThumbnail(
+                renderer.renderLookThumbnail(
                     photo,
                     EditSettings(film = "neutral"),
                     NativeProcessor.AUTO,
@@ -486,7 +597,7 @@ class MasterRecipePreviewControllerTest {
             assertEquals(countBeforeCancel, previewCalls.size)
 
             renderer.close()
-            assertNull(renderer.renderRecipeThumbnail(photo, EditSettings(film = "neutral"), NativeProcessor.AUTO))
+            assertNull(renderer.renderLookThumbnail(photo, EditSettings(film = "neutral"), NativeProcessor.AUTO))
             assertEquals(countBeforeCancel, previewCalls.size)
         }
     }
@@ -545,17 +656,17 @@ class MasterRecipePreviewControllerTest {
                     else -> harness.defaultRender(work)
                 }
             }.apply {
-                recipeThumbnailHandler = { photo, settings, _, edge, _ ->
-                    assertEquals(MasterRecipePreviewPlanner.THUMBNAIL_LONG_EDGE, edge)
+                lookThumbnailHandler = { photo, settings, _, edge, _ ->
+                    assertEquals(LookPreviewPlanner.THUMBNAIL_LONG_EDGE, edge)
                     assertFalse(Thread.currentThread().name.startsWith("test-vm-main"))
-                    renderCalls += photo.name to requireNotNull(settings.recipeID)
+                    renderCalls += photo.name to (settings.recipeID ?: settings.film)
                     TestBitmaps.stub()
                 }
             }
             val model = harness.createViewModel(
                 renderGateway = gateway,
                 masterRecipesLoader = { catalog },
-                masterRecipePreviewDebounceMs = 0L,
+                lookPreviewDebounceMs = 0L,
             )
             try {
                 harness.onMain { model.importPhoto(uriA) }
@@ -643,32 +754,44 @@ class MasterRecipePreviewControllerTest {
     }
 
     @Test
-    fun canRenderMasterRecipePreviewsYieldsDuringMainCanvasRenderInteractionAndNonRecipeDrafts() {
+    fun canRenderLookPreviewsYieldsDuringMainCanvasRenderInteractionZoomAndNonLookDrafts() {
         EditorViewModelTestHarness().use { harness ->
             val model = harness.createViewModel()
             try {
                 val baseEdits = EditSettings()
                 val idle = EditorState(operation = Operation.NONE, rendering = false, previewResizePending = false, committingAdjustments = false, draft = null)
-                assertTrue("Idle state must allow recipe thumbnails", model.canRenderMasterRecipePreviews(idle))
+                assertTrue("Idle state must allow look thumbnails", model.canRenderLookPreviews(idle))
 
                 val recipeDraftIdle = idle.copy(
                     draft = AdjustmentDraft(group = AdjustmentGroup.RECIPE, original = baseEdits, value = baseEdits, interacting = false),
                 )
-                assertTrue("Idle RECIPE tool draft must allow recipe thumbnails", model.canRenderMasterRecipePreviews(recipeDraftIdle))
+                assertTrue("Idle RECIPE tool draft must allow look thumbnails", model.canRenderLookPreviews(recipeDraftIdle))
 
-                assertFalse("Main-canvas rendering must yield recipe thumbnails", model.canRenderMasterRecipePreviews(recipeDraftIdle.copy(rendering = true)))
-                assertFalse("Preview resize pending must yield recipe thumbnails", model.canRenderMasterRecipePreviews(recipeDraftIdle.copy(previewResizePending = true)))
-                assertFalse("Committing adjustments must yield recipe thumbnails", model.canRenderMasterRecipePreviews(recipeDraftIdle.copy(committingAdjustments = true)))
-                assertFalse("Non-NONE operation must yield recipe thumbnails", model.canRenderMasterRecipePreviews(recipeDraftIdle.copy(operation = Operation.EXPORT)))
+                val lookDraftIdle = idle.copy(
+                    draft = AdjustmentDraft(group = AdjustmentGroup.LOOK, original = baseEdits, value = baseEdits, interacting = false),
+                )
+                assertTrue("Idle LOOK tool draft must allow look thumbnails", model.canRenderLookPreviews(lookDraftIdle))
+
+                assertFalse("Main-canvas rendering must yield look thumbnails", model.canRenderLookPreviews(recipeDraftIdle.copy(rendering = true)))
+                assertFalse("Preview resize pending must yield look thumbnails", model.canRenderLookPreviews(recipeDraftIdle.copy(previewResizePending = true)))
+                assertFalse("Committing adjustments must yield look thumbnails", model.canRenderLookPreviews(recipeDraftIdle.copy(committingAdjustments = true)))
+                assertFalse("Non-NONE operation must yield look thumbnails", model.canRenderLookPreviews(recipeDraftIdle.copy(operation = Operation.EXPORT)))
+                assertFalse("Zoom detail loading must yield look thumbnails", LookPreviewPlanner.canRender(lookDraftIdle, detailBusy = true))
                 assertFalse(
-                    "Interactive slider drag in RECIPE draft must yield recipe thumbnails",
-                    model.canRenderMasterRecipePreviews(
+                    "Interactive slider drag in RECIPE draft must yield look thumbnails",
+                    model.canRenderLookPreviews(
                         idle.copy(draft = AdjustmentDraft(group = AdjustmentGroup.RECIPE, original = baseEdits, value = baseEdits, interacting = true)),
                     ),
                 )
                 assertFalse(
-                    "Other tool drafts (e.g. GEOMETRY) must yield recipe thumbnails",
-                    model.canRenderMasterRecipePreviews(
+                    "Interactive slider drag in LOOK draft must yield look thumbnails",
+                    model.canRenderLookPreviews(
+                        idle.copy(draft = AdjustmentDraft(group = AdjustmentGroup.LOOK, original = baseEdits, value = baseEdits, interacting = true)),
+                    ),
+                )
+                assertFalse(
+                    "Other tool drafts (e.g. GEOMETRY) must yield look thumbnails",
+                    model.canRenderLookPreviews(
                         idle.copy(draft = AdjustmentDraft(group = AdjustmentGroup.GEOMETRY, original = baseEdits, value = baseEdits, interacting = false)),
                     ),
                 )

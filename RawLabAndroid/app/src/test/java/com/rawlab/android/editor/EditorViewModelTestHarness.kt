@@ -214,7 +214,7 @@ internal object TestBitmaps {
 internal class FakeRenderGateway(
     private val handler: (Work, RenderCancellation) -> WorkResult,
 ) : EditorRenderGateway {
-    var recipeThumbnailHandler: (
+    var lookThumbnailHandler: (
         photo: ImportedPhoto,
         settings: EditSettings,
         gpuMode: Int,
@@ -230,13 +230,13 @@ internal class FakeRenderGateway(
         return handler(work, cancellation)
     }
 
-    override fun renderRecipeThumbnail(
+    override fun renderLookThumbnail(
         photo: ImportedPhoto,
         settings: EditSettings,
         gpuMode: Int,
         edge: Int,
         shouldContinue: () -> Boolean,
-    ): Bitmap? = recipeThumbnailHandler(photo, settings, gpuMode, edge, shouldContinue)
+    ): Bitmap? = lookThumbnailHandler(photo, settings, gpuMode, edge, shouldContinue)
 
     override fun releaseDecodedRaster() {
         releaseDecodedRasterCalls.incrementAndGet()
@@ -434,8 +434,10 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         sourceValidator: (ImportedPhoto) -> () -> Unit = { photo -> { check(photo.file.isFile) } },
         retainSystemPhoto: ((Uri) -> Uri)? = { it },
         ioDispatcherOverride: CoroutineDispatcher = ioDispatcher,
-        masterRecipePreviewDispatcher: CoroutineDispatcher = ioDispatcher,
-        masterRecipePreviewDebounceMs: Long = 0L,
+        lookPreviewDispatcher: CoroutineDispatcher = ioDispatcher,
+        lookPreviewDebounceMs: Long = 0L,
+        lookPreviewMaxCachedEntries: Int = LookPreviewPlanner.DEFAULT_MAX_CACHED_ENTRIES,
+        lookPreviewNeighborPadding: Int = LookPreviewPlanner.DEFAULT_FILM_NEIGHBOR_PADDING,
         referenceRenderGateway: EditorReferenceRenderGateway = DefaultReferenceRenderGateway(storage),
         referenceDispatcher: CoroutineDispatcher? = ioDispatcher,
         albumPhotosLoader: () -> List<com.rawlab.android.photo.AlbumPhoto> = { emptyList() },
@@ -548,8 +550,10 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 )
             },
             viewportTilePlanner = tilePlanner,
-            masterRecipePreviewDispatcher = masterRecipePreviewDispatcher,
-            masterRecipePreviewDebounceMs = masterRecipePreviewDebounceMs,
+            lookPreviewDispatcher = lookPreviewDispatcher,
+            lookPreviewDebounceMs = lookPreviewDebounceMs,
+            lookPreviewMaxCachedEntries = lookPreviewMaxCachedEntries,
+            lookPreviewNeighborPadding = lookPreviewNeighborPadding,
             referenceRenderGateway = referenceRenderGateway,
             referenceDispatcher = referenceDispatcher,
             albumPhotosLoader = albumPhotosLoader,
@@ -636,8 +640,10 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         detailDebounceDelayMs: Long = 50L,
         detailOverscanRing: Int = 0,
         sourceValidator: (ImportedPhoto) -> () -> Unit = { photo -> { check(photo.file.isFile) } },
-        masterRecipePreviewDispatcher: CoroutineDispatcher = ioDispatcher,
-        masterRecipePreviewDebounceMs: Long = 0L,
+        lookPreviewDispatcher: CoroutineDispatcher = ioDispatcher,
+        lookPreviewDebounceMs: Long = 0L,
+        lookPreviewMaxCachedEntries: Int = LookPreviewPlanner.DEFAULT_MAX_CACHED_ENTRIES,
+        lookPreviewNeighborPadding: Int = LookPreviewPlanner.DEFAULT_FILM_NEIGHBOR_PADDING,
         referenceRenderGateway: EditorReferenceRenderGateway = DefaultReferenceRenderGateway(storage),
         referenceDispatcher: CoroutineDispatcher? = ioDispatcher,
         albumPhotosLoader: () -> List<com.rawlab.android.photo.AlbumPhoto> = { emptyList() },
@@ -672,8 +678,10 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                 detailDebounceDelayMs = detailDebounceDelayMs,
                 detailOverscanRing = detailOverscanRing,
                 sourceValidator = sourceValidator,
-                masterRecipePreviewDispatcher = masterRecipePreviewDispatcher,
-                masterRecipePreviewDebounceMs = masterRecipePreviewDebounceMs,
+                lookPreviewDispatcher = lookPreviewDispatcher,
+                lookPreviewDebounceMs = lookPreviewDebounceMs,
+                lookPreviewMaxCachedEntries = lookPreviewMaxCachedEntries,
+                lookPreviewNeighborPadding = lookPreviewNeighborPadding,
                 referenceRenderGateway = referenceRenderGateway,
                 referenceDispatcher = referenceDispatcher,
                 albumPhotosLoader = albumPhotosLoader,
