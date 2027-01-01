@@ -44,7 +44,7 @@ public partial class MainWindow
         {
             CancelParameterInputs();
             CancelViewingInput();
-            if (!ResolveTransformDraft() || !await FlushSaveEditsAsync()) return;
+            if (!ResolveTransformDraft() || !await FlushSaveEditsOrConfirmSwitchPhotoAsync()) return;
             if (documentController.Exporting || documentController.Closing || UpdateInstallationActive) return;
             OpenFile(entry.Path, entry.Thumbnail);
         }
@@ -60,7 +60,7 @@ public partial class MainWindow
         RefreshPhotoMarks();
         CancelParameterInputs();
         CancelViewingInput();
-        if (!ResolveTransformDraft() || !await FlushSaveEditsAsync()) return;
+        if (!ResolveTransformDraft() || !await FlushSaveEditsOrConfirmSwitchPhotoAsync()) return;
         if (documentController.Exporting || documentController.Closing || UpdateInstallationActive) return;
         OpenFile(entry.Path, entry.Thumbnail);
     }
@@ -71,7 +71,7 @@ public partial class MainWindow
         {
             CancelParameterInputs();
             CancelViewingInput();
-            if (!ResolveTransformDraft() || !await FlushSaveEditsAsync()) return;
+            if (!ResolveTransformDraft() || !await FlushSaveEditsOrConfirmSwitchPhotoAsync()) return;
             if (documentController.Exporting || documentController.Closing || UpdateInstallationActive) return;
             OpenFile(photo.Path, photo.Thumbnail);
         }
