@@ -76,6 +76,10 @@ public final class MacEditPersistence: @unchecked Sendable {
         }
     }
 
+    deinit {
+        EditStoreBackfillCoordinator.shared.stop(ownerID: ObjectIdentifier(self))
+    }
+
     private static func makeLegacyV1Encoder() -> JSONEncoder { EditRecordCodec.encoder(legacyV1: true) }
 
     private static func encodeRecord(_ identity: OriginalFileIdentity, state: PhotoEditState) throws -> Data {
@@ -99,20 +103,25 @@ public final class MacEditPersistence: @unchecked Sendable {
     }
 
     private static func tryParseMigration(_ data: Data?, identity: OriginalFileIdentity) -> StoredMigration? {
-        EditRecordCodec.parseMigration(data, flavor: .mac, isMac: true) { $0 == identity }
+        EditRecordCodec.parseMigration(data, flavor: .mac, isMac: true) { $0.matchesSameFile(as: identity) }
     }
 
-    public func state(for url: URL) throws -> PhotoEditState? { try readState(for: url).state }
-    public func readState(for url: URL) throws -> MacPhotoEditRecord {
+    public func state(for url: URL, allowCloudDownload: Bool = false) throws -> PhotoEditState? {
+        try readState(for: url, allowCloudDownload: allowCloudDownload).state
+    }
+    public func readState(for url: URL, allowCloudDownload: Bool = false) throws -> MacPhotoEditRecord {
         let identity = try OriginalFileIdentity(url)
-        if let sqlStore { return try coreSnapshot(identity: identity, sqlStore: sqlStore) }
+        if let sqlStore {
+            return try resolveCoreSnapshot(identity: identity, sqlStore: sqlStore, allowCloudDownload: allowCloudDownload)
+                .record.repairingLegacyNormalX3f().record
+        }
         return try snapshot(identity: identity, registry: try core.readEnvelope())
     }
     @discardableResult
-    public func repairLegacyNormalX3fOnOpen(for url: URL) throws -> OpenX3fRepairResult<MacPhotoEditRecord> {
+    public func repairLegacyNormalX3fOnOpen(for url: URL, allowCloudDownload: Bool = false) throws -> OpenX3fRepairResult<MacPhotoEditRecord> {
         let identity = try OriginalFileIdentity(url)
         if let sqlStore {
-            let initial = try rawCoreSnapshot(identity: identity, sqlStore: sqlStore)
+            let initial = try resolveCoreSnapshot(identity: identity, sqlStore: sqlStore, allowCloudDownload: allowCloudDownload).record
             let checked = initial.repairingLegacyNormalX3f()
             guard checked.changed else { return OpenX3fRepairResult(record: initial, repaired: false) }
             do {
@@ -275,7 +284,7 @@ public final class MacEditPersistence: @unchecked Sendable {
         return EditorAdjustmentRules.isModified(scope: .all, snapshot: repaired, context: ctx) ? stateRevisionDigest(for: repaired) : nil
     }
 
-    private static func prepareRecordsChanged(_ changes: [String: MacPhotoEditRecord]) -> PreparedRecordsChange? {
+    static func prepareRecordsChanged(_ changes: [String: MacPhotoEditRecord]) -> PreparedRecordsChange? {
         guard !changes.isEmpty else { return nil }
         var revisions = [String: String](), identities = [String: (UInt64, Date, UInt64)]()
         for (path, record) in changes {
@@ -285,7 +294,7 @@ public final class MacEditPersistence: @unchecked Sendable {
         return PreparedRecordsChange(changes: changes, editedRevisions: revisions, fileIdentities: identities)
     }
 
-    private func postPreparedRecordsChanged(_ prepared: PreparedRecordsChange?) {
+    func postPreparedRecordsChanged(_ prepared: PreparedRecordsChange?) {
         guard let prepared else { return }
         NotificationCenter.default.post(name: Self.didChangeRecordsNotification, object: nil, userInfo: [
             Self.directoryPathUserInfoKey: canonicalDirectoryPath, Self.changedRecordsUserInfoKey: prepared.changes,
@@ -408,10 +417,10 @@ public final class MacEditPersistence: @unchecked Sendable {
         return result
     }
 
-    private func rawSnapshot(identity: OriginalFileIdentity, registry: EditRegistryEnvelope) throws -> MacPhotoEditRecord {
+    func rawSnapshot(identity: OriginalFileIdentity, registry: EditRegistryEnvelope) throws -> MacPhotoEditRecord {
         guard let raw = registry.records[identity.path] else { return MacPhotoEditRecord(identity: identity, state: nil) }
         let record = try Self.parseRecord(raw)
-        return MacPhotoEditRecord(identity: identity, state: record.identity == identity ? record.state : nil)
+        return MacPhotoEditRecord(identity: identity, state: record.identity.matchesSameFile(as: identity) ? record.state : nil)
     }
 
     private func snapshot(identity: OriginalFileIdentity, registry: EditRegistryEnvelope) throws -> MacPhotoEditRecord {

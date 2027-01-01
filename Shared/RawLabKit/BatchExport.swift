@@ -1095,7 +1095,7 @@ public struct MacBatchExportJob: Codable {
     public typealias X3fModeResolver = (URL) throws -> X3fMode
     public static func x3fModeResolver(store: MacEditPersistence? = nil, directory: URL = MacEditPersistence.defaultDirectory,
                                       defaultMode: @escaping (URL) throws -> X3fMode = { try BatchExportEnvironment.defaultX3fMode($0) }) -> X3fModeResolver {
-        { url in let p = try store ?? MacEditPersistence(directory: directory); return try p.state(for: url)?.settings.x3fMode ?? defaultMode(url) }
+        { url in let p = try store ?? MacEditPersistence(directory: directory); return try p.state(for: url, allowCloudDownload: true)?.settings.x3fMode ?? defaultMode(url) }
     }
     public static func resolveX3fMode(for input: URL) throws -> X3fMode { try x3fModeResolver()(input) }
     public func snapshot(for item: MacBatchExportItem, resolveX3fMode: X3fModeResolver = Self.resolveX3fMode(for:)) throws -> MacBatchFrozenSettings {

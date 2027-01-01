@@ -2429,6 +2429,9 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             try FileManager.default.createDirectory(at: backupRoot, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: backupRoot) }
             try StoreBackupChecks.run(root: backupRoot)
+            try PhotoIdentityChecks.run(root: backupRoot)
+            try PhotoIdentityFlowChecks.run(root: backupRoot)
+            try PhotoIdentityRegressionChecks.run(root: backupRoot)
         }
     }
 }

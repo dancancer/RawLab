@@ -5,6 +5,8 @@ public struct CoreBackendError: Error, Sendable {
     public let reason: String
     public let message: String
 
+    public var isCancelled: Bool { reason == "cancelled" }
+
     public init(status: Int32, reason: String = "", message: String) {
         self.status = status
         self.reason = reason
@@ -242,6 +244,102 @@ public struct CoreEditStoreRecoveryNotice: Equatable, Sendable {
     }
 }
 
+public enum CoreEditResolutionKind: String, Equatable, Sendable {
+    case exact
+    case relinked
+    case copied
+    case needsDecision = "needs_decision"
+    case none
+}
+
+public struct CoreEditResolveResult: Sendable {
+    public let resolution: CoreEditResolutionKind
+    public let found: Bool
+    public let matchedFromKey: String
+    public let copiedSnapshotCount: Int
+    public let record: CoreEditStoreEntry?
+    public let previousRecord: CoreEditStoreEntry?
+    public let currentFingerprint: String
+
+    public init(
+        resolution: CoreEditResolutionKind,
+        found: Bool,
+        matchedFromKey: String = "",
+        copiedSnapshotCount: Int = 0,
+        record: CoreEditStoreEntry? = nil,
+        previousRecord: CoreEditStoreEntry? = nil,
+        currentFingerprint: String = ""
+    ) {
+        self.resolution = resolution
+        self.found = found
+        self.matchedFromKey = matchedFromKey
+        self.copiedSnapshotCount = copiedSnapshotCount
+        self.record = record
+        self.previousRecord = previousRecord
+        self.currentFingerprint = currentFingerprint
+    }
+}
+
+public struct CoreEditIndexEntry: Equatable, Sendable {
+    public let photoKey: String
+    public let lookupKey: String
+    public let fileSize: UInt64
+    public let mtimeNs: Int64
+    public let hasEdit: Bool
+    public let hasSnapshots: Bool
+
+    public init(
+        photoKey: String,
+        lookupKey: String,
+        fileSize: UInt64,
+        mtimeNs: Int64,
+        hasEdit: Bool,
+        hasSnapshots: Bool
+    ) {
+        self.photoKey = photoKey
+        self.lookupKey = lookupKey
+        self.fileSize = fileSize
+        self.mtimeNs = mtimeNs
+        self.hasEdit = hasEdit
+        self.hasSnapshots = hasSnapshots
+    }
+}
+
+public struct CoreEditIndexList: Equatable, Sendable {
+    public let entries: [CoreEditIndexEntry]
+    public let candidateSizes: [UInt64]
+
+    public init(entries: [CoreEditIndexEntry], candidateSizes: [UInt64]) {
+        self.entries = entries
+        self.candidateSizes = candidateSizes
+    }
+}
+
+public struct CoreEditBackfillStepResult: Equatable, Sendable {
+    public let processed: Int
+    public let updated: Int
+    public let skippedMissing: Int
+    public let skippedCloudOnly: Int
+    public let remainingEstimate: Int
+    public let doneForSession: Bool
+
+    public init(
+        processed: Int,
+        updated: Int,
+        skippedMissing: Int,
+        skippedCloudOnly: Int,
+        remainingEstimate: Int,
+        doneForSession: Bool
+    ) {
+        self.processed = processed
+        self.updated = updated
+        self.skippedMissing = skippedMissing
+        self.skippedCloudOnly = skippedCloudOnly
+        self.remainingEstimate = remainingEstimate
+        self.doneForSession = doneForSession
+    }
+}
+
 public protocol CoreEditStoreInstance: AnyObject {
     func notifySequence() throws -> UInt64
     func getEdit(photoKey: String, includeTombstone: Bool) throws -> CoreEditStoreEntry?
@@ -258,11 +356,19 @@ public protocol CoreEditStoreInstance: AnyObject {
     func deleteSnapshot(snapshotID: String) throws -> Bool
     func backupIfDue() throws -> CoreEditStoreBackupResult?
     func takeRecoveryNotice() throws -> CoreEditStoreRecoveryNotice?
+    func resolveEdit(photoKey: String, currentIdentityJSON: String?, allowCloudDownload: Bool) throws -> CoreEditResolveResult?
+    func resolveEditDecision(photoKey: String, currentIdentityJSON: String?, currentFingerprint: String?, adoptPrevious: Bool) throws -> CoreEditResolveResult?
+    func listEditIndex() throws -> CoreEditIndexList?
+    func backfillStep(maxItems: UInt32, shouldCancel: (() -> Bool)?) throws -> CoreEditBackfillStepResult?
 }
 
 public extension CoreEditStoreInstance {
     func backupIfDue() throws -> CoreEditStoreBackupResult? { nil }
     func takeRecoveryNotice() throws -> CoreEditStoreRecoveryNotice? { nil }
+    func resolveEdit(photoKey: String, currentIdentityJSON: String?, allowCloudDownload: Bool) throws -> CoreEditResolveResult? { nil }
+    func resolveEditDecision(photoKey: String, currentIdentityJSON: String?, currentFingerprint: String?, adoptPrevious: Bool) throws -> CoreEditResolveResult? { nil }
+    func listEditIndex() throws -> CoreEditIndexList? { nil }
+    func backfillStep(maxItems: UInt32, shouldCancel: (() -> Bool)?) throws -> CoreEditBackfillStepResult? { nil }
 }
 
 public protocol CoreEditStoreFactory: AnyObject {

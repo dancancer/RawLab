@@ -558,6 +558,13 @@ final class EditorModel {
         try $0.prepare(payload: $1, targets: $2, action: .preset)
     }
     @ObservationIgnored var confirmUnusableRecordReset: ((URL, String) -> Bool)?
+    @ObservationIgnored var confirmContentChangedDecision: ((URL) -> PhotoContentChangedDecision?)?
+    @ObservationIgnored var confirmBatchContentChangedDecision: ((Int, [URL]) -> Bool?)?
+    @ObservationIgnored var isCloudOnlyPhoto: (URL) -> Bool = EditorModel.defaultIsCloudOnlyPhoto
+    @ObservationIgnored var materializeCloudOnlyPhoto: (URL) throws -> Void = EditorModel.defaultMaterializeCloudOnlyPhoto
+    @ObservationIgnored var collectionExportCancelFlag: BatchContentCheckCancelFlag?
+    @ObservationIgnored let photoIdentityBackfillInitialDelay: TimeInterval
+    @ObservationIgnored let photoIdentityBackfillWriteDebounceDelay: TimeInterval
     // 保存失败时关闭窗口、退出程序或切换照片的确认框钩子（供测试拦截）
     @ObservationIgnored var confirmDiscardUnsavedChanges: ((_ confirmTitle: String, _ reason: String?) -> Bool)?
     @ObservationIgnored var unsavedDeparturePromptActive = false
@@ -588,9 +595,13 @@ final class EditorModel {
          aiModelManager: AIModelPackageManager = EditorModel.sharedAIModelManager,
          aiModelAccessTracker: AIModelAccessTracker = .shared,
          lookLivePreviewsDefaults: UserDefaults = .standard,
+         backfillInitialDelay: TimeInterval = 5.0,
+         backfillWriteDebounceDelay: TimeInterval = 2.0,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
         RawLabNativeBootstrap.registerAll()
         RenderEngine.warmDefaultLensDatabase()
+        self.photoIdentityBackfillInitialDelay = backfillInitialDelay
+        self.photoIdentityBackfillWriteDebounceDelay = backfillWriteDebounceDelay
         self.aiModelManager = aiModelManager
         self.aiModelAccessTracker = aiModelAccessTracker
         self.lookLivePreviewsDefaults = lookLivePreviewsDefaults
@@ -729,6 +740,9 @@ final class EditorModel {
     }
 
     func activateEditStore(_ store: MacEditPersistence) {
+        if let old = editStore, old !== store {
+            old.stopPhotoIdentityBackfill()
+        }
         editStore = store
         store.setOnPossibleRecovery { [weak self, weak store] in
             store?.takeRecoveryNoticeAsync { notice, _ in
@@ -740,9 +754,15 @@ final class EditorModel {
         }
         consumeEditStoreRecoveryNotice()
         store.startDailyBackup()
+        store.setPhotoIdentityBackfillPaused(exporting)
+        store.startPhotoIdentityBackfill(
+            initialDelay: photoIdentityBackfillInitialDelay,
+            writeDebounceDelay: photoIdentityBackfillWriteDebounceDelay
+        )
     }
 
     deinit {
+        editStore?.stopPhotoIdentityBackfill()
         aiModelStateCancellable?.cancel()
         aiModelAccessCancellable?.cancel()
         memoryPressureSource?.cancel()

@@ -179,6 +179,7 @@
 "不支持此照片、外观或处理方式。请检查文件兼容性和处理设置。" = "Dieses Foto, dieser Look oder diese Verarbeitungsart wird nicht unterstützt. Prüfen Sie die Dateikompatibilität und Verarbeitungseinstellungen.";
 "不是支持的 RAW 文件" = "Keine unterstützte RAW-Datei";
 "不是支持的图像文件" = "Nicht unterstützte Bilddatei";
+"不沿用" = "Nicht übernehmen";
 "不能覆盖原始文件。" = "Die Originaldatei kann nicht überschrieben werden.";
 "不适用" = "Nicht anwendbar";
 "不透明度" = "Deckkraft";
@@ -336,6 +337,7 @@
 "关闭观察层" = "Kontrollansicht aus";
 "关闭镜头选择" = "Objektivauswahl schließen";
 "其他" = "Andere";
+"其余照片也这样处理" = "Für übrige Fotos genauso verfahren";
 "兼容导入" = "Kompatibilitätsimport";
 "兼容导入 · 未验证" = "Kompatibel · Ungeprüft";
 "内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。" = "Nicht genügend Speicher für diesen HDR-Vorgang (benötigt %@, verfügbar %@). Versuchen Sie den Export als SDR oder eine kleinere Größe.";
@@ -1005,6 +1007,7 @@
 "最终导出：%@ 张" = "Endgültiger Export · Fotos: %@";
 "最近使用" = "Zuletzt verwendet";
 "最近由 Agent 调整" = "Letzte Agent-Bearbeitung";
+"有 %@ 张照片的内容变了" = "Der Inhalt von %@ Fotos hat sich geändert";
 "有可用更新" = "Update verfügbar";
 "有多个匹配镜头，请手动选择" = "Mehrere passende Objektive; bitte manuell auswählen";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "Die Modelldatei wurde auf dem Server nicht gefunden (HTTP 404). Versuche es später erneut oder aktualisiere die App.";
@@ -1185,6 +1188,8 @@
 "没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "Die Bearbeitungsbibliothek wurde nicht gefunden und aus dem Backup vom %@ wiederhergestellt. Danach vorgenommene Anpassungen könnten verloren sein.";
 "没有被忽略或不支持的项。" = "Keine übersprungenen oder nicht unterstützten Elemente.";
 "油润复古 · 城市胶片" = "Sattes Vintage · urbaner Filmlook";
+"沿用" = "Übernehmen";
+"沿用之前的调整？" = "Vorherige Anpassungen übernehmen?";
 "洋红" = "Magenta";
 "洋红 (M)" = "Magenta (M)";
 "洋红色" = "Magentatöne";
@@ -1587,6 +1592,7 @@
 "返回调整后" = "Nachher anzeigen";
 "返回选片集合" = "Zur Fotosammlung zurück";
 "还是不对？可以重新画框，或者退回到开头，直接点物体。" = "Stimmt es noch nicht? Ziehen Sie einen neuen Rahmen, oder gehen Sie ganz zurück und klicken Sie auf das Objekt.";
+"这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。" = "Der Inhalt des Fotos an diesem Ort hat sich geändert: Es wurde möglicherweise von einer anderen App verändert oder durch ein anderes Foto ersetzt.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Diese Änderungen wurden noch nicht angewendet. Wenden Sie sie an und verlassen Sie die Bearbeitung, verwerfen Sie sie oder bearbeiten Sie weiter.";
 "这台 Mac 不支持选择主体。" = "„Motiv auswählen“ wird auf diesem Mac nicht unterstützt.";
 "这次的边缘没有修细，可以用画笔修整。" = "Die Kanten wurden diesmal nicht verfeinert. Sie können sie mit dem Pinsel nachbessern.";

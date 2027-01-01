@@ -100,7 +100,7 @@ final class MacHDRBatchPreparation {
     }
     func prepare(_ item: MacBatchExportItem,ordinal: Int,format: ExportFormat,longEdge: Int?,outputSharpening: OutputSharpening? = nil,jpegQuality: Int? = nil,sourceIsHDR: Bool? = nil,sdrFallback: Bool = false) throws -> MacBatchFrozenSettings {
         guard try OriginalFileIdentity(item.input)==item.identity else { throw BatchExportFailure.changedInput }
-        let record=try store.readState(for:item.input)
+        let record=try store.readState(for:item.input, allowCloudDownload: true)
         let raster=RenderEngine.isRasterInput(item.input)
         var fallback=sdrFallback
         let sourceIsHDR=try sourceIsHDR ?? (probeHDRSource(item.input,{ fallback=true }) != nil)
