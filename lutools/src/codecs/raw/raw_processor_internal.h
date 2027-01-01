@@ -124,6 +124,17 @@ inline std::string formatLibRawStageError(
     return out;
 }
 
+inline std::string formatLibRawToleratedErrorNotice(LibRaw& raw, int errCount) {
+    std::string out = "RAW decoder reported " + std::to_string(errCount) +
+        " minor data error(s) (tolerated <= " + std::to_string(kMaxToleratedRawErrorCount);
+    if (const char* dec = raw.unpack_function_name(); dec && *dec) {
+        out += ", decoder=";
+        out += dec;
+    }
+    out += ")";
+    return out;
+}
+
 class RawCancellationScope {
     LibRaw& raw_;
     ProcessingCancellation cancellation_ = processingCancellation;
@@ -583,6 +594,7 @@ private:
     bool displayReferred_ = false;
     std::string lastError_;
     std::string unpackFailureDetail_;
+    std::string unpackNotice_;
     std::string filepath_;
     std::string cameraMake_;
     std::string cameraModel_;
