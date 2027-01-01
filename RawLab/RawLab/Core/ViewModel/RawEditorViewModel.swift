@@ -295,14 +295,14 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         get { statusState.isBusy }
         set {
             let was = statusState.isBusy; statusState.isBusy = newValue
-            if newValue { bumpLookPreviewCancelEpoch() } else if was { pumpNextLookPreview() }
+            if newValue { bumpLookPreviewCancelEpoch(); cancelAutoAdjust() } else if was { pumpNextLookPreview() }
         }
     }
     var isExportingHDR: Bool {
         get { exportState.isExportingHDR }
         set {
             let was = exportState.isExportingHDR; exportState.isExportingHDR = newValue
-            if newValue { bumpLookPreviewCancelEpoch() } else if was { pumpNextLookPreview() }
+            if newValue { bumpLookPreviewCancelEpoch(); cancelAutoAdjust() } else if was { pumpNextLookPreview() }
         }
     }
     var hdrExportProgress: Double? {
@@ -552,7 +552,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
             InspectionOverlayRenderer.shared.clear()
             clearSharpenMaskPreviewCache(); clearCaptureSharpeningMaskPreviewCache()
             clearLocalMaskOverlayCache()
-            clearAllLookPreviews()
+            clearAllLookPreviews(); cancelAutoAdjust()
             clearReferenceView(evictCache: true)
             editSnapshots = []
             quarantinedEditSnapshots = []
@@ -789,7 +789,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         }
         clearSharpenMaskPreviewCache(); clearCaptureSharpeningMaskPreviewCache()
         clearLocalMaskOverlayCache()
-        clearAllLookPreviews()
+        clearAllLookPreviews(); cancelAutoAdjust()
     }
 
     @ObservationIgnored let lookPreviewState = LookPreviewRuntimeState()

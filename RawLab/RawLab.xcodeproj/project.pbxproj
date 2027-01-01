@@ -61,7 +61,7 @@
 		AB2300000000000000000001 /* EditorResetTransaction.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2300000000000000000002 /* EditorResetTransaction.swift */; };
 		AB2400000000000000000001 /* HDRResourceNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2400000000000000000002 /* HDRResourceNotice.swift */; };
         A8D1A6000000000000000001 /* ErrorDiagnostics+iOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D1A6000000000000000002; };
-        A8CACE000000000000000003 /* ContentView+AutoExposure.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8CACE000000000000000004; };
+        A8CACE000000000000000003 /* ContentView+AutoAdjust.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8CACE000000000000000004; };
         D01800000000000000000001 /* ProcessorError.swift in Sources */ = {isa = PBXBuildFile; fileRef = D01800000000000000000011; };
         D12000000000000000000003 /* LUTCompatibilityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12000000000000000000013; };
         D12000000000000000000004 /* LUTCompatibilityPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12000000000000000000014; };
@@ -125,6 +125,7 @@
 		D00200000000000000000022 /* Sony2FujiProcessor+HDRExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00200000000000000000032; };
 		D00200000000000000000023 /* Sony2FujiProcessor+PreviewOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00200000000000000000033; };
 		D00200000000000000000024 /* Sony2FujiProcessor+WBAndStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00200000000000000000034; };
+		AA2230000000000000000001 /* Sony2FujiProcessor+AutoAdjust.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2230000000000000000002; };
 		D00200000000000000000002 /* LensControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00200000000000000000012; };
         AB2000000000000000000001 /* master-recipes.json in Resources */ = {isa = PBXBuildFile; fileRef = AB2000000000000000000011; };
         AB2000000000000000000002 /* MasterRecipes in Resources */ = {isa = PBXBuildFile; fileRef = AB2000000000000000000012; };
@@ -173,6 +174,7 @@
 		D883E2F5F205AC0EFBF9C319 /* Core/ViewModel/RawEditorViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BBA826F203D41BCC1DF31C0 /* Core/ViewModel/RawEditorViewModel.swift */; };
 		F985B27612A241E0BF2D3B6E /* Core/ViewModel/RawEditorViewModel+LUT.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEE59480F18546D2BD9AEB9E /* Core/ViewModel/RawEditorViewModel+LUT.swift */; };
 		LP2230000000000000000001 /* Core/ViewModel/RawEditorViewModel+LookPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = LP2230000000000000000002 /* Core/ViewModel/RawEditorViewModel+LookPreviews.swift */; };
+		AA2230000000000000000003 /* Core/ViewModel/RawEditorViewModel+AutoAdjust.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2230000000000000000004 /* Core/ViewModel/RawEditorViewModel+AutoAdjust.swift */; };
 		8F3A1B2C3D4E5F6789012345 /* Core/RawProcessing/Sony2FujiProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F3A1B2C3D4E5F6789012346 /* Core/RawProcessing/Sony2FujiProcessor.swift */; };
 		8F3A1B2C3D4E5F678901234F /* Core/RawProcessing/Sony2FujiProcessor+Helpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F3A1B2C3D4E5F6789012350 /* Core/RawProcessing/Sony2FujiProcessor+Helpers.swift */; };
 		8F3A1B2C3D4E5F678901234B /* sony2fuji.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8F3A1B2C3D4E5F678901234A /* sony2fuji.xcframework */; };
@@ -329,7 +331,7 @@
 		AB2300000000000000000002 /* EditorResetTransaction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorResetTransaction.swift; sourceTree = "<group>"; };
 		AB2400000000000000000002 /* HDRResourceNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HDRResourceNotice.swift; sourceTree = "<group>"; };
         A8D1A6000000000000000002 /* ErrorDiagnostics+iOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/Core/Persistence/ErrorDiagnostics+iOS.swift"; sourceTree = SOURCE_ROOT; };
-        A8CACE000000000000000004 /* ContentView+AutoExposure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/Editor/ContentView+AutoExposure.swift"; sourceTree = SOURCE_ROOT; };
+        A8CACE000000000000000004 /* ContentView+AutoAdjust.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RawLab/UI/Editor/ContentView+AutoAdjust.swift"; sourceTree = SOURCE_ROOT; };
         D01800000000000000000011 /* ProcessorError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Errors/ProcessorError.swift"; sourceTree = "<group>"; };
         D12000000000000000000013 /* LUTCompatibilityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LUTCompatibilityView.swift; path = "../Shared/RawLabAppleUI/LUTCompatibilityView.swift"; sourceTree = SOURCE_ROOT; };
         D12000000000000000000014 /* LUTCompatibilityPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LUTCompatibilityPreview.swift; path = "../Shared/RawLabAppleUI/LUTCompatibilityPreview.swift"; sourceTree = SOURCE_ROOT; };
@@ -396,6 +398,7 @@
 		D00200000000000000000032 /* Sony2FujiProcessor+HDRExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+HDRExport.swift"; sourceTree = "<group>"; };
 		D00200000000000000000033 /* Sony2FujiProcessor+PreviewOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+PreviewOutput.swift"; sourceTree = "<group>"; };
 		D00200000000000000000034 /* Sony2FujiProcessor+WBAndStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+WBAndStats.swift"; sourceTree = "<group>"; };
+		AA2230000000000000000002 /* Sony2FujiProcessor+AutoAdjust.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+AutoAdjust.swift"; sourceTree = "<group>"; };
 		D00200000000000000000012 = {
 			path = "RawLab/UI/Controls/LensControls.swift";
 			isa = PBXFileReference;
@@ -512,6 +515,7 @@
 		ED52E5E1D6C957F64808BB11 /* RawLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RawLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FEE59480F18546D2BD9AEB9E /* Core/ViewModel/RawEditorViewModel+LUT.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "RawEditorViewModel+LUT.swift"; sourceTree = "<group>"; };
 		LP2230000000000000000002 /* Core/ViewModel/RawEditorViewModel+LookPreviews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "RawEditorViewModel+LookPreviews.swift"; sourceTree = "<group>"; };
+		AA2230000000000000000004 /* Core/ViewModel/RawEditorViewModel+AutoAdjust.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "RawEditorViewModel+AutoAdjust.swift"; sourceTree = "<group>"; };
 		8F3A1B2C3D4E5F6789012346 /* Core/RawProcessing/Sony2FujiProcessor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Sony2FujiProcessor.swift; sourceTree = "<group>"; };
 		8F3A1B2C3D4E5F6789012350 /* Core/RawProcessing/Sony2FujiProcessor+Helpers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+Helpers.swift"; sourceTree = "<group>"; };
 		8F3A1B2C3D4E5F6789012348 /* Support/RawLab-Bridging-Header.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = "RawLab-Bridging-Header.h"; sourceTree = "<group>"; };
@@ -848,6 +852,7 @@
 				D00200000000000000000032,
 				D00200000000000000000033,
 				D00200000000000000000034,
+				AA2230000000000000000002,
 				C92000010000000000000011 /* Sony2FujiProcessor+CaptureSharpening.swift */,
 			);
 			sourceTree = "<group>";
@@ -920,6 +925,7 @@
 				893AFB855B8D4C46BF182760,
 				FEE59480F18546D2BD9AEB9E,
 				LP2230000000000000000002,
+				AA2230000000000000000004,
 				D12100000000000000000011,
 				B758D0C14F064CEE5F00429C,
 			);
@@ -951,7 +957,7 @@
 				BC5C34A8A7921C28815B456C /* RecentPhotosView.swift */,
 				DD3505B3ADF23CAE93A7CB1B /* IOSPhotoPreviews.swift */,
 				A8D1A6000000000000000002 /* ErrorDiagnostics+iOS.swift */,
-				A8CACE000000000000000004 /* ContentView+AutoExposure.swift */,
+				A8CACE000000000000000004 /* ContentView+AutoAdjust.swift */,
 				8F7749DA9EDF45519E2428F1 /* App */,
 				1CBDC5191AF9405F9B637414 /* UI */,
 				03C5C556CA624B7388F5A53F /* Core */,
@@ -1531,7 +1537,7 @@
 				48A79A4AFAD8F440EB66F59D /* RecentPhotosView.swift in Sources */,
 				A507CACF596001C4E19E65F9 /* IOSPhotoPreviews.swift in Sources */,
 				A8D1A6000000000000000001 /* ErrorDiagnostics+iOS.swift in Sources */,
-				A8CACE000000000000000003 /* ContentView+AutoExposure.swift in Sources */,
+				A8CACE000000000000000003 /* ContentView+AutoAdjust.swift in Sources */,
 				B1A96AA5B2105EE294EE532E,
 				0993BD6D24DC56B2A37EE51B,
 				905511E55B785785A2181EC4,
@@ -1625,6 +1631,7 @@
 				7A32C02543E94D8D8AD059DA,
 				F985B27612A241E0BF2D3B6E,
 				LP2230000000000000000001,
+				AA2230000000000000000003,
 				2A9B3E15E0704167ABE93960,
 				D00100000000000000000003,
 				D00100000000000000000004,
@@ -1638,6 +1645,7 @@
 				D00200000000000000000022,
 				D00200000000000000000023,
 				D00200000000000000000024,
+				AA2230000000000000000001,
 				D00200000000000000000002,
 				5D16F3E6AA9AE3153F10EA01,
 				22C5A9E739A2E127D0BA221C,

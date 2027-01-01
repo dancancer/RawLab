@@ -283,6 +283,10 @@
       "formats": [],
       "source": "HDR 模式暂不支持此工具。"
     },
+    "HDR 模式暂不支持自动调整。": {
+      "formats": [],
+      "source": "HDR 模式暂不支持自动调整。"
+    },
     "HDR 照片需要 macOS 15 或 iOS 18 及以上版本。": {
       "formats": [],
       "source": "HDR 照片需要 macOS 15 或 iOS 18 及以上版本。"
@@ -895,6 +899,10 @@
     "传输格式": {
       "formats": [],
       "source": "传输格式"
+    },
+    "伪红外模式暂不支持自动调整。": {
+      "formats": [],
+      "source": "伪红外模式暂不支持自动调整。"
     },
     "伪红外（旧版）": {
       "formats": [],
@@ -3464,6 +3472,12 @@
       ],
       "source": "无法自动调整曝光：{0}"
     },
+    "无法自动调整：%@": {
+      "formats": [
+        "%@"
+      ],
+      "source": "无法自动调整：{0}"
+    },
     "无法解码普通图片：%@": {
       "formats": [
         "%@"
@@ -4198,6 +4212,10 @@
       "formats": [],
       "source": "正在生成预览…"
     },
+    "正在自动调整…": {
+      "formats": [],
+      "source": "正在自动调整…"
+    },
     "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。": {
       "formats": [],
       "source": "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。"
@@ -4709,6 +4727,10 @@
     "画笔模式": {
       "formats": [],
       "source": "画笔模式"
+    },
+    "画面几乎全黑或暂不支持自动调整。": {
+      "formats": [],
+      "source": "画面几乎全黑或暂不支持自动调整。"
     },
     "画面差异较大，已保留旧版本。": {
       "formats": [],
@@ -5369,6 +5391,14 @@
     "自动裁边": {
       "formats": [],
       "source": "自动裁边"
+    },
+    "自动调整": {
+      "formats": [],
+      "source": "自动调整"
+    },
+    "自动调整仅支持处理版本 v3 及以上。": {
+      "formats": [],
+      "source": "自动调整仅支持处理版本 v3 及以上。"
     },
     "自动（按目标照片）": {
       "formats": [],
@@ -6877,6 +6907,17 @@
         "fr": "Touchez deux fois le nom ou la piste pour rétablir la valeur par défaut.",
         "ja": "名前またはトラックをダブルタップすると、デフォルト値に戻ります。",
         "zh-Hans": "双击名称或轨道恢复默认值。"
+      }
+    },
+    "正在自动调整…": {
+      "reason": "iOS 德语进行中提示统一采用被动语态 wird/werden，与既有进度词条和本地化测试规范一致。",
+      "values": {
+        "de": "Wird automatisch angepasst…",
+        "en": "Auto-adjusting…",
+        "es": "Ajustando automáticamente…",
+        "fr": "Réglage automatique en cours…",
+        "ja": "自動調整中…",
+        "zh-Hans": "正在自动调整…"
       }
     },
     "点没选上的地方会加上，点多选的地方会去掉。": {

@@ -719,7 +719,7 @@ struct EditorCoordinatorTests {
         previewRendering: Bool = false,
         previewResizePending: Bool = false,
         matchingProcessing: Bool = false,
-        autoExposing: Bool = false,
+        autoAdjusting: Bool = false,
         isBatchExportRunning: Bool = false,
         isAdjustingSlider: Bool = false
     ) -> EditorLoadingPresentation {
@@ -736,7 +736,7 @@ struct EditorCoordinatorTests {
             previewRendering: previewRendering,
             previewResizePending: previewResizePending,
             matchingProcessing: matchingProcessing,
-            autoExposing: autoExposing,
+            autoAdjusting: autoAdjusting,
             isBatchExportRunning: isBatchExportRunning,
             isAdjustingSlider: isAdjustingSlider
         )
@@ -829,10 +829,10 @@ struct EditorCoordinatorTests {
               matching.showsTopBannerImmediately && matching.progressAccessibilityKey == "正在匹配原画面…",
               "matchingProcessing shows immediate processing migration banner")
 
-        let autoExpose = resolveLoading(hasImage: true, autoExposing: true)
-        check(autoExpose.showsTopProgressLine && autoExpose.topBannerMessageKey == "正在处理" &&
-              !autoExpose.showsTopBannerImmediately && autoExpose.delayedBannerKey == "正在处理",
-              "autoExposing activates top bar and delayed processing banner")
+        let autoAdjust = resolveLoading(hasImage: true, autoAdjusting: true)
+        check(autoAdjust.showsTopProgressLine && autoAdjust.topBannerMessageKey == "正在处理" &&
+              !autoAdjust.showsTopBannerImmediately && autoAdjust.delayedBannerKey == "正在处理",
+              "autoAdjusting activates top bar and delayed processing banner")
 
         let hdrExport = resolveLoading(hasImage: true, isViewModelBusy: true, isExportingHDR: true, previewRendering: true)
         check(hdrExport.showsTopProgressLine && hdrExport.topBannerMessageKey == nil &&

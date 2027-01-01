@@ -63,6 +63,7 @@
 "HDR 显示不可用，当前显示 SDR。" = "HDR display is unavailable. Showing SDR.";
 "HDR 模式暂不支持 16-bit TIFF 导出。" = "16-bit TIFF export is not supported in HDR mode.";
 "HDR 模式暂不支持此工具。" = "This tool is not available in HDR mode yet.";
+"HDR 模式暂不支持自动调整。" = "Auto-adjust is not yet supported in HDR mode.";
 "HDR 照片需要 macOS 15 或 iOS 18 及以上版本。" = "HDR photos require macOS 15 or iOS 18 or later.";
 "HDR 相机配置" = "HDR camera profile";
 "HDR 编辑" = "HDR Editing";
@@ -210,6 +211,7 @@
 "传感器基准" = "Sensor reference";
 "传统曲线" = "Legacy Curve";
 "传输格式" = "Transfer format";
+"伪红外模式暂不支持自动调整。" = "Auto-adjust is not supported in legacy X3F mode.";
 "伪红外（旧版）" = "False infrared (legacy)";
 "估算中…" = "Estimating…";
 "估算文件大小" = "Estimated file size";
@@ -822,6 +824,7 @@
 "无法确认上次的存储卡或拍摄时间，请选择新的起点。" = "The previous card or capture time could not be verified. Choose a new start time.";
 "无法确认上次联机的照片范围，已暂停自动恢复。请从相机导入，手动选择需要补传的照片。不会自动补拍。" = "The previous tethered session’s photos could not be identified. Automatic recovery is paused. Use Import from camera to select missing photos manually. No shots will be taken automatically.";
 "无法自动调整曝光：%@" = "Unable to auto-adjust exposure: %@";
+"无法自动调整：%@" = "Unable to auto-adjust: %@";
 "无法解码普通图片：%@" = "Unable to decode the image: %@";
 "无法识别原始照片，调整尚未保存。" = "Unable to Identify the Original Photo; Adjustments Were Not Saved.";
 "无法读取 HDR 相机配置，或配置与当前相机不匹配。" = "The HDR camera profile could not be read or does not match this camera.";
@@ -1001,6 +1004,7 @@
 "正在检查预设…" = "Checking preset…";
 "正在生成效果预览…" = "Generating Result Preview…";
 "正在生成预览…" = "Generating previews…";
+"正在自动调整…" = "Auto-adjusting…";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Recording detailed diagnostic logs (turns off automatically after 30 minutes or the next restart). Reproduce the issue, then save or upload.";
 "正在识别主体…" = "Finding subject…";
 "正在识别物体…" = "Finding object…";
@@ -1128,6 +1132,7 @@
 "画笔" = "Brush";
 "画笔大小" = "Brush Size";
 "画笔模式" = "Brush Mode";
+"画面几乎全黑或暂不支持自动调整。" = "The image is nearly black or not supported for auto-adjust.";
 "画面差异较大，已保留旧版本。" = "The appearance differs too much. The previous version is retained.";
 "画面比例" = "Image Aspect Ratio";
 "留空时使用照片元数据或相机数据库。" = "Leave blank to use photo metadata or the camera database.";
@@ -1287,6 +1292,8 @@
 "自动蒙版" = "Auto Mask";
 "自动裁切" = "Automatic crop";
 "自动裁边" = "Auto Crop";
+"自动调整" = "Auto Adjust";
+"自动调整仅支持处理版本 v3 及以上。" = "Auto Adjust requires Processing v3 or later.";
 "自动（按目标照片）" = "Automatic (per target photo)";
 "自定义" = "Custom";
 "自由" = "Free";

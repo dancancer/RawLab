@@ -169,8 +169,9 @@ struct ViewportStateTests {
         let recipePreviewChecks = try checkMasterRecipePreviewRecoveryAndStaleClear(directory: output)
         do {
             try runIOSLookPreviewChecks(directory: output, rootDir: rootDir)
+            try runIOSAutoAdjustChecks(directory: output, rootDir: rootDir)
         } catch {
-            fputs("FAIL: IOSLookPreviewChecks threw: \(error)\n", stderr)
+            fputs("FAIL: iOS look/auto-adjust checks threw: \(error)\n", stderr)
             exit(1)
         }
         if !successReplay || !failureReplay || !recipePreviewChecks { exit(1) }

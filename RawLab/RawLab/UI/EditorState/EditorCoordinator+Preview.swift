@@ -207,6 +207,7 @@ extension EditorCoordinator {
 
 
     func handleSettingsChange(_ newValue: RawSettings) {
+        cancelAutoAdjust()
         normalizeHDRNavigation(isHDREditing: newValue.isHDREditing)
         if !canUseWBProbe {
             wbEyedropperEnabled = false
@@ -392,14 +393,14 @@ struct EditorLoadingPresentation: Equatable {
         previewRendering: Bool,
         previewResizePending: Bool,
         matchingProcessing: Bool,
-        autoExposing: Bool,
+        autoAdjusting: Bool,
         isBatchExportRunning: Bool,
         isAdjustingSlider: Bool
     ) -> EditorLoadingPresentation {
         let isOpeningPhoto = isImporting || (isViewModelBusy && !isSaving && !isExportingHDR && !cameraHDRPreflight)
         let isRendering = previewRendering || previewResizePending
         let hasLongTask = isOpeningPhoto || isExportingHDR || isSaving || cameraHDRPreflight ||
-            isImportingLooks || isUpdatingLooks || isLoadingLUTs || matchingProcessing || autoExposing || isBatchExportRunning
+            isImportingLooks || isUpdatingLooks || isLoadingLUTs || matchingProcessing || autoAdjusting || isBatchExportRunning
         // 拖动滑块、涂抹时画面一直在重算，进度条跟着开关只会不停闪动。
         let showsTopProgressLine = hasLongTask || (isRendering && !isAdjustingSlider)
         let showsEmptyCanvasLoading = !hasImage && isOpeningPhoto
@@ -426,7 +427,7 @@ struct EditorLoadingPresentation: Equatable {
         } else if matchingProcessing {
             topBannerMessageKey = "正在匹配原画面…"
             showsTopBannerImmediately = true
-        } else if autoExposing {
+        } else if autoAdjusting {
             topBannerMessageKey = "正在处理"
             showsTopBannerImmediately = false
         } else if isRendering && !isAdjustingSlider {
@@ -452,7 +453,7 @@ struct EditorLoadingPresentation: Equatable {
             progressAccessibilityKey = "正在匹配原画面…"
         } else if isLoadingLUTs {
             progressAccessibilityKey = "正在加载胶片"
-        } else if autoExposing {
+        } else if autoAdjusting {
             progressAccessibilityKey = "正在处理"
         } else {
             progressAccessibilityKey = "正在显影…"

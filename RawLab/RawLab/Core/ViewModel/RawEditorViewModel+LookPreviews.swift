@@ -21,6 +21,8 @@ final class LookPreviewRuntimeState {
     let cancelLock = NSLock()
     var cancelEpoch: UInt64 = 0
     var renderLaunchCount: Int = 0
+    var autoAdjustCancellation: AutoAdjustCancellation?
+    var autoAdjustOperation: ((URL?, Bool, Sony2FujiProcessor.Buffer?, RawSettings, @escaping () -> Bool) throws -> AutoAdjustEstimate)?
 }
 
 extension RawEditorViewModel {
@@ -527,6 +529,7 @@ extension RawEditorViewModel {
               !previewRendering,
               !previewResizePending,
               !matchingProcessing,
+              !isAutoAdjusting,
               !lookPreviewState.interacting,
               !viewportEngine.isDetailBusy else {
             return false
