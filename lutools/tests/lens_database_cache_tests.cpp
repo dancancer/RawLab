@@ -269,6 +269,108 @@ void testInvalidationAndNonPoisoning(const std::filesystem::path& tempRoot) {
         "third load after modification must hit updated cache (0 parses)");
 }
 
+void testLazySetLensDatabasePreservesWarmRawWbShortcut(const std::filesystem::path& xmlPath) {
+    const auto rawPath = (std::filesystem::u8path(TEST_FIXTURE_DIR) / "bayer-demosaic.dng").u8string();
+    const auto xmlStr = xmlPath.u8string();
+    sony2fuji_session* session = nullptr;
+    require(sony2fuji_session_create(&session) == SONY2FUJI_STATUS_OK && session != nullptr, "lazy lens session create");
+    auto destroySession = [&]() {
+        if (session) {
+            sony2fuji_session_destroy(session);
+            session = nullptr;
+        }
+    };
+    try {
+        sony2fuji_gpu_config gpu{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(gpu), SONY2FUJI_GPU_OFF};
+        require(sony2fuji_session_set_gpu_config(session, &gpu) == SONY2FUJI_STATUS_OK, "lazy lens gpu off");
+
+        auto makeOptions = [&](uint32_t edge, int interactive) {
+            sony2fuji_render_options_v1 opts{};
+            opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+            opts.struct_size = sizeof(opts);
+            opts.input_type = SONY2FUJI_INPUT_RAW;
+            opts.input_path = rawPath.c_str();
+            opts.intent = SONY2FUJI_INTENT_PREVIEW;
+            opts.size_mode = SONY2FUJI_SIZE_NATIVE;
+            opts.preview_long_edge = edge;
+            opts.interactive_preview = interactive;
+            opts.viewport_preview = 1;
+            opts.output_target = SONY2FUJI_TARGET_BUFFER;
+            opts.output_format = SONY2FUJI_OUTPUT_RGBA8;
+            return opts;
+        };
+
+        const std::string customWbJson =
+            std::string(R"({"schema_version":25,"processing":{"family":"rawlab","version":5,"quality":"standard"},"input":{"path":")") +
+            rawPath +
+            R"(","type":"raw"},"edits":{"exposure":{"mode":"preview","ev":-0.25,"brightness":1.0},"white_balance":{"mode":"temperature","temperature_kelvin":6100.0,"tint":4.0},"tone":{"contrast":1.0,"saturation":1.0,"highlights":0.0,"shadows":0.0,"s_curve":0.0}}})";
+        auto frame1Opts = makeOptions(1000, 0);
+        sony2fuji_buffer buf1{};
+        require(sony2fuji_session_render(session, &frame1Opts, customWbJson.c_str(), &buf1, nullptr) == SONY2FUJI_STATUS_OK,
+            "lazy lens frame 1 custom-WB RAW render failed");
+        sony2fuji_release_buffer(&buf1);
+        const uint64_t decodesAfterFrame1 = sony2fuji_session_get_raw_decode_count(session);
+        require(decodesAfterFrame1 == 1, "frame 1 should decode RAW once");
+
+        float baselineEv = 0.0f, metadataEv = 0.0f;
+        require(sony2fuji_session_get_raw_exposure(session, &baselineEv, &metadataEv) == SONY2FUJI_STATUS_OK,
+            "frame 1 get_raw_exposure failed");
+
+        // Simulates macOS lazy lensInfo(for:) mounting the default Lensfun DB after frame 1 with lens correction OFF.
+        require(sony2fuji_session_set_lens_database(session, xmlStr.c_str()) == SONY2FUJI_STATUS_OK,
+            "lazy set_lens_database after frame 1 failed");
+
+        const std::string recipeThumbJson =
+            std::string(R"({"schema_version":25,"processing":{"family":"rawlab","version":5,"quality":"standard"},"input":{"path":")") +
+            rawPath +
+            R"(","type":"raw"},"edits":{"exposure":{"mode":"preview","ev":-0.25,"brightness":1.0},"white_balance":{"mode":"temperature","temperature_kelvin":6100.0,"tint":4.0},"tone":{"contrast":1.0,"saturation":1.0,"highlights":0.0,"shadows":0.0,"s_curve":0.0},"master_recipe":{"active":true,"strength":1.0,"custom_wb":true,"temperature_kelvin":6100.0,"tint":4.0,"uncalibrated_fallback":"error","stacks_base":true,"exposure_delta_ev":0.16,"highlights_delta":0.42,"shadows_delta":0.2,"tint_delta":3.0}}})";
+        auto thumbOpts = makeOptions(192, 1);
+        sony2fuji_buffer thumbBuf{};
+        require(sony2fuji_session_render(session, &thumbOpts, recipeThumbJson.c_str(), &thumbBuf, nullptr) == SONY2FUJI_STATUS_OK,
+            "interactive recipe thumbnail render after lazy set_lens_database failed");
+        sony2fuji_release_buffer(&thumbBuf);
+
+        float thumbBaseEv = 0.0f, thumbMetaEv = 0.0f;
+        require(sony2fuji_session_get_raw_exposure(session, &thumbBaseEv, &thumbMetaEv) == SONY2FUJI_STATUS_OK,
+            "get_raw_exposure must remain valid after lazy set_lens_database + interactive WB shortcut render");
+        float effTemp = 0.0f, effTint = 0.0f;
+        require(sony2fuji_session_get_effective_raw_white_balance(session, &effTemp, &effTint) == SONY2FUJI_STATUS_OK,
+            "get_effective_raw_white_balance must remain valid after lazy set_lens_database + interactive WB shortcut");
+        require(sony2fuji_session_get_raw_decode_count(session) == decodesAfterFrame1,
+            "lazy set_lens_database with lens correction OFF must not force extra RAW decodes");
+
+        // When lens correction IS enabled, replacing the lens DB must still invalidate and keep get_raw_exposure valid.
+        const std::string lensOnJson =
+            std::string(R"({"schema_version":25,"processing":{"family":"rawlab","version":5,"quality":"standard"},"input":{"path":")") +
+            rawPath +
+            R"(","type":"raw"},"edits":{"exposure":{"mode":"preview","ev":-0.25,"brightness":1.0},"white_balance":{"mode":"temperature","temperature_kelvin":6100.0,"tint":4.0},"tone":{"contrast":1.0,"saturation":1.0,"highlights":0.0,"shadows":0.0,"s_curve":0.0},"lens_correction":{"distortion":true,"tca":false,"vignetting":false,"auto_crop":false}}})";
+        auto lensOpts = makeOptions(1000, 0);
+        sony2fuji_buffer lensBuf1{};
+        require(sony2fuji_session_render(session, &lensOpts, lensOnJson.c_str(), &lensBuf1, nullptr) == SONY2FUJI_STATUS_OK,
+            "lens-enabled render failed");
+        sony2fuji_release_buffer(&lensBuf1);
+        const uint64_t decodesBeforeLensReload = sony2fuji_session_get_raw_decode_count(session);
+        require(sony2fuji_session_set_lens_database(session, xmlStr.c_str()) == SONY2FUJI_STATUS_OK,
+            "set_lens_database while lens correction active failed");
+        auto lensThumbOpts = makeOptions(1000, 0);
+        sony2fuji_buffer lensBuf2{};
+        require(sony2fuji_session_render(session, &lensThumbOpts, lensOnJson.c_str(), &lensBuf2, nullptr) == SONY2FUJI_STATUS_OK,
+            "render after lens-active DB reload failed");
+        sony2fuji_release_buffer(&lensBuf2);
+        require(sony2fuji_session_get_raw_exposure(session, &thumbBaseEv, &thumbMetaEv) == SONY2FUJI_STATUS_OK,
+            "get_raw_exposure must remain valid after lens-active DB reload");
+        const uint64_t decodesAfterLensReload = sony2fuji_session_get_raw_decode_count(session);
+        require(decodesAfterLensReload == decodesBeforeLensReload + 1,
+            "set_lens_database while lens correction is active must re-decode RAW with updated lens DB (before=" +
+                std::to_string(decodesBeforeLensReload) + ", after=" + std::to_string(decodesAfterLensReload) + ")");
+
+        destroySession();
+    } catch (...) {
+        destroySession();
+        throw;
+    }
+}
+
 }
 
 int main() {
@@ -295,6 +397,7 @@ int main() {
         testSequentialTenSessionsDefaultSystemDatabase();
         testConcurrentColdStartAndQueries(concXml, dirDb);
         testInvalidationAndNonPoisoning(tempRoot);
+        testLazySetLensDatabasePreservesWarmRawWbShortcut(seqXml);
 
         std::filesystem::remove_all(tempRoot);
         std::cout << "Lens database process-level cache tests passed\n";
