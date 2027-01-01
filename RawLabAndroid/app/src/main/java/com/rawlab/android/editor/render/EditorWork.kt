@@ -210,8 +210,15 @@ internal sealed interface Work {
         val jpegQuality: Int = com.rawlab.android.format.ExportJpegQuality.DEFAULT,
         val includeLocation: Boolean = false,
         val includeSerialNumbers: Boolean = false) : Work
-    data class AutoExposure(val photo: ImportedPhoto, val edits: EditSettings, val gpuMode: Int,
-        val sourceRevision: Long = 0, val draftRevision: Long = 0, val activationRevision: Long = 0) : Work
+    data class AutoAdjust(
+        val photo: ImportedPhoto,
+        val edits: EditSettings,
+        val gpuMode: Int,
+        val sourceRevision: Long = 0,
+        val editRevision: Long = 0,
+        val draftRevision: Long = 0,
+        val activationRevision: Long = 0,
+    ) : Work
 }
 internal sealed interface WorkResult {
     data class X3fImportFailure(val retry: Work.Import, val error: Throwable) : WorkResult
@@ -229,7 +236,10 @@ internal sealed interface WorkResult {
     data class WbProbe(val request: Work.WbProbe, val sample: com.rawlab.android.engine.NativeProcessor.WbProbeSample) : WorkResult
     data class CameraHDRPreflight(val request: Work.CameraHDRPreflight) : WorkResult
     data object Export : WorkResult
-    data class AutoExposure(val request: Work.AutoExposure, val exposure: Float) : WorkResult
+    data class AutoAdjust(
+        val request: Work.AutoAdjust,
+        val estimate: com.rawlab.android.engine.AutoAdjustEstimate,
+    ) : WorkResult
 }
 
 internal fun resolveOpenBaselineCaptureSharpening(

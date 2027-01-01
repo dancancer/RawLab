@@ -386,10 +386,13 @@ class ExportCancellationTest {
             }
             val queue = RenderQueue<Work, WorkResult>(
                 render = { work, _ ->
-                    if (work is Work.AutoExposure) {
+                    if (work is Work.AutoAdjust) {
                         firstRunning.countDown()
                         unblockFirst.await(5, TimeUnit.SECONDS)
-                        WorkResult.AutoExposure(work, 0f)
+                        WorkResult.AutoAdjust(
+                            work,
+                            AutoAdjustEstimate(0.0, AutoAdjustWhiteBalance.Unavailable, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                        )
                     } else {
                         WorkResult.Export
                     }
@@ -399,7 +402,7 @@ class ExportCancellationTest {
                 discardPending = { work -> work.discardPendingWork(cleanup) },
             )
             try {
-                queue.submit(Work.AutoExposure(photo, EditSettings(), 0))
+                queue.submit(Work.AutoAdjust(photo, EditSettings(), 0))
                 assertTrue(firstRunning.await(5, TimeUnit.SECONDS))
                 queue.submit(Work.Export(photo, EditSettings(), safDestination, ExportFormat.JPEG, null, 0))
 
@@ -624,7 +627,6 @@ class ExportCancellationTest {
                     override fun preview(input: File, lut: File?, settings: EditSettings, edge: Int, interactive: Boolean, inputKind: PhotoInputKind, cancellationGeneration: Long) = error("unused")
                     override fun sampleHsl(input: File, lut: File?, settings: EditSettings, edge: Int, interactive: Boolean, inputKind: PhotoInputKind, revision: HslTargetRevision, x: Float, y: Float, cancellationGeneration: Long) = error("unused")
                     override fun export(input: File, lut: File?, settings: EditSettings, output: File, format: ExportFormat, longEdge: Int?, inputKind: PhotoInputKind, cancellationGeneration: Long) = error("unused")
-                    override fun autoExposure(input: File, settings: EditSettings, inputKind: PhotoInputKind) = error("unused")
                     override fun decodeHDRCamera(file: File, info: HDRSourceInfo, edge: Int, cancellationGeneration: Long, camera: HDRCameraDevelopmentSettings, profileDirectory: File?) = error("unused")
                     override fun renderHDR(source: EditorRenderer.HdrImageHandle, settings: HDRSettings, edge: Int, cancellationGeneration: Long, lookDirectory: File?) = error("unused")
                     override fun renderHDR(

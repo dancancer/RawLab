@@ -147,7 +147,7 @@ class NativeProcessor(
 ) : AutoCloseable {
     @Volatile private var handle = nativeCreate(mode).also { check(it != 0L) }
     private var currentGpuMode = mode
-    private val paramShadow: ParamsSessionShadow get() = ParamsBinarySessions.shadowFor(handle)
+    internal val paramShadow: ParamsSessionShadow get() = ParamsBinarySessions.shadowFor(handle)
     private var catalogKey: Triple<String, Long, Long>? = null
     private var candidates: List<LensCandidate> = emptyList()
     private var rasterKey: Triple<String, Long, Long>? = null
@@ -186,7 +186,7 @@ class NativeProcessor(
         AnalogBridge.awaitReady()
     }
 
-    private fun resolveInputProfile(
+    internal fun resolveInputProfile(
         settings: EditSettings,
         isRaster: Boolean,
         isExport: Boolean,
@@ -895,7 +895,7 @@ class NativeProcessor(
         }
     }
 
-    private fun rasterInput(input: File, kind: PhotoInputKind, edge: Int = 0): DecodedRaster? {
+    internal fun rasterInput(input: File, kind: PhotoInputKind, edge: Int = 0): DecodedRaster? {
         if (kind != PhotoInputKind.RASTER) {
             releaseRasterCache()
             return null
@@ -928,7 +928,7 @@ class NativeProcessor(
         return checkNotNull(raster)
     }
 
-    private fun configureDisplayLens(settings: LensSettings) {
+    internal fun configureDisplayLens(settings: LensSettings) {
         displayLensMetadata?.let { source ->
             val metadata = source.copy(focalLength = settings.focalLength ?: source.focalLength,
                 cropFactor = settings.cropFactor ?: source.cropFactor)

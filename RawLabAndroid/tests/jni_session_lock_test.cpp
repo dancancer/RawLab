@@ -1,4 +1,5 @@
 #include "../app/src/main/cpp/jni_internal.h"
+#include "sony2fuji/ffi/sony2fuji_auto_adjust.h"
 #include "base/gpu_memory_budget.h"
 #include <spng.h>
 #include <lcms2.h>
@@ -48,6 +49,8 @@ jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeSampleHsl(
     JNIEnv*, jobject, jlong, jstring, jstring, jobject, jint, jint, jint, jint, jboolean, jlong, jlong, jfloat, jfloat, jlong);
 jfloat JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeAutoExposure(
     JNIEnv*, jobject, jlong, jstring, jstring, jobject, jint, jint, jint);
+jfloatArray JNICALL Java_com_rawlab_android_engine_NativeAutoAdjustBridge_nativeEstimateAutoAdjust(
+    JNIEnv*, jclass, jlong, jstring, jstring, jobject, jint, jint, jint, jint, jintArray, jlong);
 jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeMigrateProcessing(
     JNIEnv*, jobject, jlong, jstring, jstring, jobject, jint, jint, jint, jlong);
 jobject JNICALL Java_com_rawlab_android_engine_NativeProcessor_nativeCompatibilityPreview(
@@ -1519,6 +1522,54 @@ sony2fuji_status sony2fuji_session_estimate_auto_exposure_json(
     *ev = 0.25f;
     return SONY2FUJI_STATUS_OK;
 }
+sony2fuji_status gMockAutoAdjustStatus = SONY2FUJI_STATUS_OK;
+std::string gMockAutoAdjustX3fError;
+sony2fuji_auto_adjust_scene gCapturedAutoAdjustScene = SONY2FUJI_AUTO_ADJUST_SCENE_AUTO;
+sony2fuji_render_options_v1 gCapturedAutoAdjustOptions{};
+std::string gCapturedAutoAdjustJson;
+std::string gCapturedAutoAdjustPath;
+bool gAutoAdjustSawCancelCallback = false;
+
+sony2fuji_status sony2fuji_session_estimate_auto_adjust_json(
+    sony2fuji_session* s, const sony2fuji_render_options_v1* options, const char* edit_state_json,
+    sony2fuji_auto_adjust_scene scene, sony2fuji_auto_adjust_result_v1* out_result) {
+    SessionCallScope scope(s);
+    if (!options || !edit_state_json || !*edit_state_json || !out_result ||
+        out_result->version != SONY2FUJI_AUTO_ADJUST_RESULT_VERSION ||
+        out_result->struct_size < sizeof(*out_result)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    sony2fuji_cancel_callback cancelCb = nullptr;
+    void* cancelCtx = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(gCoreMutex);
+        gCapturedAutoAdjustOptions = *options;
+        gCapturedAutoAdjustJson = edit_state_json;
+        gCapturedAutoAdjustPath = options->input_path ? options->input_path : "";
+        gCapturedAutoAdjustScene = scene;
+        auto it = gMockSessions.find(s);
+        if (it != gMockSessions.end()) {
+            cancelCb = it->second->cancelCb;
+            cancelCtx = it->second->cancelCtx;
+        }
+        gAutoAdjustSawCancelCallback = (cancelCb != nullptr);
+    }
+    if (cancelCb && cancelCb(cancelCtx)) return SONY2FUJI_STATUS_CANCELLED;
+    if (gMockAutoAdjustStatus != SONY2FUJI_STATUS_OK) return gMockAutoAdjustStatus;
+    out_result->exposure_ev = 0.65f;
+    out_result->white_balance = SONY2FUJI_AUTO_ADJUST_WB_TEMPERATURE;
+    out_result->temperature = 5750.0f;
+    out_result->tint = 9.0f;
+    out_result->as_shot_temperature = 5200.0f;
+    out_result->as_shot_tint = 3.0f;
+    out_result->contrast = 0.12f;
+    out_result->highlights = -0.35f;
+    out_result->shadows = 0.25f;
+    out_result->black_point = -0.08f;
+    out_result->white_point = 0.11f;
+    out_result->vibrance = 0.18f;
+    return SONY2FUJI_STATUS_OK;
+}
 sony2fuji_status sony2fuji_session_get_raw_white_balance(const sony2fuji_session* s, float* t, float* tint) {
     SessionCallScope scope(const_cast<sony2fuji_session*>(s));
     *t = 5500.f; *tint = 0.f;
@@ -1580,7 +1631,9 @@ sony2fuji_render_backend sony2fuji_session_get_last_backend(const sony2fuji_sess
 sony2fuji_unsupported_reason sony2fuji_session_get_unsupported_reason(const sony2fuji_session*) {
     return gMockUnsupportedReason;
 }
-const char* sony2fuji_session_x3f_error(const sony2fuji_session*) { return nullptr; }
+const char* sony2fuji_session_x3f_error(const sony2fuji_session*) {
+    return gMockAutoAdjustX3fError.empty() ? nullptr : gMockAutoAdjustX3fError.c_str();
+}
 void sony2fuji_release_buffer(sony2fuji_buffer* b) {
     if (b && b->data) {
         std::free(b->data);
@@ -4109,6 +4162,80 @@ void testAndroidMemoryHintJniRoundTrip() {
 
 }
 
+void testAutoAdjustJniMarshallingAndCancellation() {
+    resetMocks();
+    gMockAutoAdjustStatus = SONY2FUJI_STATUS_OK;
+    gMockAutoAdjustX3fError.clear();
+    gAutoAdjustSawCancelCallback = false;
+    LocalEnv env;
+    const jlong s = Java_com_rawlab_android_engine_NativeProcessor_nativeCreate(env.ptr(), nullptr, 0);
+    const jlong gen = Java_com_rawlab_android_engine_NativeProcessor_nativeCancellationGeneration(env.ptr(), nullptr, s);
+    const std::string editJson = R"({"schema_version":29,"processing":{"family":"rawlab","version":5,"quality":"standard"}})";
+    jintArray wbOut = env.ptr()->NewIntArray(1);
+    jfloatArray res = Java_com_rawlab_android_engine_NativeAutoAdjustBridge_nativeEstimateAutoAdjust(
+        env.ptr(), nullptr, s, makeJString(editJson), makeJString("sample/raw.dng"),
+        nullptr, 0, 0, 0, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, wbOut, gen);
+    auto ex = consumeException();
+    require(res != nullptr && !ex.active, "nativeEstimateAutoAdjust must succeed: " + ex.message);
+    require(gAutoAdjustSawCancelCallback, "nativeEstimateAutoAdjust must register CancellationScope callback");
+    require(gCapturedAutoAdjustPath == "sample/raw.dng", "auto-adjust inputPath mismatch");
+    require(gCapturedAutoAdjustJson == editJson, "auto-adjust editStateJson mismatch");
+    require(gCapturedAutoAdjustOptions.intent == SONY2FUJI_INTENT_FINAL &&
+            gCapturedAutoAdjustOptions.size_mode == SONY2FUJI_SIZE_NATIVE &&
+            gCapturedAutoAdjustOptions.preview_long_edge == 0u,
+        "auto-adjust must request full-size final intent");
+    require(asFake(wbOut)->ints[0] == static_cast<jint>(SONY2FUJI_AUTO_ADJUST_WB_TEMPERATURE), "wbStatusOut mismatch");
+    const auto& vals = asFake(res)->floats;
+    require(vals.size() == 11u &&
+            std::fabs(vals[0] - 0.65f) < 1e-6f &&
+            std::fabs(vals[1] - 5750.0f) < 1e-4f &&
+            std::fabs(vals[2] - 9.0f) < 1e-4f &&
+            std::fabs(vals[3] - 5200.0f) < 1e-4f &&
+            std::fabs(vals[4] - 3.0f) < 1e-4f &&
+            std::fabs(vals[5] - 0.12f) < 1e-6f &&
+            std::fabs(vals[6] - (-0.35f)) < 1e-6f &&
+            std::fabs(vals[7] - 0.25f) < 1e-6f &&
+            std::fabs(vals[8] - (-0.08f)) < 1e-6f &&
+            std::fabs(vals[9] - 0.11f) < 1e-6f &&
+            std::fabs(vals[10] - 0.18f) < 1e-6f,
+        "auto-adjust float array order/values mismatch");
+
+    // 取消代数递增后必须抛 CANCELLED（NativeProcessingException status=7）。
+    Java_com_rawlab_android_engine_NativeProcessor_nativeCancelPreview(env.ptr(), nullptr, s);
+    jfloatArray cancelledRes = Java_com_rawlab_android_engine_NativeAutoAdjustBridge_nativeEstimateAutoAdjust(
+        env.ptr(), nullptr, s, makeJString(editJson), makeJString("sample/raw.dng"),
+        nullptr, 0, 0, 0, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, wbOut, gen);
+    ex = consumeException();
+    require(cancelledRes == nullptr && ex.active &&
+            ex.className == "com/rawlab/android/engine/NativeProcessingException",
+        "stale cancellation generation must throw NativeProcessingException(CANCELLED)");
+
+    // 不支持（例如画面几乎全黑）无 X3F 详情时抛 NativeProcessingException(UNSUPPORTED)。
+    const jlong gen2 = Java_com_rawlab_android_engine_NativeProcessor_nativeCancellationGeneration(env.ptr(), nullptr, s);
+    gMockAutoAdjustStatus = SONY2FUJI_STATUS_UNSUPPORTED;
+    jfloatArray unsupportedRes = Java_com_rawlab_android_engine_NativeAutoAdjustBridge_nativeEstimateAutoAdjust(
+        env.ptr(), nullptr, s, makeJString(editJson), makeJString("sample/black.dng"),
+        nullptr, 0, 0, 0, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, wbOut, gen2);
+    ex = consumeException();
+    require(unsupportedRes == nullptr && ex.active &&
+            ex.className == "com/rawlab/android/engine/NativeProcessingException",
+        "UNSUPPORTED without x3f detail must throw NativeProcessingException");
+
+    // 核心给了 X3F 详情时优先保留该详情文本。
+    gMockAutoAdjustX3fError = "X3F sensor matrix unsupported";
+    jfloatArray x3fErrRes = Java_com_rawlab_android_engine_NativeAutoAdjustBridge_nativeEstimateAutoAdjust(
+        env.ptr(), nullptr, s, makeJString(editJson), makeJString("sample/photo.x3f"),
+        nullptr, 0, 0, 0, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, wbOut, gen2);
+    ex = consumeException();
+    require(x3fErrRes == nullptr && ex.active && ex.message == "X3F sensor matrix unsupported",
+        "X3F error detail must be propagated to Java exception");
+
+    gMockAutoAdjustStatus = SONY2FUJI_STATUS_OK;
+    gMockAutoAdjustX3fError.clear();
+    Java_com_rawlab_android_engine_NativeProcessor_nativeDestroy(env.ptr(), nullptr, s);
+    std::cout << "PASS: testAutoAdjustJniMarshallingAndCancellation" << std::endl;
+}
+
 int main() {
     struct Case {
         const char* name;
@@ -4145,6 +4272,7 @@ int main() {
         {"testHdrOomMemoryShortfallMarshalling", testHdrOomMemoryShortfallMarshalling},
         {"testFileDetectJniRoundTrip", testFileDetectJniRoundTrip},
         {"testAndroidMemoryHintJniRoundTrip", testAndroidMemoryHintJniRoundTrip},
+        {"testAutoAdjustJniMarshallingAndCancellation", testAutoAdjustJniMarshallingAndCancellation},
     };
     int failures = 0;
     for (const auto& c : cases) {
