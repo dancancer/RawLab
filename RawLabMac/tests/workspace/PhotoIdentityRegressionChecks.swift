@@ -232,12 +232,13 @@ enum PhotoIdentityRegressionChecks {
             }
         }
 
-        // 3a. 下载途中改旧照片 -> 下载完成后旧照片的 1.45 必须已落盘，再切到云盘新照片。
+        // 3a. 下载途中拖滑杆改旧照片（scheduler.interacting == true，未落盘）-> 下载完成后旧照片的 1.45 必须先落盘，再切到云盘新照片。
         editor.open(cloudPhoto)
         try check(editor.importing, "cloud download should set importing=true")
         try check(gate.started.wait(timeout: .now() + 5) == .success, "cloud download should start")
+        editor.setInteracting(true)
         editor.settings.exposure = 1.45
-        try check(editor.dirty, "editing old photo during cloud download should mark dirty")
+        try check(editor.dirty && editor.scheduler.interacting, "dragging slider on old photo during cloud download should keep dirty unsaved state")
         gate.release.signal()
         try check(waitUntil(timeout: 10) { editor.file == cloudPhoto && !editor.importing },
                   "should switch to cloud photo after download finishes")
