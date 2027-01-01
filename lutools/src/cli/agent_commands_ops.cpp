@@ -539,7 +539,10 @@ sony2fuji_status executeSdrRender(
             status = sony2fuji_apply_params(sessionPtr, canonicalJson.c_str());
         }
     }
-    if (status != SONY2FUJI_STATUS_OK) return status;
+    if (status != SONY2FUJI_STATUS_OK) {
+        sourceError = sessionErrorDetail(sessionPtr);
+        return status;
+    }
     auto request = recipe.toRequest();
     if (opts.analyze && !opts.preview) {
         request.output_target = SONY2FUJI_TARGET_BUFFER;

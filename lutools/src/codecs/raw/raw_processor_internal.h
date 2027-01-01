@@ -573,7 +573,7 @@ private:
     void invalidateState();
     int retryUnpackWithDngSdk(bool cameraWB, bool autoWB);
     int openAndUnpack(bool cameraWB, bool autoWB, bool unpack = true);
-    int unpackPixels();
+    int unpackPixels(bool allowToleratedErrors = true);
     void snapshotGainMap();
     // 该处理版本应使用的文件自带亮度校正；没有时为空。
     std::shared_ptr<const DngGainMap> gainMapFor(const RAWProcessOptions& options) const;

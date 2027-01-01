@@ -153,6 +153,30 @@ struct BitWriter {
         }
     }
 
+    void flushJpeg() {
+        if (bits > 0) {
+            cur = (cur << (8 - bits)) | ((1u << (8 - bits)) - 1u);
+            const uint8_t b = static_cast<uint8_t>(cur & 0xffu);
+            bytes.push_back(b);
+            if (b == 0xffu) bytes.push_back(0x00u);
+            cur = 0;
+            bits = 0;
+        }
+    }
+
+    void putJpeg(uint32_t value, int count) {
+        for (int i = count - 1; i >= 0; --i) {
+            cur = (cur << 1) | ((value >> i) & 1u);
+            if (++bits == 8) {
+                const uint8_t b = static_cast<uint8_t>(cur & 0xffu);
+                bytes.push_back(b);
+                if (b == 0xffu) bytes.push_back(0x00u);
+                cur = 0;
+                bits = 0;
+            }
+        }
+    }
+
     void flushOnes() {
         if (bits > 0) {
             cur = (cur << (8 - bits)) | ((1u << (8 - bits)) - 1u);
@@ -368,6 +392,89 @@ std::vector<uint8_t> buildSyntheticUncompressedDng(int width, int height) {
     return buildSingleIfdTiff(std::move(ifd), raw);
 }
 
+std::vector<uint8_t> buildSyntheticLosslessJpegDng(int width, int height, int errorCount) {
+    require(width >= 16 && height >= 16 && errorCount >= 0 && errorCount < width - 2, "invalid LJPEG DNG spec");
+    // 12-bit SOF3 无损 JPEG，2 符号哈夫曼表：0 -> 0（1 bit），12 -> 10（2 bits）。
+    // 初始预测值 2048，推到 4096 时 LibRaw ljpeg_row 触发 1 次 derror()，随后拉回 2048。
+    BitWriter bw;
+    auto encodeLjpegDiff = [&](int diff) {
+        if (diff == 0) {
+            bw.putJpeg(0u, 1);
+            return;
+        }
+        require(diff == 2048 || diff == -2048, "unexpected synthetic LJPEG diff");
+        bw.putJpeg(0b10u, 2);
+        bw.putJpeg(diff > 0 ? 2048u : 2047u, 12);
+    };
+    int remaining = errorCount;
+    for (int r = 0; r < height; ++r) {
+        int cur = 2048;
+        for (int c = 0; c < width; ++c) {
+            int desired = cur;
+            if (r == 0 && c >= 1 && remaining > 0) {
+                desired = 4096;
+                --remaining;
+            } else if (r == 0 && cur >= 4096) {
+                desired = 2048;
+            }
+            encodeLjpegDiff(desired - cur);
+            cur = desired;
+        }
+    }
+    bw.flushJpeg();
+
+    std::vector<uint8_t> jpeg = {
+        0xff, 0xd8,                                                 // SOI
+        0xff, 0xc3, 0x00, 0x0b, 12,                                 // SOF3, 12-bit
+        static_cast<uint8_t>((height >> 8) & 0xff), static_cast<uint8_t>(height & 0xff),
+        static_cast<uint8_t>((width >> 8) & 0xff), static_cast<uint8_t>(width & 0xff),
+        1, 1, 0x11, 0,                                              // 1 component
+        0xff, 0xc4, 0x00, 0x15, 0x00,                               // DHT (DC table 0)
+        1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,             // lengths 1..16
+        0, 12,                                                      // symbols: 0, 12
+        0xff, 0xda, 0x00, 0x08, 1, 1, 0x00, 1, 0, 0,                // SOS (psv=1)
+    };
+    jpeg.insert(jpeg.end(), bw.bytes.begin(), bw.bytes.end());
+    jpeg.push_back(0xff);
+    jpeg.push_back(0xd9);
+
+    std::vector<TiffEntry> ifd = {
+        entryU32(254, {0}),
+        entryU32(256, {static_cast<uint32_t>(width)}),
+        entryU32(257, {static_cast<uint32_t>(height)}),
+        entryU16(258, {12}),
+        entryU16(259, {7}),
+        entryU16(262, {32803}),
+        entryAscii(271, "RawLab"),
+        entryAscii(272, "SynthLjpegDng"),
+        entryU32(273, {0}),
+        entryU16(274, {1}),
+        entryU16(277, {1}),
+        entryU32(278, {static_cast<uint32_t>(height)}),
+        entryU32(279, {static_cast<uint32_t>(jpeg.size())}),
+        entryU16(284, {1}),
+        entryU16(33421, {2, 2}),
+        entryBytes(33422, 1, {0, 1, 1, 2}),
+        entryBytes(50706, 1, {1, 4, 0, 0}),
+        entryBytes(50707, 1, {1, 4, 0, 0}),
+        entryAscii(50708, "RawLab SynthLjpegDng"),
+        entryBytes(50710, 1, {0, 1, 2}),
+        entryU16(50711, {1}),
+        entryU16(50713, {1, 1}),
+        entryRationals(50714, 5, {{512, 1}}),
+        entryU32(50717, {4095}),
+        entryRationals(50721, 10, {
+            {10000, 10000}, {0, 10000}, {0, 10000},
+            {0, 10000}, {10000, 10000}, {0, 10000},
+            {0, 10000}, {0, 10000}, {10000, 10000}
+        }),
+        entryRationals(50728, 5, {{950, 1000}, {1000, 1000}, {1089, 1000}}),
+        entryU16(50778, {21}),
+        entryU32(50829, {0u, 0u, static_cast<uint32_t>(height), static_cast<uint32_t>(width)}),
+    };
+    return buildSingleIfdTiff(std::move(ifd), jpeg);
+}
+
 void writeFile(const fs::path& path, const std::vector<uint8_t>& bytes) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     require(bool(out), "failed to open output file");
@@ -551,10 +658,62 @@ void testTruncatedCompressedAndUncompressedRejected(const TempDir& dir) {
     std::cout << "PASS truncated compressed and uncompressed RAW files rejected\n";
 }
 
+void testDngMinorErrorRetriesSdkBeforeTolerating(const TempDir& dir) {
+    const fs::path dngPath = dir.path / "minor_err_ljpeg.dng";
+    writeFile(dngPath, buildSyntheticLosslessJpegDng(64, 64, 1));
+
+    // 先确认原生 LibRaw 解这张人造压缩 DNG 恰好报 1 个坏点（落在 1..64 区间内）。
+    clearDngSdkMemoForTesting();
+    require(probeLibRawErrorCount(dngPath) == 1,
+            "synthetic LJPEG DNG must report exactly 1 native LibRaw error");
+
+    // 1. 普通 loadFile 路径：有 DNG SDK 时必须先触发 SDK 重解，不能在原生路径直接放行。
+    clearDngSdkMemoForTesting();
+    const uint64_t retriesBefore = rawOpenDiagnostics().dngSdkUnpackRetries;
+    {
+        RAWProcessor proc;
+        const ErrorCode rc = proc.loadFile(dngPath.u8string());
+        require(rawOpenDiagnostics().dngSdkUnpackRetries == retriesBefore + 1,
+                "DNG with 1..64 native LibRaw errors must trigger DNG SDK retry before tolerating");
+        require(rc == ErrorCode::Success, "DNG SDK retry should cleanly unpack synthetic LJPEG DNG");
+        require(proc.getLastError().empty(),
+                "clean DNG SDK decode should not carry a tolerated-error warning");
+        RAWProcessOptions opts;
+        ImageData img;
+        require(proc.process(opts, img) == ErrorCode::Success && img.width == 64 && img.height == 64,
+                "DNG decoded via SDK retry should render cleanly");
+    }
+
+    // 2. HDR 路径（inspectCameraHDR -> unpackInspectedCameraHDR）同样先触发 SDK 重解。
+    clearDngSdkMemoForTesting();
+    const uint64_t hdrRetriesBefore = rawOpenDiagnostics().dngSdkUnpackRetries;
+    {
+        RAWProcessor proc;
+        int w = 0, h = 0;
+        uint64_t sensorPixels = 0;
+        require(proc.inspectCameraHDR(dngPath.u8string(), w, h, sensorPixels) == ErrorCode::Success,
+                "inspectCameraHDR should accept synthetic LJPEG DNG");
+        const ErrorCode unpackRc = proc.unpackInspectedCameraHDR();
+        require(rawOpenDiagnostics().dngSdkUnpackRetries == hdrRetriesBefore + 1,
+                "HDR unpack of DNG with 1..64 native errors must trigger DNG SDK retry");
+        require(unpackRc == ErrorCode::Success, "HDR DNG SDK retry should succeed");
+    }
+    std::cout << "PASS DNG with 1..64 native errors retries DNG SDK before tolerating\n";
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc >= 2 && std::strcmp(argv[1], "--dng-sdk-retry") == 0) {
+            if (!isDngSdkEnabled()) {
+                std::cout << "SKIP raw_unpack_fallback_dng_sdk: DNG SDK disabled in this build\n";
+                return 77;
+            }
+            TempDir dir("rawlab-unpack-dng-sdk");
+            testDngMinorErrorRetriesSdkBeforeTolerating(dir);
+            return 0;
+        }
         TempDir dir("rawlab-unpack-fallback");
         testToleratedAndRejectedErrorCounts(dir);
         testTruncatedCompressedAndUncompressedRejected(dir);
