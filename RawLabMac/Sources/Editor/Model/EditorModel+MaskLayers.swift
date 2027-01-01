@@ -9,18 +9,7 @@ extension EditorModel {
     }
 
     static func clampedMaskName(_ raw: String) -> String {
-        let stripped = String(raw.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard stripped.utf8.count > LocalMaskLimits.maxNameBytes else { return stripped }
-        var out = ""
-        var bytes = 0
-        for ch in stripped {
-            let len = ch.utf8.count
-            if bytes + len > LocalMaskLimits.maxNameBytes { break }
-            out.append(ch)
-            bytes += len
-        }
-        return out
+        LocalMaskLayer.clampedName(raw)
     }
 
     static func defaultComponentPayload(for kind: LocalMaskComponentKind) -> LocalMaskComponentPayload? {
@@ -74,7 +63,7 @@ extension EditorModel {
     }
 
     @discardableResult
-    func appendMaskLayer(payload: LocalMaskComponentPayload, name: String? = nil) -> LocalMaskLayer? {
+    func appendMaskLayer(payload: LocalMaskComponentPayload, name: String? = nil, inverted: Bool = false) -> LocalMaskLayer? {
         guard !settings.isHDREditing else { return nil }
         var stack = settings.localMaskSettings
         guard stack.layers.count < LocalMaskLimits.maxLayers else { return nil }
@@ -92,7 +81,7 @@ extension EditorModel {
             id: Self.makeLocalID(),
             name: layerName,
             enabled: true,
-            inverted: false,
+            inverted: inverted,
             amount: 100.0,
             components: [component],
             adjustments: LocalMaskAdjustments()
@@ -105,6 +94,43 @@ extension EditorModel {
             maskRangeEyedropperEnabled = false
         }
         return layer
+    }
+
+    var canDuplicateMaskLayer: Bool {
+        !settings.isHDREditing
+            && !exporting
+            && !isAgentTakeoverLocked
+            && geometryDraft == nil
+            && adjustmentSheet == nil
+            && settings.localMaskSettings.layers.count < LocalMaskLimits.maxLayers
+    }
+
+    @discardableResult
+    func duplicateMaskLayer(id: String, invert: Bool) -> LocalMaskLayer? {
+        guard canDuplicateMaskLayer, !scheduler.interacting, ParameterValueField.commitPendingInputs() else { return nil }
+        closeObjectSelect()
+        let outcome = settings.localMaskSettings.duplicatingLayer(
+            id: id,
+            invert: invert,
+            copySuffix: L10n.text("副本"),
+            fallbackName: { L10n.format("蒙版 %d", $0 + 1) },
+            makeID: Self.makeLocalID
+        )
+        switch outcome {
+        case .success(let duplicated):
+            _ = saveEditsAsync()
+            if case .failed(.stackFull) = subjectMaskState { subjectMaskState = .idle }
+            selectedMaskLayerID = duplicated.layer.id
+            selectedMaskComponentID = duplicated.layer.components.first?.id
+            cancelMaskRangeEyedropper()
+            settings.localMaskSettings = duplicated.stack
+            return duplicated.layer
+        case .failure(.stackBudgetExceeded):
+            if !isSelectingSubject { subjectMaskState = .failed(.stackFull) }
+            return nil
+        case .failure(.layerNotFound), .failure(.layerLimitReached):
+            return nil
+        }
     }
 
     func selectMaskLayer(id: String) {
@@ -187,6 +213,7 @@ extension EditorModel {
         var stack = settings.localMaskSettings
         guard let idx = stack.layers.firstIndex(where: { $0.id == id }) else { return }
         stack.layers.remove(at: idx)
+        if case .failed(.stackFull) = subjectMaskState { subjectMaskState = .idle }
         settings.localMaskSettings = stack
         reconcileLocalEditSelections()
     }
@@ -200,6 +227,7 @@ extension EditorModel {
         }
         activeBrushPreview.stroke = nil
         activeBrushPreview = ActiveBrushPreviewState()
+        if case .failed(.stackFull) = subjectMaskState { subjectMaskState = .idle }
         settings.localMaskSettings = LocalMaskStackSettings()
         reconcileLocalEditSelections()
         clearMaskOverlayCache()
@@ -254,6 +282,7 @@ extension EditorModel {
         guard let lIdx = stack.layers.firstIndex(where: { $0.id == layerID }),
               let cIdx = stack.layers[lIdx].components.firstIndex(where: { $0.id == componentID }) else { return }
         stack.layers[lIdx].components.remove(at: cIdx)
+        if case .failed(.stackFull) = subjectMaskState { subjectMaskState = .idle }
         settings.localMaskSettings = stack
         reconcileLocalEditSelections()
     }

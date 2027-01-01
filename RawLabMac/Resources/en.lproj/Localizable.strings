@@ -379,6 +379,7 @@
 "删除控制点" = "Delete point";
 "删除预设？" = "Delete Preset?";
 "前往下载 %@" = "Download %@";
+"副本" = "copy";
 "加入选片集合" = "Add to Photo Selection";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "California sunlight blended with Japanese film, diffused urban gold and clear warm glow";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Contains RAW-only white balance (Temperature/Tint), which cannot be applied to raster photos such as JPEG, PNG, or TIFF.";
@@ -441,6 +442,8 @@
 "取色失败，请重试。" = "Could not sample. Try again.";
 "受影响色域：%@" = "Affected ranges: %@";
 "另存" = "Save As";
+"只显示“%@”这一层的效果" = "Showing only “%@”";
+"只看这一层" = "Show Only This Layer";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "You can compare visually first. Before calculating differences, check the conditions below; the result describes only how close this preview is to the reference and does not certify the author's look.";
 "可用内存不够。请关掉一些应用后再试。" = "There isn’t enough free memory. Close some apps and try again.";
 "可选颜色" = "Selective Color";
@@ -499,6 +502,8 @@
 "处理版本" = "Processing version";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Processing version differs from the source; the current photo's processing version is kept";
 "处理结果为空" = "The processing result is empty";
+"复制图层" = "Duplicate Layer";
+"复制并反转" = "Duplicate and Invert";
 "复制范围" = "Copy scope";
 "复制诊断码" = "Copy Code";
 "复制调整" = "Copy Adjustments";
@@ -958,6 +963,7 @@
 "明暗" = "Tone";
 "显示 %@" = "Showing %@";
 "显示作用蒙版" = "Show Effect Mask";
+"显示全部" = "Show All";
 "显示图像" = "Display image";
 "显示对焦点" = "Show Focus Point";
 "显示成片" = "Show Exported Photo";
@@ -997,6 +1003,7 @@
 "曝光联动强度" = "Exposure Coupling";
 "曲线" = "Curve";
 "曲线模式与控制点" = "Curve mode and points";
+"更多图层操作" = "More layer actions";
 "更多编辑操作" = "More Editing Actions";
 "更换镜头…" = "Change Lens…";
 "更换预览照片" = "Change preview photo";
@@ -1408,6 +1415,7 @@
 "缺少拍摄时白平衡数据，无法保留配方效果。" = "As-shot white balance data is missing, so the recipe's appearance cannot be preserved.";
 "羽化" = "Feather";
 "肤色色相放大" = "Skin Hue Amplification";
+"背景" = "Background";
 "胶卷" = "Film Stock";
 "胶片" = "Film";
 "胶片、导入外观和大师配方共用" = "Applies to film simulations, imported looks and master recipes";
@@ -1630,6 +1638,7 @@
 "选择物体失败，请重试。" = "Could not select the object. Try again.";
 "选择物体的识别模型" = "Select Object Model";
 "选择相机 DCP 配置文件" = "Choose Camera DCP Profile";
+"选择背景" = "Select Background";
 "选择胶片模拟" = "Select Film Simulation";
 "选择要编辑的照片" = "Choose photos to edit";
 "选择输出文件夹" = "Select output folder";

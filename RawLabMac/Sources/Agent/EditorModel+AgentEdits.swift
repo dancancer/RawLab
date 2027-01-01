@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @preconcurrency import RawLabKit
 
@@ -100,6 +101,17 @@ extension EditorModel {
             if startedHere { agentController.releaseTakeover(sessionID: sessionID) }
             throw error
         }
+    }
+
+    /// 刚退出“只看这一层”时，画布成片可能还是旧的孤立帧，锚点改为从全图层预览采样。
+    @MainActor
+    func collectInitialAgentAnchors(previewBase64: String) -> [AgentRegionAnchor] {
+        guard activeIsolatedMaskLayerID != nil || publishedResultIsolatedMaskLayerID != nil else {
+            return collectAgentRegionAnchors()
+        }
+        let image = Data(base64Encoded: previewBase64)
+            .flatMap { NSImage(data: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil) }
+        return collectAgentRegionAnchors(in: image)
     }
 
     func agentWriteError(_ outcome: AdjustmentTransferOutcome) -> AgentRpcError {

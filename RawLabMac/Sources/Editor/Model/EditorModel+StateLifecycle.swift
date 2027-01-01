@@ -217,6 +217,14 @@ extension EditorModel {
         preview.lensCorrection = draft.lens == LensCorrectionSettings() ? nil : draft.lens
         return preview
     }
+    /// 主画布预览参数：仅在画布上叠加“只看这一层”，不外泄给外观小图、AI 降噪、导出、快照或助手。
+    var canvasPreviewSettings: Adjustments {
+        guard geometryDraft == nil, activeAgentPreviewSettings == nil,
+              let isolatedID = activeIsolatedMaskLayerID else {
+            return geometryPreviewSettings
+        }
+        return geometryPreviewSettings.isolatingMaskLayer(id: isolatedID)
+    }
     var films: [Film] {
         get { settingsState.films }
         set { settingsState.films = newValue }
@@ -279,6 +287,7 @@ extension EditorModel {
             viewportTileEngine.reset(forNewSource: true)
             activeDetailRequest = nil
             publishedResultTileRenderID = nil
+            publishedResultIsolatedMaskLayerID = nil
             canvasState.detailTiles = []
             canvasState.detailLoading = false
             canvasState.detailScale = 1
@@ -312,6 +321,8 @@ extension EditorModel {
             documentState.file = newValue
             syncAgentIpcActivePhoto()
             if newValue == nil {
+                exitMaskLayerIsolation(reschedule: false)
+                publishedResultIsolatedMaskLayerID = nil
                 clearCaptureSharpeningMaskPreviewCache()
                 captureSharpeningReport = nil
                 clearOpeningPreview()

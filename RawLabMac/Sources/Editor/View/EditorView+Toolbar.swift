@@ -308,6 +308,7 @@ extension EditorView {
             model.cancelMaskRangeEyedropper()
             model.endMaskBrushStroke()
             model.endSpotHealGesture()
+            if mode != .editing { model.exitMaskLayerIsolation() }
             model.inspection.pinModeEnabled = false
             viewing.hold(false, allowed: false)
             workspaceLayout.setMode(mode)

@@ -21,8 +21,23 @@ struct SubjectMaskControls: View {
                     }
                 } else {
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) { selectButtons }
-                        VStack(alignment: .leading, spacing: 4) { selectButtons }
+                        HStack(spacing: 6) {
+                            selectSubjectButton
+                            selectBackgroundButton
+                            selectObjectButton
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                selectSubjectButton
+                                selectBackgroundButton
+                            }
+                            selectObjectButton
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            selectSubjectButton
+                            selectBackgroundButton
+                            selectObjectButton
+                        }
                     }
                 }
                 if let failure = model.subjectMaskFailure {
@@ -36,12 +51,23 @@ struct SubjectMaskControls: View {
         }
     }
 
-    @ViewBuilder private var selectButtons: some View {
+    private var selectSubjectButton: some View {
         Button(action: model.selectSubject) {
             Label(L10n.text("选择主体"), systemImage: "person.and.background.dotted").fixedSize()
         }
         .disabled(!model.canSelectSubject)
         .accessibilityIdentifier("localMasks.selectSubject")
+    }
+
+    private var selectBackgroundButton: some View {
+        Button(action: model.selectBackground) {
+            Label(L10n.text("选择背景"), systemImage: "person.and.background.striped.horizontal").fixedSize()
+        }
+        .disabled(!model.canSelectSubject)
+        .accessibilityIdentifier("localMasks.selectBackground")
+    }
+
+    private var selectObjectButton: some View {
         Button(action: model.selectObject) {
             Label(L10n.text("选择物体"), systemImage: "lasso.badge.sparkles").fixedSize()
         }

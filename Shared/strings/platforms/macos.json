@@ -1608,6 +1608,10 @@
       ],
       "source": "前往下载 {0}"
     },
+    "副本": {
+      "formats": [],
+      "source": "副本"
+    },
     "加入选片集合": {
       "formats": [],
       "source": "加入选片集合"
@@ -1866,6 +1870,16 @@
       "formats": [],
       "source": "另存"
     },
+    "只显示“%@”这一层的效果": {
+      "formats": [
+        "%@"
+      ],
+      "source": "只显示“{0}”这一层的效果"
+    },
+    "只看这一层": {
+      "formats": [],
+      "source": "只看这一层"
+    },
     "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。": {
       "formats": [],
       "source": "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。"
@@ -2105,6 +2119,14 @@
     "处理结果为空": {
       "formats": [],
       "source": "处理结果为空"
+    },
+    "复制图层": {
+      "formats": [],
+      "source": "复制图层"
+    },
+    "复制并反转": {
+      "formats": [],
+      "source": "复制并反转"
     },
     "复制范围": {
       "formats": [],
@@ -4047,6 +4069,10 @@
       "formats": [],
       "source": "显示作用蒙版"
     },
+    "显示全部": {
+      "formats": [],
+      "source": "显示全部"
+    },
     "显示图像": {
       "formats": [],
       "source": "显示图像"
@@ -4202,6 +4228,10 @@
     "曲线模式与控制点": {
       "formats": [],
       "source": "曲线模式与控制点"
+    },
+    "更多图层操作": {
+      "formats": [],
+      "source": "更多图层操作"
     },
     "更多编辑操作": {
       "formats": [],
@@ -5905,6 +5935,10 @@
       "formats": [],
       "source": "肤色色相放大"
     },
+    "背景": {
+      "formats": [],
+      "source": "背景"
+    },
     "胶卷": {
       "formats": [],
       "source": "胶卷"
@@ -6806,6 +6840,10 @@
     "选择相机 DCP 配置文件": {
       "formats": [],
       "source": "选择相机 DCP 配置文件"
+    },
+    "选择背景": {
+      "formats": [],
+      "source": "选择背景"
     },
     "选择胶片模拟": {
       "formats": [],
@@ -8052,6 +8090,14 @@
       "ja": "レイヤーを削除",
       "zh-Hans": "删除图层"
     },
+    "副本": {
+      "de": "Kopie",
+      "en": "copy",
+      "es": "copia",
+      "fr": "copie",
+      "ja": "コピー",
+      "zh-Hans": "副本"
+    },
     "单色银盐": {
       "de": "Monochrom-Silber",
       "en": "Monochrome Silver",
@@ -8123,6 +8169,22 @@
       "fr": "Annuler les réglages de géométrie et d’objectif",
       "ja": "ジオメトリとレンズの編集をキャンセル",
       "zh-Hans": "取消几何和镜头编辑"
+    },
+    "只显示“{0}”这一层的效果": {
+      "de": "Nur „{0}“ wird angezeigt",
+      "en": "Showing only “{0}”",
+      "es": "Mostrando solo “{0}”",
+      "fr": "Affichage de « {0} » uniquement",
+      "ja": "「{0}」のみ表示中",
+      "zh-Hans": "只显示“{0}”这一层的效果"
+    },
+    "只看这一层": {
+      "de": "Nur diese Ebene anzeigen",
+      "en": "Show Only This Layer",
+      "es": "Mostrar solo esta capa",
+      "fr": "Afficher uniquement ce calque",
+      "ja": "このレイヤーのみ表示",
+      "zh-Hans": "只看这一层"
     },
     "同步历史…": {
       "de": "Synchronisierungsverlauf…",
@@ -8235,6 +8297,22 @@
       "fr": "Le résultat du traitement est vide",
       "ja": "処理結果は空です",
       "zh-Hans": "处理结果为空"
+    },
+    "复制图层": {
+      "de": "Ebene duplizieren",
+      "en": "Duplicate Layer",
+      "es": "Duplicar capa",
+      "fr": "Dupliquer le calque",
+      "ja": "レイヤーを複製",
+      "zh-Hans": "复制图层"
+    },
+    "复制并反转": {
+      "de": "Duplizieren und invertieren",
+      "en": "Duplicate and Invert",
+      "es": "Duplicar e invertir",
+      "fr": "Dupliquer et inverser",
+      "ja": "複製して反転",
+      "zh-Hans": "复制并反转"
     },
     "大师配方外观文件不可用。": {
       "de": "Die Look-Datei des Master-Rezepts ist nicht verfügbar.",
@@ -8804,6 +8882,14 @@
       "ja": "効果マスクを表示",
       "zh-Hans": "显示作用蒙版"
     },
+    "显示全部": {
+      "de": "Alle anzeigen",
+      "en": "Show All",
+      "es": "Mostrar todo",
+      "fr": "Tout afficher",
+      "ja": "すべて表示",
+      "zh-Hans": "显示全部"
+    },
     "显示裁剪三分网格": {
       "de": "Drittelraster für den Zuschnitt anzeigen",
       "en": "Show Rule of Thirds Crop Grid",
@@ -8835,6 +8921,14 @@
       "fr": "Étalonnage du vignettage indisponible",
       "ja": "周辺光量補正の校正データなし",
       "zh-Hans": "暗角标定不可用"
+    },
+    "更多图层操作": {
+      "de": "Weitere Ebenenaktionen",
+      "en": "More layer actions",
+      "es": "Más acciones de capa",
+      "fr": "Plus d’actions de calque",
+      "ja": "その他のレイヤー操作",
+      "zh-Hans": "更多图层操作"
     },
     "更多编辑操作": {
       "de": "Weitere Bearbeitungsaktionen",
@@ -9372,6 +9466,14 @@
       "ja": "編集ライブラリが破損していたため、{0} のバックアップから復元しました。それ以降の調整は失われている可能性があります。破損したファイルは同じフォルダに残してあります。",
       "zh-Hans": "编辑库损坏，已用 {0} 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。"
     },
+    "背景": {
+      "de": "Hintergrund",
+      "en": "Background",
+      "es": "Fondo",
+      "fr": "Arrière-plan",
+      "ja": "背景",
+      "zh-Hans": "背景"
+    },
     "胶片、导入外观和大师配方共用": {
       "de": "Für Filmsimulationen, importierte Looks und Meisterrezepte",
       "en": "Applies to film simulations, imported looks and master recipes",
@@ -9643,6 +9745,14 @@
       "fr": "Choisir un profil DCP caméra",
       "ja": "カメラ DCP プロファイルを選択",
       "zh-Hans": "选择相机 DCP 配置文件"
+    },
+    "选择背景": {
+      "de": "Hintergrund auswählen",
+      "en": "Select Background",
+      "es": "Seleccionar fondo",
+      "fr": "Sélectionner l’arrière-plan",
+      "ja": "背景を選択",
+      "zh-Hans": "选择背景"
     },
     "选择要编辑的照片": {
       "de": "Fotos zum Bearbeiten wählen",
