@@ -47,6 +47,7 @@ void DevelopController::finishHistoryGesture(const QString& gestureKey) {
     if (dirtySave_ && autoSaveTimerEnabled_ && !externalReloadBannerVisible_ && !saveTimer_.isActive()) {
         saveTimer_.start();
     }
+    if (lookPreviews_) lookPreviews_->onEditorIdle();
 }
 
 void DevelopController::clearHistory() {
@@ -394,7 +395,7 @@ void DevelopController::applyBundledLook(const QString& lookId) {
     state_.lookKind = QStringLiteral("builtin");
     state_.lookId = look->id;
     state_.params.lookPath = look->lutPath.toStdString();
-    state_.params.lookStrength = 1.0f;
+    // 保留当前外观强度（从中性切来时本来就是 1.0），让点选结果与外观强度非 100% 时的实时小图一致。
     setErrorMessage({});
     finalizeHistoryAfter();
     emit adjustmentsChanged();

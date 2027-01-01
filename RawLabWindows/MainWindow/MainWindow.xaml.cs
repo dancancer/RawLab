@@ -143,7 +143,7 @@ public partial class MainWindow : Window
             Loc.Changed -= RefreshLanguage;
             ShutdownAgentSubsystem();
             InvalidateMaskOverlayCache();
-            DisposeMasterRecipePreviews();
+            DisposeLookPreviews();
             ClearScopesCache();
         };
     }
@@ -211,10 +211,11 @@ public partial class MainWindow : Window
             if (documentController.Settings.IsHDREditing) RefreshHDRPresentation();
         };
         PreviewKeyUp += ViewKeyReleased;
-        Activated += (_, _) => { SyncBeforeKeyState(); SyncSpaceKeyState(); };
+        Activated += (_, _) => { SyncBeforeKeyState(); SyncSpaceKeyState(); OnLookWindowActivationChanged(true); };
         AddHandler(Keyboard.GotKeyboardFocusEvent, new KeyboardFocusChangedEventHandler((_, _) => { SyncBeforeKeyState(); SyncSpaceKeyState(); }), true);
         Deactivated += (_, _) =>
         {
+            OnLookWindowActivationChanged(false);
             if (!workspaceController.PreservingUpdateNavigation)
             {
                 CancelViewingInput();
@@ -229,6 +230,11 @@ public partial class MainWindow : Window
         };
         MainMenu.AddHandler(MenuItem.SubmenuOpenedEvent, new RoutedEventHandler((_, _) => CancelViewingInput()));
         CompareButton.ContextMenuOpening += (_, _) => CancelViewingInput();
+        ToolsScroller.ScrollChanged += (_, _) => OnLookViewportChanged();
+        ToolsScroller.SizeChanged += (_, _) => OnLookViewportChanged();
+        FilmStrip.SizeChanged += (_, _) => OnLookViewportChanged();
+        RecipeStrip.SizeChanged += (_, _) => OnLookViewportChanged();
+        StateChanged += (_, _) => OnLookWindowActivationChanged(WindowState != WindowState.Minimized);
         viewport.ResolutionChanged += () => { if (!documentController.Syncing) UpdatePreviewSize(viewport.ActualPixels ? 0 : ResultCanvas.PreviewLongEdge); };
         previewResize.Tick += (_, _) => CommitPreviewSize();
         renderIndicatorDelay.Tick += (_, _) => RenderIndicatorDelayElapsed();
@@ -242,6 +248,7 @@ public partial class MainWindow : Window
         WireSubEditors();
 
         SetPhotoMargin(workspaceController.InspectorPreferenceStore.ReadPhotoMargins(), persist: false);
+        InitializeLiveLookPreviews();
         documentController.Ready = true;
         RefreshControls();
         RefreshRenderLabels();

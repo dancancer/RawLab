@@ -149,7 +149,7 @@ public partial class MainWindow
             ClearScopesCache();
             AnalogBridge.TrimMemory();
             InvalidateMaskOverlayCache();
-            ClearMasterRecipePreviews();
+            ClearLookPreviews();
             ResetCameraInputProfileUiState();
             previewResize.Stop();
             var otherPhoto = !StringComparer.OrdinalIgnoreCase.Equals(documentController.File, path);

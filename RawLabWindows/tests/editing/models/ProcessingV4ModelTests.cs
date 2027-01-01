@@ -254,12 +254,12 @@ public sealed class ProcessingV4ModelTests
         var v4On = new Adjustments { Processing = ProcessingIdentity.V4, RawDetail = true };
         var v4Off = new Adjustments { Processing = ProcessingIdentity.V4, RawDetail = false };
 
-        var keyRawOn = MasterRecipePreviewPlanner.MakeKey("photo://1", v4On, isRaw: true);
-        var keyRawOff = MasterRecipePreviewPlanner.MakeKey("photo://1", v4Off, isRaw: true);
+        var keyRawOn = LookPreviewPlanner.MakeMasterRecipeKey("photo://1", v4On, isRaw: true);
+        var keyRawOff = LookPreviewPlanner.MakeMasterRecipeKey("photo://1", v4Off, isRaw: true);
         Assert.NotEqual(keyRawOn, keyRawOff);
 
-        var keyRasterOn = MasterRecipePreviewPlanner.MakeKey("photo://1", v4On, isRaw: false);
-        var keyRasterOff = MasterRecipePreviewPlanner.MakeKey("photo://1", v4Off, isRaw: false);
+        var keyRasterOn = LookPreviewPlanner.MakeMasterRecipeKey("photo://1", v4On, isRaw: false);
+        var keyRasterOff = LookPreviewPlanner.MakeMasterRecipeKey("photo://1", v4Off, isRaw: false);
         Assert.Equal(keyRasterOn, keyRasterOff);
 
         var id = new OriginalIdentity("ref.arw", 1, 2, 3);
@@ -510,11 +510,11 @@ public sealed class ProcessingV4ModelTests
         Assert.Equal(CaptureSharpeningSettings.AutoDefault, detailReset.Candidate!.Settings.Restore().CaptureSharpening);
 
         Assert.NotEqual(
-            MasterRecipePreviewPlanner.MakeKey("photo://cs", v4Auto, isRaw: true),
-            MasterRecipePreviewPlanner.MakeKey("photo://cs", v4Manual, isRaw: true));
+            LookPreviewPlanner.MakeMasterRecipeKey("photo://cs", v4Auto, isRaw: true),
+            LookPreviewPlanner.MakeMasterRecipeKey("photo://cs", v4Manual, isRaw: true));
         Assert.Equal(
-            MasterRecipePreviewPlanner.MakeKey("photo://cs", v4Auto, isRaw: false),
-            MasterRecipePreviewPlanner.MakeKey("photo://cs", v4Manual, isRaw: false));
+            LookPreviewPlanner.MakeMasterRecipeKey("photo://cs", v4Auto, isRaw: false),
+            LookPreviewPlanner.MakeMasterRecipeKey("photo://cs", v4Manual, isRaw: false));
 
         var refKey = new NeutralReferenceKey(id, Raster: false, ProcessingIdentity.V4, new GeometrySettings(), new LensSettings(), 640, CaptureSharpening: v4Auto.CaptureSharpening);
         Assert.True(NeutralReference.Matches(refKey, id, ProcessingIdentity.V4, new GeometrySettings(), new LensSettings(), 640, captureSharpening: v4Auto.CaptureSharpening));

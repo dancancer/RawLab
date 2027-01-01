@@ -111,6 +111,7 @@ public partial class MainWindow
                 {
                     if (!inspectorController.Films.Any(f => StringComparer.OrdinalIgnoreCase.Equals(f.Path, look.Path)))
                         inspectorController.Films.Add(new(look.Name, look.Path, null, AppearanceUnverified: look.AppearanceUnverified, CompatibilityMode: look.CompatibilityMode));
+                    InvalidateFilmLookPreview(look.Path);
                 }
                 try
                 {
@@ -191,6 +192,7 @@ public partial class MainWindow
                 if (StringComparer.OrdinalIgnoreCase.Equals(inspectorController.Films[index].Path, path))
                     inspectorController.Films[index] = inspectorController.Films[index] with { Name = lookLibrary.DisplayName(path, newName) };
             }
+            InvalidateFilmLookPreview(path);
             BuildFilms();
         }
         catch (Exception error) { Report(error); }
@@ -211,6 +213,8 @@ public partial class MainWindow
         try
         {
             await Task.Run(() => lookLibrary.RemoveUnreadable(bad));
+            if (!string.IsNullOrEmpty(bad.FileName))
+                InvalidateFilmLookPreview(Path.Combine(documentController.Paths.LooksDirectory, bad.FileName));
             BuildFilms();
         }
         catch (Exception error) { Report(error); }
