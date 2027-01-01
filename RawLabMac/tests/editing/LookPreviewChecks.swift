@@ -705,20 +705,7 @@ private func checkStaleRetentionAndFallback(dir: URL, bayerDNG: URL, testFilms: 
                 model.liveFilmPreview(for: testFilms[0].id) !== survivingBeforeFail,
                 "healthy film preview must still refresh after sibling failure")
 
-    // 5. 大师配方重算失败：也必须退回图标不留过时旧图
-    model.setFilmPreviewPanelVisible(false)
-    model.queue.sync { model.engine = nil }
-    try FileManager.default.removeItem(at: photoA)
-    model.settings.exposure = -0.55
-    model.scheduleMasterRecipePreviews(immediate: true)
-    waitForLookPreviewsToSettle(model)
-    for id in visibleRecipes {
-        try checkLP(model.liveMasterRecipePreview(for: id) == nil,
-                    "failed master recipe re-render '\(id)' must clear stale image and fall back to icon")
-    }
-
-    // 6. 换照片后两栏小图立刻清空，绝不显示上一张照片
-    model.setFilmPreviewPanelVisible(true)
+    // 5. 换照片后两栏小图立刻清空，绝不显示上一张照片
     model.open(photoB)
     for id in orderedIDs {
         try checkLP(model.liveFilmPreview(for: id) == nil,
@@ -729,6 +716,25 @@ private func checkStaleRetentionAndFallback(dir: URL, bayerDNG: URL, testFilms: 
                     "switching photo must immediately clear master recipe preview '\(id)'")
     }
     try waitForEditorIdle(model, "stale open photoB")
+    model.scheduleMasterRecipePreviews(immediate: true)
+    waitForLookPreviewsToSettle(model)
+    for id in visibleRecipes {
+        try checkLP(model.liveMasterRecipePreview(for: id) != nil,
+                    "photoB must render fresh master recipe preview '\(id)'")
+    }
+
+    // 6. 大师配方重算失败：也必须退回图标不留过时旧图
+    model.setFilmPreviewPanelVisible(false)
+    model.queue.sync { model.engine = nil }
+    try FileManager.default.removeItem(at: photoB)
+    model.settings.exposure = -0.55
+    model.scheduleMasterRecipePreviews(immediate: true)
+    waitForLookPreviewsToSettle(model)
+    for id in visibleRecipes {
+        try checkLP(model.liveMasterRecipePreview(for: id) == nil,
+                    "failed master recipe re-render '\(id)' must clear stale image and fall back to icon")
+    }
+
     model.setFilmPreviewPanelVisible(false)
     model.setMasterRecipePreviewPanelVisible(false)
     model.reclaimPreviewCaches(releaseEngine: true)
