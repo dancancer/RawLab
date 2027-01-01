@@ -160,6 +160,30 @@ struct PrefetchJob {
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
 };
 
+struct LookPreviewJob {
+    uint64_t requestId = 0u;
+    uint64_t photoEpoch = 0u;
+    uint64_t cancelEpoch = 0u;
+    int domain = 0;
+    std::string itemId;
+    std::string photoPath;
+    SdrDevelopParams params{};
+    std::string editStateJson;
+    DisplayColorPipelineConfig colorPipeline{};
+    uint32_t longEdge = 192u;
+    sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
+    AiSessionConfig ai{};
+};
+
+struct LookPreviewResult {
+    uint64_t requestId = 0u;
+    uint64_t photoEpoch = 0u;
+    int domain = 0;
+    std::string itemId;
+    bool cancelled = false;
+    QImage image;
+};
+
 struct ExportJob {
     uint64_t exportId = 0u;
     std::string photoPath;
@@ -191,6 +215,7 @@ public:
     using LocalMaskOverlayCallback = std::function<void(std::shared_ptr<const LocalMaskOverlayFrame>)>;
     using RangeSampleCallback = std::function<void(const RangeSampleResult&)>;
     using ClippingCallback = std::function<void(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, uint64_t compareToken, bool isNeutral, QImage mask)>;
+    using LookPreviewCallback = std::function<void(LookPreviewResult)>;
 
     DevelopWorker(
         FrameCallback onFrame,
@@ -220,6 +245,10 @@ public:
     void enqueueRangeSample(DevelopJob job);
     void enqueuePrefetch(PrefetchJob job);
     void cancelPrefetch();
+    void setLookPreviewCallback(LookPreviewCallback cb);
+    void enqueueLookPreview(LookPreviewJob job);
+    void cancelLookPreview(uint64_t newCancelEpoch);
+    bool hasUrgentOrOverlayWork() const noexcept;
     void enqueueExport(ExportJob job);
     bool waitForIdle(int timeoutMs = 5000);
 
@@ -358,11 +387,13 @@ private:
     void processSharpenMaskJob(const DevelopJob& job);
     void processLocalMaskOverlayJob(const DevelopJob& job);
     void processRangeEyedropperSampleJob(const DevelopJob& job);
+    void processLookPreviewJob(const LookPreviewJob& job);
     void processPrefetchJob(const PrefetchJob& job);
     void processExportJob(const ExportJob& job);
     bool isSuperseded(uint64_t photoEpoch, uint64_t paramEpoch) const noexcept;
     bool isOverlaySuperseded(uint64_t photoEpoch, uint64_t paramEpoch, uint64_t overlayEpoch) const noexcept;
     bool isLocalOverlaySuperseded(uint64_t photoEpoch, uint64_t localOverlayEpoch) const noexcept;
+    bool isLookPreviewCancelled(const LookPreviewJob& job) const noexcept;
 
     FrameCallback onFrame_;
     ErrorCallback onError_;
@@ -373,6 +404,7 @@ private:
     RangeSampleCallback onRangeSample_;
     ClippingCallback onClipping_;
     AiFailureCallback onAiFailure_;
+    LookPreviewCallback onLookPreview_;
 
     std::string lensDbPath_;
     sony2fuji_session* session_ = nullptr;
@@ -407,7 +439,7 @@ private:
     std::atomic<uint64_t> zeroCopyFrameCount_{0u};
     std::atomic<uint64_t> hostBufferFrameCount_{0u};
 
-    std::mutex queueMutex_;
+    mutable std::mutex queueMutex_;
     std::condition_variable queueCv_;
     std::condition_variable idleCv_;
     std::optional<DevelopJob> pendingJob_;
@@ -418,6 +450,7 @@ private:
     std::optional<DevelopJob> pendingOverlayJob_;
     std::optional<DevelopJob> pendingLocalOverlayJob_;
     std::optional<DevelopJob> pendingRangeSampleJob_;
+    std::optional<LookPreviewJob> pendingLookPreviewJob_;
     std::optional<PrefetchJob> pendingPrefetch_;
     std::queue<ExportJob> exportQueue_;
     bool busy_ = false;
@@ -425,6 +458,7 @@ private:
     std::atomic<bool> shuttingDown_{false};
     std::atomic<bool> exportingActive_{false};
     std::atomic<bool> compareActive_{false};
+    std::atomic<bool> lookPreviewActive_{false};
     std::atomic<bool> prefetchActive_{false};
     std::atomic<bool> overlayActive_{false};
     std::atomic<bool> localOverlayActive_{false};
@@ -433,11 +467,13 @@ private:
     std::atomic<uint64_t> latestParamEpoch_{0u};
     std::atomic<uint64_t> latestOverlayEpoch_{0u};
     std::atomic<uint64_t> latestLocalOverlayEpoch_{0u};
+    std::atomic<uint64_t> latestLookPreviewCancelEpoch_{0u};
     std::atomic<uint64_t> latestRangeSampleId_{0u};
     std::atomic<uint64_t> activePhotoEpoch_{0u};
     std::atomic<uint64_t> activeJobEpoch_{0u};
     std::atomic<uint64_t> activeOverlayEpoch_{0u};
     std::atomic<uint64_t> activeLocalOverlayEpoch_{0u};
+    std::atomic<uint64_t> activeLookPreviewCancelEpoch_{0u};
 
     std::atomic<size_t> cachedRasterBytes_{0u};
     std::atomic<size_t> warmStandbyCount_{0u};
