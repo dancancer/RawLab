@@ -120,6 +120,8 @@ public sealed class AutoAdjustWpfTests
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
@@ -245,6 +247,8 @@ public sealed class AutoAdjustWpfTests
                 window.AutoAdjustButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 WaitReady(window);
                 AssertMatchesCliAutoAdjust(window.Settings, cliRaw, isRaw: true);
+                var txAfterRaw = window.AdjustmentSessionInstance!.Transactions.Count;
+                Assert.Equal(1, txAfterRaw);
 
                 // 2. JPEG：CLI 对齐 + 撤销/重做 + 连按两次不加步 + 不动非基础项。
                 window.OpenFile(jpegPath);
@@ -257,7 +261,7 @@ public sealed class AutoAdjustWpfTests
                 Assert.True(window.Settings[Parameter.Exposure] > 0 && window.Settings[Parameter.Tint] > 0);
 
                 var txAfterFirst = window.AdjustmentSessionInstance!.Transactions.Count;
-                Assert.Equal(1, txAfterFirst);
+                Assert.Equal(txAfterRaw + 1, txAfterFirst);
 
                 // 连按两次：结果相同，第二次不增加撤销步骤。
                 window.AutoAdjustButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
