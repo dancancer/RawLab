@@ -264,10 +264,9 @@ final class MacPhotoIdentityStoreTests: XCTestCase {
         var state = Adjustments()
         state.exposure = 0.75
         let id = try OriginalFileIdentity(photo)
-        let encoded = try EditRecordCodec.encoder(legacyV1: false).encode(MacPhotoEditRecord(identity: id, state: MacPhotoEditState(settings: state, filmID: "")))
-        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        let idData = try JSONSerialization.data(withJSONObject: obj["identity"]!, options: [.sortedKeys])
-        let stateData = try JSONSerialization.data(withJSONObject: obj["state"]!, options: [.sortedKeys])
+        let enc = EditRecordCodec.encoder(legacyV1: false)
+        let idData = try enc.encode(id)
+        let stateData = try enc.encode(MacPhotoEditState(settings: state, filmID: ""))
         let entry = CoreEditStoreEntry(
             photoKey: id.path, platformKind: "macos",
             identityJSON: idData, stateJSON: stateData, unknownSlicesJSON: Data("{}".utf8),

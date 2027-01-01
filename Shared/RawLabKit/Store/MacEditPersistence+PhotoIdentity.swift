@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-public struct MacPhotoIdentityResolution: Sendable {
+public struct MacPhotoIdentityResolution: @unchecked Sendable {
     public let record: MacPhotoEditRecord
     public let resolution: CoreEditResolutionKind
     public let matchedFromKey: String

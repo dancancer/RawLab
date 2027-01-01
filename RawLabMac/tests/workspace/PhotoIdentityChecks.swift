@@ -224,9 +224,12 @@ enum PhotoIdentityChecks {
         )
         let rawStore = try RawLabCoreBackends.editStore!.open(directory: editsDir, isMac: true)!
         var cliAdj = Adjustments(); cliAdj.exposure = 0.7
-        let cliRecord = MacPhotoEditRecord(identity: cliIdentity, state: MacPhotoEditState(settings: cliAdj, filmID: ""))
-        let cliJSON = try EditRecordCodec.encoder(legacyV1: false).encode(cliRecord)
-        try rawStore.upsertEdit(photoKey: actualIdentity.path, recordJSON: String(decoding: cliJSON, as: UTF8.self))
+        let cliState = MacPhotoEditState(settings: cliAdj, filmID: "")
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let cliIdStr = String(decoding: try encoder.encode(cliIdentity), as: UTF8.self)
+        let cliStateStr = String(decoding: try encoder.encode(cliState), as: UTF8.self)
+        let cliJSONStr = "{\"identity\":\(cliIdStr),\"state\":\(cliStateStr)}"
+        try rawStore.upsertEdit(photoKey: actualIdentity.path, recordJSON: cliJSONStr)
 
         do {
             let store = try MacEditPersistence(directory: editsDir)
@@ -242,7 +245,7 @@ enum PhotoIdentityChecks {
                       "saveTransferredState on CLI-rounded record must not fail with expired")
 
             // 重新写回 CLI 舍入记录，验证 EditorModel 打开后直接改一下再保存同样成功。
-            try rawStore.upsertEdit(photoKey: actualIdentity.path, recordJSON: String(decoding: cliJSON, as: UTF8.self))
+            try rawStore.upsertEdit(photoKey: actualIdentity.path, recordJSON: cliJSONStr)
             let editor = makeModel(base: base)
             editor.open(cliPhoto)
             try check(abs(editor.settings.exposure - 0.7) < 1e-6, "EditorModel should open CLI-rounded record")

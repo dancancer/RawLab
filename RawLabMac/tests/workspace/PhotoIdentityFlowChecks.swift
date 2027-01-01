@@ -165,9 +165,9 @@ enum PhotoIdentityFlowChecks {
                 return true
             }
             var completedJobID: UUID?
-            editor.startCollectionExport(skipping: [], format: .png, longEdge: nil, directory: outDir) { jobID in
+            editor.startCollectionExport(skipping: [], format: .png, longEdge: nil, directory: outDir, completed: { jobID in
                 completedJobID = jobID
-            }
+            })
             try check(waitUntil(timeout: 15) { completedJobID != nil || editor.collectionExportError != nil },
                       "collection export preparation timed out")
             try check(editor.collectionExportError == nil, "collection export should not error: \(editor.collectionExportError ?? "")")
@@ -248,7 +248,7 @@ enum PhotoIdentityFlowChecks {
         editor.open(cloudPhoto)
         try check(editor.importing, "opening cloud-only photo must enter importing state immediately")
         try check(editor.file == nil, "cloud-only photo must not activate synchronously before download")
-        try check(materializeStarted.wait(timeout: 5) == .success, "cloud materialize should start in background")
+        try check(materializeStarted.wait(timeout: .now() + 5) == .success, "cloud materialize should start in background")
         try check(!gateLock.withLock { materializeRanOnMain }, "cloud materialize must never run on main thread")
 
         editor.open(localPhoto)
@@ -268,7 +268,7 @@ enum PhotoIdentityFlowChecks {
         }
         editor.open(cloudPhoto)
         try check(editor.importing, "second cloud-only open should set importing=true")
-        try check(materializeStarted.wait(timeout: 5) == .success, "second cloud materialize should start")
+        try check(materializeStarted.wait(timeout: .now() + 5) == .success, "second cloud materialize should start")
         try check(!gateLock.withLock { materializeRanOnMain }, "second cloud materialize must run off main thread")
         materializeRelease.signal()
         try check(waitUntil(timeout: 10) { editor.file == cloudPhoto && !editor.importing },
@@ -300,11 +300,29 @@ enum PhotoIdentityFlowChecks {
             throw NSError(domain: "PhotoIdentityFlowChecks", code: 3, userInfo: [NSLocalizedDescriptionKey: "missing editStore"])
         }
 
-        let lock = NSLock()
-        var steps: [CoreEditBackfillStepResult] = []
-        var anyOnMain = false
-        var finished = false
-        var stoppedByError = false
+        final class BackfillRecorder: @unchecked Sendable {
+            let lock = NSLock()
+            var steps: [CoreEditBackfillStepResult] = []
+            var anyOnMain = false
+            var finished = false
+            var stoppedByError = false
+            func recordStep(_ res: CoreEditBackfillStepResult, onMain: Bool) {
+                lock.withLock {
+                    steps.append(res)
+                    if onMain { anyOnMain = true }
+                }
+            }
+            func recordFinished(_ err: Bool) {
+                lock.withLock {
+                    finished = true
+                    stoppedByError = err
+                }
+            }
+            func snapshot() -> ([CoreEditBackfillStepResult], Bool, Bool, Bool) {
+                lock.withLock { (steps, anyOnMain, finished, stoppedByError) }
+            }
+        }
+        let recorder = BackfillRecorder()
         let firstStepSem = DispatchSemaphore(value: 0)
         let doneSem = DispatchSemaphore(value: 0)
 
@@ -315,28 +333,22 @@ enum PhotoIdentityFlowChecks {
             stepInterval: 0.01,
             maxItemsPerStep: 8,
             onStep: { res, onMain in
-                lock.withLock {
-                    steps.append(res)
-                    if onMain { anyOnMain = true }
-                }
+                recorder.recordStep(res, onMain: onMain)
                 firstStepSem.signal()
             },
             onFinished: { err in
-                lock.withLock {
-                    finished = true
-                    stoppedByError = err
-                }
+                recorder.recordFinished(err)
                 doneSem.signal()
             }
         )
         Thread.sleep(forTimeInterval: 0.08)
-        try check(lock.withLock { steps.isEmpty }, "backfill must pause while EditorModel.exporting is true")
+        try check(recorder.snapshot().0.isEmpty, "backfill must pause while EditorModel.exporting is true")
 
         // 结束导出后自动恢复，跑完所有 20 条并自动停下。
         editor.exporting = false
         try check(firstStepSem.wait(timeout: .now() + 5) == .success, "backfill should resume after exporting=false")
         try check(doneSem.wait(timeout: .now() + 10) == .success, "backfill should finish all 20 items")
-        let snap = lock.withLock { (steps, anyOnMain, finished, stoppedByError) }
+        let snap = recorder.snapshot()
         try check(!snap.1, "real backfill must never run on main thread")
         try check(snap.2 && !snap.3, "real backfill should complete cleanly without error")
         try check(snap.0.last?.doneForSession == true, "last backfill step must report doneForSession=true")
@@ -355,7 +367,8 @@ enum PhotoIdentityFlowChecks {
         let baseTime = Date(timeIntervalSinceReferenceDate: 820_000_000)
         var adj = Adjustments(); adj.exposure = 0.5
         let state = MacPhotoEditState(settings: adj, filmID: "")
-        let stateData = try EditRecordCodec.encoder(legacyV1: false).encode(state)
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let stateData = try encoder.encode(state)
         let stateStr = String(decoding: stateData, as: UTF8.self)
 
         for i in 0..<3000 {
