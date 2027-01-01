@@ -694,7 +694,15 @@ private slots:
                 {QStringLiteral("identity"), rawlab::identityToJson(id)},
                 {QStringLiteral("state"), QJsonObject{
                     {QStringLiteral("filmID"), QString()},
-                    {QStringLiteral("settings"), QJsonObject{{QStringLiteral("exposure"), ev}}}
+                    {QStringLiteral("settings"), QJsonObject{
+                        {QStringLiteral("processing"), QJsonObject{
+                            {QStringLiteral("family"), QStringLiteral("rawlab")},
+                            {QStringLiteral("quality"), QStringLiteral("standard")},
+                            {QStringLiteral("version"), static_cast<int>(rawlab::kDefaultProcessingVersion)}
+                        }},
+                        {QStringLiteral("exposureMode"), QStringLiteral("sensor")},
+                        {QStringLiteral("exposure"), ev}
+                    }}
                 }}
             };
         };
@@ -724,6 +732,15 @@ private slots:
             ctrl.resetAdjustments();
             QVERIFY(ctrl.flushPendingSave());
             QVERIFY(ctrl.worker().waitForIdle(5000));
+        }
+
+        // 先确认乙在重置后确实已从 edits.db 删除，再跑 CLI 同步，防止测试误判。
+        {
+            rawlab::EditStoreBridge preVerify;
+            preVerify.setDataDir(dataDir);
+            rawlab::CatalogRepository preCat;
+            rawlab::DarkroomState preSt{};
+            QVERIFY(!preVerify.loadPhotoEdit(pB, preCat, preSt, nullptr, true, true));
         }
 
         // 用真实 CLI --sync-photo-edit 给丙存一次（-0.60），会触发旧 edits.json 合并检查。

@@ -65,7 +65,7 @@ void PhotoIdentityController::activateCurrentStore() {
             if (owner_ == nullptr) {
                 return;
             }
-            if (owner_->storeWatcher_ && seqAfter > seqBefore) {
+            if (!isUserWrite && owner_->storeWatcher_ && seqAfter > seqBefore) {
                 owner_->storeWatcher_->noteSelfEditsWrite(seqBefore, seqAfter);
             }
             const uint64_t prev = lastObservedSelfSeq_.exchange(
@@ -260,7 +260,8 @@ void PhotoIdentityController::scanWorkerLoop() {
                 continue;
             }
             const bool resolvedEdited = info.found;
-            const bool refreshMarks = info.marksCopied || !info.matchedFromKey.isEmpty();
+            const bool refreshMarks = info.marksCopied || !info.matchedFromKey.isEmpty() ||
+                info.resolution == PhotoIdentityResolutionKind::Relinked;
             if (!resolvedEdited && !refreshMarks) {
                 continue;
             }
@@ -281,6 +282,11 @@ void PhotoIdentityController::scanWorkerLoop() {
                             self->owner_->syncFolderViewFieldsFromWorkspace();
                             if (self->owner_->workflow_) {
                                 self->owner_->workflow_->onFolderChanged();
+                                if (self->owner_->hasPhoto_ &&
+                                    WorkspaceFolderModel::canonicalizePath(self->owner_->currentPath_) ==
+                                        WorkspaceFolderModel::canonicalizePath(photoPath)) {
+                                    self->owner_->workflow_->onPhotoChanged();
+                                }
                             }
                             emit self->owner_->folderChanged();
                             emit self->folderCandidateResolved(photoPath, resolvedEdited);

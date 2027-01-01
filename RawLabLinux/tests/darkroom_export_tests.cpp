@@ -951,22 +951,13 @@ private slots:
             f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
         }
 
-        // Open A -> edit -> flush -> switch to B -> switch back to A (same session, loads from edits.db!) -> edit -> reset.
-        rawlab::DevelopController controller;
-        controller.setDataDir(dataDir);
-        controller.setPreviewLongEdge(128);
-        controller.openFile(photoA);
-        controller.setExposureEv(0.45, false);
-        QVERIFY(controller.flushPendingSave());
-        controller.openFile(photoB);
-        controller.openFile(photoA);  // Reloads from edits.db since diskSha == lastWrittenJsonSha256_
-        controller.setExposureEv(0.65, false);
-        QVERIFY(controller.flushPendingSave());
-
-        // Before reset: managed sharpening reloaded from edits.db must stay at canonical 0.65 (65% UI, NOT decayed 100x to 0.0065!).
         auto readDbRec = [&](const QString& key) -> QJsonObject {
             sony2fuji_store* nativeStore = nullptr;
-            Q_ASSERT(sony2fuji_store_open(dataDir.toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &nativeStore) == SONY2FUJI_STATUS_OK);
+            const sony2fuji_status openSt = sony2fuji_store_open(
+                dataDir.toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &nativeStore);
+            if (openSt != SONY2FUJI_STATUS_OK || nativeStore == nullptr) {
+                return {};
+            }
             int32_t found = 0;
             sony2fuji_blob blob{};
             QJsonObject out;
@@ -977,10 +968,37 @@ private slots:
             sony2fuji_store_close(nativeStore);
             return out;
         };
+
+        // Open A -> edit -> flush -> switch to B -> switch back to A (same session, loads from edits.db!) -> edit -> reset.
+        rawlab::DevelopController controller;
+        controller.setDataDir(dataDir);
+        controller.setPreviewLongEdge(128);
+        controller.openFile(photoA);
+        controller.setExposureEv(0.45, false);
+        QVERIFY(controller.flushPendingSave());
+        {
+            const QJsonObject firstRec = readDbRec(keyA);
+            QVERIFY(!firstRec.isEmpty());
+            const double sharpAfterFirst = firstRec.value(QStringLiteral("state")).toObject()
+                .value(QStringLiteral("settings")).toObject().value(QStringLiteral("sharpening")).toDouble();
+            qInfo() << "[sharpening-check] after_first_save=" << sharpAfterFirst;
+            QVERIFY2(
+                std::abs(sharpAfterFirst - 0.65) < 1e-3,
+                qPrintable(QStringLiteral("sharpening decayed after first save to %1").arg(sharpAfterFirst))
+            );
+        }
+        controller.openFile(photoB);
+        controller.openFile(photoA);  // Reloads from edits.db
+        controller.setExposureEv(0.65, false);
+        QVERIFY(controller.flushPendingSave());
+
+        // Before reset: managed sharpening reloaded from edits.db must stay at canonical 0.65 (65% UI, NOT decayed 100x to 0.0065!).
         {
             const QJsonObject midRec = readDbRec(keyA);
+            QVERIFY(!midRec.isEmpty());
             const double sharpBeforeReset = midRec.value(QStringLiteral("state")).toObject()
                 .value(QStringLiteral("settings")).toObject().value(QStringLiteral("sharpening")).toDouble();
+            qInfo() << "[sharpening-check] after_second_save=" << sharpBeforeReset;
             QVERIFY2(
                 std::abs(sharpBeforeReset - 0.65) < 1e-3,
                 qPrintable(QStringLiteral("sharpening decayed before reset to %1").arg(sharpBeforeReset))
@@ -992,6 +1010,7 @@ private slots:
         QVERIFY(controller.worker().waitForIdle(5000));
 
         const QJsonObject afterRec = readDbRec(keyA);
+        QVERIFY(!afterRec.isEmpty());
         const QJsonObject afterUnk = afterRec.value(QStringLiteral("unknown_slices")).toObject();
         QCOMPARE(afterUnk.value(QStringLiteral("record_wrapperExtra")).toString(), QStringLiteral("keep-wrap"));
         QCOMPARE(afterUnk.value(QStringLiteral("record")).toObject().value(QStringLiteral("futureStateKey")).toString(), QStringLiteral("keep-state"));

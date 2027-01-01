@@ -17,6 +17,7 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QQmlExtensionPlugin>
 #include <QScopeGuard>
 #include <QTemporaryDir>
@@ -278,18 +279,25 @@ private slots:
 
     // 测试 7：每日备份（启动一次、同日不重复、跨天首次保存再来一次）与恢复提示（只出现一次、三句话正确）。
     void test7_dailyBackupScheduleAndRecoveryNoticeOnce() {
-        // 先验证三种恢复提示文案与 Mac 一致。
+        // 先验证三种恢复提示文案与 Mac 一致（中文和英文各核对一遍，不依赖宿主机 LANG）。
         {
+            const QLocale prevLocale;
+            auto restoreLocale = qScopeGuard([&] { QLocale::setDefault(prevLocale); });
             rawlab::StoreRecoveryNoticeInfo n1{true, QStringLiteral("2027-01-01"), QString()};
+            rawlab::StoreRecoveryNoticeInfo n2{true, QStringLiteral("2027-01-01"), QStringLiteral("edits.db.corrupt-1")};
+            rawlab::StoreRecoveryNoticeInfo n3{false, QString(), QStringLiteral("edits.db.corrupt-2")};
+
+            QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
             QVERIFY(rawlab::PhotoIdentityController::formatRecoveryNoticeMessage(n1).contains(QStringLiteral("2027-01-01")));
             QVERIFY(rawlab::PhotoIdentityController::formatRecoveryNoticeMessage(n1).contains(QStringLiteral("没有找到编辑库")));
-
-            rawlab::StoreRecoveryNoticeInfo n2{true, QStringLiteral("2027-01-01"), QStringLiteral("edits.db.corrupt-1")};
             QVERIFY(rawlab::PhotoIdentityController::formatRecoveryNoticeMessage(n2).contains(QStringLiteral("2027-01-01")));
             QVERIFY(rawlab::PhotoIdentityController::formatRecoveryNoticeMessage(n2).contains(QStringLiteral("编辑库损坏")));
-
-            rawlab::StoreRecoveryNoticeInfo n3{false, QString(), QStringLiteral("edits.db.corrupt-2")};
             QVERIFY(rawlab::PhotoIdentityController::formatRecoveryNoticeMessage(n3).contains(QStringLiteral("新建一个空库")));
+
+            QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+            QVERIFY(rawlab::PhotoIdentityController::formatRecoveryNoticeMessage(n1).contains(QStringLiteral("2027-01-01")));
+            QVERIFY(rawlab::PhotoIdentityController::formatRecoveryNoticeMessage(n2).contains(QStringLiteral("2027-01-01")));
+            QVERIFY(!rawlab::PhotoIdentityController::formatRecoveryNoticeMessage(n3).isEmpty());
         }
 
         QTemporaryDir tempDir;

@@ -73,6 +73,10 @@ bool parseResolveResponseObject(
         PhotoMarkStore markStore;
         markStore.setDataDir(dataDir);
         outInfo.marksCopied = markStore.copyMarksIfMissing(outInfo.matchedFromKey, currentId.path);
+    } else if (outInfo.resolution == PhotoIdentityResolutionKind::Relinked) {
+        PhotoMarkStore markStore;
+        markStore.setDataDir(dataDir);
+        outInfo.marksCopied = markStore.refreshMarkIdentityIfPresent(currentId.path);
     }
 
     if (outInfo.found && obj.value(QStringLiteral("record")).isObject()) {

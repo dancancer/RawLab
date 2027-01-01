@@ -46,6 +46,9 @@ public:
     // 新位置已有标记时不动，旧位置记录保持不变。
     bool copyMarksIfMissing(const QString& fromCanonicalPath, const QString& toPhotoPath) const;
 
+    // 原路径照片内容未变但修改时间/inode 变化（relinked）时，刷新同路径旧标记的身份快照使其继续生效。
+    bool refreshMarkIdentityIfPresent(const QString& photoPath) const;
+
 private:
     QString settingsPath() const;
     QString folderFilePath(const QString& canonicalFolder) const;

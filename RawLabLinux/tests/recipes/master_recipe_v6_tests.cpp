@@ -796,7 +796,11 @@ private slots:
 
         const auto savedSettingsFor = [&](const QString& p) {
             sony2fuji_store* nativeStore = nullptr;
-            Q_ASSERT(sony2fuji_store_open(store.dataDir().toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &nativeStore) == SONY2FUJI_STATUS_OK);
+            const sony2fuji_status openSt = sony2fuji_store_open(
+                store.dataDir().toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &nativeStore);
+            if (openSt != SONY2FUJI_STATUS_OK || nativeStore == nullptr) {
+                return QJsonObject{};
+            }
             int32_t found = 0;
             sony2fuji_blob blob{};
             const QString canon = QFileInfo(p).canonicalFilePath();

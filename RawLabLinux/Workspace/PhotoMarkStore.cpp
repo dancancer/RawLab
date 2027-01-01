@@ -273,4 +273,39 @@ bool PhotoMarkStore::copyMarksIfMissing(const QString& fromCanonicalPath, const 
     return saveObject(dstPath, dstRoot);
 }
 
+bool PhotoMarkStore::refreshMarkIdentityIfPresent(const QString& photoPath) const {
+    if (dataDir_.isEmpty()) {
+        return false;
+    }
+    const PosixFileIdentity toIdentity = readPosixFileIdentity(photoPath);
+    if (!toIdentity.valid) {
+        return false;
+    }
+    const QString folder = QFileInfo(toIdentity.path).path();
+    const QString path = folderFilePath(folder);
+    if (!QFileInfo::exists(path)) {
+        return false;
+    }
+    QLockFile lock(path + QStringLiteral(".lock"));
+    lock.setStaleLockTime(300000);
+    if (!lock.tryLock(10000)) {
+        return false;
+    }
+    QJsonObject root;
+    if (!loadObject(path, root)) {
+        return false;
+    }
+    QJsonObject marks = root.value(kMarks).toObject();
+    QJsonObject existing = marks.value(toIdentity.path).toObject();
+    if (existing.isEmpty() || recordMatches(existing, toIdentity)) {
+        return false;
+    }
+    existing.insert(kIdentity, identityToJson(toIdentity));
+    marks.insert(toIdentity.path, existing);
+    if (!root.contains(QStringLiteral("version"))) root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("folder"), folder);
+    root.insert(kMarks, marks);
+    return saveObject(path, root);
+}
+
 }  // namespace rawlab

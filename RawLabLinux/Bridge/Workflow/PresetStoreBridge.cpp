@@ -389,6 +389,12 @@ bool PresetStoreBridge::openAndMigrateStore(void** outStorePtr, QString* errorOu
 
 bool PresetStoreBridge::listPresets(QVector<UserPresetEntry>& outEntries, QString* errorOut) {
     std::lock_guard<std::mutex> lock(ioMutex_);
+    const QString dbPath = QDir(presetsDirPath()).filePath(QStringLiteral("presets.db"));
+    const QString backupsPath = QDir(presetsDirPath()).filePath(QStringLiteral("Backups"));
+    if (!QFileInfo::exists(dbPath) && !QFileInfo::exists(presetsJsonPath()) && !QFileInfo::exists(backupsPath)) {
+        outEntries.clear();
+        return true;
+    }
     void* storePtr = nullptr;
     if (!openAndMigrateStore(&storePtr, errorOut)) {
         return false;

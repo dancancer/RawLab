@@ -103,7 +103,6 @@ void DevelopController::openDirectory(const QString& dirPath) {
     (void)workspaceModel_.addRootFolder(info.absoluteFilePath());
     (void)workspaceModel_.selectFolder(info.absoluteFilePath());
     syncFolderViewFieldsFromWorkspace();
-    if (photoIdentity_) photoIdentity_->scheduleFolderCandidateScan();
     if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
 
@@ -115,6 +114,7 @@ void DevelopController::openDirectory(const QString& dirPath) {
         currentFolderIndex_ = -1;
         emit folderChanged();
     }
+    if (photoIdentity_) photoIdentity_->scheduleFolderCandidateScan();
 }
 
 void DevelopController::openDirectoryUrl(const QUrl& dirUrl) {
