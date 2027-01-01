@@ -389,7 +389,7 @@ Adjust only the sky, the subject, or a single distracting object without touchin
 
 > **Tip**: Masks stay locked to the original image geometry, so cropping, straightening, or rotating later keeps every mask aligned.
 
-### 8.2 Select Subject, Select Background & Select Object: Automatic Masks
+### 8.2 Select Subject & Select Object: Automatic Masks
 
 These buttons sit at the top of the **Local Masks** panel (**Masks** on Android). Everything runs locally on your device and never uploads your photos. Each selection creates a normal mask layer that one Undo (`Cmd/Ctrl+Z`) removes.
 
