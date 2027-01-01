@@ -301,6 +301,15 @@ internal sealed partial class PreviewRenderCoordinator
         catch (ObjectDisposedException) { }
     }
 
+    internal void ClearActiveWarmFrame()
+    {
+        lock (warmSessionGate)
+        {
+            if (activeWarmSession is { } active)
+                activeWarmSession = active with { ExactKey = null, ExactFrame = null };
+        }
+    }
+
     internal void InvalidateWarmSessionsAndPrefetch()
     {
         CancelAdjacentPrefetch();
@@ -338,7 +347,7 @@ internal sealed partial class PreviewRenderCoordinator
         {
             var canonicalPath = WarmPhotoSessionLru<RenderEngine, PreviewFrame>.NormalizePath(w.File);
             var lutIdentity = effectiveLut == null ? null : ViewSourceState.TryReadIdentity(effectiveLut);
-            var requestedKey = !effectiveDegraded && beforeRenderSource != null && !w.Settings.IsHDREditing && !w.Settings.ActiveAIDenoise
+            var requestedKey = !effectiveDegraded && beforeRenderSource != null && !w.Settings.IsHDREditing && !w.Settings.ActiveAIDenoise && string.IsNullOrEmpty(w.IsolatedMaskLayerId)
                 ? WarmPhotoSessionKey.Create(w.File, beforeRenderSource, w.Settings, effectiveLut, lutIdentity, w.Edge, w.GpuMode, modelDirectory, aiDeviceID, w.Compare, w.BaselineCaptureSharpening)
                 : null;
 
@@ -506,6 +515,7 @@ internal sealed partial class PreviewRenderCoordinator
             !frame.InputProfileDegraded &&
             !w.Settings.IsHDREditing &&
             !w.Settings.ActiveAIDenoise &&
+            string.IsNullOrEmpty(w.IsolatedMaskLayerId) &&
             postSource != null &&
             postSource.SameFile(beforeRenderSource) &&
             frame.Result.Histogram.Length == 768 &&

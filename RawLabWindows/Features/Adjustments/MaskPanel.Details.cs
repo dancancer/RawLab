@@ -206,7 +206,7 @@ public sealed partial class MaskPanel
 
     private void RefreshLocalAdjustments(LocalMaskLayer layer)
     {
-        layerOffNotice.Visibility = layer.Enabled ? Visibility.Collapsed : Visibility.Visible;
+        layerOffNotice.Visibility = layer.Enabled || IsLayerIsolated(layer) ? Visibility.Collapsed : Visibility.Visible;
         var a = layer.Adjustments;
         var scope = (sourceIdentity, layer.Id, "adj");
         expRow.Refresh(Loc.Text("曝光"), ExposureRange, a.ExposureEv, 0.0, "EV", enabled: !isHdr, inputScope: scope);

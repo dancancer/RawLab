@@ -30,7 +30,8 @@ internal sealed record RenderWork(
     bool LookDegraded = false,
     int? ReferenceEdge = null,
     CaptureSharpeningSettings? BaselineCaptureSharpening = null,
-    bool AiDegraded = false);
+    bool AiDegraded = false,
+    string? IsolatedMaskLayerId = null);
 
 internal sealed record EmbeddedWork(string Path, long Revision);
 
@@ -122,7 +123,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         Action<RenderWork, RenderEngine.WbProbeSample?, bool> AcceptWbProbeResult,
         Action MarkEdited,
         Func<bool> PrepareAdjustmentCommand,
-        Func<CaptureSharpeningSettings?>? GetBaselineCaptureSharpening = null);
+        Func<CaptureSharpeningSettings?>? GetBaselineCaptureSharpening = null,
+        Func<string?>? GetIsolatedMaskLayerId = null);
 
     private readonly LatestWork<RenderWork> scheduler = new();
     private readonly LatestWork<EmbeddedWork> embeddedScheduler = new();
@@ -758,6 +760,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
         lookDegraded = false;
         openingPreview = placeholder;
         result = null;
+        ResultIsMaskIsolated = false;
         clippingOverlay = null;
         ClearSharpenMaskPreviewState();
         ClearCaptureSharpeningMaskPreviewState(evictWorker: true);
@@ -906,7 +909,8 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
             LookDegraded: degradeMissingSdrLook,
             ReferenceEdge: previewLongEdge,
             BaselineCaptureSharpening: baselineCs,
-            AiDegraded: degradeFailedAI));
+            AiDegraded: degradeFailedAI,
+            IsolatedMaskLayerId: host.GetIsolatedMaskLayerId?.Invoke()));
         quietViewportRevision = quiet ? scheduler.Revision : -1;
         host.SetExactReady(false);
         if (!quiet) host.RenderScheduled();
@@ -1097,7 +1101,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                         rendered = NormalizePublishedFrame(
                             rendered, previousResult, previousAcceptedAfter, frameSource, work.Settings, wasProgressiveStage1);
                         result = rendered;
-                        resultWithoutAI = work.AiDegraded;
+                        RecordPublishedResultFlags(work);
                         var workReferenceEdge = work.ReferenceEdge ?? work.Edge;
                         var workReferenceKey = CreateNeutralReferenceKey(frameSource, work.File, work.Settings, workReferenceEdge, work.BaselineCaptureSharpening);
                         acceptedAfter = workReferenceKey;
@@ -1149,15 +1153,7 @@ internal sealed partial class PreviewRenderCoordinator : IDisposable
                     lookDegraded = frameDegraded;
                     var exact = current && !effectiveWork.Interactive && !host.IsTransformActive() && !work.AiDegraded;
                     host.SetExactReady(exact);
-                    if (frameDegraded || work.AiDegraded)
-                    {
-                        host.SetAcceptedPhotoPreviewResources(null);
-                    }
-                    else if (exact && thumbnailResources != null)
-                    {
-                        host.SetAcceptedPhotoPreviewResources(thumbnailResources);
-                        host.CacheCurrentPhotoPreview(thumbnailResources);
-                    }
+                    UpdateAcceptedThumbnailCache(work, exact, frameDegraded, thumbnailResources, host);
                     if (host.IsTransformActive())
                     {
                         host.SetTransformPreviewReady(current && !effectiveWork.Interactive);

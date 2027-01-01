@@ -162,6 +162,7 @@ public sealed partial class MaskPanel : StackPanel
         Children.Add(createGrid);
         Children.Add(BuildSubjectSection());
         Children.Add(emptyLabel);
+        Children.Add(BuildIsolationBanner());
         Children.Add(layerList);
         Children.Add(layerDetailHost);
 
@@ -511,6 +512,7 @@ public sealed partial class MaskPanel : StackPanel
         curveResetButton.Content = Loc.Text("重置");
         LocalizeImageMask();
         LocalizeSubject();
+        LocalizeLayerActions();
 
         if (!refreshing) Refresh(stack, sourceIdentity, isHdr);
     }
@@ -569,6 +571,7 @@ public sealed partial class MaskPanel : StackPanel
 
     private void RebuildLayerList()
     {
+        RefreshIsolationBanner();
         layerList.Children.Clear();
         emptyLabel.Visibility = stack.Layers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         for (var i = 0; i < stack.Layers.Count; i++)
@@ -607,6 +610,7 @@ public sealed partial class MaskPanel : StackPanel
             actions.Children.Add(downBtn);
             actions.Children.Add(renBtn);
             actions.Children.Add(delBtn);
+            actions.Children.Add(CreateMoreLayerActionsButton(layer, index));
             panel.Children.Add(actions);
 
             var visCheck = new CheckBox
@@ -627,7 +631,7 @@ public sealed partial class MaskPanel : StackPanel
             {
                 var box = new TextBox
                 {
-                    Text = editingLayerDraft ?? (string.IsNullOrEmpty(layer.Name) ? Loc.Format("图层 {0}", index + 1) : layer.Name),
+                    Text = editingLayerDraft ?? DisplayLayerName(layer, index),
                     VerticalAlignment = VerticalAlignment.Center,
                     MinWidth = 80
                 };
@@ -644,10 +648,15 @@ public sealed partial class MaskPanel : StackPanel
             else
             {
                 var layerModified = IsLayerModified(layer);
-                var baseName = string.IsNullOrEmpty(layer.Name) ? Loc.Format("图层 {0}", index + 1) : layer.Name;
+                if (IsLayerIsolated(layer))
+                {
+                    var badge = CreateIsolatedBadge(index);
+                    DockPanel.SetDock(badge, Dock.Right);
+                    panel.Children.Add(badge);
+                }
                 var nameText = new TextBlock
                 {
-                    Text = baseName + (layerModified ? " •" : ""),
+                    Text = DisplayLayerName(layer, index) + (layerModified ? " •" : ""),
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     FontWeight = selected || layerModified ? FontWeights.SemiBold : FontWeights.Normal
@@ -657,6 +666,7 @@ public sealed partial class MaskPanel : StackPanel
             }
 
             row.Child = panel;
+            ApplyLayerRowIsolationAndMenu(row, layer, index, selected);
             row.MouseLeftButtonDown += (_, e) =>
             {
                 if (e.ClickCount == 2) BeginRename(index, layer.Name);

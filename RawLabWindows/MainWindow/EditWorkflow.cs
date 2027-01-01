@@ -50,6 +50,7 @@ public partial class MainWindow
             if (inspectorController.QuickPreset.Phase == QuickPresetPhase.Preparing) CancelQuickPreset();
             if (workspaceController.PreservingUpdateNavigation || unsavedDeparturePromptActive || documentController.Closing) return;
             CancelAutoAdjust();
+            ExitMaskLayerIsolation(reschedule: true);
             if (!OwnedWindows.OfType<AdjustmentPresetLibraryDialog>().Any(window => window.IsVisible)) CancelParameterInputs();
             CancelEditGesture();
             EnqueueSaveEdits();
@@ -195,6 +196,9 @@ public partial class MainWindow
                 }
                 var (settings, lut) = (documentController.Settings, documentController.Lut);
                 documentController.Settings = candidate.Settings.Restore();
+                if (prepared.Scope.Kind is EditorResetKind.LocalMasks or EditorResetKind.All)
+                    subjectMask?.ClearStackFullNotice();
+                SyncMaskLayerIsolation(allowReschedule: false);
                 if (EditorAdjustmentRules.ResetsAI(prepared.Scope)) ResetAITask();
                 if (candidate.Look != current.Look)
                 {
