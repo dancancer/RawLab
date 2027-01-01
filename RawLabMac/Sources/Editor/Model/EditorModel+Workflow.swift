@@ -127,11 +127,16 @@ extension EditorModel {
                     self.importing = false
                     switch outcome {
                     case .success(let resolution):
+                        ParameterValueField.cancelPendingInputs()
+                        if self.hasActiveInteractiveCurveOrGrading { self.cancelAdjustmentInteraction() }
+                        guard self.saveEditsOrConfirmSwitchPhoto() else { return }
                         self.continueOpenAfterCloudMaterialize(url, session: session, preResolved: resolution)
                     case .failure(let unusable as UnusableEditRecordError):
+                        ParameterValueField.cancelPendingInputs()
+                        if self.hasActiveInteractiveCurveOrGrading { self.cancelAdjustmentInteraction() }
+                        guard self.saveEditsOrConfirmSwitchPhoto() else { return }
                         self.continueOpenAfterCloudMaterialize(url, session: session, preResolved: nil, preResolvedUnusableError: unusable)
                     case .failure(let error):
-                        self.clearReferenceView(evictCache: true)
                         self.error = error.localizedDescription
                     }
                 }
@@ -168,6 +173,9 @@ extension EditorModel {
                 if openRepair.repaired {
                     session.rememberExternalSave(restoredRecord)
                 }
+            }
+            if session.knownRecord(forPath: restoredRecord.identity.path) != nil {
+                session.rememberExternalSave(restoredRecord)
             }
         } catch let unusable as UnusableEditRecordError {
             guard let cleared = recoverUnusableRecordOnOpen(url, message: unusable.localizedDescription, session: session) else {

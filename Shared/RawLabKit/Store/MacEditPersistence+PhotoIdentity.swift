@@ -25,24 +25,30 @@ public struct MacPhotoIdentityResolution: @unchecked Sendable {
     }
 }
 
-// 协调 Mac 端空闲后台补算旧编辑记录的内容指纹：全进程同一时刻只跑一条循环，导出时暂停，出错记诊断即停。
+// 协调 Mac 端空闲后台补算旧编辑记录的内容指纹：全进程同一时刻只跑一条循环；
+// 启动与真实写库后防抖唤醒同一句柄，导出时暂停，出错记一次诊断即永久停机。
 final class EditStoreBackfillCoordinator: @unchecked Sendable {
     static let shared = EditStoreBackfillCoordinator()
 
-    private struct Session {
+    private struct Registration {
         let id: UUID
         let ownerID: ObjectIdentifier
         weak var owner: MacEditPersistence?
         let stepInterval: TimeInterval
+        let writeDebounceDelay: TimeInterval
         let maxItemsPerStep: UInt32
         let onStep: (@Sendable (CoreEditBackfillStepResult, Bool) -> Void)?
         let onFinished: (@Sendable (Bool) -> Void)?
+        var running: Bool
+        var hasPendingWork: Bool
+        var stoppedByError: Bool
     }
 
     private let queue = DispatchQueue(label: "com.rawlab.mac.edit-store-backfill", qos: .background)
     private let lock = NSLock()
-    private var activeSession: Session?
+    private var registration: Registration?
     private var scheduledWork: DispatchWorkItem?
+    private var isDebouncingWrite = false
     private var pausedOwners = Set<ObjectIdentifier>()
     private var waitingForResume = false
 
@@ -50,27 +56,69 @@ final class EditStoreBackfillCoordinator: @unchecked Sendable {
         owner: MacEditPersistence,
         initialDelay: TimeInterval = 5.0,
         stepInterval: TimeInterval = 0.2,
+        writeDebounceDelay: TimeInterval = 2.0,
         maxItemsPerStep: UInt32 = 16,
         onStep: (@Sendable (CoreEditBackfillStepResult, Bool) -> Void)? = nil,
         onFinished: (@Sendable (Bool) -> Void)? = nil
     ) {
         guard owner.sqlStore != nil else { return }
-        let session = Session(
+        let reg = Registration(
             id: UUID(),
             ownerID: ObjectIdentifier(owner),
             owner: owner,
             stepInterval: max(0, stepInterval),
+            writeDebounceDelay: max(0, writeDebounceDelay),
             maxItemsPerStep: max(1, maxItemsPerStep),
             onStep: onStep,
-            onFinished: onFinished
+            onFinished: onFinished,
+            running: true,
+            hasPendingWork: false,
+            stoppedByError: false
         )
         lock.lock()
         scheduledWork?.cancel()
         scheduledWork = nil
-        activeSession = session
+        isDebouncingWrite = false
+        registration = reg
         waitingForResume = false
         let delay = max(0, initialDelay)
-        scheduleLocked(sessionID: session.id, after: delay)
+        scheduleLocked(sessionID: reg.id, after: delay)
+        lock.unlock()
+    }
+
+    func notifyStoreDidWrite(ownerID: ObjectIdentifier) {
+        lock.lock()
+        guard var reg = registration, reg.ownerID == ownerID, !reg.stoppedByError else {
+            lock.unlock()
+            return
+        }
+        if !pausedOwners.isEmpty {
+            reg.hasPendingWork = true
+            if !reg.running {
+                reg.running = true
+                waitingForResume = true
+            }
+            registration = reg
+            lock.unlock()
+            return
+        }
+        if reg.running {
+            if isDebouncingWrite {
+                // 连续写库在最后一次保存后再防抖等待。
+                scheduleLocked(sessionID: reg.id, after: reg.writeDebounceDelay)
+            } else {
+                // 正在跑时不重复排，只记下有新东西待本轮结束复查。
+                reg.hasPendingWork = true
+            }
+            registration = reg
+            lock.unlock()
+            return
+        }
+        reg.running = true
+        reg.hasPendingWork = false
+        registration = reg
+        isDebouncingWrite = true
+        scheduleLocked(sessionID: reg.id, after: reg.writeDebounceDelay)
         lock.unlock()
     }
 
@@ -80,14 +128,17 @@ final class EditStoreBackfillCoordinator: @unchecked Sendable {
             pausedOwners.insert(ownerID)
             scheduledWork?.cancel()
             scheduledWork = nil
-            if activeSession != nil {
+            isDebouncingWrite = false
+            if registration?.running == true {
                 waitingForResume = true
             }
         } else {
             pausedOwners.remove(ownerID)
-            if pausedOwners.isEmpty, waitingForResume, let session = activeSession {
+            if pausedOwners.isEmpty, waitingForResume, let reg = registration, !reg.stoppedByError, reg.running {
                 waitingForResume = false
-                scheduleLocked(sessionID: session.id, after: session.stepInterval)
+                let delay = reg.hasPendingWork ? reg.writeDebounceDelay : reg.stepInterval
+                isDebouncingWrite = reg.hasPendingWork
+                scheduleLocked(sessionID: reg.id, after: delay)
             }
         }
         lock.unlock()
@@ -97,19 +148,21 @@ final class EditStoreBackfillCoordinator: @unchecked Sendable {
         lock.lock()
         if let ownerID {
             pausedOwners.remove(ownerID)
-            if activeSession?.ownerID == ownerID {
+            if registration?.ownerID == ownerID {
                 scheduledWork?.cancel()
                 scheduledWork = nil
-                activeSession = nil
+                isDebouncingWrite = false
+                registration = nil
                 waitingForResume = false
-            } else if pausedOwners.isEmpty, waitingForResume, let session = activeSession {
+            } else if pausedOwners.isEmpty, waitingForResume, let reg = registration, !reg.stoppedByError, reg.running {
                 waitingForResume = false
-                scheduleLocked(sessionID: session.id, after: session.stepInterval)
+                scheduleLocked(sessionID: reg.id, after: reg.stepInterval)
             }
         } else {
             scheduledWork?.cancel()
             scheduledWork = nil
-            activeSession = nil
+            isDebouncingWrite = false
+            registration = nil
             waitingForResume = false
             pausedOwners.removeAll()
         }
@@ -119,7 +172,7 @@ final class EditStoreBackfillCoordinator: @unchecked Sendable {
     func isActive(for ownerID: ObjectIdentifier) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return activeSession?.ownerID == ownerID
+        return registration?.ownerID == ownerID && registration?.running == true
     }
 
     func drainCurrentStep() {
@@ -129,7 +182,7 @@ final class EditStoreBackfillCoordinator: @unchecked Sendable {
     private func shouldCancelStep(for sessionID: UUID) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        guard activeSession?.id == sessionID else { return true }
+        guard let reg = registration, reg.id == sessionID, !reg.stoppedByError else { return true }
         return !pausedOwners.isEmpty
     }
 
@@ -149,7 +202,8 @@ final class EditStoreBackfillCoordinator: @unchecked Sendable {
     private func runStep(sessionID: UUID) {
         lock.lock()
         scheduledWork = nil
-        guard let session = activeSession, session.id == sessionID else {
+        isDebouncingWrite = false
+        guard var reg = registration, reg.id == sessionID, !reg.stoppedByError else {
             lock.unlock()
             return
         }
@@ -158,43 +212,59 @@ final class EditStoreBackfillCoordinator: @unchecked Sendable {
             lock.unlock()
             return
         }
-        let owner = session.owner
+        let owner = reg.owner
         guard let owner, let sqlStore = owner.sqlStore else {
-            activeSession = nil
+            registration = nil
             waitingForResume = false
             lock.unlock()
-            session.onFinished?(false)
+            reg.onFinished?(false)
             return
         }
+        reg.hasPendingWork = false
+        registration = reg
         lock.unlock()
 
         let ranOnMain = Thread.isMainThread
         do {
             guard let step = try sqlStore.backfillStep(
-                maxItems: session.maxItemsPerStep,
+                maxItems: reg.maxItemsPerStep,
                 shouldCancel: { [weak self] in self?.shouldCancelStep(for: sessionID) ?? true }
             ) else {
-                finishSession(sessionID: sessionID, stoppedByError: false, callback: session.onFinished)
+                finishPass(sessionID: sessionID, stoppedByError: false, callback: reg.onFinished)
                 return
             }
-            session.onStep?(step, ranOnMain)
+            reg.onStep?(step, ranOnMain)
             if step.doneForSession {
-                finishSession(sessionID: sessionID, stoppedByError: false, callback: session.onFinished)
+                lock.lock()
+                if var current = registration, current.id == sessionID, !current.stoppedByError, current.hasPendingWork {
+                    current.hasPendingWork = false
+                    registration = current
+                    if !pausedOwners.isEmpty {
+                        waitingForResume = true
+                    } else {
+                        isDebouncingWrite = true
+                        scheduleLocked(sessionID: sessionID, after: current.writeDebounceDelay)
+                    }
+                    lock.unlock()
+                    return
+                }
+                lock.unlock()
+                finishPass(sessionID: sessionID, stoppedByError: false, callback: reg.onFinished)
                 return
             }
             lock.lock()
-            if activeSession?.id == sessionID {
+            if let current = registration, current.id == sessionID, !current.stoppedByError {
                 if !pausedOwners.isEmpty {
                     waitingForResume = true
                 } else {
-                    scheduleLocked(sessionID: sessionID, after: session.stepInterval)
+                    scheduleLocked(sessionID: sessionID, after: current.stepInterval)
                 }
             }
             lock.unlock()
         } catch {
             if let backendErr = error as? CoreBackendError, backendErr.isCancelled {
                 lock.lock()
-                if activeSession?.id == sessionID && !pausedOwners.isEmpty {
+                if let current = registration, current.id == sessionID, !current.stoppedByError, !pausedOwners.isEmpty {
                     waitingForResume = true
                 }
                 lock.unlock()
@@ -204,22 +274,28 @@ final class EditStoreBackfillCoordinator: @unchecked Sendable {
             MacEditPersistence.logger.warning("\(message, privacy: .public)")
             owner.diagnostics?.record(error as NSError, operation: .editPersistence, stage: "photoIdentityBackfill")
             owner.onDiagnostic?(message)
-            finishSession(sessionID: sessionID, stoppedByError: true, callback: session.onFinished)
+            finishPass(sessionID: sessionID, stoppedByError: true, callback: reg.onFinished)
         }
     }
 
-    private func finishSession(
+    private func finishPass(
         sessionID: UUID,
         stoppedByError: Bool,
         callback: (@Sendable (Bool) -> Void)?
     ) {
         var didFinish = false
         lock.lock()
-        if activeSession?.id == sessionID {
+        if var reg = registration, reg.id == sessionID {
             scheduledWork?.cancel()
             scheduledWork = nil
-            activeSession = nil
+            isDebouncingWrite = false
             waitingForResume = false
+            reg.running = false
+            if stoppedByError {
+                reg.stoppedByError = true
+                reg.hasPendingWork = false
+            }
+            registration = reg
             didFinish = true
         }
         lock.unlock()
@@ -401,6 +477,7 @@ public extension MacEditPersistence {
     func startPhotoIdentityBackfill(
         initialDelay: TimeInterval = 5.0,
         stepInterval: TimeInterval = 0.2,
+        writeDebounceDelay: TimeInterval = 2.0,
         maxItemsPerStep: UInt32 = 16,
         onStep: (@Sendable (CoreEditBackfillStepResult, Bool) -> Void)? = nil,
         onFinished: (@Sendable (Bool) -> Void)? = nil
@@ -409,10 +486,15 @@ public extension MacEditPersistence {
             owner: self,
             initialDelay: initialDelay,
             stepInterval: stepInterval,
+            writeDebounceDelay: writeDebounceDelay,
             maxItemsPerStep: maxItemsPerStep,
             onStep: onStep,
             onFinished: onFinished
         )
+    }
+
+    internal func notifySuccessfulWriteForPhotoIdentityBackfill() {
+        EditStoreBackfillCoordinator.shared.notifyStoreDidWrite(ownerID: ObjectIdentifier(self))
     }
 
     func setPhotoIdentityBackfillPaused(_ paused: Bool) {

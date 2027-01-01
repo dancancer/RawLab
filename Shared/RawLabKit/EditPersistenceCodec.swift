@@ -101,10 +101,20 @@ public struct OriginalFileIdentity: Codable, Equatable, Sendable {
     /// 与核心库 `edit_store_identity_types.h` 一致的同文件比对：路径与大小相同、时间差不超过 1 微秒，双方都有非零文件号时须相同。
     public func matchesSameFile(as other: OriginalFileIdentity) -> Bool {
         guard path == other.path, size == other.size else { return false }
-        let lhsNs = Self.unixNanoseconds(from: modified)
-        let rhsNs = Self.unixNanoseconds(from: other.modified)
-        let diff = lhsNs >= rhsNs ? (lhsNs - rhsNs) : (rhsNs - lhsNs)
-        guard diff <= 1_000 else { return false }
+        let rawDelta = abs(modified.timeIntervalSince(other.modified))
+        // 先用浮点时间差拦截离谱时间值或超过 1 秒的差异，避免后续 Int64 纳秒换算溢出。
+        guard rawDelta.isFinite, rawDelta <= 1.0 else { return false }
+        let lhsCf = modified.timeIntervalSinceReferenceDate
+        let rhsCf = other.modified.timeIntervalSinceReferenceDate
+        let maxSafeCf = 8.0e9
+        if abs(lhsCf) <= maxSafeCf && abs(rhsCf) <= maxSafeCf {
+            let lhsNs = Self.unixNanoseconds(from: modified)
+            let rhsNs = Self.unixNanoseconds(from: other.modified)
+            let diff = lhsNs >= rhsNs ? (lhsNs - rhsNs) : (rhsNs - lhsNs)
+            guard diff <= 1_000 else { return false }
+        } else {
+            guard rawDelta <= 1e-6 else { return false }
+        }
         if fileNumber != 0 && other.fileNumber != 0 && fileNumber != other.fileNumber {
             return false
         }

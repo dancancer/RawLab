@@ -29,6 +29,7 @@ extension MacEditPersistence {
                 notifyPossibleRecovery()
             }
             notifySuccessfulSaveForDailyBackup(sqlStore)
+            notifySuccessfulWriteForPhotoIdentityBackfill()
         }
     }
 

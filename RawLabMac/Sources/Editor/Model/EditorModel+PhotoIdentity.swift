@@ -58,6 +58,18 @@ extension EditorModel {
         if let coordinatorError { throw coordinatorError }
     }
 
+    /// 仅按了“沿用”或“不沿用”才作数；对话框被系统中止等其他返回值按没选处理（不动旧记录）。
+    static func parseContentChangedAlertResponse(_ response: NSApplication.ModalResponse) -> Bool? {
+        switch response {
+        case .alertFirstButtonReturn:
+            return true
+        case .alertSecondButtonReturn:
+            return false
+        default:
+            return nil
+        }
+    }
+
     private func promptContentChangedOnOpen(_ url: URL) -> PhotoContentChangedDecision? {
         if let prompt = confirmContentChangedDecision {
             return prompt(url)
@@ -73,9 +85,11 @@ extension EditorModel {
         alert.addButton(withTitle: L10n.text("不沿用"))
         alert.showsSuppressionButton = true
         alert.suppressionButton?.title = L10n.text("其余照片也这样处理")
-        let response = alert.runModal()
+        guard let adopt = Self.parseContentChangedAlertResponse(alert.runModal()) else {
+            return nil
+        }
         return PhotoContentChangedDecision(
-            adoptPrevious: response == .alertFirstButtonReturn,
+            adoptPrevious: adopt,
             applyToRemaining: alert.suppressionButton?.state == .on
         )
     }
@@ -93,7 +107,7 @@ extension EditorModel {
         alert.informativeText = L10n.text("这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。")
         alert.addButton(withTitle: L10n.text("沿用"))
         alert.addButton(withTitle: L10n.text("不沿用"))
-        return alert.runModal() == .alertFirstButtonReturn
+        return Self.parseContentChangedAlertResponse(alert.runModal())
     }
 
     /// 打开照片前处理“同位置照片内容已变”（`needs_decision`）。
