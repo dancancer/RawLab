@@ -2412,6 +2412,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         do {
             let rootDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             let bayerDng = rootDir.appendingPathComponent("lutools/tests/fixtures/bayer-demosaic.dng")
+            let hdrHeic = rootDir.appendingPathComponent("lutools/tests/fixtures/hdr/chart-iso-gainmap.heic")
             let lensXml = rootDir.appendingPathComponent("lutools/tests/fixtures/lenses.xml")
             let analogDir = rootDir.appendingPathComponent("Shared/AnalogAssets")
             let wbRoot = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-raster-wb-\(UUID().uuidString)", isDirectory: true)
@@ -2419,6 +2420,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             defer { try? FileManager.default.removeItem(at: wbRoot) }
             try runRasterWhiteBalanceChecks(root: wbRoot, bayerDNG: bayerDng)
             try runMasterRecipePreviewChecks(root: wbRoot, bayerDNG: bayerDng, lensDB: lensXml, analogAssetsDir: analogDir)
+            try runLookPreviewChecks(root: wbRoot, rootDir: rootDir, bayerDNG: bayerDng, hdrHEIC: hdrHeic)
         }
     }
 }
