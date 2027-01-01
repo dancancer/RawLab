@@ -295,8 +295,8 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
                 });
         }
         seq = bumpNotifySeqInTxLocked(editsDb_);
-        lastSyncedFingerprintNotifySeq_ = seq;
         tx.commit();
+        noteOwnNotifySeqBumpLocked(seq);
     });
     clearBackfillSkipKey(photoKey);
     writeNotifyFileLocked(editsNotifyPath_, seq);

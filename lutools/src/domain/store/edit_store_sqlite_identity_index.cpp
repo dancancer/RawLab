@@ -21,7 +21,8 @@ void EditStoreSqlite::clearBackfillSkipKey(const std::string& photoKey) {
     }
 }
 
-void EditStoreSqlite::ensureFingerprintTableSyncedInTxLocked() {
+// 比对 notify_seq（只读），和上次登记到的编号不同才开写事务补登记；提交后才记下新编号。必须在锁内、任何事务之外调用。
+void EditStoreSqlite::ensureFingerprintTableSyncedLocked() {
     if (!isDesktopIdentityPlatform(platform_)) {
         return;
     }
@@ -34,11 +35,21 @@ void EditStoreSqlite::ensureFingerprintTableSyncedInTxLocked() {
     if (curSeq == lastSyncedFingerprintNotifySeq_) {
         return;
     }
+    SqliteTx tx(editsDb_);
     syncMissingOrStaleFingerprintsInTxLocked(
         editsDb_,
         platform_ == StorePlatform::Windows,
         linuxLegacyTimeCompat_);
+    tx.commit();
     lastSyncedFingerprintNotifySeq_ = curSeq;
+}
+
+// 自己写完库（已提交）后唯一推进登记编号的地方：只有写之前已经是最新（旧值 + 1 等于新编号）才推进；
+// 中间夹着别的程序或旧版写下的就不动，下次 ensureFingerprintTableSyncedLocked 自动补登记。
+void EditStoreSqlite::noteOwnNotifySeqBumpLocked(uint64_t newSeq) {
+    if (lastSyncedFingerprintNotifySeq_ != UINT64_MAX && lastSyncedFingerprintNotifySeq_ + 1u == newSeq) {
+        lastSyncedFingerprintNotifySeq_ = newSeq;
+    }
 }
 
 void EditStoreSqlite::recordSnapshotFingerprintRowInTxLocked(
@@ -126,24 +137,27 @@ std::string EditStoreSqlite::syncSingleRowFingerprintForSaveInTxLocked(
     }
 
     if (hasOldRec) {
-        bool differentPhoto = false;
-        if (!nextFp.empty() && hasOldFp && !oldFp.contentFingerprint.empty()) {
-            differentPhoto = (nextFp != oldFp.contentFingerprint);
+        // 只有新旧两个指纹都已知并且不同，才确定是另一张照片，把快照和迁移回执一起移走。
+        // 只有大小或时间不同、缺任一指纹时拿不准（别的程序改了时间或写了元数据）：旧编辑照样归档一份，快照和回执不动。
+        const bool bothFpKnown = !nextFp.empty() && hasOldFp && !oldFp.contentFingerprint.empty();
+        if (bothFpKnown) {
+            if (nextFp != oldFp.contentFingerprint) {
+                archiveDisplacedEditInTxLocked(editsDb_, lookupKey, winMode, moveSnapshotsOnDisplace, inOutUpdatedAtMs);
+                if (moveSnapshotsOnDisplace) {
+                    SqliteStmt delMig(editsDb_,
+                        winMode
+                            ? "DELETE FROM processing_migrations WHERE lookup_key = ?1;"
+                            : "DELETE FROM processing_migrations WHERE photo_key = ?1;");
+                    delMig.bindText(1, lookupKey);
+                    delMig.stepDone(editsDb_);
+                }
+            }
         } else if (oldInfo.hasSizeAndTime && newInfo.hasSizeAndTime) {
             const int64_t tolNs = samePosTimeToleranceNs(
                 hasOldFp && !oldFp.contentFingerprint.empty(), linuxLegacyTimeCompat_);
-            differentPhoto = (newInfo.fileSize != oldInfo.fileSize) ||
-                             (absDiffInt64(newInfo.mtimeNs, oldInfo.mtimeNs) > tolNs);
-        }
-        if (differentPhoto) {
-            archiveDisplacedEditInTxLocked(editsDb_, lookupKey, winMode, moveSnapshotsOnDisplace, inOutUpdatedAtMs);
-            if (moveSnapshotsOnDisplace) {
-                SqliteStmt delMig(editsDb_,
-                    winMode
-                        ? "DELETE FROM processing_migrations WHERE lookup_key = ?1;"
-                        : "DELETE FROM processing_migrations WHERE photo_key = ?1;");
-                delMig.bindText(1, lookupKey);
-                delMig.stepDone(editsDb_);
+            if (newInfo.fileSize != oldInfo.fileSize ||
+                absDiffInt64(newInfo.mtimeNs, oldInfo.mtimeNs) > tolNs) {
+                archiveDisplacedEditInTxLocked(editsDb_, lookupKey, winMode, /*moveSnapshotsOut=*/false, inOutUpdatedAtMs);
             }
         }
     }
@@ -183,11 +197,7 @@ std::string EditStoreSqlite::listEditsIndexJson() {
             out = dumpCompactJson(Json{{"entries", Json::array()}, {"candidate_sizes", Json::array()}});
             return;
         }
-        {
-            SqliteTx tx(editsDb_);
-            ensureFingerprintTableSyncedInTxLocked();
-            tx.commit();
-        }
+        ensureFingerprintTableSyncedLocked();
 
         Json entries = Json::array();
         std::set<uint64_t> candidateSizes;
@@ -306,7 +316,7 @@ std::string EditStoreSqlite::backfillFingerprintsStepJson(
         std::lock_guard<std::mutex> lk(editsMutex_);
         ScopedFileLock fileLock(editsLockPath_);
         executeWithEditsCorruptRecoveryLocked([&]() {
-            { SqliteTx tx(editsDb_); ensureFingerprintTableSyncedInTxLocked(); tx.commit(); }
+            ensureFingerprintTableSyncedLocked();
             std::lock_guard<std::mutex> skipLk(backfillSkipMutex_);
             totalEligiblePending = selectPendingBackfillBatchLocked(
                 editsDb_, winMode, batchLimit, sessionSkippedBackfillKeys_, batch);

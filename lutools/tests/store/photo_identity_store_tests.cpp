@@ -1,6 +1,7 @@
 #include "domain/store/edit_store_sqlite.h"
 #include "domain/store/gui_store_internal.h"
 #include "platform/photo_fingerprint.h"
+#include "sqlite3/sqlite3.h"
 
 #include <cassert>
 #include <chrono>
@@ -133,6 +134,58 @@ void createNamedSnapshot(EditStoreSqlite& store, const std::string& photoKey, co
 size_t snapshotCount(EditStoreSqlite& store, const std::string& photoKey) {
     const Json list = Json::parse(store.listEditSnapshotsJson(photoKey, "sdr"));
     return list.at("snapshots").size();
+}
+
+std::string sqlQuoted(const std::string& s) {
+    std::string out = "'";
+    for (char ch : s) {
+        out += ch;
+        if (ch == '\'') out += '\'';
+    }
+    return out + "'";
+}
+
+// 绕过句柄直接改库（造一条在没插的盘上、已有指纹的记录）。
+void rawExecSql(const std::filesystem::path& dataDir, const std::string& sql) {
+    sqlite3* db = nullptr;
+    const auto dbPath = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+    assert(sqlite3_open_v2(pathToUtf8(dbPath).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+    sqlite3_busy_timeout(db, 5000);
+    const int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr);
+    sqlite3_close(db);
+    assert(rc == SQLITE_OK);
+}
+
+// 一个“所在的盘没插”的照片路径：Mac 用 /Volumes/<不存在的名字>；Linux 用现有挂盘目录（/media、/run/media、/mnt）
+// 下不存在的名字，都没有时用一个空目录（没挂上的自定义挂载点）；Windows 用一个不存在的盘符。
+std::string unpluggedDiskPhotoKey(const std::filesystem::path& scratchDir, const std::string& fileName) {
+    const std::string tag = "RawLabNoSuchDisk-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+#if defined(_WIN32)
+    (void)scratchDir;
+    for (char letter = 'Z'; letter >= 'D'; --letter) {
+        const std::string root = std::string(1, letter) + ":\\";
+        std::error_code ec;
+        if (!std::filesystem::exists(pathFromUtf8(root), ec)) {
+            return root + tag + "\\DCIM\\" + fileName;
+        }
+    }
+    assert(false && "no unused drive letter for the unplugged-disk case");
+    return "";
+#elif defined(__APPLE__)
+    (void)scratchDir;
+    return "/Volumes/" + tag + "/DCIM/" + fileName;
+#else
+    for (const char* mountBase : {"/media", "/run/media", "/mnt"}) {
+        std::error_code ec;
+        if (std::filesystem::is_directory(mountBase, ec)) {
+            return std::string(mountBase) + "/" + tag + "/DCIM/" + fileName;
+        }
+    }
+    const auto emptyMountPoint = scratchDir / pathFromUtf8("EmptyMountPoint");
+    std::filesystem::create_directories(emptyMountPoint);
+    return pathToUtf8(emptyMountPoint) + "/" + tag + "/DCIM/" + fileName;
+#endif
 }
 
 // 1. 规则 1/2、保存零读盘、改名/跨卷搬移/多副本取最新 updated_at_ms 与原位恢复。
@@ -270,10 +323,8 @@ void testMoveOutModifyOrResetAndMoveBack() {
     const auto dataDir = guard.dir / pathFromUtf8("store");
     const auto dirA = guard.dir / pathFromUtf8("A");
     const auto dirB = guard.dir / pathFromUtf8("B");
-    const auto dirUnmounted = guard.dir / pathFromUtf8("ExternalDisk");
     std::filesystem::create_directories(dirA);
     std::filesystem::create_directories(dirB);
-    std::filesystem::create_directories(dirUnmounted);
 
     const std::string content = makePhotoPayload(270000u, 303u);
     const auto fileA = dirA / pathFromUtf8("1.ARW");
@@ -322,13 +373,14 @@ void testMoveOutModifyOrResetAndMoveBack() {
     assert(std::abs(exposureFromResolved(rBothExist) - 1.80) < 1e-6);
     std::filesystem::remove(fileB);
 
-    // B 在一个不存在的文件夹里（模拟外置硬盘拔掉）：打开 A 仍是自己的 1.80。
-    const auto fileDisk = dirUnmounted / pathFromUtf8("1.ARW");
-    atomicWriteBytes(fileDisk, content);
-    const std::string keyDisk = resolvedKey(fileDisk);
-    (void)store->resolveEditJson(keyDisk);
-    store->upsertEdit(keyDisk, makeMacRecordJson(buildMacIdentityForFile(fileDisk), -1.20, 4000).dump());
-    std::filesystem::remove_all(dirUnmounted);
+    // B 所在的盘没插（Mac 的 /Volumes/<不存在的名字>、Linux 的挂盘目录、Windows 不存在的盘符），那里存了更新的 -1.20：打开 A 仍是自己的 1.80。
+    const std::string keyDisk = unpluggedDiskPhotoKey(guard.dir, "1.ARW");
+    Json diskId = buildMacIdentityForFile(fileA);
+    diskId["path"] = keyDisk;
+    store->upsertEdit(keyDisk, makeMacRecordJson(diskId, -1.20, 4000).dump());
+    rawExecSql(dataDir,
+        "UPDATE edit_fingerprints SET content_fingerprint = (SELECT content_fingerprint FROM edit_fingerprints "
+        "WHERE photo_key = " + sqlQuoted(keyA) + ") WHERE photo_key = " + sqlQuoted(keyDisk) + ";");
     const Json rUnmounted = Json::parse(store->resolveEditJson(keyA));
     assert(rUnmounted.at("resolution") == "exact");
     assert(std::abs(exposureFromResolved(rUnmounted) - 1.80) < 1e-6);

@@ -180,6 +180,26 @@ if(NOT IOS AND NOT ANDROID)
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    # 201b 修补：每个情形单独一个进程，撤回哪条修改就是哪个情形变红。
+    rawlab_add_test(
+        NAME photo_identity_fix_seq_upgrade
+        TARGET photo_identity_fixes_tests
+        SOURCES tests/store/photo_identity_fixes_tests.cpp
+        ARGS --case seq-upgrade
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core Threads::Threads
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    foreach(_photo_identity_fix IN ITEMS seq-foreign-write unfp-move-back folder-move-back missing-rules
+            save-keeps-snapshots change-during-read)
+        string(REPLACE "-" "_" _photo_identity_fix_test "${_photo_identity_fix}")
+        rawlab_add_test(
+            NAME photo_identity_fix_${_photo_identity_fix_test}
+            COMMAND photo_identity_fixes_tests --case ${_photo_identity_fix}
+            LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+        )
+    endforeach()
     rawlab_add_test(
         NAME analog_hook
         SOURCES tests/analog_hook_tests.cpp

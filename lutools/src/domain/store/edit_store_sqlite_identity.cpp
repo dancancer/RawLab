@@ -14,16 +14,28 @@ namespace store {
 using platform::ScopedFileLock;
 using platform::StoreError;
 
-// 第一阶段（锁内，0 次照片读盘）：命中同位置规则 1 则直接返回，否则收集同大小无指纹同伴与搬回候选。
+namespace {
+
+// 锁外读过照片或查过目录之后，当前位置在库里变了就从第一阶段重来，最多重来 2 次。
+constexpr int kResolveMaxRetries = 2;
+
+bool sameCandidate(const IdentityCandidate& a, const IdentityCandidate& b) {
+    return a.fromDisplaced == b.fromDisplaced && a.displacedId == b.displacedId &&
+           a.photoKey == b.photoKey && a.updatedAtMs == b.updatedAtMs && a.hasActiveEdit == b.hasActiveEdit;
+}
+
+}  // namespace
+
+// 第一阶段（锁内，0 次照片读盘）：先补登记，命中同位置规则 1 则直接返回，否则记下当前位置的情况并收集候选线索。
 std::string EditStoreSqlite::resolveFastPathOrCollectCandidates(
     const std::string& photoKey,
     const std::string& lookupKey,
     const Json& curIdObj,
     const std::string& curIdStr,
     const ParsedIdentityInfo& curInfo,
+    std::string& outLocationStamp,
     std::optional<std::string>& outMovedBackPhotoKey,
     std::string& outMovedBackLookupKey,
-    std::vector<uint8_t>& outHasCandidatesFlag,
     std::vector<std::tuple<std::string, std::string, uint64_t, int64_t>>& outUnfingerprintedPeers) {
     const bool winMode = (platform_ == StorePlatform::Windows);
     std::string fastResultJson;
@@ -34,11 +46,14 @@ std::string EditStoreSqlite::resolveFastPathOrCollectCandidates(
         ScopedFileLock fileLock(editsLockPath_);
         executeWithEditsCorruptRecoveryLocked([&]() {
             fastResultJson.clear();
+            outLocationStamp.clear();
             outMovedBackPhotoKey.reset();
             outMovedBackLookupKey.clear();
-            outHasCandidatesFlag.clear();
             outUnfingerprintedPeers.clear();
             relinkNotifySeq = 0;
+
+            // 先比对 notify_seq：别的程序或旧版写过就先补登记，再做后面的判断，不用过时的指纹行下结论。
+            ensureFingerprintTableSyncedLocked();
 
             EditRecordEntry activeRec;
             const bool hasActive = selectActiveEditRecordLocked(editsDb_, lookupKey, winMode, activeRec);
@@ -69,6 +84,7 @@ std::string EditStoreSqlite::resolveFastPathOrCollectCandidates(
                         if (!newerRows.empty()) {
                             outMovedBackPhotoKey = newerRows.front().photoKey;
                             outMovedBackLookupKey = newerRows.front().lookupKey;
+                            outLocationStamp = readLocationStampLocked(editsDb_, lookupKey, winMode);
                             return;
                         }
                     }
@@ -94,8 +110,8 @@ std::string EditStoreSqlite::resolveFastPathOrCollectCandidates(
                         editsDb_, winMode, photoKey, lookupKey,
                         hasActive ? &activeRec : nullptr, curFpRow, curIdObj, curIdStr, curInfo, cachedFp.value_or(""));
                     relinkNotifySeq = bumpNotifySeqInTxLocked(editsDb_);
-                    lastSyncedFingerprintNotifySeq_ = relinkNotifySeq;
                     tx.commit();
+                    noteOwnNotifySeqBumpLocked(relinkNotifySeq);
                     fastResultJson = dumpCompactJson(makeResolveResponseJson(
                         hasActive ? "relinked" : "none", hasActive, "", 0,
                         hasActive ? &refreshed : nullptr, nullptr, cachedFp.value_or("")));
@@ -103,18 +119,16 @@ std::string EditStoreSqlite::resolveFastPathOrCollectCandidates(
                 }
             }
 
-            { SqliteTx tx(editsDb_); ensureFingerprintTableSyncedInTxLocked(); tx.commit(); }
-            const auto cands = querySameSizeCandidatesLocked(editsDb_, curInfo.fileSize);
-            if (!samePosSizeTime && cands.empty() && !hasActive) {
+            if (!samePosSizeTime && !hasActive && !sameSizeCandidateExistsLocked(editsDb_, curInfo.fileSize)) {
                 fastResultJson = dumpCompactJson(makeResolveResponseJson("none", false, "", 0, nullptr, nullptr, ""));
                 return;
             }
-            outHasCandidatesFlag.push_back(1u);
-            for (const auto& c : cands) {
-                if (c.contentFingerprint.empty() && c.lookupKey != lookupKey) {
+            for (const auto& c : queryUnfingerprintedSameSizeLocked(editsDb_, curInfo.fileSize)) {
+                if (c.lookupKey != lookupKey) {
                     outUnfingerprintedPeers.emplace_back(c.photoKey, c.fileName, c.fileSize, c.mtimeNs);
                 }
             }
+            outLocationStamp = readLocationStampLocked(editsDb_, lookupKey, winMode);
         });
     }
 
@@ -122,8 +136,8 @@ std::string EditStoreSqlite::resolveFastPathOrCollectCandidates(
     return fastResultJson;
 }
 
-// 处理“照片搬走、改过/重置、又搬回原位”的锁外目录检查与事务落库。
-std::string EditStoreSqlite::finishMovedBackResolve(
+// 处理“照片搬走、改过/重置、又搬回原位”：锁外查目录，重新拿锁后当前位置或候选变了就返回空（重来）。
+std::optional<std::string> EditStoreSqlite::finishMovedBackResolve(
     const std::string& photoKey,
     const std::string& lookupKey,
     const std::string& newerPhotoKey,
@@ -131,16 +145,22 @@ std::string EditStoreSqlite::finishMovedBackResolve(
     const Json& curIdObj,
     const std::string& curIdStr,
     const ParsedIdentityInfo& curInfo,
+    const std::string& locationStamp,
     const PresetCallbacks& callbacks) {
     const bool winMode = (platform_ == StorePlatform::Windows);
     const bool movedBack = didPhotoMoveAwayFromParentUnlocked(newerPhotoKey);
-    std::string outJson;
+    std::optional<std::string> outJson;
     uint64_t seq = 0;
     {
         std::lock_guard<std::mutex> lk(editsMutex_);
         ScopedFileLock fileLock(editsLockPath_);
         executeWithEditsCorruptRecoveryLocked([&]() {
+            outJson.reset();
             seq = 0;
+            if (readLocationStampLocked(editsDb_, lookupKey, winMode) != locationStamp) {
+                return;
+            }
+            ensureFingerprintTableSyncedLocked();
             EditRecordEntry activeRec;
             const bool hasActive = selectActiveEditRecordLocked(editsDb_, lookupKey, winMode, activeRec);
             FingerprintRow curFpRow;
@@ -151,22 +171,19 @@ std::string EditStoreSqlite::finishMovedBackResolve(
                     hasActive ? &activeRec : nullptr, nullptr, hasFp ? curFpRow.contentFingerprint : ""));
                 return;
             }
-            SqliteTx tx(editsDb_);
             const auto newerRows = queryNewerSameFingerprintRowsLocked(
                 editsDb_, curFpRow.contentFingerprint, curFpRow.updatedAtMs, lookupKey);
             if (newerRows.empty() || newerRows.front().lookupKey != newerLookupKey) {
-                outJson = dumpCompactJson(makeResolveResponseJson(
-                    hasActive ? "exact" : "none", hasActive, "", 0,
-                    hasActive ? &activeRec : nullptr, nullptr, curFpRow.contentFingerprint));
                 return;
             }
+            SqliteTx tx(editsDb_);
             const Json resObj = applyWinnerCandidateToTargetInTxLocked(
                 editsDb_, winMode, newerRows.front(), photoKey, lookupKey,
                 hasActive ? &activeRec : nullptr, &curFpRow,
                 curIdObj, curIdStr, curInfo, curFpRow.contentFingerprint, callbacks);
             seq = bumpNotifySeqInTxLocked(editsDb_);
-            lastSyncedFingerprintNotifySeq_ = seq;
             tx.commit();
+            noteOwnNotifySeqBumpLocked(seq);
             outJson = dumpCompactJson(resObj);
         });
     }
@@ -174,8 +191,9 @@ std::string EditStoreSqlite::finishMovedBackResolve(
     return outJson;
 }
 
-// 第三阶段（锁内写事务）：按指纹与规则 4 匹配候选、排序应用胜出项，或返回规则 5 needs_decision。
-std::string EditStoreSqlite::finishCandidateMatchResolve(
+// 第三阶段（锁内）：当前位置没变才按指纹与规则 4 挑候选；确定胜出者后才开写事务，没匹配上不开。
+// 要再查一次胜出者原位置的目录时，锁外查完重新拿锁，当前位置与胜出者都没变才写；变了返回空（重来）。
+std::optional<std::string> EditStoreSqlite::finishCandidateMatchResolve(
     const std::string& photoKey,
     const std::string& lookupKey,
     const Json& curIdObj,
@@ -183,163 +201,108 @@ std::string EditStoreSqlite::finishCandidateMatchResolve(
     const ParsedIdentityInfo& curInfo,
     const std::string& fpCur,
     const std::unordered_set<std::string>& confirmedMissingOriginKeys,
+    const std::string& locationStamp,
     const PresetCallbacks& callbacks) {
     const bool winMode = (platform_ == StorePlatform::Windows);
-    std::string finalOutJson;
+    std::optional<std::string> finalOutJson;
     uint64_t finalNotifySeq = 0;
-    std::optional<IdentityCandidate> postClueMovedBackCand;
+    std::optional<IdentityCandidate> needsDirCheck;
 
-    {
+    auto matchLocked = [&](const IdentityCandidate* checkedWinner, bool checkedMovedBack) {
         std::lock_guard<std::mutex> lk(editsMutex_);
         ScopedFileLock fileLock(editsLockPath_);
         executeWithEditsCorruptRecoveryLocked([&]() {
+            finalOutJson.reset();
             finalNotifySeq = 0;
-            postClueMovedBackCand.reset();
+            needsDirCheck.reset();
+            if (readLocationStampLocked(editsDb_, lookupKey, winMode) != locationStamp) {
+                return;
+            }
+            ensureFingerprintTableSyncedLocked();
             EditRecordEntry activeRec;
             const bool hasActive = selectActiveEditRecordLocked(editsDb_, lookupKey, winMode, activeRec);
             if (hasActive && activeRec.isUnusable) {
                 finalOutJson = dumpCompactJson(makeResolveResponseJson("exact", true, "", 0, &activeRec, nullptr, fpCur));
                 return;
             }
-
-            SqliteTx tx(editsDb_);
-            ensureFingerprintTableSyncedInTxLocked();
             FingerprintRow curFpRow;
             const bool hasCurFp = selectFingerprintRowLocked(editsDb_, lookupKey, winMode, curFpRow);
 
-            std::vector<IdentityCandidate> matches;
-            for (const auto& cand : querySameSizeCandidatesLocked(editsDb_, curInfo.fileSize)) {
-                if (!cand.contentFingerprint.empty()) {
-                    if (cand.contentFingerprint == fpCur) matches.push_back(cand);
-                } else if (cand.lookupKey != lookupKey &&
-                           fileNamesEqualForPlatform(cand.fileName, curInfo.fileName, winMode) &&
-                           cand.fileSize == curInfo.fileSize &&
-                           absDiffInt64(cand.mtimeNs, curInfo.mtimeNs) <= kUnfingerprintedMoveTimeTolNs &&
-                           confirmedMissingOriginKeys.count(cand.photoKey) > 0) {
-                    matches.push_back(cand);
-                }
+            auto matches = selectCandidateMatchesLocked(
+                editsDb_, winMode, lookupKey, curInfo, fpCur, confirmedMissingOriginKeys);
+            if (matches.empty()) {
+                finalOutJson = dumpCompactJson(makeResolveResponseJson(
+                    hasActive ? "needs_decision" : "none", false, "", 0, nullptr,
+                    hasActive ? &activeRec : nullptr, fpCur));
+                return;
+            }
+            IdentityCandidate winner = matches.front();
+            const bool winnerIsSelf = !winner.fromDisplaced && winner.lookupKey == lookupKey;
+            const bool dirCheckNeeded = !winnerIsSelf && !winner.fromDisplaced && hasCurFp &&
+                !curFpRow.contentFingerprint.empty() && curFpRow.contentFingerprint == fpCur;
+            if (checkedWinner == nullptr && dirCheckNeeded) {
+                needsDirCheck = winner;
+                return;
+            }
+            if (checkedWinner != nullptr && !sameCandidate(*checkedWinner, winner)) {
+                return;
             }
 
-            if (!matches.empty()) {
-                sortIdentityCandidates(matches);
-                const IdentityCandidate& winner = matches.front();
-                if (!winner.fromDisplaced && winner.lookupKey == lookupKey) {
-                    EditRecordEntry refreshed = refreshSameLocationIdentityInTxLocked(
-                        editsDb_, winMode, photoKey, lookupKey, hasActive ? &activeRec : nullptr,
-                        hasCurFp ? curFpRow : FingerprintRow{}, curIdObj, curIdStr, curInfo, fpCur);
-                    finalNotifySeq = bumpNotifySeqInTxLocked(editsDb_);
-                    lastSyncedFingerprintNotifySeq_ = finalNotifySeq;
-                    tx.commit();
-                    finalOutJson = dumpCompactJson(makeResolveResponseJson(
-                        hasActive ? "relinked" : "none", hasActive, "", 0,
-                        hasActive ? &refreshed : nullptr, nullptr, fpCur));
-                    return;
+            SqliteTx tx(editsDb_);
+            Json result;
+            if (winnerIsSelf || (dirCheckNeeded && !checkedMovedBack)) {
+                EditRecordEntry refreshed = refreshSameLocationIdentityInTxLocked(
+                    editsDb_, winMode, photoKey, lookupKey, hasActive ? &activeRec : nullptr,
+                    hasCurFp ? curFpRow : FingerprintRow{}, curIdObj, curIdStr, curInfo, fpCur);
+                result = makeResolveResponseJson(
+                    hasActive ? "relinked" : "none", hasActive, "", 0,
+                    hasActive ? &refreshed : nullptr, nullptr, fpCur);
+            } else {
+                loadCandidateBodyLocked(editsDb_, winner);
+                if (!winner.fromDisplaced && winner.contentFingerprint.empty()) {
+                    // 规则 4 按名字、大小、时间接回：内容刚读过，同一事务里把指纹也写给来源那一行（只在它还是空的时候）。
+                    SqliteStmt upSrc(editsDb_,
+                        "UPDATE edit_fingerprints SET content_fingerprint = ?1 "
+                        "WHERE photo_key = ?2 AND content_fingerprint = '';");
+                    upSrc.bindText(1, fpCur);
+                    upSrc.bindText(2, winner.photoKey);
+                    upSrc.stepDone(editsDb_);
                 }
-                if (hasCurFp && !curFpRow.contentFingerprint.empty() && curFpRow.contentFingerprint == fpCur &&
-                    !winner.fromDisplaced && winner.lookupKey != lookupKey) {
-                    postClueMovedBackCand = winner;
-                    return;
-                }
-                const Json applied = applyWinnerCandidateToTargetInTxLocked(
+                result = applyWinnerCandidateToTargetInTxLocked(
                     editsDb_, winMode, winner, photoKey, lookupKey,
                     hasActive ? &activeRec : nullptr, hasCurFp ? &curFpRow : nullptr,
                     curIdObj, curIdStr, curInfo, fpCur, callbacks);
-                finalNotifySeq = bumpNotifySeqInTxLocked(editsDb_);
-                lastSyncedFingerprintNotifySeq_ = finalNotifySeq;
-                tx.commit();
-                finalOutJson = dumpCompactJson(applied);
-                return;
             }
-
-            finalOutJson = dumpCompactJson(makeResolveResponseJson(
-                hasActive ? "needs_decision" : "none", false, "", 0, nullptr,
-                hasActive ? &activeRec : nullptr, fpCur));
-        });
-    }
-
-    if (postClueMovedBackCand.has_value()) {
-        const bool movedBack = didPhotoMoveAwayFromParentUnlocked(postClueMovedBackCand->photoKey);
-        std::lock_guard<std::mutex> lk(editsMutex_);
-        ScopedFileLock fileLock(editsLockPath_);
-        executeWithEditsCorruptRecoveryLocked([&]() {
-            finalNotifySeq = 0;
-            EditRecordEntry activeRec;
-            const bool hasActive = selectActiveEditRecordLocked(editsDb_, lookupKey, winMode, activeRec);
-            FingerprintRow curFpRow;
-            const bool hasCurFp = selectFingerprintRowLocked(editsDb_, lookupKey, winMode, curFpRow);
-            SqliteTx tx(editsDb_);
-            if (movedBack) {
-                const Json applied = applyWinnerCandidateToTargetInTxLocked(
-                    editsDb_, winMode, *postClueMovedBackCand, photoKey, lookupKey,
-                    hasActive ? &activeRec : nullptr, hasCurFp ? &curFpRow : nullptr,
-                    curIdObj, curIdStr, curInfo, fpCur, callbacks);
-                finalNotifySeq = bumpNotifySeqInTxLocked(editsDb_);
-                lastSyncedFingerprintNotifySeq_ = finalNotifySeq;
-                tx.commit();
-                finalOutJson = dumpCompactJson(applied);
-                return;
-            }
-            EditRecordEntry refreshed = refreshSameLocationIdentityInTxLocked(
-                editsDb_, winMode, photoKey, lookupKey, hasActive ? &activeRec : nullptr,
-                hasCurFp ? curFpRow : FingerprintRow{}, curIdObj, curIdStr, curInfo, fpCur);
             finalNotifySeq = bumpNotifySeqInTxLocked(editsDb_);
-            lastSyncedFingerprintNotifySeq_ = finalNotifySeq;
             tx.commit();
-            finalOutJson = dumpCompactJson(makeResolveResponseJson(
-                hasActive ? "relinked" : "none", hasActive, "", 0,
-                hasActive ? &refreshed : nullptr, nullptr, fpCur));
+            noteOwnNotifySeqBumpLocked(finalNotifySeq);
+            finalOutJson = dumpCompactJson(result);
         });
+    };
+
+    matchLocked(nullptr, false);
+    if (needsDirCheck.has_value()) {
+        const IdentityCandidate checked = *needsDirCheck;
+        const bool movedBack = didPhotoMoveAwayFromParentUnlocked(checked.photoKey);
+        matchLocked(&checked, movedBack);
     }
 
     if (finalNotifySeq > 0) writeNotifyFileLocked(editsNotifyPath_, finalNotifySeq);
     return finalOutJson;
 }
 
-std::string EditStoreSqlite::resolveEditJson(
+// 锁外读当前照片内容（用户打开可触发云盘下载），再进第三阶段；读不到内容时只读不写地返回。
+std::optional<std::string> EditStoreSqlite::readContentAndFinishResolve(
     const std::string& photoKey,
-    const std::string& currentIdentityJson,
+    const std::string& lookupKey,
+    Json& curIdObj,
+    std::string& curIdStr,
+    ParsedIdentityInfo& curInfo,
     bool allowCloudDownload,
+    const std::vector<std::tuple<std::string, std::string, uint64_t, int64_t>>& unfingerprintedPeers,
+    const std::string& locationStamp,
     const PresetCallbacks& callbacks) {
-    requireValidPhotoKey(photoKey);
-    if (!isDesktopIdentityPlatform(platform_)) {
-        EditRecordEntry direct;
-        const bool found = getEdit(photoKey, false, direct);
-        return dumpCompactJson(makeResolveResponseJson(
-            found ? "exact" : "none", found, "", 0, found ? &direct : nullptr, nullptr, ""));
-    }
-
     const bool winMode = (platform_ == StorePlatform::Windows);
-    const std::string lookupKey = makeLookupKey(photoKey, platform_);
-
-    Json curIdObj = Json::object();
-    std::string curIdStr;
-    ParsedIdentityInfo curInfo;
-    bool hasCurIdentity = false;
-    (void)prepareCurrentPhotoIdentityUnlocked(
-        photoKey, currentIdentityJson, winMode, curIdObj, curIdStr, curInfo, hasCurIdentity);
-    if (!hasCurIdentity) {
-        EditRecordEntry direct;
-        const bool found = getEdit(photoKey, false, direct);
-        return dumpCompactJson(makeResolveResponseJson(
-            found ? "exact" : "none", found, "", 0, found ? &direct : nullptr, nullptr, ""));
-    }
-
-    std::optional<std::string> movedBackPhotoKey;
-    std::string movedBackLookupKey;
-    std::vector<uint8_t> hasCandsFlag;
-    std::vector<std::tuple<std::string, std::string, uint64_t, int64_t>> unfingerprintedPeers;
-    const std::string fastRes = resolveFastPathOrCollectCandidates(
-        photoKey, lookupKey, curIdObj, curIdStr, curInfo,
-        movedBackPhotoKey, movedBackLookupKey, hasCandsFlag, unfingerprintedPeers);
-    if (!fastRes.empty()) {
-        return fastRes;
-    }
-    if (movedBackPhotoKey.has_value()) {
-        return finishMovedBackResolve(
-            photoKey, lookupKey, *movedBackPhotoKey, movedBackLookupKey,
-            curIdObj, curIdStr, curInfo, callbacks);
-    }
-
     const std::string probePathUtf8 = curInfo.path.empty() ? photoKey : curInfo.path;
     std::filesystem::path probeFsPath = platform::pathFromUtf8(photoKey);
     std::error_code probeEc;
@@ -388,7 +351,66 @@ std::string EditStoreSqlite::resolveEditJson(
 
     return finishCandidateMatchResolve(
         photoKey, lookupKey, curIdObj, curIdStr, curInfo,
-        fpOutcome.fingerprintHex, confirmedMissingOriginKeys, callbacks);
+        fpOutcome.fingerprintHex, confirmedMissingOriginKeys, locationStamp, callbacks);
+}
+
+std::string EditStoreSqlite::resolveEditJson(
+    const std::string& photoKey,
+    const std::string& currentIdentityJson,
+    bool allowCloudDownload,
+    const PresetCallbacks& callbacks) {
+    requireValidPhotoKey(photoKey);
+    if (!isDesktopIdentityPlatform(platform_)) {
+        EditRecordEntry direct;
+        const bool found = getEdit(photoKey, false, direct);
+        return dumpCompactJson(makeResolveResponseJson(
+            found ? "exact" : "none", found, "", 0, found ? &direct : nullptr, nullptr, ""));
+    }
+
+    const bool winMode = (platform_ == StorePlatform::Windows);
+    const std::string lookupKey = makeLookupKey(photoKey, platform_);
+
+    Json curIdObj = Json::object();
+    std::string curIdStr;
+    ParsedIdentityInfo curInfo;
+    bool hasCurIdentity = false;
+    (void)prepareCurrentPhotoIdentityUnlocked(
+        photoKey, currentIdentityJson, winMode, curIdObj, curIdStr, curInfo, hasCurIdentity);
+    if (!hasCurIdentity) {
+        EditRecordEntry direct;
+        const bool found = getEdit(photoKey, false, direct);
+        return dumpCompactJson(makeResolveResponseJson(
+            found ? "exact" : "none", found, "", 0, found ? &direct : nullptr, nullptr, ""));
+    }
+
+    for (int attempt = 0; attempt <= kResolveMaxRetries; ++attempt) {
+        std::string locationStamp;
+        std::optional<std::string> movedBackPhotoKey;
+        std::string movedBackLookupKey;
+        std::vector<std::tuple<std::string, std::string, uint64_t, int64_t>> unfingerprintedPeers;
+        const std::string fastRes = resolveFastPathOrCollectCandidates(
+            photoKey, lookupKey, curIdObj, curIdStr, curInfo,
+            locationStamp, movedBackPhotoKey, movedBackLookupKey, unfingerprintedPeers);
+        if (!fastRes.empty()) {
+            return fastRes;
+        }
+        const std::optional<std::string> finished = movedBackPhotoKey.has_value()
+            ? finishMovedBackResolve(
+                  photoKey, lookupKey, *movedBackPhotoKey, movedBackLookupKey,
+                  curIdObj, curIdStr, curInfo, locationStamp, callbacks)
+            : readContentAndFinishResolve(
+                  photoKey, lookupKey, curIdObj, curIdStr, curInfo, allowCloudDownload,
+                  unfingerprintedPeers, locationStamp, callbacks);
+        if (finished.has_value()) {
+            return *finished;
+        }
+    }
+
+    // 连续几次读图期间库里都在变：不写库，直接返回当前位置现在的样子。
+    EditRecordEntry direct;
+    const bool found = getEdit(photoKey, false, direct);
+    return dumpCompactJson(makeResolveResponseJson(
+        found ? "exact" : "none", found, "", 0, found ? &direct : nullptr, nullptr, ""));
 }
 
 std::string EditStoreSqlite::resolveEditDecisionJson(
@@ -453,8 +475,8 @@ std::string EditStoreSqlite::resolveEditDecisionJson(
                     delSt.stepDone(editsDb_);
                 }
                 seq = bumpNotifySeqInTxLocked(editsDb_);
-                lastSyncedFingerprintNotifySeq_ = seq;
                 tx.commit();
+                noteOwnNotifySeqBumpLocked(seq);
                 outJson = dumpCompactJson(makeResolveResponseJson("none", false, "", 0, nullptr, nullptr, fpCur));
                 return;
             }
@@ -475,8 +497,8 @@ std::string EditStoreSqlite::resolveEditDecisionJson(
                 editsDb_, winMode, photoKey, lookupKey, &activeRec, baseFp,
                 curIdObj, curIdStr.empty() ? activeRec.identityJson : curIdStr, curInfo, fpCur);
             seq = bumpNotifySeqInTxLocked(editsDb_);
-            lastSyncedFingerprintNotifySeq_ = seq;
             tx.commit();
+            noteOwnNotifySeqBumpLocked(seq);
             outJson = dumpCompactJson(makeResolveResponseJson("relinked", true, "", 0, &adopted, nullptr, fpCur));
         });
     }

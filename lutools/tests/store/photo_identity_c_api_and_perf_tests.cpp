@@ -1,6 +1,7 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/ffi/sony2fuji_photo_identity.h"
 
+#include "domain/store/edit_store_sqlite.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
 #include "platform/photo_fingerprint.h"
@@ -333,8 +334,28 @@ void testThousandEqualSizePhotosFirstAndSecondScan() {
               << "scan2=" << tScan2Ms << " ms (" << secondScanBytes << " bytes)\n";
 }
 
+// 给了真程序的路径却找不到文件时直接失败，不悄悄跳过互通检查。
+void requireEnvFileIfSet(const char* name) {
+    const char* value = std::getenv(name);
+    if (!value || !*value) {
+        return;
+    }
+    std::error_code ec;
+    const bool isFile = std::filesystem::is_regular_file(pathFromUtf8(value), ec);
+    if (!isFile) {
+        std::cerr << name << " is set but is not a file: " << value << "\n";
+    }
+    assert(isFile);
+#if defined(_WIN32)
+    std::cerr << name << " interop check is not supported on Windows\n";
+    assert(false);
+#endif
+}
+
 // 3. 与 0.20.0 交替读写同一个库（含 SQLite 直接模拟 0.20.0 改写/重置 + 可选真 0.20.0 sony2fuji 二进制互操作）。
 void testInteropWithV0200SchemaAndBinary() {
+    requireEnvFileIfSet("RAWLAB_BASELINE_020_CLI");
+    requireEnvFileIfSet("RAWLAB_NEW_CLI");
     TempDirGuard guard("rawlab-020-interop");
     clearPhotoFingerprintCacheForTesting();
 
@@ -465,8 +486,7 @@ void testInteropWithV0200SchemaAndBinary() {
     // 3d. 若设置了 RAWLAB_BASELINE_020_CLI（指向真 0.20.0 sony2fuji），用真 0.20.0 二进制读写新库并用新代码打开验证。
     if (const char* oldCliEnv = std::getenv("RAWLAB_BASELINE_020_CLI"); oldCliEnv && *oldCliEnv) {
         const auto cli020 = pathFromUtf8(oldCliEnv);
-        std::error_code ec;
-        if (std::filesystem::exists(cli020, ec)) {
+        {
             const auto realStoreDir = guard.dir / pathFromUtf8("real-020-store");
             const auto realPhoto1 = guard.dir / pathFromUtf8("real020_1.arw");
             const auto realPhoto2 = guard.dir / pathFromUtf8("real020_2.arw");
@@ -566,7 +586,7 @@ void testInteropWithV0200SchemaAndBinary() {
             // 再把照片搬到第三个位置，直接通过新版 sony2fuji --snapshots-list CLI 命令访问，验证 CLI 自动接回快照！
             if (const char* newCliEnv = std::getenv("RAWLAB_NEW_CLI"); newCliEnv && *newCliEnv) {
                 const auto cliNew = pathFromUtf8(newCliEnv);
-                if (std::filesystem::exists(cliNew, ec)) {
+                {
                     const auto realPhoto2MovedAgain = guard.dir / pathFromUtf8("real020_2_cli_moved.arw");
                     std::filesystem::rename(realPhoto2Moved, realPhoto2MovedAgain);
                     std::string rk2Cli;
@@ -593,12 +613,121 @@ void testInteropWithV0200SchemaAndBinary() {
 #endif
 }
 
+
+// 4. 3000 张同样大小的已编辑照片（每条带 30 KB 蒙版数据）：打开一张新照片只取判断要用的列，
+//    不为落选的候选读编辑正文；数 SQLite 取出的文本字节，不断言毫秒。
+void testManySameSizeEditedCandidatesSkipBodies() {
+    TempDirGuard guard("rawlab-3000-same-size");
+    clearPhotoFingerprintCacheForTesting();
+    constexpr int kEdited = 3000;
+    constexpr int kFreshOpens = 10;
+    constexpr size_t kPhotoBytes = 300000u;
+    constexpr size_t kMaskBytes = 30000u;
+    const auto storeDir = guard.dir / pathFromUtf8("store");
+    const auto folder = guard.dir / pathFromUtf8("Shoot");
+    std::filesystem::create_directories(folder);
+    {
+        StoreGuard created;
+        assert(sony2fuji_store_open(pathToUtf8(storeDir).c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &created.ptr) ==
+               SONY2FUJI_STATUS_OK);
+    }
+
+    // 成批直接写库（照片文件不必存在）：两张表里的身份一致、已登记，每条编辑带 30 KB 蒙版，指纹各不相同。
+    {
+        sqlite3* db = nullptr;
+        const auto dbPath = storeDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+        assert(sqlite3_open_v2(pathToUtf8(dbPath).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        assert(sqlite3_exec(db, "BEGIN;", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_stmt* insRec = nullptr;
+        sqlite3_stmt* insFp = nullptr;
+        assert(sqlite3_prepare_v2(db,
+            "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, canonical_state_json, "
+            "unknown_slices_json, updated_at_ms) VALUES(?1, ?1, 'macos', ?2, ?3, '{}', ?4);",
+            -1, &insRec, nullptr) == SQLITE_OK);
+        assert(sqlite3_prepare_v2(db,
+            "INSERT INTO edit_fingerprints(photo_key, lookup_key, file_name, file_size, mtime_ns, "
+            "content_fingerprint, identity_json, updated_at_ms) VALUES(?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7);",
+            -1, &insFp, nullptr) == SQLITE_OK);
+        const std::string mask(kMaskBytes, 'M');
+        for (int i = 0; i < kEdited; ++i) {
+            char name[32];
+            std::snprintf(name, sizeof(name), "DSC_%05d.ARW", i);
+            char fp[40];
+            std::snprintf(fp, sizeof(fp), "%016llx%016llx", 0x5eedULL, static_cast<unsigned long long>(i));
+            const std::string pk = pathToUtf8(folder / pathFromUtf8(name));
+            const int64_t modifiedSec = 700000000LL + i;
+            const std::string idJson = Json{
+                {"fileNumber", 100000 + i}, {"modified", static_cast<double>(modifiedSec)},
+                {"path", pk}, {"size", kPhotoBytes}}.dump();
+            const std::string stateJson = Json{
+                {"filmID", ""}, {"masterRecipeID", nullptr},
+                {"settings", {{"settingsVersion", 2}, {"exposure", 0.1}}},
+                {"localMasks", {{{"kind", "brush"}, {"data", mask}}}}}.dump();
+            sqlite3_bind_text(insRec, 1, pk.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(insRec, 2, idJson.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(insRec, 3, stateJson.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int64(insRec, 4, 1000 + i);
+            assert(sqlite3_step(insRec) == SQLITE_DONE);
+            sqlite3_reset(insRec);
+            sqlite3_bind_text(insFp, 1, pk.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(insFp, 2, name, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int64(insFp, 3, static_cast<sqlite3_int64>(kPhotoBytes));
+            sqlite3_bind_int64(insFp, 4, (modifiedSec + 978307200LL) * 1000000000LL);
+            sqlite3_bind_text(insFp, 5, fp, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(insFp, 6, idJson.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int64(insFp, 7, 1000 + i);
+            assert(sqlite3_step(insFp) == SQLITE_DONE);
+            sqlite3_reset(insFp);
+        }
+        sqlite3_finalize(insRec);
+        sqlite3_finalize(insFp);
+        assert(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(db);
+    }
+
+    std::vector<std::string> freshKeys;
+    for (int j = 0; j <= kFreshOpens; ++j) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "NEW_%02d.ARW", j);
+        const auto p = folder / pathFromUtf8(name);
+        atomicWriteBytes(p, makeBytes(kPhotoBytes, 4000u + static_cast<uint32_t>(j)));
+        std::string key;
+        (void)macIdentityJsonFor(p, key);
+        freshKeys.push_back(std::move(key));
+    }
+
+    StoreGuard store;
+    assert(sony2fuji_store_open(pathToUtf8(storeDir).c_str(), SONY2FUJI_STORE_PLATFORM_MACOS, &store.ptr) ==
+           SONY2FUJI_STATUS_OK);
+    auto openFresh = [&](const std::string& key) {
+        BlobGuard res;
+        assert(sony2fuji_edits_resolve(store.ptr, key.c_str(), nullptr, 1, &res.blob) == SONY2FUJI_STATUS_OK);
+        const Json r = Json::parse(res.str());
+        assert(r.at("resolution") == "none" && !r.at("found").get<bool>());
+    };
+    openFresh(freshKeys[0]);  // 第一次打开会核对登记编号，之后再计数
+
+    sony2fuji::store::resetSqliteTextBytesReadForTesting();
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int j = 1; j <= kFreshOpens; ++j) {
+        openFresh(freshKeys[j]);
+    }
+    const auto totalUs = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - t0).count();
+    const uint64_t textBytesPerOpen = sony2fuji::store::sqliteTextBytesReadForTesting() / kFreshOpens;
+    std::cout << "[perf-3000-same-size] open=" << (totalUs / kFreshOpens) << " us/photo, sqlite text "
+              << textBytesPerOpen << " bytes/photo\n";
+    // 每打开一张取出的文本比一条蒙版正文还少：没有为任何落选的候选读正文。
+    assert(textBytesPerOpen < kMaskBytes);
+}
+
 }  // namespace
 
 int main() {
     testCAbiContractsWindowsModeAndOddCjkPaths();
     testThousandEqualSizePhotosFirstAndSecondScan();
     testInteropWithV0200SchemaAndBinary();
+    testManySameSizeEditedCandidatesSkipBodies();
     std::cout << "photo_identity_c_api_and_perf_tests passed\n";
     return 0;
 }

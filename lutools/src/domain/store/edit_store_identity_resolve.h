@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -60,24 +61,126 @@ inline bool prepareCurrentPhotoIdentityUnlocked(
     return true;
 }
 
-// 检查照片是否从 newer 所在位置搬回原位：父目录仍在而该文件已不在。
+enum class MissingPhotoRules { MacOS, Linux, Windows };
+
+inline MissingPhotoRules hostMissingPhotoRules() noexcept {
+#if defined(_WIN32)
+    return MissingPhotoRules::Windows;
+#elif defined(__APPLE__)
+    return MissingPhotoRules::MacOS;
+#else
+    return MissingPhotoRules::Linux;
+#endif
+}
+
+// 纯字符串取上一级目录（Windows 规则同时认 '\\' 和 '/'），已到根或拆不出来时返回空串。
+inline std::string parentDirOfPathString(const std::string& path, bool windowsSeparators) {
+    auto isSep = [&](char ch) { return ch == '/' || (windowsSeparators && ch == '\\'); };
+    std::string p = path;
+    while (p.size() > 1 && isSep(p.back()) && !(p.size() == 3 && p[1] == ':')) {
+        p.pop_back();
+    }
+    size_t cut = std::string::npos;
+    for (size_t i = p.size(); i > 0; --i) {
+        if (isSep(p[i - 1])) {
+            cut = i - 1;
+            break;
+        }
+    }
+    if (cut == std::string::npos || cut + 1 == p.size()) {
+        return "";
+    }
+    std::string parent = p.substr(0, cut);
+    if (parent.empty()) {
+        return windowsSeparators ? "" : "/";  // POSIX 根目录；Windows 的 \\server 之上不再往上走
+    }
+    if (windowsSeparators && parent.size() == 2 && parent[1] == ':') {
+        return parent + "\\";  // 盘符根，例如 "D:" 补成 "D:" 加反斜杠
+    }
+    if (windowsSeparators && parent.find_first_not_of("\\/") == std::string::npos) {
+        return "";
+    }
+    return parent;
+}
+
+// 照片文件已经不在原处时，判断是整个搬走了（true），还是它所在的盘没插、共享没连上（false）。
+// 只看给定的目录是否存在、是否为空，不碰磁盘，三个平台的规则都能在任一平台上测。
+inline bool classifyMissingPhotoMovedAway(
+    const std::string& photoPath,
+    MissingPhotoRules rules,
+    const std::function<bool(const std::string&)>& dirExists,
+    const std::function<bool(const std::string&)>& dirIsEmpty) {
+    const bool winSep = (rules == MissingPhotoRules::Windows);
+    const std::string originalDir = parentDirOfPathString(photoPath, winSep);
+    std::string firstExisting = originalDir;
+    while (!firstExisting.empty() && !dirExists(firstExisting)) {
+        const std::string up = parentDirOfPathString(firstExisting, winSep);
+        firstExisting = (up == firstExisting) ? std::string() : up;
+    }
+    if (firstExisting.empty()) {
+        return false;  // 一个都不存在：Windows 盘符没了、网络共享连不上，当作盘没插
+    }
+    if (firstExisting == originalDir) {
+        return true;  // 原来的文件夹还在、照片不在：搬走了
+    }
+    if (rules == MissingPhotoRules::MacOS && firstExisting == "/Volumes") {
+        return false;
+    }
+    if (rules == MissingPhotoRules::Linux) {
+        const std::string up = parentDirOfPathString(firstExisting, false);
+        if (firstExisting == "/media" || firstExisting == "/run/media" || firstExisting == "/mnt" ||
+            up == "/media" || up == "/run/media") {
+            return false;  // 挂盘的地方：/media、/media/<用户>、/run/media、/run/media/<用户>、/mnt
+        }
+        if (dirIsEmpty(firstExisting)) {
+            return false;  // 空目录可能是没挂上的自定义挂载点
+        }
+    }
+    return true;  // 其余：整个文件夹搬走了
+}
+
+// 检查照片是否已从 other 所在位置搬走（用于搬走改过又搬回原位）：照片还在就没搬走；
+// 照片不在时按它原来文件夹往上第一个还存在的目录判断，盘没插、共享没连上都不算搬走。
 inline bool didPhotoMoveAwayFromParentUnlocked(const std::string& otherPhotoKey) {
-    const std::filesystem::path otherPath = platform::pathFromUtf8(otherPhotoKey);
-    const std::filesystem::path parentDir = otherPath.parent_path();
-    if (parentDir.empty()) {
+    std::error_code ec;
+    if (std::filesystem::exists(platform::pathFromUtf8(otherPhotoKey), ec) || ec) {
         return false;
     }
-    std::error_code ec1;
-    const bool parentExists = std::filesystem::exists(parentDir, ec1) &&
-                              !ec1 &&
-                              std::filesystem::is_directory(parentDir, ec1) &&
-                              !ec1;
-    if (!parentExists) {
-        return false;
+    return classifyMissingPhotoMovedAway(
+        otherPhotoKey,
+        hostMissingPhotoRules(),
+        [](const std::string& dir) {
+            std::error_code e;
+            return std::filesystem::is_directory(platform::pathFromUtf8(dir), e) && !e;
+        },
+        [](const std::string& dir) {
+            std::error_code e;
+            return std::filesystem::is_empty(platform::pathFromUtf8(dir), e) && !e;
+        });
+}
+
+// 锁内按当前内容指纹与规则 4 挑出候选（只读判断要用的列），按 (updated_at_ms DESC, photo_key ASC) 排好。
+inline std::vector<IdentityCandidate> selectCandidateMatchesLocked(
+    sqlite3* editsDb,
+    bool winMode,
+    const std::string& lookupKey,
+    const ParsedIdentityInfo& curInfo,
+    const std::string& fpCur,
+    const std::unordered_set<std::string>& confirmedMissingOriginKeys) {
+    std::vector<IdentityCandidate> matches = queryFingerprintMatchesLocked(editsDb, fpCur);
+    for (auto& cand : queryUnfingerprintedSameSizeLocked(editsDb, curInfo.fileSize)) {
+        if (cand.lookupKey != lookupKey &&
+            fileNamesEqualForPlatform(cand.fileName, curInfo.fileName, winMode) &&
+            absDiffInt64(cand.mtimeNs, curInfo.mtimeNs) <= kUnfingerprintedMoveTimeTolNs &&
+            confirmedMissingOriginKeys.count(cand.photoKey) > 0) {
+            matches.push_back(std::move(cand));
+        }
     }
-    std::error_code ec2;
-    const bool fileExists = std::filesystem::exists(otherPath, ec2) && !ec2;
-    return !fileExists;
+    for (auto& cand : matches) {
+        fillCandidateActiveEditLocked(editsDb, cand);
+    }
+    sortIdentityCandidates(matches);
+    return matches;
 }
 
 // 在写事务内原地刷新同位置记录与指纹行的身份。

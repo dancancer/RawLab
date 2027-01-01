@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <unordered_set>
@@ -78,8 +79,40 @@ inline void createIdentityTablesSql(sqlite3* editsDb) {
         ");"
         "CREATE INDEX IF NOT EXISTS idx_de_size ON displaced_edits(file_size);"
         "CREATE INDEX IF NOT EXISTS idx_de_fp ON displaced_edits(content_fingerprint) "
-        "  WHERE content_fingerprint != '';"
-        "CREATE INDEX IF NOT EXISTS idx_de_lookup ON displaced_edits(lookup_key, displaced_at_ms DESC);");
+        "  WHERE content_fingerprint != '';");
+}
+
+// 当前位置的情况（两张表里有没有行、修改时间和身份）。锁外读图或查目录前后各取一次，不相等就说明库里变了。
+inline std::string readLocationStampLocked(
+    sqlite3* editsDb,
+    const std::string& lookupKey,
+    bool winMode) {
+    auto field = [](const std::string& s) { return std::to_string(s.size()) + "#" + s; };
+    std::string stamp;
+    {
+        SqliteStmt st(editsDb,
+            winMode
+                ? "SELECT updated_at_ms, deleted_tombstone, is_unusable, identity_json "
+                  "FROM edit_records WHERE lookup_key = ?1 LIMIT 1;"
+                : "SELECT updated_at_ms, deleted_tombstone, is_unusable, identity_json "
+                  "FROM edit_records WHERE photo_key = ?1 LIMIT 1;");
+        st.bindText(1, lookupKey);
+        stamp = st.stepRow(editsDb)
+            ? "r:" + std::to_string(st.colInt64(0)) + ":" + std::to_string(st.colInt(1)) + ":" +
+                  std::to_string(st.colInt(2)) + ":" + field(st.colText(3))
+            : std::string("r-");
+    }
+    {
+        SqliteStmt st(editsDb,
+            winMode
+                ? "SELECT updated_at_ms, identity_json FROM edit_fingerprints WHERE lookup_key = ?1 LIMIT 1;"
+                : "SELECT updated_at_ms, identity_json FROM edit_fingerprints WHERE photo_key = ?1 LIMIT 1;");
+        st.bindText(1, lookupKey);
+        stamp += st.stepRow(editsDb)
+            ? "|f:" + std::to_string(st.colInt64(0)) + ":" + field(st.colText(1))
+            : std::string("|f-");
+    }
+    return stamp;
 }
 
 inline bool selectActiveEditRecordLocked(
@@ -574,33 +607,36 @@ inline IdentityCandidate readCandidateFromJoinedStmt(SqliteStmt& st) {
     return c;
 }
 
-inline std::vector<IdentityCandidate> querySameSizeCandidatesLocked(
+// 找候选只取判断要用的列（两张表的路径、名字、大小、时间、指纹、修改时间），不取编辑正文、蒙版和快照正文。
+inline void readLightCandidates(
     sqlite3* editsDb,
-    uint64_t targetSize) {
-    std::vector<IdentityCandidate> out;
+    const std::string& whereSql,
+    const std::function<void(SqliteStmt&)>& bind,
+    std::vector<IdentityCandidate>& out) {
     {
-        SqliteStmt st(editsDb,
-            "SELECT f.photo_key, f.lookup_key, f.file_name, f.file_size, f.mtime_ns, "
-            "f.content_fingerprint, f.updated_at_ms, "
-            "r.photo_key, r.platform_kind, r.identity_json, r.canonical_state_json, "
-            "r.is_unusable, r.deleted_tombstone, r.unknown_slices_json, r.updated_at_ms, "
-            "r.source_kind, r.source_note, r.source_timestamp_ms "
-            "FROM edit_fingerprints f "
-            "LEFT JOIN edit_records r ON r.lookup_key = f.lookup_key "
-            "WHERE f.file_size = ?1;");
-        st.bindInt64(1, static_cast<int64_t>(targetSize));
+        const std::string sql =
+            "SELECT photo_key, lookup_key, file_name, file_size, mtime_ns, content_fingerprint, updated_at_ms "
+            "FROM edit_fingerprints WHERE " + whereSql + ";";
+        SqliteStmt st(editsDb, sql.c_str());
+        bind(st);
         while (st.stepRow(editsDb)) {
-            out.push_back(readCandidateFromJoinedStmt(st));
+            IdentityCandidate c;
+            c.photoKey = st.colText(0);
+            c.lookupKey = st.colText(1);
+            c.fileName = st.colText(2);
+            c.fileSize = static_cast<uint64_t>(std::max<int64_t>(0, st.colInt64(3)));
+            c.mtimeNs = st.colInt64(4);
+            c.contentFingerprint = st.colText(5);
+            c.updatedAtMs = st.colInt64(6);
+            out.push_back(std::move(c));
         }
     }
     {
-        SqliteStmt st(editsDb,
-            "SELECT displaced_id, photo_key, lookup_key, file_name, file_size, mtime_ns, "
-            "content_fingerprint, platform_kind, identity_json, canonical_state_json, "
-            "unknown_slices_json, updated_at_ms, source_kind, source_note, "
-            "source_timestamp_ms, snapshots_json "
-            "FROM displaced_edits WHERE file_size = ?1;");
-        st.bindInt64(1, static_cast<int64_t>(targetSize));
+        const std::string sql =
+            "SELECT displaced_id, photo_key, lookup_key, file_name, file_size, mtime_ns, content_fingerprint, "
+            "updated_at_ms FROM displaced_edits WHERE " + whereSql + ";";
+        SqliteStmt st(editsDb, sql.c_str());
+        bind(st);
         while (st.stepRow(editsDb)) {
             IdentityCandidate c;
             c.fromDisplaced = true;
@@ -612,21 +648,85 @@ inline std::vector<IdentityCandidate> querySameSizeCandidatesLocked(
             c.fileSize = static_cast<uint64_t>(std::max<int64_t>(0, st.colInt64(4)));
             c.mtimeNs = st.colInt64(5);
             c.contentFingerprint = st.colText(6);
-            c.record.photoKey = c.photoKey;
-            c.record.platformKind = st.colText(7);
-            c.record.identityJson = st.colText(8);
-            c.record.canonicalStateJson = st.colText(9);
-            c.record.unknownSlicesJson = st.colText(10);
-            c.record.updatedAtMs = st.colInt64(11);
-            c.record.sourceKind = st.colText(12);
-            c.record.sourceNote = st.colText(13);
-            c.record.sourceTimestampMs = st.colInt64(14);
-            c.displacedSnapshotsJson = st.colText(15);
-            c.updatedAtMs = c.record.updatedAtMs;
+            c.updatedAtMs = st.colInt64(7);
             out.push_back(std::move(c));
         }
     }
+}
+
+inline bool sameSizeCandidateExistsLocked(sqlite3* editsDb, uint64_t targetSize) {
+    SqliteStmt st(editsDb,
+        "SELECT EXISTS(SELECT 1 FROM edit_fingerprints WHERE file_size = ?1) "
+        "OR EXISTS(SELECT 1 FROM displaced_edits WHERE file_size = ?1);");
+    st.bindInt64(1, static_cast<int64_t>(targetSize));
+    return st.stepRow(editsDb) && st.colInt(0) != 0;
+}
+
+// 同大小、还没有指纹的候选（规则 4 按名字、大小、时间接回用）。
+inline std::vector<IdentityCandidate> queryUnfingerprintedSameSizeLocked(sqlite3* editsDb, uint64_t targetSize) {
+    std::vector<IdentityCandidate> out;
+    readLightCandidates(editsDb, "file_size = ?1 AND content_fingerprint = ''",
+        [&](SqliteStmt& st) { st.bindInt64(1, static_cast<int64_t>(targetSize)); }, out);
     return out;
+}
+
+// 指纹相同的候选（指纹里含文件大小，相同即同大小）。
+inline std::vector<IdentityCandidate> queryFingerprintMatchesLocked(sqlite3* editsDb, const std::string& fingerprintHex) {
+    std::vector<IdentityCandidate> out;
+    if (fingerprintHex.empty()) {
+        return out;
+    }
+    readLightCandidates(editsDb, "content_fingerprint != '' AND content_fingerprint = ?1",
+        [&](SqliteStmt& st) { st.bindText(1, fingerprintHex); }, out);
+    return out;
+}
+
+// 只为入选的少数候选补上“有没有编辑”和编辑的修改时间（不取正文）。
+inline void fillCandidateActiveEditLocked(sqlite3* editsDb, IdentityCandidate& c) {
+    if (c.fromDisplaced) {
+        return;
+    }
+    SqliteStmt st(editsDb,
+        "SELECT updated_at_ms, deleted_tombstone, is_unusable FROM edit_records WHERE lookup_key = ?1 LIMIT 1;");
+    st.bindText(1, c.lookupKey);
+    c.hasActiveEdit = st.stepRow(editsDb) && st.colInt(1) == 0 && st.colInt(2) == 0;
+    if (c.hasActiveEdit) {
+        c.updatedAtMs = std::max(c.updatedAtMs, st.colInt64(0));
+    }
+}
+
+// 确定了用哪一条，再按它的键取正文（编辑记录，或被顶替归档的编辑与快照）。
+inline void loadCandidateBodyLocked(sqlite3* editsDb, IdentityCandidate& c) {
+    if (c.fromDisplaced) {
+        SqliteStmt st(editsDb,
+            "SELECT platform_kind, identity_json, canonical_state_json, unknown_slices_json, updated_at_ms, "
+            "source_kind, source_note, source_timestamp_ms, snapshots_json "
+            "FROM displaced_edits WHERE displaced_id = ?1;");
+        st.bindInt64(1, c.displacedId);
+        if (st.stepRow(editsDb)) {
+            c.record.photoKey = c.photoKey;
+            c.record.platformKind = st.colText(0);
+            c.record.identityJson = st.colText(1);
+            c.record.canonicalStateJson = st.colText(2);
+            c.record.unknownSlicesJson = st.colText(3);
+            c.record.updatedAtMs = st.colInt64(4);
+            c.record.sourceKind = st.colText(5);
+            c.record.sourceNote = st.colText(6);
+            c.record.sourceTimestampMs = st.colInt64(7);
+            c.displacedSnapshotsJson = st.colText(8);
+        }
+        return;
+    }
+    if (!c.hasActiveEdit) {
+        return;
+    }
+    // 候选按 lookup_key 关联编辑记录，所以这里固定按 lookup_key 取（winMode 分支即按 lookup_key 查）。
+    EditRecordEntry rec;
+    if (selectActiveEditRecordLocked(editsDb, c.lookupKey, /*winMode=*/true, rec) && !rec.isUnusable) {
+        c.record = std::move(rec);
+    } else {
+        c.hasActiveEdit = false;
+    }
 }
 
 // 查询同指纹、且 updated_at_ms 严格大于当前行的其他位置行（用于检测搬走改过/重置后又搬回原位）。

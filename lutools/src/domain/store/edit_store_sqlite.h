@@ -168,6 +168,10 @@ struct EditSnapshotCreateRequest {
 
 struct ParsedIdentityInfo;
 
+// 测试用：SqliteStmt::colText 累计取出的文本字节数（断言打开照片时没有为落选的候选读编辑正文）。
+uint64_t sqliteTextBytesReadForTesting() noexcept;
+void resetSqliteTextBytesReadForTesting() noexcept;
+
 class EditStoreSqlite {
 public:
     static std::unique_ptr<EditStoreSqlite> open(
@@ -302,7 +306,8 @@ private:
     std::unordered_set<std::string> sessionSkippedBackfillKeys_;
     std::unordered_set<std::string> sessionMissingDirPrefixes_;
 
-    void ensureFingerprintTableSyncedInTxLocked();
+    void ensureFingerprintTableSyncedLocked();
+    void noteOwnNotifySeqBumpLocked(uint64_t newSeq);
     void recordSnapshotFingerprintRowInTxLocked(
         const std::string& photoKey,
         const std::string& lookupKey,
@@ -327,11 +332,11 @@ private:
         const Json& curIdObj,
         const std::string& curIdStr,
         const ParsedIdentityInfo& curInfo,
+        std::string& outLocationStamp,
         std::optional<std::string>& outMovedBackPhotoKey,
         std::string& outMovedBackLookupKey,
-        std::vector<uint8_t>& outHasCandidatesFlag,
         std::vector<std::tuple<std::string, std::string, uint64_t, int64_t>>& outUnfingerprintedPeers);
-    std::string finishMovedBackResolve(
+    std::optional<std::string> finishMovedBackResolve(
         const std::string& photoKey,
         const std::string& lookupKey,
         const std::string& newerPhotoKey,
@@ -339,8 +344,9 @@ private:
         const Json& curIdObj,
         const std::string& curIdStr,
         const ParsedIdentityInfo& curInfo,
+        const std::string& locationStamp,
         const PresetCallbacks& callbacks);
-    std::string finishCandidateMatchResolve(
+    std::optional<std::string> finishCandidateMatchResolve(
         const std::string& photoKey,
         const std::string& lookupKey,
         const Json& curIdObj,
@@ -348,6 +354,17 @@ private:
         const ParsedIdentityInfo& curInfo,
         const std::string& fpCur,
         const std::unordered_set<std::string>& confirmedMissingOriginKeys,
+        const std::string& locationStamp,
+        const PresetCallbacks& callbacks);
+    std::optional<std::string> readContentAndFinishResolve(
+        const std::string& photoKey,
+        const std::string& lookupKey,
+        Json& curIdObj,
+        std::string& curIdStr,
+        ParsedIdentityInfo& curInfo,
+        bool allowCloudDownload,
+        const std::vector<std::tuple<std::string, std::string, uint64_t, int64_t>>& unfingerprintedPeers,
+        const std::string& locationStamp,
         const PresetCallbacks& callbacks);
 
     void ensureEditsOpenLocked(bool allowMigrate = true);
