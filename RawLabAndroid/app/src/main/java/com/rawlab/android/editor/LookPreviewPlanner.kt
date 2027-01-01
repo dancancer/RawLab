@@ -104,6 +104,7 @@ internal object LookPreviewPlanner {
     /** 判断当前编辑状态是否允许后台渲染实时小图：主画面、拖滑杆、放大加载瓦片与导出永远优先。 */
     fun canRender(current: EditorState, detailBusy: Boolean = false): Boolean =
         !current.rendering &&
+            !current.autoAdjusting &&
             !current.previewResizePending &&
             !detailBusy &&
             current.operation == Operation.NONE &&

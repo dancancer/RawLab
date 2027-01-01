@@ -3,6 +3,7 @@ package com.rawlab.android.editor.render
 import android.graphics.Bitmap
 import android.system.Os
 import com.rawlab.android.engine.NativeProcessor
+import com.rawlab.android.engine.estimateAutoAdjust
 import com.rawlab.android.engine.renderCaptureSharpeningMaskPreview
 import com.rawlab.android.engine.HDRProgressListener
 import com.rawlab.android.engine.NativeHDRBridge
@@ -195,7 +196,9 @@ internal class EditorRenderer(
             includeSerialNumbers: Boolean,
         ): Int = export(input, lut, settings, output, format, longEdge, inputKind, cancellationGeneration,
             outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers)
-        fun autoExposure(input: File, settings: EditSettings, inputKind: PhotoInputKind): Float
+        fun estimateAutoAdjust(input: File, settings: EditSettings, inputKind: PhotoInputKind,
+            cancellationGeneration: Long = -1L, isX3f: Boolean = input.extension.equals("x3f", ignoreCase = true),
+        ): com.rawlab.android.engine.AutoAdjustEstimate = error("unused")
         fun decodeHDRCamera(
             file: File,
             info: HDRSourceInfo,
@@ -219,13 +222,7 @@ internal class EditorRenderer(
             progress: HDRProgressListener?, rawDetail: Boolean,
             captureSharpening: com.rawlab.android.settings.CaptureSharpeningSettings? = null,
         ): HdrImageHandle = decodeHDRCamera(file, info, edge, cancellationGeneration, camera, profileDirectory, progress)
-        fun renderHDR(
-            source: HdrImageHandle,
-            settings: HDRSettings,
-            edge: Int,
-            cancellationGeneration: Long = -1L,
-            lookDirectory: File? = null,
-        ): HdrImageHandle
+        fun renderHDR(source: HdrImageHandle, settings: HDRSettings, edge: Int, cancellationGeneration: Long = -1L, lookDirectory: File? = null): HdrImageHandle
         fun renderHDR(
             source: HdrImageHandle,
             settings: HDRSettings,
@@ -598,8 +595,9 @@ internal class EditorRenderer(
                 cancellationGeneration, outputSharpening, tiffCompression, exportColorSpace,
                 jpegQuality, includeLocation, includeSerialNumbers)
         }
-        override fun autoExposure(input: File, settings: EditSettings, inputKind: PhotoInputKind): Float =
-            native.autoExposure(input, settings, inputKind)
+        override fun estimateAutoAdjust(input: File, settings: EditSettings, inputKind: PhotoInputKind,
+            cancellationGeneration: Long, isX3f: Boolean): com.rawlab.android.engine.AutoAdjustEstimate =
+            native.estimateAutoAdjust(input, settings, inputKind, cancellationGeneration, isX3f)
         override fun decodeHDRCamera(
             file: File,
             info: HDRSourceInfo,
@@ -1087,7 +1085,7 @@ internal class EditorRenderer(
         if (closed) throw java.util.concurrent.CancellationException("Renderer is closed")
         runGuardedExportWork(work, destinationDeleter) {
             if (work !is Work.Preview && work !is Work.DetailPreview && work !is Work.HslProbe && work !is Work.WbProbe && work !is Work.Import &&
-                work !is Work.CameraHDRPreflight && work !is Work.Export && work !is Work.AutoExposure)
+                work !is Work.CameraHDRPreflight && work !is Work.Export && work !is Work.AutoAdjust)
                 return@runGuardedExportWork perform(work)
             cancellation.check()
             val native = engine()
@@ -1215,19 +1213,9 @@ internal class EditorRenderer(
             } finally { output.delete() }
             WorkResult.Export
         }
-        is Work.AutoExposure -> {
-            val native = engine()
-            val exposure = if (work.edits.isHDREditing) {
-                if (work.gpuMode == NativeProcessor.FORCE)
-                    throw com.rawlab.android.engine.HDRProcessingException(2,13,6)
-                val info = hdrSourceInfo(work.photo, work.edits)
-                if (info.isProRAW) work.edits.requireProRAWDecoder()
-                native.setGpuMode(NativeProcessor.CPU)
-                val hdr = checkNotNull(work.edits.hdr)
-                native.estimateHDRExposure(cachedHDRSource(work.photo, info, generation, hdr.cameraSettings, effectiveHdrCaptureSharpening(info, work.edits)), hdr, generation)
-            } else native.autoExposure(work.photo.file, work.edits, work.photo.inputKind)
-            WorkResult.AutoExposure(work, exposure)
-        }
+        is Work.AutoAdjust -> WorkResult.AutoAdjust(
+            work, engine().estimateAutoAdjust(work.photo.file, work.edits, work.photo.inputKind, generation, work.photo.isX3f),
+        )
     } }
 
     private fun preview(work: Work.Preview, generation: Long): Triple<PreviewPair, Boolean, Boolean> {

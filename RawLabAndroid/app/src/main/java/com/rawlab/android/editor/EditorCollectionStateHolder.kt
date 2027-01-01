@@ -227,6 +227,10 @@ internal class EditorCollectionStateHolder(
         if (state.value.busy || mutable.value.committingAdjustments || mutable.value.draft != null ||
             mutable.value.operation != Operation.NONE
         ) return completed(false)
+        if (mutable.value.autoAdjusting) {
+            session.actions.invalidateRender()
+            mutable.value = mutable.value.copy(autoAdjusting = false)
+        }
         session.commitAdjustments({ collections.validateForCommit(target) }, false) { outcome ->
             outcome.fold({
                 if (mutable.value.photo?.identity?.value == id) {
@@ -245,6 +249,10 @@ internal class EditorCollectionStateHolder(
     fun returnToCollection(completed: (Boolean) -> Unit = {}) {
         if (mutable.value.draft != null || mutable.value.operation != Operation.NONE || mutable.value.committingAdjustments) {
             return completed(false)
+        }
+        if (mutable.value.autoAdjusting) {
+            session.actions.invalidateRender()
+            mutable.value = mutable.value.copy(autoAdjusting = false)
         }
         session.actions.cancelAdjustmentInteraction()
         if (mutable.value.photo == null) {

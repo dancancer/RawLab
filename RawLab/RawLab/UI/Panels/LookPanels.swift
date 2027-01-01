@@ -15,6 +15,8 @@ extension ContentView {
         let visible = viewModel.lookBrowser.visibleIDs(in: items, recent: viewModel.recentLooks.ids.filter(viewModel.readableLookBrowserIDs.contains))
         let looks = visible.compactMap { id in choices.first { $0.id == id } }
         let showsNeutral = viewModel.lookBrowser.category == .all && viewModel.lookBrowser.query.isEmpty
+        let orderedPreviewIDs = (showsNeutral ? [LookPreviewPlan.neutralFilmItemID] : []) + looks.map(\.id)
+        let filmControlsDisabled = !viewModel.hasImage || editingLocked || viewModel.isLoadingLUTs || viewModel.isLookLibraryBusy
         return VStack(spacing: 4) {
             if AnalogBridge.isAvailable {
                 Picker("", selection: $coordinator.showingAnalogDarkroomTab) {
@@ -47,6 +49,7 @@ extension ContentView {
                     }
                 )
             } else {
+            VStack(spacing: 4) {
             HStack(spacing: 4) {
                 Menu {
                     Picker(L10n.text("外观分类"), selection: $viewModel.lookBrowser.category) {
@@ -56,24 +59,29 @@ extension ContentView {
                     HStack { Text(L10n.text(viewModel.lookBrowser.category.titleKey)); Image(systemName: "chevron.down").font(.caption); Spacer() }
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }.accessibilityLabel(L10n.text("外观分类")).accessibilityIdentifier("looks.category")
+                    .disabled(filmControlsDisabled)
                 Button { coordinator.lookSearchExpanded.toggle(); if !coordinator.lookSearchExpanded { viewModel.lookBrowser.query = "" } } label: {
                     Image(systemName: coordinator.lookSearchExpanded ? "xmark" : "magnifyingglass").frame(width: 44, height: 44)
                 }.accessibilityLabel(L10n.text(coordinator.lookSearchExpanded ? "清除搜索" : "搜索外观"))
                     .accessibilityIdentifier(coordinator.lookSearchExpanded ? "looks.search.close" : "looks.search.open")
+                    .disabled(filmControlsDisabled)
+                IOSLookLivePreviewToggleButton(viewModel: viewModel, accessibilityIdentifier: "looks.livePreviews")
                 Button(action: requestLookImport) { Image(systemName: "plus").frame(width: 44, height: 44) }
                     .accessibilityLabel(L10n.text("导入外观")).accessibilityIdentifier("looks.import")
-                    .disabled(editorBusy || viewModel.isLookLibraryBusy)
+                    .disabled(filmControlsDisabled || editorBusy)
             }.padding(.horizontal, 16)
             if !viewModel.unreadableLooks.isEmpty {
                 Button { coordinator.presentUnreadableLooks() } label: {
                     Label(L10n.text("不可读外观") + " (\(viewModel.unreadableLooks.count))", systemImage: "exclamationmark.triangle")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }.padding(.horizontal, 16).accessibilityIdentifier("looks.unreadable")
+                    .disabled(filmControlsDisabled)
             }
             if coordinator.lookSearchExpanded {
                 TextField(L10n.text("搜索外观"), text: $viewModel.lookBrowser.query)
                     .textFieldStyle(.roundedBorder).frame(minHeight: 44).padding(.horizontal, 16)
                     .autocorrectionDisabled().textInputAutocapitalization(.never).accessibilityIdentifier("looks.search")
+                    .disabled(filmControlsDisabled)
             }
             if looks.isEmpty && !showsNeutral && !viewModel.isLoadingLUTs {
                 VStack(spacing: 4) {
@@ -83,6 +91,7 @@ extension ContentView {
                         else { viewModel.lookBrowser.query = "" }
                     } label: { Text(L10n.text(viewModel.lookBrowser.query.isEmpty ? "全部外观" : "清除搜索")).frame(minHeight: 44) }
                 }.frame(maxWidth: .infinity).accessibilityIdentifier("looks.empty")
+                    .disabled(filmControlsDisabled)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -106,13 +115,26 @@ extension ContentView {
                         .onAppear { proxy.scrollTo(workingSettings.lutID ?? "neutral", anchor: .center) }
                         .onChange(of: workingSettings.lutID) { _, id in proxy.scrollTo(id ?? "neutral", anchor: .center) }
                 }
+                .disabled(filmControlsDisabled)
             }
             AdjustmentControl(title: L10n.text("强度"), value: adjustmentBinding(.strength),
                 range: RawSettings.lutStrengthRange, step: 0.01, defaultValue: 1, unit: "%",
                 formatter: { String(format: "%.0f", locale: L10n.locale, $0 * 100) }, displayScale: 100,
                 identifier: "film.strength", onEditingChanged: setSliderEditing)
                 .environment(\.compactAdjustmentRows, true).padding(.horizontal, 16)
-                .disabled(!workingSettings.hasLook)
+                .disabled(filmControlsDisabled || !workingSettings.hasLook)
+            }
+            .onAppear {
+                viewModel.setFilmPreviewCatalog(orderedPreviewIDs, settings: workingSettings)
+                viewModel.setFilmPreviewPanelVisible(true, settings: workingSettings)
+            }
+            .onDisappear { viewModel.setFilmPreviewPanelVisible(false, settings: workingSettings) }
+            .onChange(of: orderedPreviewIDs) { _, next in
+                viewModel.setFilmPreviewCatalog(next, settings: workingSettings)
+            }
+            .onChange(of: ObservedValue(viewModel.filmPreviewKey(for: workingSettings))) { _, _ in
+                viewModel.scheduleFilmPreviews(for: workingSettings)
+            }
             }
         }
         .sheet(isPresented: $coordinator.showingUnreadableLooks) {
@@ -122,7 +144,6 @@ extension ContentView {
             if viewModel.isLoadingLUTs { ProgressView(L10n.text("正在加载胶片")).padding(8).background(.regularMaterial) }
 
         }
-        .disabled(!viewModel.hasImage || editingLocked || viewModel.isLoadingLUTs || viewModel.isLookLibraryBusy)
     }
 
 
@@ -162,12 +183,13 @@ extension ContentView {
                 .disabled(!canApplyFromOriginal)
                 .accessibilityIdentifier("masterRecipe.applyFromOriginal")
                 .accessibilityHint(L10n.text("把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方"))
+                IOSLookLivePreviewToggleButton(viewModel: viewModel, accessibilityIdentifier: "recipe.livePreviews")
             }
             .padding(.horizontal, 16)
             .opacity(rulerFocusOpacity)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 8) {
+                    LazyHStack(alignment: .top, spacing: 8) {
                         masterRecipeButton(nil, width: tileWidth).id("neutral")
                         ForEach(recipes) { recipe in masterRecipeButton(recipe, width: tileWidth).id(recipe.id) }
                     }
@@ -189,7 +211,7 @@ extension ContentView {
         }
         .onAppear { viewModel.setMasterRecipePreviewPanelVisible(true, settings: workingSettings) }
         .onDisappear { viewModel.setMasterRecipePreviewPanelVisible(false, settings: workingSettings) }
-        .onChange(of: viewModel.masterRecipePreviewKey(for: workingSettings)) { _, _ in
+        .onChange(of: ObservedValue(viewModel.masterRecipePreviewKey(for: workingSettings))) { _, _ in
             viewModel.scheduleMasterRecipePreviews(for: workingSettings)
         }
     }
@@ -210,19 +232,21 @@ extension ContentView {
             applySettingsChange(updated)
         } label: {
             VStack(spacing: 6) {
-                Group {
-                    if let recipe,
-                       let live = viewModel.liveMasterRecipePreview(for: recipe.id, settings: workingSettings) {
-                        Image(uiImage: live).resizable().scaledToFill()
-                    } else if let url = recipe?.artworkURL(), let image = UIImage(contentsOfFile: url.path) {
-                        Image(uiImage: image).resizable().scaledToFit()
-                    } else {
-                        Image(systemName: "square.stack.3d.up").font(.title2)
+                Color.clear
+                    .frame(width: filmSize, height: filmSize)
+                    .overlay {
+                        if let recipe,
+                           let live = viewModel.liveMasterRecipePreview(for: recipe.id, settings: workingSettings) {
+                            Image(uiImage: live).resizable().interpolation(.high).scaledToFill()
+                        } else if let url = recipe?.artworkURL(), let image = UIImage(contentsOfFile: url.path) {
+                            Image(uiImage: image).resizable().scaledToFit()
+                        } else {
+                            Image(systemName: "square.stack.3d.up").font(.title2)
+                        }
                     }
-                }
-                .frame(width: filmSize, height: filmSize)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-                .accessibilityHidden(true)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .accessibilityHidden(true)
                 Text(recipe?.title ?? L10n.text("无配方"))
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
@@ -239,12 +263,19 @@ extension ContentView {
             .background(selected ? Color.yellow.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.yellow : .clear, lineWidth: 1) }
         }.disabled(!viewModel.hasImage || editingLocked)
+            .onAppear {
+                if let recipe { viewModel.setMasterRecipePreviewItemVisible(recipe.id, visible: true) }
+            }
+            .onDisappear {
+                if let recipe { viewModel.setMasterRecipePreviewItemVisible(recipe.id, visible: false) }
+            }
             .accessibilityLabel(recipe?.title ?? L10n.text("无配方")).accessibilityIdentifier("recipe.\(recipe?.id ?? "neutral")")
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     func filmButton(name: String, id: String?, imageSize: CGFloat, colorNotice: String? = nil, isCompatibility: Bool = false) -> some View {
-        Button {
+        let previewID = id ?? LookPreviewPlan.neutralFilmItemID
+        return Button {
             if workingSettings.masterRecipeID != nil || workingSettings.lutID != id {
                 let kind: UsageFilmKind = id == nil ? .none :
                     (id.flatMap { viewModel.lutMap[$0]?.isCustom } == true ? .custom : .builtIn)
@@ -258,10 +289,14 @@ extension ContentView {
             applySettingsChange(updated)
         } label: {
             FilmLabel(name: name, artworkName: id.flatMap { FilmPresentation(fileName: $0).artworkName },
-                      neutral: id == nil, selected: workingSettings.lutID == id, imageSize: imageSize, colorNotice: colorNotice, isCompatibility: isCompatibility)
+                      neutral: id == nil, selected: workingSettings.lutID == id, imageSize: imageSize,
+                      livePreview: viewModel.liveFilmPreview(for: previewID, settings: workingSettings),
+                      colorNotice: colorNotice, isCompatibility: isCompatibility)
         }
         .buttonStyle(.plain)
         .id(id ?? "neutral")
+        .onAppear { viewModel.setFilmPreviewItemVisible(previewID, visible: true) }
+        .onDisappear { viewModel.setFilmPreviewItemVisible(previewID, visible: false) }
         .accessibilityLabel(colorNotice.map { name + " · " + $0 } ?? name)
         .accessibilityAddTraits(workingSettings.lutID == id ? .isSelected : [])
     }

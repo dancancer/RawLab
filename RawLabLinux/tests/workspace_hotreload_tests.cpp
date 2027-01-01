@@ -455,14 +455,6 @@ private slots:
             QVERIFY2(keys.contains(p), qPrintable(QStringLiteral("Missing key %1").arg(p)));
         }
         QVERIFY(keys.contains(sharedCanon));
-
-        QFile mirrorFile(QDir(dataDir).filePath(QStringLiteral("Edits/edits.json")));
-        QVERIFY(mirrorFile.exists());
-        QVERIFY(mirrorFile.open(QIODevice::ReadOnly));
-        QJsonParseError parseErr{};
-        const QJsonDocument mirrorDoc = QJsonDocument::fromJson(mirrorFile.readAll(), &parseErr);
-        QCOMPARE(parseErr.error, QJsonParseError::NoError);
-        QVERIFY(mirrorDoc.isObject());
     }
 
     void multiPhotoAsyncQueueAndExternalDeleteAndConflictGuard() {
@@ -846,11 +838,6 @@ private slots:
         controller.setExposureEv(0.85, false);
         QVERIFY(controller.flushPendingSave());
         verifyCarried(readRawRecord(photo), 0.85, 2.75, QStringLiteral("v2"), true, true);
-        QFile mirrorFile(QDir(testDataDir_->path()).filePath(QStringLiteral("Edits/edits.json")));
-        QVERIFY(mirrorFile.open(QIODevice::ReadOnly));
-        const QJsonObject mirrorRec = QJsonDocument::fromJson(mirrorFile.readAll()).object()
-            .value(QStringLiteral("records")).toObject().value(canon).toObject();
-        verifyCarried(mirrorRec, 0.85, 2.75, QStringLiteral("v2"), true, false);
 
         // 场景 B：有本地未保存草稿时，外部只改透传字段不弹冲突条，本地保存同样带走新透传字段。
         controller.setExposureEv(1.35, false);

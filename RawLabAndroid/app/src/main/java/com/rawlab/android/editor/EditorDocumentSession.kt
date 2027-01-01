@@ -191,6 +191,7 @@ internal class EditorDocumentSession(
     fun incrementSourceRevision(): Long {
         val next = sourceRevision + 1L
         sourceRevision = next
+        if (mutable.value.autoAdjusting) mutable.value = mutable.value.copy(autoAdjusting = false)
         com.rawlab.android.engine.AnalogBridge.trimMemory()
         onSourceRevisionSynced(next)
         actions.onSourceRevisionChanged()
@@ -201,6 +202,7 @@ internal class EditorDocumentSession(
     fun incrementEditRevision(): Long {
         val next = editRevision + 1L
         editRevision = next
+        if (mutable.value.autoAdjusting) mutable.value = mutable.value.copy(autoAdjusting = false)
         actions.onEditRevisionChanged()
         emit(EditorSessionEvent.EditRevisionChanged(next))
         return next
@@ -233,6 +235,11 @@ internal class EditorDocumentSession(
     /** 先说清楚现在显示的还是哪一张，再说原因。 */
     fun keptPhoto(reason: String): String =
         mutable.value.photo?.let { strings.format(R.string.open_failed_photo_kept, arrayOf(it.name)) + "\n" + reason } ?: reason
+
+    fun autoAdjustFailure(error: Throwable): String {
+        record(error, "autoAdjustFailure")
+        return com.rawlab.android.engine.formatAutoAdjustFailure(strings, error)
+    }
 
     fun failure(error: Throwable): String {
         record(error, "renderOrExportFailure")

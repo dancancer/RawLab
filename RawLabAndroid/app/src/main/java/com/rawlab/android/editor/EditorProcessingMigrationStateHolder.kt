@@ -67,7 +67,7 @@ internal class EditorProcessingMigrationStateHolder(
     fun resumeDeferredPreviewIfReady() {
         val current = mutable.value
         if (!session.disposed && session.editorActive && deferredMigrationPreview && !current.committingAdjustments &&
-            !current.rendering && current.operation == Operation.NONE && current.draft == null
+            !current.rendering && !current.autoAdjusting && current.operation == Operation.NONE && current.draft == null
         ) {
             session.actions.renderCommittedForNavigation()
         }
@@ -80,7 +80,7 @@ internal class EditorProcessingMigrationStateHolder(
         val expected = history.loaded ?: return
         val original = expected.settings ?: return
         val source = session.sourceRevision
-        if (session.disposed || !session.editorActive || current.rendering || !current.exact || !current.controlsEnabled ||
+        if (session.disposed || !session.editorActive || current.rendering || current.autoAdjusting || !current.exact || !current.controlsEnabled ||
             current.lookDegraded || current.draft != null || current.saveState == EditSaveState.FAILED || current.edits.isHDREditing ||
             current.edits.recipeID != null || current.edits.processing.version >= 3 || history.interacting ||
             attemptSource == source

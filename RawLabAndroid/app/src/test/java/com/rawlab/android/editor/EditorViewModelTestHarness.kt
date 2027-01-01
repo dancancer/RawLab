@@ -624,7 +624,19 @@ internal class EditorViewModelTestHarness : AutoCloseable {
         is Work.WbProbe -> WorkResult.WbProbe(work, com.rawlab.android.engine.NativeProcessor.WbProbeSample(com.rawlab.android.engine.NativeProcessor.WbProbeAvailability.UNAVAILABLE, 6500f, 0f, 0, 0))
         is Work.CameraHDRPreflight -> WorkResult.CameraHDRPreflight(work)
         is Work.Export -> WorkResult.Export
-        is Work.AutoExposure -> WorkResult.AutoExposure(work, work.edits.exposure + 0.5f)
+        is Work.AutoAdjust -> WorkResult.AutoAdjust(
+            work,
+            com.rawlab.android.engine.AutoAdjustEstimate(
+                exposure = 0.5,
+                whiteBalance = com.rawlab.android.engine.AutoAdjustWhiteBalance.Unavailable,
+                contrast = 0.08,
+                highlights = -0.2,
+                shadows = 0.15,
+                blackPoint = -0.05,
+                whitePoint = 0.06,
+                vibrance = 0.12,
+            ),
+        )
     }
 
     fun createViewModel(

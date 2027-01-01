@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QSet>
 
+#include <algorithm>
 #include <sys/stat.h>
 
 namespace rawlab {
@@ -85,8 +86,7 @@ ExternalStoreWatcher::ExternalStoreWatcher(QObject* parent)
     debounceTimer_.setInterval(60);
     connect(&debounceTimer_, &QTimer::timeout, this, &ExternalStoreWatcher::evaluateChanges);
 
-    // Lightweight read-only fallback poll catches missed inotify inode renames or newly
-    // created Edits/ directories without ever opening SQLite read-write on the GUI thread.
+    // 轻量只读轮询兜底捕获遗漏的 inotify 事件或新建 Edits/ 目录，不在界面线程读写 SQLite。
     pollTimer_.setSingleShot(false);
     pollTimer_.setInterval(450);
     connect(&pollTimer_, &QTimer::timeout, this, [this] {
@@ -127,6 +127,10 @@ void ExternalStoreWatcher::setDataDir(const QString& dataDir) {
         return;
     }
     debounceTimer_.stop();
+    {
+        std::lock_guard<std::mutex> lock(selfWriteMutex_);
+        selfEditsTransitions_.clear();
+    }
     dataDir_ = next;
     lastObserved_ = captureCurrentStamp();
     hasObserved_ = true;
@@ -139,6 +143,10 @@ void ExternalStoreWatcher::setEnabled(bool enabled) {
     }
     enabled_ = enabled;
     if (enabled_) {
+        {
+            std::lock_guard<std::mutex> lock(selfWriteMutex_);
+            selfEditsTransitions_.clear();
+        }
         lastObserved_ = captureCurrentStamp();
         hasObserved_ = true;
         refreshWatchPaths();
@@ -184,6 +192,64 @@ StoreStamp ExternalStoreWatcher::captureCurrentStamp() const {
     return stamp;
 }
 
+void ExternalStoreWatcher::noteSelfEditsWrite(uint64_t seqBefore, uint64_t seqAfter) {
+    if (seqAfter <= seqBefore) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(selfWriteMutex_);
+    if (selfEditsTransitions_.size() >= 256u) {
+        selfEditsTransitions_.erase(selfEditsTransitions_.begin(), selfEditsTransitions_.begin() + 64);
+    }
+    selfEditsTransitions_.emplace_back(seqBefore, seqAfter);
+}
+
+bool ExternalStoreWatcher::consumeCoveredSelfEditsJump(uint64_t fromSeq, uint64_t toSeq) {
+    if (toSeq <= fromSeq) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(selfWriteMutex_);
+    if (selfEditsTransitions_.empty()) {
+        return false;
+    }
+    uint64_t cursor = fromSeq;
+    // 序号从 0 到 1 往往是首次建库初始化，允许从 0 跨到 1 衔接后续自写区间。
+    if (cursor == 0u) {
+        bool hasStartAtZero = false;
+        bool hasStartAtOne = false;
+        for (const auto& tr : selfEditsTransitions_) {
+            if (tr.first == 0u) hasStartAtZero = true;
+            if (tr.first == 1u) hasStartAtOne = true;
+        }
+        if (!hasStartAtZero && hasStartAtOne) {
+            cursor = 1u;
+        }
+    }
+    bool progressed = true;
+    while (cursor < toSeq && progressed) {
+        progressed = false;
+        uint64_t bestNext = cursor;
+        for (const auto& tr : selfEditsTransitions_) {
+            if (tr.first == cursor && tr.second > bestNext && tr.second <= toSeq) {
+                bestNext = tr.second;
+            }
+        }
+        if (bestNext > cursor) {
+            cursor = bestNext;
+            progressed = true;
+        }
+    }
+    const bool covered = (cursor == toSeq);
+    selfEditsTransitions_.erase(
+        std::remove_if(
+            selfEditsTransitions_.begin(),
+            selfEditsTransitions_.end(),
+            [toSeq](const std::pair<uint64_t, uint64_t>& tr) { return tr.second <= toSeq; }
+        ),
+        selfEditsTransitions_.end()
+    );
+    return covered;
+}
+
 void ExternalStoreWatcher::recordSelfPresetWriteStamp(
     uint64_t selfPresetsSeq,
     const QByteArray& selfPresetsJsonSha256,
@@ -216,7 +282,6 @@ void ExternalStoreWatcher::recordSelfPresetWriteStamp(
 
 void ExternalStoreWatcher::recordSelfWriteStamp(
     uint64_t selfEditsSeq,
-    const QByteArray& selfJsonSha256,
     uint64_t expectedMaxStep
 ) {
     refreshWatchPaths();
@@ -226,18 +291,28 @@ void ExternalStoreWatcher::recordSelfWriteStamp(
         hasObserved_ = true;
         return;
     }
-    const uint64_t step = expectedMaxStep > 0u ? expectedMaxStep : 1u;
-    // Only suppress our own write when no concurrent external edit advanced notify seq or JSON beyond it.
-    const bool seqUninterrupted =
+    // 序号从 0 到 1 可能是首次建库本身，还没见过库时多放行一格。
+    const uint64_t creationStep = lastObserved_.editsNotifySeq == 0u ? 1u : 0u;
+    const uint64_t step = (expectedMaxStep > 0u ? expectedMaxStep : 1u) + creationStep;
+    const bool jsonUnchanged = (current.editsJsonSha256 == lastObserved_.editsJsonSha256);
+    const bool seqCovered =
         (current.editsNotifySeq == selfEditsSeq) &&
-        (selfEditsSeq <= lastObserved_.editsNotifySeq + step);
-    const bool jsonUninterrupted =
-        selfJsonSha256.isEmpty() || current.editsJsonSha256 == selfJsonSha256;
-    if (seqUninterrupted && jsonUninterrupted) {
+        (selfEditsSeq <= lastObserved_.editsNotifySeq + step ||
+         consumeCoveredSelfEditsJump(lastObserved_.editsNotifySeq, selfEditsSeq));
+    if (seqCovered && jsonUnchanged) {
         lastObserved_.editsNotifySeq = current.editsNotifySeq;
         lastObserved_.editsNotifyMtimeNs = current.editsNotifyMtimeNs;
         lastObserved_.editsNotifySize = current.editsNotifySize;
         lastObserved_.editsJsonSha256 = current.editsJsonSha256;
+        std::lock_guard<std::mutex> lock(selfWriteMutex_);
+        selfEditsTransitions_.erase(
+            std::remove_if(
+                selfEditsTransitions_.begin(),
+                selfEditsTransitions_.end(),
+                [selfEditsSeq](const std::pair<uint64_t, uint64_t>& tr) { return tr.second <= selfEditsSeq; }
+            ),
+            selfEditsTransitions_.end()
+        );
     } else {
         scheduleDebouncedCheck();
     }
@@ -316,7 +391,13 @@ void ExternalStoreWatcher::evaluateChanges() {
         hasObserved_ = true;
         return;
     }
-    const bool editsChanged = current.editsDifferFrom(lastObserved_);
+    bool editsChanged = current.editsDifferFrom(lastObserved_);
+    if (editsChanged && current.editsJsonSha256 == lastObserved_.editsJsonSha256) {
+        if (current.editsNotifySeq > lastObserved_.editsNotifySeq &&
+            consumeCoveredSelfEditsJump(lastObserved_.editsNotifySeq, current.editsNotifySeq)) {
+            editsChanged = false;
+        }
+    }
     const bool presetsChanged = current.presetsDifferFrom(lastObserved_);
     lastObserved_ = current;
 

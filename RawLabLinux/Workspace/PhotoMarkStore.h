@@ -42,6 +42,13 @@ public:
     bool writesXmp() const noexcept { return writesXmp_; }
     bool setWritesXmp(bool enabled);
 
+    // 照片按内容接回编辑时，如果新位置还没有标记且旧位置有，就把旧记录复制到新位置并换成新照片身份；
+    // 新位置已有标记时不动，旧位置记录保持不变。
+    bool copyMarksIfMissing(const QString& fromCanonicalPath, const QString& toPhotoPath) const;
+
+    // 原路径照片内容未变但修改时间/inode 变化（relinked）时，刷新同路径旧标记的身份快照使其继续生效。
+    bool refreshMarkIdentityIfPresent(const QString& photoPath) const;
+
 private:
     QString settingsPath() const;
     QString folderFilePath(const QString& canonicalFolder) const;
