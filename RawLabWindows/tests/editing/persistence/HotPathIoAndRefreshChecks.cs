@@ -213,6 +213,7 @@ internal static class HotPathIoAndRefreshChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -403,6 +404,7 @@ internal static class HotPathIoAndRefreshChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -470,6 +472,7 @@ internal static class HotPathIoAndRefreshChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -589,6 +592,7 @@ internal static class HotPathIoAndRefreshChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -680,6 +684,7 @@ internal static class HotPathIoAndRefreshChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }

@@ -53,7 +53,11 @@ public partial class MainWindow
             CancelEditGesture();
             EnqueueSaveEdits();
         };
-        try { _ = documentController.Persistence.EnsureStore(); }
+        try
+        {
+            var initialStore = documentController.Persistence.EnsureStore();
+            StartStoreBackgroundMaintenance(initialStore, takeRecoveryNotice: true);
+        }
         catch (Exception error) { SetSaveNotice("无法读取调整记录", AdjustmentTransferPresentation.Detail(error), true); }
         try { documentController.PreviousBatch = documentController.BatchJournal.Load(); }
         catch (Exception error)
@@ -209,9 +213,18 @@ public partial class MainWindow
     internal void SaveSettingsCopies(IEnumerable<string> inputs, AdjustmentSnapshot snapshot, string? look) =>
         documentController.Persistence.EnsureStore().Save(inputs, snapshot, look);
 
-    private void RestoreEdits(string input)
+    private void RestoreEdits(
+        string input,
+        PhotoIdentityResolution? preResolved = null,
+        Exception? preResolvedError = null)
     {
-        var (_, hasSaved) = documentController.ApplyRestoredEdits(input, inspectorController.LookLibrary, ConfirmResetUnusableRecord);
+        var (_, hasSaved) = documentController.ApplyRestoredEdits(
+            input,
+            inspectorController.LookLibrary,
+            ConfirmResetUnusableRecord,
+            ConfirmContentChangedOnOpen,
+            preResolved,
+            preResolvedError);
         if (documentController.Settings.MasterRecipeID == null && inspectorController.EnsureLookEntryForPath(documentController.Lut))
             BuildFilms();
         if (hasSaved) SetSaveNotice("已恢复上次调整", "", false);
@@ -304,7 +317,9 @@ public partial class MainWindow
         if (documentController.EditDirty) { EnqueueSaveEdits(); return; }
         try
         {
-            documentController.Persistence.RebindStore(new EditStore(documentController.Paths.EditsDirectory));
+            var rebound = new EditStore(documentController.Paths.EditsDirectory);
+            documentController.Persistence.RebindStore(rebound);
+            StartStoreBackgroundMaintenance(rebound, takeRecoveryNotice: true);
             SetSaveNotice("调整记录可用", "", false);
         }
         catch (Exception error) { SetSaveNotice("无法读取调整记录", AdjustmentTransferPresentation.Detail(error), true); }
@@ -375,7 +390,9 @@ public partial class MainWindow
             documentController.Paths)
         {
             Owner = this,
-            IsEnabled = !UpdateInstallationActive
+            IsEnabled = !UpdateInstallationActive,
+            BeforeStartContentCheckAsync = (targetPaths, hostWindow, token) =>
+                ResolveBatchContentChangedIfNeededAsync(targetPaths, hostWindow, () => token.IsCancellationRequested)
         };
         documentController.BatchWindow = window;
         window.RunCompleted += (before, after, runFailedCount) =>

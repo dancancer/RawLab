@@ -1422,6 +1422,7 @@ public partial class MainWindow
         var renderFailed = documentController.RenderFailed;
 
         workspaceController.PhotoPreviewsInstance?.SetPaused(schedulerBusy || exporting || workspaceController.AiJob.State.IsRunning);
+        documentController.EditStore?.SetPhotoIdentityBackfillPaused(exporting);
         if (documentController.Ready && !documentController.Syncing && !documentController.Closing)
             SyncLookPreviews();
         MenuCollection.IsEnabled = CollectionReturn.IsEnabled = !CollectionBusy;

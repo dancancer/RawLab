@@ -29,7 +29,7 @@ public sealed class CloseMissingPhotoWpfTests
         }
     }
 
-    private static string WriteTestPng(string directory, string name)
+    private static string WriteTestPng(string directory, string name, byte seed = 0)
     {
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, name);
@@ -37,9 +37,9 @@ public sealed class CloseMissingPhotoWpfTests
         var pixels = new byte[stride * h];
         for (var i = 0; i < pixels.Length; i += 4)
         {
-            pixels[i] = 80;
-            pixels[i + 1] = 120;
-            pixels[i + 2] = 170;
+            pixels[i] = (byte)((80 + seed * 37) & 0xFF);
+            pixels[i + 1] = (byte)((120 + seed * 53) & 0xFF);
+            pixels[i + 2] = (byte)((170 + seed * 71) & 0xFF);
             pixels[i + 3] = 255;
         }
         var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
@@ -58,7 +58,10 @@ public sealed class CloseMissingPhotoWpfTests
         foreach (var file in Directory.GetFiles(directory))
         {
             if (file.EndsWith("-shm", StringComparison.OrdinalIgnoreCase) ||
+                file.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) ||
                 file.EndsWith(".lock", StringComparison.OrdinalIgnoreCase)) continue;
+            // 常驻句柄打开期间 writes 先在 WAL，关闭句柄后 checkpoint 合入 edits.db；.edits.notify 与 edits.json 反映逻辑写入序号。
+            if (string.Equals(Path.GetFileName(file), "edits.db", StringComparison.OrdinalIgnoreCase)) continue;
             using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var ms = new MemoryStream();
             stream.CopyTo(ms);
@@ -215,9 +218,9 @@ public sealed class CloseMissingPhotoWpfTests
             try
             {
                 var photosDir = Path.Combine(root, "photos");
-                var photoA = WriteTestPng(photosDir, "a.png");
-                var photoB = WriteTestPng(photosDir, "b.png");
-                var photoC = WriteTestPng(photosDir, "c.png");
+                var photoA = WriteTestPng(photosDir, "a.png", seed: 1);
+                var photoB = WriteTestPng(photosDir, "b.png", seed: 2);
+                var photoC = WriteTestPng(photosDir, "c.png", seed: 3);
 
                 window = TestWindowState.CreateIsolatedWindow(Path.Combine(root, "win-state"), width: 1200, height: 760);
                 window.GpuMode.SelectedIndex = 1;

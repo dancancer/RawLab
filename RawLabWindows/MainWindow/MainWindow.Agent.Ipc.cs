@@ -340,6 +340,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var entry = await Dispatcher.InvokeAsync(() =>
         {
             agentController!.EnsureExternalTakeoverEnabled();
+            if (contentChangedPromptActive) EnsureEditorNotBusyForAgent();
             if (documentController.File == null)
                 throw new AgentRpcException(AgentIpcErrorCode.PhotoNotOpen, "No photo is currently open.");
             var store = documentController.Persistence.EnsureStore();
@@ -366,6 +367,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var undone = await Dispatcher.InvokeAsync(() =>
         {
             agentController!.EnsureExternalTakeoverEnabled();
+            if (contentChangedPromptActive) EnsureEditorNotBusyForAgent();
             if (documentController.File is not { } file)
                 throw new AgentRpcException(AgentIpcErrorCode.PhotoNotOpen, "No photo is currently open.");
             // 这个请求不询问用户，所以只能撤掉它自己在这次接管里写入的，用户的改动不归它撤。
@@ -519,7 +521,8 @@ public partial class MainWindow : IAgentWindowRpcHandler
 
     private void EnsureEditorNotBusyForAgent()
     {
-        if (documentController.Exporting || documentController.Closing || workspaceController.AiJob.State.IsRunning || canvasController.Transform.Active)
+        if (documentController.Exporting || documentController.Closing || workspaceController.AiJob.State.IsRunning ||
+            canvasController.Transform.Active || contentChangedPromptActive)
             throw new AgentRpcException(AgentIpcErrorCode.Busy, "Editor is currently busy or in geometry draft.");
     }
 

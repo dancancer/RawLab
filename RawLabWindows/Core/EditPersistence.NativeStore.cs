@@ -7,7 +7,7 @@ namespace RawLab.Windows;
 
 public sealed partial class EditStore
 {
-    private sealed class SafeStoreHandle : SafeHandleZeroOrMinusOneIsInvalid
+    internal sealed class SafeStoreHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
         public SafeStoreHandle() : base(true) { }
         public void Set(IntPtr value) => SetHandle(value);
@@ -21,37 +21,38 @@ public sealed partial class EditStore
 
     private sealed record NativeStoreStamp(
         PathStatStamp Notify,
-        PathStatStamp Db,
-        PathStatStamp Wal,
+        ulong? NotifyFileSeq,
         PathStatStamp LegacyJson,
         PathStatStamp LegacyProps,
         long Epoch)
     {
+        // 库常驻打开后 edits.db / -wal 时间不再可靠，缓存失效改看 .edits.notify 与 notify_seq。
         internal bool Reliable =>
-            Notify.StatReliable && Db.StatReliable && Wal.StatReliable &&
-            LegacyJson.StatReliable && LegacyProps.StatReliable;
-    }
-    private sealed class CachedNativeIndex(NativeStoreStamp stamp, HashSet<string> activeKeys)
-    {
-        private readonly Dictionary<string, string?> entries = new(StringComparer.Ordinal);
-        internal NativeStoreStamp Stamp { get; } = stamp;
-        internal HashSet<string> ActiveKeys { get; } = activeKeys;
-        internal bool TryGetEntry(string lookupKey, out string? json)
-        {
-            lock (entries) return entries.TryGetValue(lookupKey, out json);
-        }
-        internal void SetEntry(string lookupKey, string? json)
-        {
-            lock (entries) entries[lookupKey] = json;
-        }
+            Notify.StatReliable &&
+            LegacyJson.StatReliable &&
+            LegacyProps.StatReliable &&
+            (!Notify.Exists || NotifyFileSeq.HasValue);
     }
 
-    private SafeStoreHandle OpenNativeHandle()
+    private sealed class CachedNativeIndex(
+        NativeStoreStamp stamp,
+        ulong notifySequence,
+        Dictionary<string, EditIndexEntrySummary> entries,
+        HashSet<long> candidateSizes)
     {
-        Interlocked.Increment(ref nativeStoreOpenCount);
-        if (TryOpenNativeStore(nativeDataDir!, out var handle, out var errorMessage))
-            return handle;
-        throw new IOException(string.IsNullOrWhiteSpace(errorMessage) ? Loc.Text("本地记录损坏。") : errorMessage);
+        private readonly Dictionary<string, CachedResolvedEntry> resolved = new(StringComparer.Ordinal);
+        internal NativeStoreStamp Stamp { get; } = stamp;
+        internal ulong NotifySequence { get; } = notifySequence;
+        internal Dictionary<string, EditIndexEntrySummary> Entries { get; } = entries;
+        internal HashSet<long> CandidateSizes { get; } = candidateSizes;
+        internal bool TryGetResolved(string lookupKey, out CachedResolvedEntry entry)
+        {
+            lock (resolved) return resolved.TryGetValue(lookupKey, out entry!);
+        }
+        internal void SetResolved(string lookupKey, CachedResolvedEntry entry)
+        {
+            lock (resolved) resolved[lookupKey] = entry;
+        }
     }
 
     private void InvalidateNativeCache()
@@ -59,16 +60,47 @@ public sealed partial class EditStore
         lock (cacheGate) cachedNativeIndex = null;
     }
 
+    private static ulong? TryReadNotifyFileSequence(string? notifyFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(notifyFilePath) || !File.Exists(notifyFilePath)) return null;
+        try
+        {
+            using var stream = new FileStream(notifyFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64);
+            using var reader = new StreamReader(stream);
+            var text = reader.ReadToEnd().Trim();
+            return ulong.TryParse(text, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
+                ? parsed
+                : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     private NativeStoreStamp CaptureNativeStoreStamp()
     {
-        var dbFile = Path.Combine(directory, "edits.db");
+        var fullNotify = notifyPath != null ? Path.GetFullPath(notifyPath) : null;
+        var notifyStamp = fullNotify != null ? captureStamp(fullNotify) : default;
+        var fileSeq = notifyStamp.StatReliable && notifyStamp.Exists ? TryReadNotifyFileSequence(fullNotify) : null;
         return new(
-            Notify: notifyPath != null ? captureStamp(Path.GetFullPath(notifyPath)) : default,
-            Db: captureStamp(Path.GetFullPath(dbFile)),
-            Wal: captureStamp(Path.GetFullPath(dbFile + "-wal")),
+            Notify: notifyStamp,
+            NotifyFileSeq: fileSeq,
             LegacyJson: captureStamp(canonicalPath),
             LegacyProps: captureStamp(Path.GetFullPath(Path.Combine(directory, "edits.properties"))),
             Epoch: CurrentPathEpoch(canonicalPath));
+    }
+
+    private void RecordNativeWriteCommitted(SafeStoreHandle handle, bool triggerMaintenance)
+    {
+        InvalidateNativeCache();
+        BumpPathEpoch(canonicalPath);
+        UpdateWriteMarkersFromNative(handle);
+        if (triggerMaintenance && !IsDisposed)
+        {
+            EditStoreBackfillWorker.Shared.NotifyWriteSucceeded(this);
+            NotifySuccessfulWriteForDailyBackup();
+        }
     }
 
     private static string AsciiLower(string value)
@@ -88,28 +120,6 @@ public sealed partial class EditStore
             }
         }
         return value;
-    }
-
-    private HashSet<string> ReadNativeActiveKeysLocked(SafeStoreHandle handle)
-    {
-        Native.DcpBlob blob = default;
-        var st = Native.sony2fuji_edits_list(handle.DangerousGetHandle(), ref blob);
-        var json = Native.ConsumeBlobUtf8(ref blob);
-        if (st != 0) throw new IOException(NativeStoreError(handle));
-        var keys = new HashSet<string>(StringComparer.Ordinal);
-        if (string.IsNullOrWhiteSpace(json)) return keys;
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-        foreach (var bucket in new[] { "keys", "unusable" })
-        {
-            if (!root.TryGetProperty(bucket, out var arr) || arr.ValueKind != JsonValueKind.Array) continue;
-            foreach (var item in arr.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } key)
-                    keys.Add(AsciiLower(key));
-            }
-        }
-        return keys;
     }
 
     private static bool ShouldUseNativeStore(
@@ -147,16 +157,20 @@ public sealed partial class EditStore
 
     private SafeStoreHandle OpenNativeStoreWithRecovery(string dir)
     {
-        var fullDir = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var fullDir = NormalizeDirectoryKey(dir);
         var dataDir = Path.GetDirectoryName(fullDir)
             ?? throw new IOException($"Cannot resolve parent store directory for '{fullDir}'.");
         var dbPath = Path.Combine(fullDir, "edits.db");
         var dbExisted = File.Exists(dbPath);
+        var corruptBefore = SnapshotCorruptDbNames(fullDir);
+        var hasBackups = HasAnyEditsBackupFile(fullDir);
 
         if (TryOpenNativeStore(dataDir, out var handle, out var errorMessage))
         {
             MigrateAndRecordQuarantine(handle);
-            if (File.Exists(path) && !File.Exists(path + ".migrated") && IsNativeEditsDbEmpty(handle))
+            // 核心若刚做过损坏隔离或从备份恢复，绝不能把恢复出来的库当成空库删掉。
+            var coreRecovered = HasNewCorruptDb(fullDir, corruptBefore) || (!dbExisted && hasBackups);
+            if (!coreRecovered && File.Exists(path) && !File.Exists(path + ".migrated") && IsNativeEditsDbEmpty(handle))
             {
                 handle.Dispose();
                 DeleteDbFilesIfPresent(dbPath);
@@ -280,15 +294,12 @@ public sealed partial class EditStore
         }
         if (nativeDataDir != null && File.Exists(Path.Combine(directory, "edits.db")))
         {
-            lock (nativeProcessGate!)
+            using var lease = AcquireNativeLease();
+            if (Native.sony2fuji_store_notify_sequence(lease.Handle.DangerousGetHandle(), Native.StoreNotifyDomainEdits, out var seq) == 0)
             {
-                using var handle = OpenNativeHandle();
-                if (Native.sony2fuji_store_notify_sequence(handle.DangerousGetHandle(), Native.StoreNotifyDomainEdits, out var seq) == 0)
+                lock (writeStampGate)
                 {
-                    lock (writeStampGate)
-                    {
-                        if (seq != lastNotifySequence) return true;
-                    }
+                    if (seq != lastNotifySequence) return true;
                 }
             }
         }
@@ -318,83 +329,8 @@ public sealed partial class EditStore
         return found == 0 || string.IsNullOrWhiteSpace(json) ? null : json;
     }
 
-    private PhotoEditState ReadNativeStateCached(OriginalIdentity identity)
-    {
-        var lookupKey = AsciiLower(identity.Path);
-        var stamp = CaptureNativeStoreStamp();
-        if (stamp.Reliable)
-        {
-            CachedNativeIndex? snapshot;
-            lock (cacheGate) snapshot = cachedNativeIndex;
-            if (snapshot != null && snapshot.Stamp == stamp)
-            {
-                if (!snapshot.ActiveKeys.Contains(lookupKey))
-                    return new(identity, null);
-                if (snapshot.TryGetEntry(lookupKey, out var cachedJson))
-                    return ParseNativeState(identity, cachedJson);
-            }
-        }
-
-        string? fetchedJson = null;
-        var hasMatchingKey = true;
-        lock (nativeProcessGate!)
-        {
-            var beforeOpenStamp = CaptureNativeStoreStamp();
-            CachedNativeIndex? activeIndex = null;
-            if (beforeOpenStamp.Reliable)
-            {
-                lock (cacheGate)
-                {
-                    if (cachedNativeIndex != null && cachedNativeIndex.Stamp == beforeOpenStamp)
-                        activeIndex = cachedNativeIndex;
-                }
-                if (activeIndex != null)
-                {
-                    if (!activeIndex.ActiveKeys.Contains(lookupKey))
-                        return new(identity, null);
-                    if (activeIndex.TryGetEntry(lookupKey, out var cachedJson))
-                        return ParseNativeState(identity, cachedJson);
-                }
-            }
-
-            HashSet<string>? loadedKeys = null;
-            using (var handle = OpenNativeHandle())
-            {
-                if (activeIndex == null)
-                {
-                    loadedKeys = ReadNativeActiveKeysLocked(handle);
-                    hasMatchingKey = loadedKeys.Contains(lookupKey);
-                }
-                if (hasMatchingKey)
-                    fetchedJson = ReadNativeEntryJson(handle, identity.Path);
-            }
-
-            var afterCloseStamp = CaptureNativeStoreStamp();
-            if (beforeOpenStamp.Reliable && afterCloseStamp.Reliable && beforeOpenStamp == afterCloseStamp)
-            {
-                if (activeIndex == null && loadedKeys != null)
-                {
-                    activeIndex = new CachedNativeIndex(afterCloseStamp, loadedKeys);
-                    if (hasMatchingKey)
-                        activeIndex.SetEntry(lookupKey, fetchedJson);
-                    lock (cacheGate) cachedNativeIndex = activeIndex;
-                }
-                else if (activeIndex != null && afterCloseStamp == activeIndex.Stamp)
-                {
-                    activeIndex.SetEntry(lookupKey, fetchedJson);
-                }
-                else
-                {
-                    InvalidateNativeCache();
-                }
-            }
-            else
-            {
-                InvalidateNativeCache();
-            }
-        }
-        return hasMatchingKey ? ParseNativeState(identity, fetchedJson) : new(identity, null);
-    }
+    private PhotoEditState ReadNativeStateCached(OriginalIdentity identity, bool allowCloudDownload) =>
+        ResolveNativeStateCached(identity, allowCloudDownload, preloadedIndex: null).State;
 
     private PhotoEditState ReadNativeState(SafeStoreHandle handle, OriginalIdentity identity) =>
         ParseNativeState(identity, ReadNativeEntryJson(handle, identity.Path));
@@ -663,7 +599,8 @@ public sealed partial class EditStore
         PhotoEditState saved;
         lock (nativeProcessGate!)
         {
-            using var storeHandle = OpenNativeHandle();
+            using var lease = AcquireNativeLease();
+            var storeHandle = lease.Handle;
             identity.RequireCurrent();
             var current = ReadNativeState(storeHandle, identity);
             if (expectedCurrent != null && !current.SameAs(expectedCurrent))
@@ -697,9 +634,7 @@ public sealed partial class EditStore
                 var st = Native.sony2fuji_edits_upsert(handle, identity.Path, recordJson);
                 if (st != 0) throw new IOException(NativeStoreError(storeHandle));
             }
-            InvalidateNativeCache();
-            BumpPathEpoch(canonicalPath);
-            UpdateWriteMarkersFromNative(storeHandle);
+            RecordNativeWriteCommitted(storeHandle, triggerMaintenance: true);
             saved = new(identity, edit?.Copy());
         }
         NotifyChanged(saved);
@@ -708,17 +643,14 @@ public sealed partial class EditStore
 
     private EditProvenance ReadNativeProvenance(string photoPath)
     {
-        lock (nativeProcessGate!)
-        {
-            using var storeHandle = OpenNativeHandle();
-            var json = ReadNativeEntryJson(storeHandle, photoPath);
-            if (string.IsNullOrWhiteSpace(json))
-                return EditProvenance.Default;
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.ValueKind == JsonValueKind.Object
-                ? ParseProvenanceFromJsonElement(doc.RootElement)
-                : EditProvenance.Default;
-        }
+        using var lease = AcquireNativeLease();
+        var json = ReadNativeEntryJson(lease.Handle, photoPath);
+        if (string.IsNullOrWhiteSpace(json))
+            return EditProvenance.Default;
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.ValueKind == JsonValueKind.Object
+            ? ParseProvenanceFromJsonElement(doc.RootElement)
+            : EditProvenance.Default;
     }
 
     internal static string SerializeNativeUpsertPayload(SavedEdit edit, EditProvenance? provenance)
