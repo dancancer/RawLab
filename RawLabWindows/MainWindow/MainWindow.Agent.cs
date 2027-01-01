@@ -670,7 +670,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             preResolvedMasks: !maskRes.IsRefused && maskRes.HasChanges ? maskRes.Stack : null,
             leftOut: leftOut,
             isNetDiff: isNetDiff,
-            isRaster: !isRaw);
+            isRaster: !isRaw, aiDenoisePreparing: workspaceController.AiJob.State.IsRunning);
 
         var beforeLookKey = documentController.Settings.HasLook ? null : inspectorController.LookLibrary?.IdentityForPath(documentController.Lut) ?? documentController.Lut;
         var beforeEdit = new SavedEdit(identity, documentController.Settings.Capture(), beforeLookKey);
@@ -678,9 +678,9 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var targetEdit = new SavedEdit(identity, nextSettings.Capture(), nextLookKey);
         var label = string.IsNullOrWhiteSpace(undoGroupLabel) ? sourceNote ?? sourceKind.ToWireString() : undoGroupLabel!;
         var note = label == sourceKind.ToWireString() ? null : label; // 没写说明时，说明里填的是来源代号
-        IReadOnlyList<string> clampedFields = maskRes.IsRefused
+        IReadOnlyList<string> clampedFields = (maskRes.IsRefused
             ? [.. clampReport.ClampedFields, .. leftOut, "local.masks"]
-            : [.. clampReport.ClampedFields, .. leftOut];
+            : (string[])[.. clampReport.ClampedFields, .. leftOut]).Distinct(StringComparer.Ordinal).ToArray();
 
         // 零变化不建撤销步、也不建“接管前基准”快照。
         if (beforeEdit.SameAs(targetEdit))
