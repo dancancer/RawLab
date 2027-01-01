@@ -379,4 +379,3 @@ public static class LookPreviewPlanner
         return (vis, rem);
     }
 }
-
