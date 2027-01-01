@@ -63,5 +63,8 @@ private:
 
 bool glesSupportsHardwareBufferSurface() noexcept;
 bool glesSupportsLinuxDmabufSurface() noexcept;
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+bool glesIsSoftwareRenderer() noexcept;
+#endif
 
 }

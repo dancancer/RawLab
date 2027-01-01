@@ -6,8 +6,14 @@ struct MacAnalogDarkroomControls: View {
     @Environment(\.locale) private var localizationLocale
     @Bindable var model: EditorModel
 
-    @State private var showDiffusionAdvanced = false
-    @State private var showFilmAdvanced = false
+    @State private var showDiffusionAdvanced: Bool
+    @State private var showFilmAdvanced: Bool
+
+    init(model: EditorModel, showDiffusionAdvanced: Bool = false, showFilmAdvanced: Bool = false) {
+        self.model = model
+        _showDiffusionAdvanced = State(initialValue: showDiffusionAdvanced)
+        _showFilmAdvanced = State(initialValue: showFilmAdvanced)
+    }
 
     var catalog: AnalogCatalog? { AnalogBridge.catalog() }
 
@@ -202,7 +208,7 @@ struct MacAnalogDarkroomControls: View {
                                 compact: true
                             )
                         }
-                        HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 4) {
                             Text(L10n.text("边缘边界"))
                                 .font(.system(size: 11))
                                 .foregroundStyle(.secondary)
@@ -221,6 +227,7 @@ struct MacAnalogDarkroomControls: View {
                             .pickerStyle(.segmented)
                             .labelsHidden()
                             .controlSize(.small)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         ParameterRow(
                             title: L10n.text("高光辉光增强"),

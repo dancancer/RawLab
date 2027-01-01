@@ -358,4 +358,126 @@ public sealed class ProcessingV4UiTests
             Assert.True(needRefreshGeomChanged);
             coordinator.Dispose();
         });
+
+    private static string CreateSyntheticJpeg(string tempDir)
+    {
+        Directory.CreateDirectory(tempDir);
+        var path = Path.Combine(tempDir, "edited-sample.jpg");
+        var pixels = new byte[64 * 64 * 4];
+        for (var y = 0; y < 64; y++)
+            for (var x = 0; x < 64; x++)
+            {
+                var i = (y * 64 + x) * 4;
+                pixels[i] = (byte)(60 + x * 2);
+                pixels[i + 1] = (byte)(90 + y * 2);
+                pixels[i + 2] = 150;
+                pixels[i + 3] = 255;
+            }
+        var bmp = BitmapSource.Create(64, 64, 96, 96, PixelFormats.Bgra32, null, pixels, 64 * 4);
+        var enc = new JpegBitmapEncoder { QualityLevel = 92 };
+        enc.Frames.Add(BitmapFrame.Create(bmp));
+        using var fs = File.Create(path);
+        enc.Save(fs);
+        return path;
+    }
+
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void RasterEditedJpegSwitchesV4ToV5UpdatesWhiteBalanceScaleReopensAndUndoes() =>
+        WpfTestHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "rawlab-wpf-raster-v5-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            MainWindow? window = null;
+            MainWindow? reopenedWindow = null;
+            try
+            {
+                var jpegPath = CreateSyntheticJpeg(Path.Combine(root, "photos"));
+                var winDir = Path.Combine(root, "win-state");
+                var editsDir = Path.Combine(winDir, "Edits");
+                window = TestWindowState.CreateIsolatedWindow(winDir, editDirectory: editsDir, width: 1200, height: 800);
+                var preStore = window.EditStoreInstance!;
+                var preState = preStore.ReadState(jpegPath);
+                var v4 = new Adjustments { Processing = ProcessingIdentity.V4, ExposureMode = 2 };
+                v4.Set(Parameter.Exposure, 0.5);
+                v4.SetRasterWhiteBalance(Parameter.Temperature, 7200.0);
+                v4.SetRasterWhiteBalance(Parameter.Tint, 120.0);
+                preStore.SaveState(preState.Identity, new SavedEdit(preState.Identity, v4.Capture(), null));
+
+                window.GpuMode.SelectedIndex = 1;
+                window.Show();
+                window.OpenFile(jpegPath);
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(45));
+                Assert.False(window.RenderFailed);
+
+                // 照片处理设置入口与处理版本选择器对普通照片可用，RAW 专属面板保持隐藏
+                Assert.True(window.ProcessingSettingsButton.IsEnabled);
+                Assert.Equal(Visibility.Visible, window.ProcessingVersionPanel.Visibility);
+                Assert.True(window.ProcessingVersion.IsEnabled);
+                Assert.Equal(3, window.ProcessingVersion.SelectedIndex);
+                Assert.Equal(ProcessingIdentity.V4, window.Settings.Processing);
+                Assert.Equal(Visibility.Collapsed, window.RawDetailPanel.Visibility);
+                Assert.Equal(Visibility.Collapsed, window.CameraInputProfilePanel.Visibility);
+                Assert.Equal(Visibility.Collapsed, window.CaptureSharpeningCard.Visibility);
+                Assert.False(window.ExposureMode.IsEnabled);
+
+                window.SelectToolForTests(EditorAdjustmentTool.WhiteBalance);
+                Assert.Equal("7200", window.WhiteBalanceEditor.TemperatureRow.Number.Text);
+                Assert.Equal("120", window.WhiteBalanceEditor.TintRow.Number.Text);
+
+                // 切换到 v5：数值保留，白平衡滑杆刻度与显示切换为 -100..100
+                window.ProcessingVersion.SelectedIndex = 4;
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy && window.Settings.Processing == ProcessingIdentity.V5, TimeSpan.FromSeconds(45));
+                Assert.False(window.RenderFailed);
+                Assert.Equal(0.5, window.Settings[Parameter.Exposure], 6);
+                Assert.Equal(7200.0, window.Settings[Parameter.Temperature], 6);
+                Assert.Equal(120.0, window.Settings[Parameter.Tint], 6);
+                Assert.Equal(
+                    DisplayV5RelativeWhiteBalance.FormattedSlider(DisplayV5RelativeWhiteBalance.SliderFromKelvin(7200.0), System.Globalization.CultureInfo.GetCultureInfo(Loc.Language)),
+                    window.WhiteBalanceEditor.TemperatureRow.Number.Text);
+                Assert.Equal("100", window.WhiteBalanceEditor.TintRow.Number.Text);
+                Assert.Equal(Visibility.Collapsed, window.RawDetailPanel.Visibility);
+                Assert.Equal(Visibility.Collapsed, window.CameraInputProfilePanel.Visibility);
+                Assert.Equal(Visibility.Collapsed, window.CaptureSharpeningCard.Visibility);
+                Assert.True(window.SaveEditsForTests());
+
+                // 关闭并重开仍是 v5
+                window.Close();
+                window = null;
+                reopenedWindow = TestWindowState.CreateIsolatedWindow(winDir, editDirectory: editsDir, width: 1200, height: 800);
+                reopenedWindow.GpuMode.SelectedIndex = 1;
+                reopenedWindow.Show();
+                reopenedWindow.OpenFile(jpegPath);
+                PumpUntil(() => reopenedWindow.ExactReady && !reopenedWindow.SchedulerBusy, TimeSpan.FromSeconds(45));
+                Assert.False(reopenedWindow.RenderFailed);
+                Assert.Equal(ProcessingIdentity.V5, reopenedWindow.Settings.Processing);
+                Assert.Equal(4, reopenedWindow.ProcessingVersion.SelectedIndex);
+                Assert.Equal(7200.0, reopenedWindow.Settings[Parameter.Temperature], 6);
+                Assert.Equal(120.0, reopenedWindow.Settings[Parameter.Tint], 6);
+
+                // 切回 v4 再撤销一步，确认回到 v5 且白平衡刻度联动
+                reopenedWindow.SelectToolForTests(EditorAdjustmentTool.WhiteBalance);
+                reopenedWindow.ProcessingVersion.SelectedIndex = 3;
+                PumpUntil(() => reopenedWindow.ExactReady && !reopenedWindow.SchedulerBusy && reopenedWindow.Settings.Processing == ProcessingIdentity.V4, TimeSpan.FromSeconds(45));
+                Assert.Equal("7200", reopenedWindow.WhiteBalanceEditor.TemperatureRow.Number.Text);
+                Assert.Equal("120", reopenedWindow.WhiteBalanceEditor.TintRow.Number.Text);
+                Assert.True(reopenedWindow.SaveEditsForTests());
+
+                reopenedWindow.RunPhotoHistoryForTests(undo: true);
+                PumpUntil(() => reopenedWindow.ExactReady && !reopenedWindow.SchedulerBusy && reopenedWindow.Settings.Processing == ProcessingIdentity.V5, TimeSpan.FromSeconds(45));
+                Assert.Equal(7200.0, reopenedWindow.Settings[Parameter.Temperature], 6);
+                Assert.Equal(120.0, reopenedWindow.Settings[Parameter.Tint], 6);
+                Assert.Equal(
+                    DisplayV5RelativeWhiteBalance.FormattedSlider(DisplayV5RelativeWhiteBalance.SliderFromKelvin(7200.0), System.Globalization.CultureInfo.GetCultureInfo(Loc.Language)),
+                    reopenedWindow.WhiteBalanceEditor.TemperatureRow.Number.Text);
+            }
+            finally
+            {
+                reopenedWindow?.Close();
+                window?.Close();
+                if (Directory.Exists(root))
+                    try { Directory.Delete(root, recursive: true); } catch { }
+            }
+        });
 }

@@ -3040,6 +3040,112 @@ void testPreAgentAutoSnapshotSessionAndStandalone() {
     assert(neutralSnaps.at("snapshots").size() == 1);
 }
 
+void testLegacyQuarantinedV5SnapshotAutoRecovery() {
+    TempDirGuard guard("rawlab-sqlite-snapshot-auto-recover");
+    const auto dataDir = guard.dir / "data";
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    const std::string photoKey = "/Photos/V5Recover.ARW";
+    const Json v5Payload = {
+        {"filmID", ""},
+        {"masterRecipeID", "hamada_daylight_v2"},
+        {"settings", {
+            {"settingsVersion", 2},
+            {"schemaVersion", 29},
+            {"processing", {{"family", "rawlab"}, {"version", 5}, {"quality", "standard"}}},
+            {"exposureMode", "preview_display"},
+            {"exposure", 0.35},
+            {"masterRecipeSettingsVersion", 6},
+            {"recipeOverlay", {
+                {"id", "hamada_daylight_v2"},
+                {"exposure", 0.1},
+                {"temperatureDelta", 0.0},
+                {"tintDelta", 0.0},
+                {"highlightsDelta", -5.0},
+                {"shadowsDelta", 10.0}
+            }}
+        }}
+    };
+
+    const Json snapList = Json::parse(store->createEditSnapshotJson(Json{
+        {"photo_key", photoKey}, {"rendition", "sdr"}, {"name", "V5ForList"}, {"payload", v5Payload},
+    }.dump()));
+    const Json snapGet = Json::parse(store->createEditSnapshotJson(Json{
+        {"photo_key", photoKey}, {"rendition", "sdr"}, {"name", "V5ForGet"}, {"payload", v5Payload},
+    }.dump()));
+    const std::string listId = snapList.at("snapshot_id").get<std::string>();
+    const std::string getId = snapGet.at("snapshot_id").get<std::string>();
+    const std::string corruptId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    // Simulate 0.19.2 reading both 0.20.0 snapshots and marking them is_unusable = 1 with raw_unusable_blob,
+    // alongside one genuinely corrupt quarantined row.
+    {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        const char* markSql = "UPDATE edit_snapshots SET is_unusable = 1, raw_unusable_blob = '{\"reason\":\"unsupported_settings\"}' WHERE snapshot_id = ?1;";
+        for (const std::string& sid : {listId, getId}) {
+            sqlite3_stmt* st = nullptr;
+            assert(sqlite3_prepare_v2(db, markSql, -1, &st, nullptr) == SQLITE_OK);
+            sqlite3_bind_text(st, 1, sid.c_str(), static_cast<int>(sid.size()), SQLITE_TRANSIENT);
+            assert(sqlite3_step(st) == SQLITE_DONE);
+            sqlite3_finalize(st);
+        }
+        sqlite3_stmt* ins = nullptr;
+        assert(sqlite3_prepare_v2(db,
+            "INSERT INTO edit_snapshots(snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, created_at, updated_at, is_unusable, raw_unusable_blob) "
+            "VALUES(?1, ?2, ?2, 'sdr', 'CorruptStays', 29, '{bad json', 1000, 1000, 1, '{bad json');",
+            -1, &ins, nullptr) == SQLITE_OK);
+        sqlite3_bind_text(ins, 1, corruptId.c_str(), static_cast<int>(corruptId.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_text(ins, 2, photoKey.c_str(), static_cast<int>(photoKey.size()), SQLITE_TRANSIENT);
+        assert(sqlite3_step(ins) == SQLITE_DONE);
+        sqlite3_finalize(ins);
+        sqlite3_close(db);
+    }
+
+    auto readFlagAndBlob = [&](const std::string& sid) -> std::pair<int, bool> {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        sqlite3_stmt* st = nullptr;
+        assert(sqlite3_prepare_v2(db, "SELECT is_unusable, raw_unusable_blob IS NULL FROM edit_snapshots WHERE snapshot_id = ?1;", -1, &st, nullptr) == SQLITE_OK);
+        sqlite3_bind_text(st, 1, sid.c_str(), static_cast<int>(sid.size()), SQLITE_TRANSIENT);
+        assert(sqlite3_step(st) == SQLITE_ROW);
+        const int flag = sqlite3_column_int(st, 0);
+        const bool blobNull = sqlite3_column_int(st, 1) != 0;
+        sqlite3_finalize(st);
+        sqlite3_close(db);
+        return {flag, blobNull};
+    };
+
+    // 1. Single get recovers valid row and clears is_unusable + raw_unusable_blob.
+    std::string gotJson;
+    assert(store->getEditSnapshotJson(getId, gotJson));
+    const Json got = Json::parse(gotJson);
+    assert(got.at("snapshot_id") == getId);
+    assert(got.at("payload").at("settings").at("processing").at("version") == 5);
+    assert(readFlagAndBlob(getId) == std::make_pair(0, true));
+
+    // 2. List recovers remaining valid row, clears its flag, and keeps genuinely corrupt row quarantined.
+    const Json listed = Json::parse(store->listEditSnapshotsJson(photoKey, "sdr"));
+    assert(listed.at("snapshots").size() == 2);
+    assert(listed.at("quarantined").size() == 1);
+    assert(listed.at("quarantined")[0].at("snapshot_id") == corruptId);
+    assert(readFlagAndBlob(listId) == std::make_pair(0, true));
+    assert(readFlagAndBlob(corruptId) == std::make_pair(1, false));
+
+    // 3. Second list is idempotent (no further notify bump) and corrupt get still throws.
+    const uint64_t seqAfter = store->notifySequence(StoreDomain::Edits);
+    const Json listedAgain = Json::parse(store->listEditSnapshotsJson(photoKey, "sdr"));
+    assert(listedAgain.at("snapshots").size() == 2 && listedAgain.at("quarantined").size() == 1);
+    assert(store->notifySequence(StoreDomain::Edits) == seqAfter);
+    bool corruptThrew = false;
+    try {
+        std::string tmp;
+        (void)store->getEditSnapshotJson(corruptId, tmp);
+    } catch (const StoreError& e) {
+        corruptThrew = (e.status == 3 && e.code == "io_error");
+    }
+    assert(corruptThrew);
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -3079,6 +3185,7 @@ int main(int argc, char** argv) {
     testWp4InputProfilePersistenceAndUnknownSlices();
     testProvenanceAdditiveMigrationValidationAndCApiRoundTrip();
     testPreAgentAutoSnapshotSessionAndStandalone();
+    testLegacyQuarantinedV5SnapshotAutoRecovery();
     std::cout << "edit_store_sqlite_tests passed\n";
     return 0;
 }

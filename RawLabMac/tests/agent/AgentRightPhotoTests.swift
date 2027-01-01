@@ -1115,4 +1115,69 @@ extension MacAgentTests {
         }
         try await bench.release()
     }
+
+    static func testAgentReplaceClearsActiveV6RecipeEffectsAndKeepsUserAnalog() throws {
+        let film = Film(name: "PortraTest", url: URL(fileURLWithPath: "/x/LUTs/PortraTest.cube"))
+        for recipeID in ["iwona_fairy_tale", "billy_dinh_cinema"] {
+            guard let recipe = MasterRecipe.selectableRecipes.first(where: { $0.id == recipeID }) else {
+                check(false, "missing selectable v6 recipe \(recipeID)")
+                continue
+            }
+            var neutralSettings = Adjustments()
+            check(neutralSettings.applyMasterRecipe(recipe, fromOriginal: false, isRaw: false),
+                  "\(recipeID): apply v6 recipe")
+            check(neutralSettings.hasActiveRecipeOverlay && neutralSettings.opticalDiffusionSettings.enabled,
+                  "\(recipeID): v6 recipe enables opticalDiffusion")
+            if recipeID == "iwona_fairy_tale" {
+                check(neutralSettings.filmEmulsionSettings.enabled,
+                      "\(recipeID): v6 recipe enables filmEmulsion")
+            }
+
+            var filmID = ""
+            var leftOut: [String] = []
+            _ = try AgentV25ParameterMapper.applyChanges(
+                ["looks.reference": ["kind": "neutral"], "light.exposure": 0.25],
+                to: &neutralSettings, filmID: &filmID, films: [film], mode: "replace",
+                isRaster: false, leftOut: &leftOut
+            )
+            check(leftOut.isEmpty && neutralSettings.masterRecipeID == nil && !neutralSettings.hasActiveRecipeOverlay &&
+                  filmID.isEmpty && abs(neutralSettings.exposure - 0.25) < 1e-6 &&
+                  !neutralSettings.opticalDiffusionSettings.enabled && !neutralSettings.filmEmulsionSettings.enabled,
+                  "\(recipeID) -> replace neutral clears recipe diffusion/emulsion and applies neutral")
+
+            var filmSettings = Adjustments()
+            check(filmSettings.applyMasterRecipe(recipe, fromOriginal: false, isRaw: false),
+                  "\(recipeID): re-apply v6 recipe before film replace")
+            var targetFilmID = ""
+            var filmLeftOut: [String] = []
+            _ = try AgentV25ParameterMapper.applyChanges(
+                ["looks.reference": ["kind": "builtin", "id": "PortraTest.cube"]],
+                to: &filmSettings, filmID: &targetFilmID, films: [film], mode: "replace",
+                isRaster: false, leftOut: &filmLeftOut
+            )
+            check(filmLeftOut.isEmpty && filmSettings.masterRecipeID == nil && !filmSettings.hasActiveRecipeOverlay &&
+                  targetFilmID == film.url.path &&
+                  !filmSettings.opticalDiffusionSettings.enabled && !filmSettings.filmEmulsionSettings.enabled,
+                  "\(recipeID) -> replace film look clears recipe diffusion/emulsion and activates film look")
+        }
+
+        // Without an active v6 recipe, user-configured optical diffusion and film emulsion are preserved across replace.
+        var userSettings = Adjustments()
+        userSettings.opticalDiffusion = OpticalDiffusionSettings(enabled: true, intensity: 0.65)
+        userSettings.filmEmulsion = FilmEmulsionSettings(enabled: true, stock: "Portra 400", strength: 0.72)
+        var userFilmID = ""
+        var userLeftOut: [String] = []
+        _ = try AgentV25ParameterMapper.applyChanges(
+            ["light.exposure": 0.3],
+            to: &userSettings, filmID: &userFilmID, films: [film], mode: "replace",
+            isRaster: false, leftOut: &userLeftOut
+        )
+        check(userLeftOut.isEmpty && abs(userSettings.exposure - 0.3) < 1e-6 &&
+              userSettings.opticalDiffusionSettings.enabled &&
+              abs(userSettings.opticalDiffusionSettings.intensity - 0.65) < 1e-6 &&
+              userSettings.filmEmulsionSettings.enabled &&
+              userSettings.filmEmulsionSettings.stock == "Portra 400" &&
+              abs(userSettings.filmEmulsionSettings.strength - 0.72) < 1e-6,
+              "replace without active v6 recipe preserves user opticalDiffusion and filmEmulsion")
+    }
 }

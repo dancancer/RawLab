@@ -97,7 +97,7 @@ extension EditorCoordinator {
     }
 
     var showsProcessingVersionPicker: Bool {
-        backend?.isRawSource == true && (!settings.isHDREditing || backend?.isCameraRawHDR == true)
+        backend?.hasImage == true && (!settings.isHDREditing || (backend?.isRawSource == true && backend?.isCameraRawHDR == true))
     }
 
     var canChangeProcessingVersion: Bool {
@@ -228,7 +228,7 @@ extension EditorCoordinator {
     }
 
     func switchProcessingToV4ForCaptureSharpening() {
-        guard showsProcessingVersionPicker, !editorBusy, !settings.processing.supportsRawFrontEndV4 else { return }
+        guard showsCaptureSharpeningToolEntry, showsProcessingVersionPicker, !editorBusy, !settings.processing.supportsRawFrontEndV4 else { return }
         let reopenCaptureSharpening = isEditorDraftActive && currentEditorTool == .captureSharpening
         if reopenCaptureSharpening {
             guard !isEditorDraftChanged else { return }
