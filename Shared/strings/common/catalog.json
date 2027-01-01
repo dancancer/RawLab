@@ -4071,6 +4071,14 @@
     "ja": "実行ステップ",
     "zh-Hans": "实时执行步骤"
   },
+  "实时预览": {
+    "de": "Live-Vorschau",
+    "en": "Live Preview",
+    "es": "Vista previa en vivo",
+    "fr": "Aperçu en direct",
+    "ja": "ライブプレビュー",
+    "zh-Hans": "实时预览"
+  },
   "实际像素 · 100%": {
     "de": "Tatsächliche Pixel · 100 %",
     "en": "Actual pixels · 100%",
@@ -9966,6 +9974,14 @@
     "fr": "Look personnel · {0}",
     "ja": "ユーザールック · {0}",
     "zh-Hans": "用户外观 · {0}"
+  },
+  "用当前照片显示每种外观的效果": {
+    "de": "Jeden Look am aktuellen Foto zeigen",
+    "en": "Show each look on the current photo",
+    "es": "Mostrar cada aspecto en la foto actual",
+    "fr": "Afficher chaque rendu sur la photo actuelle",
+    "ja": "現在の写真に各ルックを適用して表示",
+    "zh-Hans": "用当前照片显示每种外观的效果"
   },
   "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光": {
     "de": "Filmische Breitbild-Ästhetik, hart geschnittenes Licht und Schatten, tiefe Dunkelheit und goldenes Scheinwerferlicht",

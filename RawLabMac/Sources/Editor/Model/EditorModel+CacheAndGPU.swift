@@ -51,6 +51,13 @@ extension EditorModel {
     var detailTileCacheCount: Int { viewportTileEngine.cachedTileCount }
     var sharpenMaskCacheBytes: Int { cachedMaskSourceData?.count ?? 0 }
 
+    /// 主窗口关闭但程序仍运行时，统一清理蒙版叠加、参考图与外观小图缓存。
+    func handleMainWindowDisappear() {
+        clearMaskOverlayCache()
+        clearReferenceView(evictCache: true)
+        clearAllLookPreviews()
+    }
+
     func reclaimPreviewCaches(releaseEngine: Bool = true) {
         clearOpeningPreview()
         clearReferenceView(evictCache: true)
@@ -65,7 +72,7 @@ extension EditorModel {
         clearCaptureSharpeningMaskPreviewCache()
         AnalogBridge.trimMemory()
         clearMaskOverlayCache()
-        clearMasterRecipePreviews()
+        clearAllLookPreviews()
         clearDetailTiles(evictCache: true, releaseEngine: releaseEngine)
         clearFocusPointCache()
         clearScopesCache()
