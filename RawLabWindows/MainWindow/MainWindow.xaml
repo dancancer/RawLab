@@ -140,7 +140,7 @@
         <Separator/><MenuItem Header="{DynamicResource '对比方式'}"><MenuItem x:Name="MenuCompareOff" Header="{DynamicResource '关闭对比'}" IsCheckable="True" Click="CompareOffClicked"/><MenuItem x:Name="MenuCompareSide" Header="{DynamicResource '并排'}" IsCheckable="True" InputGestureText="Y" Click="CompareSideClicked"/><MenuItem x:Name="MenuCompareSwipe" Header="{DynamicResource '分割线'}" IsCheckable="True" InputGestureText="Shift+Y" Click="CompareSwipeClicked"/><Separator/><MenuItem x:Name="MenuCompareBeforeAfter" Header="{DynamicResource '对比调整前与调整后'}" IsCheckable="True" Click="CompareBeforeAfterClicked"/><MenuItem x:Name="MenuCompareFolderPhoto" Header="{DynamicResource '对比当前文件夹照片'}" SubmenuOpened="CompareFolderPhotoSubmenuOpened"/><MenuItem x:Name="MenuCompareExternal" Header="{DynamicResource '打开外部参考图…'}" Click="OpenExternalReferenceClicked"/><MenuItem x:Name="MenuCompareSnapshot" Header="{DynamicResource '对比已保存快照'}" Click="ShowSnapshotsClicked"/><MenuItem x:Name="MenuExitReference" Header="{DynamicResource '退出参考视图'}" Click="ExitReferenceViewClicked" Visibility="Collapsed"/></MenuItem>
         <MenuItem Header="{DynamicResource '缩放'}"><MenuItem Header="{DynamicResource '适合窗口'}" InputGestureText="Ctrl+0" Click="FitClicked"/><MenuItem Header="{DynamicResource '实际像素 · 100%'}" InputGestureText="Z" Click="ActualClicked"/><MenuItem Header="{DynamicResource '放大'}" InputGestureText="Ctrl++" Click="ZoomInClicked"/><MenuItem Header="{DynamicResource '缩小'}" InputGestureText="Ctrl+-" Click="ZoomOutClicked"/></MenuItem>
       </MenuItem>
-      <MenuItem x:Name="ToolsMenu" Header="{DynamicResource '工具(_T)'}"><MenuItem x:Name="MenuAutoExposure" Header="{DynamicResource '自动调整曝光'}" InputGestureText="Ctrl+U" Click="AutoExposureClicked" IsEnabled="False"/><MenuItem x:Name="MenuAsShot" Header="{DynamicResource '拍摄时白平衡'}" Click="AsShotClicked" IsEnabled="False"/><Separator/><MenuItem x:Name="MenuAssistant" Header="{DynamicResource '暗房助手'}" IsCheckable="True" Click="AssistantToggleClicked" AutomationProperties.AutomationId="assistant.menu"/><MenuItem x:Name="MenuStopAgentTakeover" Header="{DynamicResource '停止接管'}" Click="StopAgentTakeoverClicked" Visibility="Collapsed" AutomationProperties.AutomationId="agent.menu.stop"/><Separator/><MenuItem Header="{DynamicResource '设置'}" InputGestureText="Ctrl+," Click="SettingsClicked"/></MenuItem>
+      <MenuItem x:Name="ToolsMenu" Header="{DynamicResource '工具(_T)'}"><MenuItem x:Name="MenuAutoAdjust" Header="{DynamicResource '自动调整'}" InputGestureText="Ctrl+U" Click="AutoAdjustClicked" ToolTipService.ShowOnDisabled="True" IsEnabled="False"/><MenuItem x:Name="MenuAsShot" Header="{DynamicResource '拍摄时白平衡'}" Click="AsShotClicked" IsEnabled="False"/><Separator/><MenuItem x:Name="MenuAssistant" Header="{DynamicResource '暗房助手'}" IsCheckable="True" Click="AssistantToggleClicked" AutomationProperties.AutomationId="assistant.menu"/><MenuItem x:Name="MenuStopAgentTakeover" Header="{DynamicResource '停止接管'}" Click="StopAgentTakeoverClicked" Visibility="Collapsed" AutomationProperties.AutomationId="agent.menu.stop"/><Separator/><MenuItem Header="{DynamicResource '设置'}" InputGestureText="Ctrl+," Click="SettingsClicked"/></MenuItem>
       <MenuItem Header="{DynamicResource '帮助(_H)'}"><MenuItem Header="{DynamicResource '关于 RawLab'}" Click="AboutClicked"/></MenuItem>
     </Menu>
     <Border Grid.Row="1" MinHeight="48" Background="{DynamicResource RaisedSurface}" BorderBrush="{DynamicResource Outline}" BorderThickness="0,0,0,1">
@@ -438,6 +438,18 @@
             <StackPanel x:Name="DockHeader">
               <DockPanel MinHeight="32">
                 <Button x:Name="ResetAllButton" Click="ResetMenuClicked" DockPanel.Dock="Right" Padding="6,3" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '重置调整'}" AutomationProperties.Name="{DynamicResource '重置调整'}"><local:EditorIcon Kind="Reset" Width="18" Height="18"/></Button>
+                <Button x:Name="AutoAdjustButton" Click="AutoAdjustClicked" DockPanel.Dock="Right" Padding="6,3" Style="{StaticResource ToolButton}" ToolTip="{DynamicResource '自动调整'}" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="{DynamicResource '自动调整'}" AutomationProperties.AutomationId="inspector.autoAdjust" IsEnabled="False">
+                  <Grid Width="18" Height="18">
+                    <local:EditorIcon x:Name="AutoAdjustIcon" Kind="Auto" Width="18" Height="18"/>
+                    <Grid x:Name="AutoAdjustSpinner" Width="14" Height="14" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                      <Grid.RenderTransform>
+                        <RotateTransform x:Name="AutoAdjustSpinnerRotate" Angle="0"/>
+                      </Grid.RenderTransform>
+                      <Ellipse Stroke="{DynamicResource Outline}" StrokeThickness="1.8" Opacity="0.45"/>
+                      <Path Data="M 7,1 A 6,6 0 0 1 13,7" Stroke="{DynamicResource Accent}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Grid>
+                  </Grid>
+                </Button>
                 <TextBlock Text="{DynamicResource '调整栏'}" FontWeight="SemiBold" VerticalAlignment="Center"/>
               </DockPanel>
               <ScrollViewer x:Name="DiagnosticsScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="560">
@@ -629,7 +641,6 @@
                 </Expander>
               </StackPanel>
               <WrapPanel HorizontalAlignment="Center">
-              <Button x:Name="AutoExposureButton" Click="AutoExposureClicked" ToolTip="{DynamicResource '自动调整曝光'}" AutomationProperties.Name="{DynamicResource '自动调整曝光'}" Padding="8,3" Style="{StaticResource QuietButton}"><StackPanel Orientation="Horizontal"><local:EditorIcon Kind="Auto" Width="18" Height="18"/><TextBlock Text="{DynamicResource '自动'}" Margin="5,0,0,0"/></StackPanel></Button>
               <Button x:Name="ResetGroupButton" Content="{DynamicResource '重置分组'}" Click="ResetGroupClicked" Padding="8,3" Style="{StaticResource QuietButton}"/>
               </WrapPanel>
             </StackPanel>

@@ -39,7 +39,7 @@ public partial class MainWindow
         !workspaceController.AiJob.Completion.IsCompleted ||
         (workspaceController.PhotoPreviewsInstance?.IsPreparingAI == true) ||
         documentController.Exporting ||
-        documentController.AutoExposing;
+        documentController.AutoAdjusting;
 
     internal SettingsWindow CreateSettingsWindow() => new(
         GpuMode.SelectedIndex,

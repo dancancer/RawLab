@@ -49,6 +49,7 @@ public partial class MainWindow
         {
             if (inspectorController.QuickPreset.Phase == QuickPresetPhase.Preparing) CancelQuickPreset();
             if (workspaceController.PreservingUpdateNavigation || unsavedDeparturePromptActive || documentController.Closing) return;
+            CancelAutoAdjust();
             if (!OwnedWindows.OfType<AdjustmentPresetLibraryDialog>().Any(window => window.IsVisible)) CancelParameterInputs();
             CancelEditGesture();
             EnqueueSaveEdits();
@@ -77,6 +78,7 @@ public partial class MainWindow
 
     private void MarkEditedCore(bool clearMigrationReceipt)
     {
+        CancelAutoAdjust();
         documentController.MarkEdited(
             clearMigrationReceipt,
             CancelProcessingMigration,
@@ -381,6 +383,7 @@ public partial class MainWindow
 
     private void ShowBatch(BatchJob job, bool autoStart = false)
     {
+        CancelAutoAdjust();
         var window = new BatchExportWindow(
             job,
             documentController.BatchJournal,

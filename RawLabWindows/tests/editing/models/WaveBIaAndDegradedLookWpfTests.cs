@@ -268,7 +268,7 @@ public sealed class WaveBIaAndDegradedLookWpfTests
                 Assert.Contains(Loc.Text("适合窗口"), headers);
                 Assert.Contains(Loc.Text("实际像素 · 100%"), headers);
                 Assert.Contains(Loc.Text("撤销"), headers);
-                Assert.Contains(Loc.Text("自动调整曝光"), headers);
+                Assert.Contains(Loc.Text("自动调整"), headers);
                 Assert.Contains(Loc.Text("重置全部调整…"), headers);
                 Assert.Contains(Loc.Text("裁切"), headers);
                 Assert.Contains(Loc.Text("导出"), headers);

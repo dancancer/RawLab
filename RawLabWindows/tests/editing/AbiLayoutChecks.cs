@@ -282,6 +282,13 @@ internal static class AbiLayoutChecks
         "sony2fuji_edits_backfill_step",
         "sony2fuji_store_backup_if_due",
         "sony2fuji_store_take_recovery_notice",
+        // sony2fuji_auto_adjust.h 不在共用的 ABI 清单里，由下面 LocalNativeStructSizes 与 AutoAdjustTests 核对结构体大小（56 字节）与真实调用。
+        "sony2fuji_session_estimate_auto_adjust_json",
+    };
+
+    private static readonly Dictionary<Type, int> LocalNativeStructSizes = new()
+    {
+        [typeof(Native.AutoAdjustResultV1)] = 56,
     };
 
     private sealed record EnumTypeMirror(
@@ -2037,13 +2044,22 @@ internal static class AbiLayoutChecks
             }
         }
 
+        foreach (var (localType, expectedSize) in LocalNativeStructSizes)
+        {
+            var actualSize = Marshal.SizeOf(localType);
+            if (actualSize != expectedSize)
+            {
+                errors.Add($"Native.{localType.Name}: expected local C ABI size={expectedSize}, C# Marshal.SizeOf={actualSize}");
+            }
+        }
+
         var mappedClrTypes = Mappings.Values.Select(item => item.ClrType).ToHashSet();
         var nativeStructs = typeof(Native)
             .GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic)
             .Where(type => type.IsValueType && !type.IsEnum && !Attribute.IsDefined(type, typeof(CompilerGeneratedAttribute)));
         foreach (var nativeStruct in nativeStructs)
         {
-            if (!mappedClrTypes.Contains(nativeStruct))
+            if (!mappedClrTypes.Contains(nativeStruct) && !LocalNativeStructSizes.ContainsKey(nativeStruct))
             {
                 errors.Add($"Native.{nativeStruct.Name}: unmapped managed P/Invoke struct");
             }

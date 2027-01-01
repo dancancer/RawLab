@@ -23,7 +23,7 @@ internal sealed partial class EditorDocumentController : IDisposable
     private Adjustments settings = new();
     private string? file;
     private string? lut;
-    private bool ready, syncing, interacting, foregroundBusy, closing, closeFinished, exactReady, renderFailed, autoExposing;
+    private bool ready, syncing, interacting, foregroundBusy, closing, closeFinished, exactReady, renderFailed, autoAdjusting;
     private int? exportLongEdge;
     private OutputSharpening exportOutputSharpening = OutputSharpening.Off;
     private TiffCompression exportTiffCompression = TiffCompression.Deflate;
@@ -100,7 +100,7 @@ internal sealed partial class EditorDocumentController : IDisposable
     internal bool AnalyticsDisposed { get => analyticsDisposed; set => analyticsDisposed = value; }
     internal bool ExactReady { get => exactReady; set => exactReady = value; }
     internal bool RenderFailed { get => renderFailed; set => renderFailed = value; }
-    internal bool AutoExposing { get => autoExposing; set => autoExposing = value; }
+    internal bool AutoAdjusting { get => autoAdjusting; set => autoAdjusting = value; }
     internal bool Exporting => foregroundBusy || batchWindow?.Busy == true;
 
     internal int? ExportLongEdge { get => exportLongEdge; set => exportLongEdge = value; }

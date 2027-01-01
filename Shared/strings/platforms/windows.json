@@ -381,6 +381,10 @@
       "formats": [],
       "source": "HDR 模式暂不支持此工具。"
     },
+    "HDR 模式暂不支持自动调整。": {
+      "formats": [],
+      "source": "HDR 模式暂不支持自动调整。"
+    },
     "HDR 相机配置": {
       "formats": [],
       "source": "HDR 相机配置"
@@ -1048,6 +1052,10 @@
     "传统曲线": {
       "formats": [],
       "source": "传统曲线"
+    },
+    "伪红外模式暂不支持自动调整。": {
+      "formats": [],
+      "source": "伪红外模式暂不支持自动调整。"
     },
     "伪红外（旧版）": {
       "formats": [],
@@ -3631,6 +3639,12 @@
       "formats": [],
       "source": "无法确认更新或恢复状态，请保留全部文件并联系支持。"
     },
+    "无法自动调整：{0}": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "无法自动调整：{0}"
+    },
     "无法访问原始照片。": {
       "formats": [],
       "source": "无法访问原始照片。"
@@ -4520,6 +4534,10 @@
       "formats": [],
       "source": "正在等待预览、导出或批量任务结束"
     },
+    "正在自动调整…": {
+      "formats": [],
+      "source": "正在自动调整…"
+    },
     "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。": {
       "formats": [],
       "source": "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。"
@@ -5029,6 +5047,10 @@
     "画笔": {
       "formats": [],
       "source": "画笔"
+    },
+    "画面几乎全黑或暂不支持自动调整。": {
+      "formats": [],
+      "source": "画面几乎全黑或暂不支持自动调整。"
     },
     "画面差异较大，已保留旧版本。": {
       "formats": [],
@@ -5692,9 +5714,13 @@
       "formats": [],
       "source": "自动裁边"
     },
-    "自动调整曝光": {
+    "自动调整": {
       "formats": [],
-      "source": "自动调整曝光"
+      "source": "自动调整"
+    },
+    "自动调整仅支持处理版本 v3 及以上。": {
+      "formats": [],
+      "source": "自动调整仅支持处理版本 v3 及以上。"
     },
     "自动（优先独显）": {
       "formats": [],
@@ -9128,14 +9154,6 @@
       "fr": "Mode auto : le rayon estimé s'affiche après le développement",
       "ja": "自動モード：現像完了後に推定半径が表示されます",
       "zh-Hans": "自动模式：显影完成后显示估计半径"
-    },
-    "自动调整曝光": {
-      "de": "Belichtung automatisch anpassen",
-      "en": "Auto-adjust exposure",
-      "es": "Ajustar exposición automáticamente",
-      "fr": "Ajuster automatiquement l’exposition",
-      "ja": "露出を自動調整",
-      "zh-Hans": "自动调整曝光"
     },
     "自动（优先独显）": {
       "de": "Automatisch (dedizierte GPU bevorzugen)",

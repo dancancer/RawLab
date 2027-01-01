@@ -173,6 +173,7 @@ final class MacPhotoIdentityStoreTests: XCTestCase {
 
         let firstStepStarted = DispatchSemaphore(value: 0)
         let allowFirstStepFinish = DispatchSemaphore(value: 0)
+        let firstStepEnded = DispatchSemaphore(value: 0)
         let secondStepDone = DispatchSemaphore(value: 0)
         let finishedSem = DispatchSemaphore(value: 0)
         let stepLock = NSLock()
@@ -189,6 +190,7 @@ final class MacPhotoIdentityStoreTests: XCTestCase {
             if current == 1 {
                 firstStepStarted.signal()
                 _ = allowFirstStepFinish.wait(timeout: .now() + 5)
+                defer { firstStepEnded.signal() }
                 if shouldCancel?() == true {
                     stepLock.lock(); sawCancelWhilePaused = true; stepLock.unlock()
                     throw CoreBackendError(status: 7, reason: "cancelled", message: "cancelled")
@@ -213,6 +215,8 @@ final class MacPhotoIdentityStoreTests: XCTestCase {
         // 模拟导出开始：触发暂停并中断当前步骤，但不记错误也不终止会话。
         persistence.setPhotoIdentityBackfillPaused(true)
         allowFirstStepFinish.signal()
+        XCTAssertEqual(firstStepEnded.wait(timeout: .now() + 5), .success)
+        // 再等几个步长，确认暂停期间不会自己开始下一步。
         Thread.sleep(forTimeInterval: 0.05)
 
         stepLock.lock()
