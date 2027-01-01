@@ -34,7 +34,8 @@ internal fun LookBrowserCategory.title() = when (this) {
 @Composable
 internal fun LookBrowserControls(category: LookBrowserCategory, onCategory: (LookBrowserCategory) -> Unit,
     query: String, onQuery: (String) -> Unit, searchExpanded: Boolean, onSearchExpanded: (Boolean) -> Unit,
-    canImport: Boolean, onImport: () -> Unit) {
+    canImport: Boolean, onImport: () -> Unit,
+    livePreviewsEnabled: Boolean = true, onLivePreviewsEnabledChange: (Boolean) -> Unit = {}) {
     var categoryExpanded by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -66,6 +67,11 @@ internal fun LookBrowserControls(category: LookBrowserCategory, onCategory: (Loo
                     stringResource(if (searching) R.string.look_search_close else R.string.look_search))
             }
             IconButton(onImport, Modifier.size(48.dp).testTag("looks.import"), enabled = canImport) { Icon(Icons.Outlined.Add, stringResource(R.string.import_look)) }
+            LookLivePreviewToggleButton(
+                checked = livePreviewsEnabled,
+                onCheckedChange = onLivePreviewsEnabledChange,
+                testTag = "looks.livePreviewToggle",
+            )
         }
         if (searching) OutlinedTextField(query, onQuery, Modifier.fillMaxWidth().focusRequester(requester).testTag("looks.search"), singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

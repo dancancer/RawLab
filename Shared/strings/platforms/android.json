@@ -5438,6 +5438,18 @@
       "source": "外观文件损坏或不兼容；需要兼容的 CUBE 或 RLOOK 文件。",
       "types": []
     },
+    "look_live_preview": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "实时预览",
+      "types": []
+    },
+    "look_live_preview_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "用当前照片显示每种外观的效果",
+      "types": []
+    },
     "look_name": {
       "file": "strings.xml",
       "formats": [],

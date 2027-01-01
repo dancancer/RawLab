@@ -336,7 +336,7 @@ private fun RawLabApp(
         val localMaskOverlay by model.localMaskOverlay.collectAsStateWithLifecycle()
         val captureSharpeningMaskActive by model.captureSharpeningMaskPreview.collectAsStateWithLifecycle()
         val maskColorEyedropper by model.maskColorEyedropperEnabled.collectAsStateWithLifecycle()
-        val masterRecipePreviews by model.masterRecipePreviews.collectAsStateWithLifecycle()
+        val lookPreviews = com.rawlab.android.editor.ui.rememberLookPreviewUiState(model)
         val quickPreset by model.quickPreset.collectAsStateWithLifecycle()
         val hslTarget by model.hslTarget.collectAsStateWithLifecycle()
         val wbProbe by model.wbProbe.collectAsStateWithLifecycle()
@@ -371,8 +371,7 @@ private fun RawLabApp(
             onUpdateWorkspaceDraft = model::updateWorkspaceDraft,
             onPickMaskColorRange = model::sampleMaskColorRange, onMaskBrushFull = model::reportMaskBrushFull,
             subjectMask = rememberSubjectMaskActions(model),
-            masterRecipePreviews = masterRecipePreviews,
-            onMasterRecipePickerVisibilityChange = model::setMasterRecipePickerVisible,
+            lookPreviews = lookPreviews,
             snapshotLibrary = snapshotLibrary,
             onReloadSnapshots = model::reloadSnapshots,
             onCreateSnapshot = { name -> model.createSnapshot(name) },

@@ -125,10 +125,12 @@ internal class EditorLookStateHolder(
             }
             is LookResult.Renamed -> {
                 val mutation = EditorStateReducer.lookRenamed(mutable.value, result.look)
+                session.actions.invalidateFilmPreviews(setOf(result.look.id))
                 mutable.value = mutation.state.copy(looks = result.looks)
             }
             is LookResult.Deleted -> {
                 val mutation = EditorStateReducer.lookDeleted(mutable.value, result.id)
+                session.actions.invalidateFilmPreviews(setOf(result.id))
                 mutable.value = mutation.state.copy(looks = result.looks)
                 updateRecentLooks()
                 scheduleLookPreview(mutation.preview)
