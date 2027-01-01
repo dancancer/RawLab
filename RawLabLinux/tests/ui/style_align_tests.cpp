@@ -1,5 +1,7 @@
 #include "Bridge/DevelopController.h"
 #include "Bridge/LocalTools/LocalToolsController.h"
+#include "Bridge/Store/PhotoIdentityController.h"
+#include "Bridge/Store/SharedEditStore.h"
 
 #include <QColor>
 #include <QDir>
@@ -214,7 +216,15 @@ private slots:
         auto* ctrl = window->property("controller").value<rawlab::DevelopController*>();
         auto* dock = window->property("inspectorDock").value<QQuickItem*>();
         QVERIFY(ctrl != nullptr && dock != nullptr);
-        ctrl->setDataDir(tempDir.filePath(QStringLiteral("data")));
+        const QString dataDir = tempDir.filePath(QStringLiteral("data"));
+        // 预先放入损坏的编辑库，验证 StoreRecoveryBanner 在 6 种语言下均正常展示且不超出右边界。
+        QVERIFY(QDir().mkpath(QDir(dataDir).filePath(QStringLiteral("Edits"))));
+        {
+            QFile corrupt(QDir(dataDir).filePath(QStringLiteral("Edits/edits.db")));
+            QVERIFY(corrupt.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            corrupt.write("NOT_A_VALID_SQLITE_DATABASE_HEADER_AT_ALL");
+        }
+        ctrl->setDataDir(dataDir);
         ctrl->setGpuMode(SONY2FUJI_GPU_OFF);
         ctrl->setPreviewLongEdge(320);
         ctrl->openFile(photoPath);
@@ -291,6 +301,55 @@ private slots:
             }
             QVERIFY(QMetaObject::invokeMethod(proc, "close"));
         }
+
+        // 检查编辑库损坏恢复横幅（StoreRecoveryBanner）在 6 种语言下均不超出自身与画布右边界。
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl->photoIdentity()->recoveryBannerVisible(), 5000);
+        QTest::qWait(40);
+        auto* banner = findItem(window, QStringLiteral("storeRecoveryBanner"));
+        auto* canvasArea = findItem(window, QStringLiteral("editorCanvasArea"));
+        QVERIFY(banner != nullptr && canvasArea != nullptr && banner->isVisible());
+        const qreal bannerRight = banner->mapToScene(QPointF(banner->width(), 0)).x();
+        const qreal canvasRight = canvasArea->mapToScene(QPointF(canvasArea->width(), 0)).x();
+        QVERIFY2(bannerRight <= canvasRight + 2.5,
+                 qPrintable(QStringLiteral("storeRecoveryBanner[%1] overflows canvas (%2 > %3)")
+                                .arg(locale).arg(bannerRight, 0, 'f', 1).arg(canvasRight, 0, 'f', 1)));
+        std::function<void(QQuickItem*)> checkItemRight = [&](QQuickItem* item) {
+            if (!item || !item->isVisible()) return;
+            if (item->width() > 0.5 && item->height() > 0.5) {
+                const qreal r = item->mapToScene(QPointF(item->width(), 0)).x();
+                QVERIFY2(r <= bannerRight + 2.5,
+                         qPrintable(QStringLiteral("storeRecoveryBanner[%1] child %2 overflows right (%3 > %4)")
+                                        .arg(locale, item->objectName()).arg(r, 0, 'f', 1).arg(bannerRight, 0, 'f', 1)));
+            }
+            for (QQuickItem* child : item->childItems()) checkItemRight(child);
+        };
+        checkItemRight(banner);
+        ctrl->photoIdentity()->dismissRecoveryNotice();
+        QTRY_VERIFY(!ctrl->photoIdentity()->recoveryBannerVisible());
+
+        // 检查内容变更询问弹窗（PhotoContentChangedDialog）在 6 种语言下均不超出右边界。
+        QObject* changedDlg = window->property("contentChangedDialog").value<QObject*>();
+        QVERIFY(changedDlg != nullptr);
+        ctrl->photoIdentity()->beginOpenDecision(photoPath, ctrl->currentPhotoEpoch(), QStringLiteral("fp-style-test"));
+        QTRY_VERIFY(changedDlg->property("opened").toBool());
+        QTest::qWait(30);
+        auto* dlgContent = changedDlg->property("contentItem").value<QQuickItem*>();
+        QVERIFY(dlgContent != nullptr);
+        const qreal dlgRight = dlgContent->mapToScene(QPointF(dlgContent->width(), 0)).x();
+        std::function<void(QQuickItem*)> checkDlgRight = [&](QQuickItem* item) {
+            if (!item || !item->isVisible()) return;
+            if (item->width() > 0.5 && item->height() > 0.5) {
+                const qreal r = item->mapToScene(QPointF(item->width(), 0)).x();
+                QVERIFY2(r <= dlgRight + 2.5,
+                         qPrintable(QStringLiteral("photoContentChangedDialog[%1] child %2 overflows right (%3 > %4)")
+                                        .arg(locale, item->objectName()).arg(r, 0, 'f', 1).arg(dlgRight, 0, 'f', 1)));
+            }
+            for (QQuickItem* child : item->childItems()) checkDlgRight(child);
+        };
+        checkDlgRight(dlgContent);
+        ctrl->photoIdentity()->dismissDecisionDialog();
+        QTRY_VERIFY(!changedDlg->property("visible").toBool());
+        rawlab::SharedEditStore::releaseForDataDir(dataDir);
     }
 };
 
