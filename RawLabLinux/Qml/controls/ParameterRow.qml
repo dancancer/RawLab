@@ -90,6 +90,8 @@ Item {
                     Layout.preferredHeight: 22
                     radius: Theme.radiusSmall
                     color: Theme.inputSurface
+                    border.width: 1
+                    border.color: Theme.outline
 
                     Text {
                         objectName: "parameterRowValueText"
