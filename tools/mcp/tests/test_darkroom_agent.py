@@ -22,6 +22,7 @@ sys.path.insert(0, str(SRC))
 
 import test_adapter  # noqa: E402
 import test_ipc_takeover  # noqa: E402
+from rawlab_mcp.adapter import load_takeover_agent_spec_v25  # noqa: E402
 from rawlab_mcp.darkroom_agent import (  # noqa: E402
     DarkroomAgentOrchestrator,
     HttpVlmClient,
@@ -47,8 +48,10 @@ from rawlab_mcp.darkroom_skill import (  # noqa: E402
 )
 from rawlab_mcp.errors import AdapterError  # noqa: E402
 from rawlab_mcp.ipc_client import IpcClientError  # noqa: E402
+from rawlab_mcp.server import SavePresetArguments, TakeoverApplyEditsArguments  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
+ADJUSTMENT_FIELDS_SPEC_PATH = ROOT / "Shared/specs/adjustment-fields-v1.json"
 REPLAY_FIXTURE_PATH = ROOT / "Shared/fixtures/agent-darkroom-replay-v1.json"
 SERVER_MODULE = "mcp_test_server_runner" if os.name == "nt" else "rawlab_mcp"
 TEST_PYTHONPATH = os.pathsep.join((str(SRC), str(Path(__file__).parent)))
@@ -439,7 +442,7 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
                 return [name]
             return [full for part in braces[1].split(",") for full in spelled_out(name[:braces.start()] + part + name[braces.end():])]
 
-        parameters = load_agent_spec_v25()["parameters"]
+        parameters = load_takeover_agent_spec_v25()["parameters"]
         offered = prompt.split("field families in changes: ", 1)[1].split(".\n", 1)[0].split(", ")
         for name in [full for family in offered for full in spelled_out(family)]:
             with self.subTest(field=name):
@@ -1041,6 +1044,200 @@ class DarkroomAgentTests(unittest.IsolatedAsyncioTestCase):
         }
         self.assertFalse(_ui_spec_for_platform(linux_hidden_desc, platform="linux")["exposed"])
         self.assertEqual(_ui_bounds(linux_hidden_desc, platform="linux"), (0.0, 25.0))
+
+    async def test_takeover_denoise_individual_fields_spec_and_flow(self) -> None:
+        new_fields = (
+            "detail.denoise.enabled",
+            "detail.denoise.luma",
+            "detail.denoise.chroma",
+            "detail.denoise.coarse",
+        )
+        legacy_fields = (
+            "detail.denoise.raw_level",
+            "detail.denoise.post_rgb",
+            "detail.denoise.chroma_mode",
+            "detail.denoise.wavelet",
+        )
+
+        # 1. 同时传 detail.denoise.enabled 和 detail.denoise.luma，经编排器原样到达后端。
+        for mode in ("absolute", "diff"):
+            with self.subTest(mode=mode):
+                case = {
+                    "session_id": f"denoise-{mode}",
+                    "photo": {
+                        "photo_path": "/tmp/a.ARW",
+                        "initial_ui_state": {"detail.denoise.enabled": False, "detail.denoise.luma": 0.0},
+                        "initial_scopes": {},
+                    },
+                    "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 0.0}}],
+                }
+
+                class _DenoiseBackend(_ReplayMockBackend):
+                    def __init__(self, c: dict):
+                        super().__init__(c)
+                        self.received_changes: list[dict] = []
+
+                    def apply_edits(self, **kwargs) -> dict:
+                        sent = dict(kwargs["changes"])
+                        self.received_changes.append(sent)
+                        for fid, val in sent.items():
+                            if isinstance(val, bool) or kwargs.get("mode") != "diff":
+                                self.ui_state[fid] = val
+                            else:
+                                cur = float(self.ui_state.get(fid) or 0.0)
+                                self.ui_state[fid] = round(cur + float(val), 6)
+                        self.undo_transactions.append({"changes": sent, "mask_stack": kwargs.get("mask_stack")})
+                        if self.post_scopes_queue:
+                            self.scopes = dict(self.post_scopes_queue.pop(0))
+                        return {
+                            "applied": True,
+                            "baseline_snapshot_id": "baseline-denoise",
+                            "undo_transaction_id": f"undo-{len(self.undo_transactions)}",
+                            "clamped_fields": [],
+                            "provenance": kwargs.get("provenance"),
+                        }
+
+                backend = _DenoiseBackend(case)
+                turn = {
+                    "action": "apply_edits",
+                    "mode": mode,
+                    "units": "ui",
+                    "changes": {"detail.denoise.enabled": True, "detail.denoise.luma": 30},
+                }
+                res = DarkroomAgentOrchestrator(
+                    vlm_client=_ReplayVlmClient([turn]),
+                    backend=backend,
+                ).run(intent="降低暗部噪点", session_id=f"denoise-{mode}")
+                self.assertTrue(res.ok, res.error_message)
+                self.assertEqual(len(backend.received_changes), 1)
+                self.assertIs(backend.received_changes[0]["detail.denoise.enabled"], True)
+                self.assertEqual(backend.received_changes[0]["detail.denoise.luma"], 30.0)
+                self.assertEqual(res.clamped_or_scrubbed_fields, [])
+
+        # 2. diff 以现值为基准，超出范围夹紧并记录在 clamped_or_scrubbed_fields 中。
+        sanitized, next_ui, clamped = sanitize_and_clamp_changes(
+            changes={"detail.denoise.luma": 15.0, "detail.denoise.chroma": 40.0, "detail.denoise.coarse": -30.0},
+            mode="diff",
+            current_ui_state={"detail.denoise.luma": 20.0, "detail.denoise.chroma": 80.0, "detail.denoise.coarse": 10.0},
+        )
+        self.assertEqual(sanitized, {"detail.denoise.luma": 15.0, "detail.denoise.chroma": 20.0, "detail.denoise.coarse": -10.0})
+        self.assertEqual(next_ui, {"detail.denoise.luma": 35.0, "detail.denoise.chroma": 100.0, "detail.denoise.coarse": 0.0})
+        self.assertEqual(sorted(clamped), ["detail.denoise.chroma", "detail.denoise.coarse"])
+
+        clamp_case = {
+            "session_id": "denoise-clamp",
+            "photo": {
+                "photo_path": "/tmp/a.ARW",
+                "initial_ui_state": {"detail.denoise.luma": 85.0, "detail.denoise.chroma": 10.0},
+                "initial_scopes": {},
+            },
+            "mock_vlm_turns": [{"action": "apply_edits", "post_scopes": {"highlight_clip_pct": 0.0}}],
+        }
+        clamp_backend = _ReplayMockBackend(clamp_case)
+        clamp_turn = {
+            "action": "apply_edits",
+            "mode": "diff",
+            "units": "ui",
+            "changes": {"detail.denoise.luma": 50.0, "detail.denoise.chroma": -25.0},
+        }
+        clamp_res = DarkroomAgentOrchestrator(
+            vlm_client=_ReplayVlmClient([clamp_turn]),
+            backend=clamp_backend,
+        ).run(intent="强力降噪", session_id="denoise-clamp")
+        self.assertTrue(clamp_res.ok, clamp_res.error_message)
+        self.assertEqual(sorted(clamp_res.clamped_or_scrubbed_fields), ["detail.denoise.chroma", "detail.denoise.luma"])
+        self.assertEqual(clamp_res.final_ui_state["detail.denoise.luma"], 100.0)
+        self.assertEqual(clamp_res.final_ui_state["detail.denoise.chroma"], 0.0)
+
+        # 3. 传整块 detail.denoise.wavelet 必须明确报错，不能被当成生效。
+        with self.assertRaises(AdapterError) as ctx:
+            sanitize_and_clamp_changes(
+                changes={"detail.denoise.wavelet": {"enabled": True, "luma": 30.0}},
+                mode="absolute",
+                current_ui_state={},
+            )
+        self.assertEqual(ctx.exception.code, "invalid_argument")
+        self.assertIn("detail.denoise.wavelet", str(ctx.exception))
+
+        bad_backend = _ReplayMockBackend({
+            "session_id": "denoise-wavelet-bad",
+            "photo": {"photo_path": "/tmp/a.ARW", "initial_ui_state": {}, "initial_scopes": {}},
+            "mock_vlm_turns": [],
+        })
+        bad_res = DarkroomAgentOrchestrator(
+            vlm_client=_ReplayVlmClient([{
+                "action": "apply_edits",
+                "mode": "absolute",
+                "units": "ui",
+                "changes": {"detail.denoise.wavelet": {"enabled": True, "luma": 30.0}},
+            }]),
+            backend=bad_backend,
+        ).run(intent="降噪", session_id="denoise-wavelet-bad")
+        self.assertFalse(bad_res.ok)
+        self.assertEqual(bad_res.error_code, "invalid_argument")
+        self.assertIn("detail.denoise.wavelet", bad_res.error_message)
+        self.assertEqual(bad_backend.undo_transactions, [])
+
+        # 4. ui_parameters、x_v25_parameters 与 takeover_capabilities(include_local_spec=True) 使用四单项；
+        #    x_v25_transfer_fields 与完整规范表逐项一致。
+        packed = pack_darkroom_telemetry(intent="降噪", photo_path="/tmp/a.ARW")
+        ui_params = packed["ui_parameters"]
+        x_v25_params = TakeoverApplyEditsArguments.model_json_schema()["properties"]["changes"]["x_v25_parameters"]
+        for fid in new_fields:
+            self.assertIn(fid, ui_params)
+            self.assertIn(fid, x_v25_params)
+        for fid in legacy_fields:
+            self.assertNotIn(fid, ui_params)
+            self.assertNotIn(fid, x_v25_params)
+
+        base_spec = load_agent_spec_v25()
+        expected_transfer_fields = [
+            fid for fid, desc in base_spec["parameters"].items() if desc.get("transferable")
+        ]
+        actual_transfer_fields = SavePresetArguments.model_json_schema()["properties"]["values"]["x_v25_transfer_fields"]
+        self.assertEqual(actual_transfer_fields, expected_transfer_fields)
+        self.assertIn("detail.denoise.wavelet", actual_transfer_fields)
+        for fid in new_fields:
+            self.assertNotIn(fid, actual_transfer_fields)
+
+        fixture = test_adapter.AdapterTests()
+        fixture.setUp()
+        self.addCleanup(fixture.temporary.cleanup)
+        local_caps_env = await fixture.adapter().takeover_capabilities(include_local_spec=True)
+        self.assertTrue(local_caps_env.ok)
+        local_spec = local_caps_env.result
+        local_params = local_spec["parameters"]
+        for fid in new_fields:
+            self.assertIn(fid, local_params)
+            self.assertIs(local_params[fid]["transferable"], False)
+        for fid in legacy_fields:
+            self.assertNotIn(fid, local_params)
+        expected_transferable_count = sum(1 for desc in local_params.values() if desc.get("transferable"))
+        self.assertEqual(local_spec["capabilities"]["total_parameters"], len(local_params))
+        self.assertEqual(local_spec["capabilities"]["transferable_parameters"], expected_transferable_count)
+        self.assertEqual(
+            local_spec["capabilities"]["local_only_parameters"],
+            len(local_params) - expected_transferable_count,
+        )
+
+        # 5. 单项的类型、范围、默认值与步进与 Shared/specs/adjustment-fields-v1.json 的 wavelet 规范一致。
+        source_spec = json.loads(ADJUSTMENT_FIELDS_SPEC_PATH.read_text(encoding="utf-8"))
+        wavelet_entry = next(f for f in source_spec["fields"] if f["field_id"] == "detail.denoise.wavelet")
+        sub_fields = wavelet_entry["protocol"]["sub_fields"]
+        takeover_params = load_takeover_agent_spec_v25()["parameters"]
+        for sub_key in ("enabled", "luma", "chroma", "coarse"):
+            fid = f"detail.denoise.{sub_key}"
+            desc = takeover_params[fid]
+            expected_sub = sub_fields[sub_key]
+            self.assertEqual(desc["value_type"], expected_sub["value_type"])
+            self.assertEqual(desc["protocol"]["min"], expected_sub.get("min"))
+            self.assertEqual(desc["protocol"]["max"], expected_sub.get("max"))
+            for plat in ("macos", "windows"):
+                self.assertEqual(desc["ui"][plat]["min"], expected_sub.get("min"))
+                self.assertEqual(desc["ui"][plat]["max"], expected_sub.get("max"))
+                self.assertEqual(desc["ui"][plat]["default"], wavelet_entry["ui"][plat]["default"][sub_key])
+                self.assertEqual(desc["ui"][plat]["step"], wavelet_entry["ui"][plat]["step"].get(sub_key))
+                self.assertEqual(desc["model"][plat]["default"], wavelet_entry["model"][plat]["default"][sub_key])
 
 
 if __name__ == "__main__":

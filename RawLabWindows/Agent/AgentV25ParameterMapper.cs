@@ -431,7 +431,9 @@ public static partial class AgentV25ParameterMapper
         LocalMaskStackSettings? preResolvedMasks = null,
         ICollection<string>? leftOut = null,
         bool isNetDiff = false,
-        bool isRaster = false)
+        bool isRaster = false,
+        bool? waveletAvailable = null,
+        bool aiDenoisePreparing = false)
     {
         LocalMaskStackSettings? resolvedMasks = preResolvedMasks;
         IReadOnlyDictionary<string, object?> nonMaskChanges = rawChanges;
@@ -454,6 +456,7 @@ public static partial class AgentV25ParameterMapper
         if (leftOut != null && report.ScrubbedFields.Contains("looks.reference") &&
             JsonSerializer.Serialize(nonMaskChanges["looks.reference"]) != JsonSerializer.Serialize(currentUi["looks.reference"]))
             leftOut.Add("looks.reference");
+        ReportScrubbedDenoiseFields(report.ScrubbedFields, leftOut);
 
         var heldFilmId = filmId;
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
@@ -487,12 +490,14 @@ public static partial class AgentV25ParameterMapper
             applied.Add("local.masks");
         }
 
-        // 配方先换，白平衡模式排在色温/色调之前，确保同一次修改里的顺序不影响结果。
+        // 配方先换，白平衡模式排在色温/色调之前，降噪开关排在数值之后，确保同一次修改里的顺序不影响结果。
         var hasWbModeInBatch = report.SanitizedChanges.ContainsKey("color.white_balance.mode");
-        foreach (var (key, value) in report.SanitizedChanges.OrderBy(kv => kv.Key == "looks.reference" ? 0 : kv.Key == "color.white_balance.mode" ? 1 : 2))
+        var canDenoise = CanAdjustWaveletDenoise(settings, isRaster, waveletAvailable, aiDenoisePreparing);
+        foreach (var (key, value) in report.SanitizedChanges.OrderBy(kv => kv.Key == "looks.reference" ? 0 : kv.Key == "color.white_balance.mode" ? 1 : kv.Key == "detail.denoise.enabled" ? 3 : 2))
         {
             if (IsGeometryField(key))
                 continue;
+            if (IsWaveletDenoiseField(key) && !canDenoise) { leftOut?.Add(key); continue; }
 
             if (key == "looks.reference")
             {

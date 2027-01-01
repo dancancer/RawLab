@@ -52,6 +52,13 @@ public static partial class AgentV25ParameterMapper
             return true;
         }
 
+        if (IsWaveletDenoiseField(key))
+        {
+            hdrSupported = false;
+            (uiMin, uiMax) = key == "detail.denoise.enabled" ? ((double?)null, (double?)null) : (0.0, 100.0);
+            return true;
+        }
+
         if (key is "hdr.peak_limit_ev" or "hdr.sdr_exposure_ev" or "hdr.sdr_contrast" or "hdr.sdr_saturation")
         {
             hdrSupported = true;
@@ -65,6 +72,26 @@ public static partial class AgentV25ParameterMapper
         }
 
         return IsAdvancedFieldWhitelisted(key, out uiMin, out uiMax, out hdrSupported);
+    }
+
+    private static bool IsWaveletDenoiseField(string key) =>
+        key is "detail.denoise.enabled" or "detail.denoise.luma" or "detail.denoise.chroma" or "detail.denoise.coarse";
+
+    private static bool CanAdjustWaveletDenoise(Adjustments settings, bool isRaster, bool? waveletAvailable, bool aiDenoisePreparing) =>
+        !settings.IsHDREditing &&
+        !(!isRaster && settings.AIDenoiseEnabled) &&
+        !aiDenoisePreparing &&
+        (waveletAvailable ?? Native.WaveletDenoiseAvailable());
+
+    private static void ReportScrubbedDenoiseFields(IReadOnlyList<string> scrubbedFields, ICollection<string>? leftOut)
+    {
+        if (leftOut == null) return;
+        foreach (var rawKey in scrubbedFields)
+        {
+            var key = ResolveCanonicalKey(rawKey);
+            if (IsWaveletDenoiseField(key) && !leftOut.Contains(key))
+                leftOut.Add(key);
+        }
     }
 
     private static bool IsBooleanField(string key) =>

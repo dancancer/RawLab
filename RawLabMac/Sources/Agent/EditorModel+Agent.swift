@@ -91,9 +91,9 @@ extension EditorModel: AgentWindowRpcHandler {
     }
 
     @MainActor
-    public func collectAgentRegionAnchors() -> [AgentRegionAnchor] {
+    public func collectAgentRegionAnchors(in overrideImage: CGImage? = nil) -> [AgentRegionAnchor] {
         var result: [AgentRegionAnchor] = []
-        let image = inspectionAfterImage
+        let image = overrideImage ?? inspectionAfterImage
         for (idx, anchor) in inspection.anchors.prefix(InspectionAnchor.maxCount).enumerated() {
             let outPt = inspectionDisplayPoint(for: anchor) ?? anchor.sourcePoint
             let probe = image.flatMap { AgentProbeSamplerCache.shared.sample($0, atNormalized: outPt, isSkin: false) }
@@ -116,10 +116,13 @@ extension EditorModel: AgentWindowRpcHandler {
 
     @MainActor
     public func computeCurrentAgentScopes(requestedAnchors: [AgentRegionAnchor]? = nil) async throws -> AgentScopesMetrics {
+        let anchorSpecs = (requestedAnchors?.isEmpty == false) ? requestedAnchors! : collectAgentAnchorSpecs()
+        if activeIsolatedMaskLayerID != nil || publishedResultIsolatedMaskLayerID != nil {
+            return try await renderZeroWriteAgentPreview(changes: [:], maxEdge: renderPreviewLongEdge, requestedAnchors: anchorSpecs, viewportPreview: true).scopes
+        }
         guard let image = inspectionAfterImage else {
             throw AgentRpcError(code: .invalidParams, message: "No active rendered photo available")
         }
-        let anchorSpecs = (requestedAnchors?.isEmpty == false) ? requestedAnchors! : collectAgentAnchorSpecs()
         let rgbBins = Self.channelHistogramBins(result?.histogram)
         let expectedRevision = sourceRevision
         let expectedFile = file
@@ -149,7 +152,7 @@ extension EditorModel: AgentWindowRpcHandler {
         mode: String = "diff",
         units: String = "ui",
         maxEdge: Int = 1024,
-        format: String = "jpeg", disambiguateDiffTargets: Bool = true
+        format: String = "jpeg", disambiguateDiffTargets: Bool = true, requestedAnchors: [AgentRegionAnchor]? = nil, viewportPreview: Bool = false
     ) async throws -> (settings: Adjustments, filmID: String, scopes: AgentScopesMetrics, width: Int, height: Int, mimeType: String, format: String, encodedBase64: String) {
         guard let file else {
             throw AgentRpcError(code: .invalidParams, message: "No photo is currently open")
@@ -173,7 +176,7 @@ extension EditorModel: AgentWindowRpcHandler {
             films: currentFilms,
             mode: mode,
             units: units,
-            asShotWB: asShot, isRaster: RenderEngine.isRasterInput(file), disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &leftOut
+            asShotWB: asShot, isRaster: RenderEngine.isRasterInput(file), disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &leftOut, aiDenoisePreparing: aiState.isRunning || aiManuallyRequested
         )
         if leftOut.contains("looks.reference") {
             throw AgentRpcError(code: .invalidParams, message: "Unknown or unsupported value for looks.reference")
@@ -184,7 +187,7 @@ extension EditorModel: AgentWindowRpcHandler {
 
         let lutURL: URL? = candidateSettings.masterRecipe?.lutURL(forSettingsVersion: candidateSettings.recipeSettingsVersion)
             ?? resolvedAgentFilm(for: candidateFilmID)?.url
-        let anchorSpecs = collectAgentAnchorSpecs()
+        let anchorSpecs = requestedAnchors ?? collectAgentAnchorSpecs()
         let clampedEdge = max(128, min(2048, maxEdge))
         let gpuMode = desiredEngineGPUMode
         let normalizedFormat = (format.lowercased() == "png") ? "png" : "jpeg"
@@ -199,6 +202,7 @@ extension EditorModel: AgentWindowRpcHandler {
                         lut: lutURL,
                         edge: clampedEdge,
                         output: nil,
+                        viewportPreview: viewportPreview,
                         includeStatistics: true,
                         includeClipping: false
                     ) else {
@@ -344,7 +348,7 @@ extension EditorModel: AgentWindowRpcHandler {
             asShotWB: settings.asShotWhiteBalance,
             isRaster: RenderEngine.isRasterInput(file),
             disambiguateDiffTargets: disambiguateDiffTargets,
-            leftOut: &leftOut
+            leftOut: &leftOut, aiDenoisePreparing: aiState.isRunning || aiManuallyRequested
         )
         if !maskResolution.isRefused, maskResolution.hasChanges, let nextMasks = maskResolution.stack {
             nextSettings.localMaskSettings = nextMasks
@@ -526,7 +530,7 @@ extension EditorModel: AgentWindowRpcHandler {
         }
 
         let initialPreview = try await renderZeroWriteAgentPreview(changes: [:], mode: "diff", units: "ui", maxEdge: 768)
-        let anchors = collectAgentRegionAnchors()
+        let anchors = collectInitialAgentAnchors(previewBase64: initialPreview.encodedBase64)
 
         let controller = agentController
         let modelRef = self

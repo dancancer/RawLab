@@ -102,6 +102,7 @@ final class EditorModel {
         var macLightTonesExpanded = true
         var selectedMaskLayerID: String?
         var selectedMaskComponentID: String?
+        var isolatedMaskLayerID: String?
         var maskOverlayEnabled = true
         var maskBrushRadius = 0.03
         var maskBrushFeather = 50.0
@@ -221,6 +222,8 @@ final class EditorModel {
     @ObservationIgnored let viewportTileEngine = MacViewportTileEngine()
     @ObservationIgnored var activeDetailRequest: PhotoDetailRequest?
     @ObservationIgnored var publishedResultTileRenderID: UUID?
+    @ObservationIgnored var publishedResultIsolatedMaskLayerID: String?
+    @ObservationIgnored var maskIsolationRevision = UUID()
     @ObservationIgnored var openingPreviewTask: Task<Void, Never>?
     @ObservationIgnored var referenceRenderGeneration = UUID()
     @ObservationIgnored var referenceEngine: RenderEngine?
@@ -278,12 +281,14 @@ final class EditorModel {
         let previewScope: MacExactPreviewCache.Scope?
         let includeClipping: Bool
         let tileRenderID: UUID
+        var isolatedMaskLayerID: String? = nil
         var baselineCaptureSharpening: CaptureSharpeningSettings = .v4LegacyDefault
         var sourceIsProRAW: Bool = false
 
         /// 与 `shown` 相比只动了不起作用的蒙版，画质也不更高，画面可以直接沿用。
         func rendersSamePhoto(as shown: Self) -> Bool {
-            settings.localMaskSettings != shown.settings.localMaskSettings && settings.rendersSamePixels(as: shown.settings)
+            isolatedMaskLayerID == shown.isolatedMaskLayerID
+                && settings.localMaskSettings != shown.settings.localMaskSettings && settings.rendersSamePixels(as: shown.settings)
                 && file == shown.file && source == shown.source && lut == shown.lut && edge == shown.edge && (pass == shown.pass || shown.pass == .exact)
                 && draftEpoch == shown.draftEpoch && editingGeometry == shown.editingGeometry && includeClipping == shown.includeClipping
         }
@@ -350,6 +355,7 @@ final class EditorModel {
     @ObservationIgnored var pendingOpenID = UUID()
     /// 照片画面的版本。只改不起作用的蒙版时不变，完整画面和清晰图块可以接着用。
     @ObservationIgnored private(set) var photoRevision = UUID() { didSet {
+        maskIsolationRevision = UUID()
         exactPreviewCache.useScope(nil)
         clearDetailTiles(evictCache: true)
     } }
@@ -368,7 +374,7 @@ final class EditorModel {
     } }
     /// 设置从 `old` 改成了现在的样子。
     func renewEditRevision(from old: Adjustments, sameLook: Bool = true) {
-        editKeepsPhoto = sameLook && settings != old && settings.rendersSamePixels(as: old)
+        editKeepsPhoto = sameLook && settings != old && settings.rendersSamePixels(as: old) && isolatedMaskPreviewUnchanged(from: old)
         editRevision = UUID()
         editKeepsPhoto = false
     }
@@ -631,10 +637,14 @@ final class EditorModel {
         batchJournal = MacBatchJournal(directory: batchDirectory)
         agentController.onPreviewOverrideChanged = { [weak self] isActive, forPhotoSwitch in
             guard let self else { return }
+            if isActive { self.exitMaskLayerIsolation(reschedule: false) }
             self.clearDetailTiles(evictCache: true)
             if !isActive && !forPhotoSwitch && self.file != nil {
                 self.schedule(forceExact: true)
             }
+        }
+        agentController.onTakeoverChanged = { [weak self] isActive in
+            if isActive { self?.exitMaskLayerIsolation() }
         }
         aiModelPackageState = aiModelManager.state
         recentLooks = RecentLooks.load(from: recentLooksURL)

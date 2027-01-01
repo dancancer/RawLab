@@ -131,7 +131,7 @@ flowchart LR
   - **小修**：
     - Android 处理器计算用上更多核心：`OpenCV` 在 Android 上默认只给 2 个线程，[parallel_pixels.h](../../lutools/src/base/parallel_pixels.h) 以它为上限；改为跟随核心库的线程预算（最多 8 个），并在实机上量耗时与发热；
     - 「选择背景」：把「选择主体」的结果反选，不用新模型（`#1159`）；
-    - 助手调整降噪：`detail.denoise.*` 目前只在 Windows 生效，macOS 会忽略，Linux 会拒绝整次调用；
+    - 助手调整降噪（已完成）：三个桌面端都能读写 `detail.denoise.{enabled,luma,chroma,coarse}`。此前 macOS 和 Windows 会忽略，Linux 会拒绝整次调用；
     - 已编辑的 JPEG/TIFF 换用处理版本 5：iPhone、iPad、Android 与 Windows 补上 macOS、Linux 已有的入口；
     - Android 大图的胶片模拟与光学柔光：单个缓冲上限为 `128 MiB` 的显卡，超过约 8.4 MP 会改用处理器；改为分条在显卡上运行；
     - 照片不在时关不掉窗口（[#1181](https://github.com/dancancer/RawLab/issues/1181)，外部用户反馈，代码中已找到原因，开工时先复现）：打开的照片被删除、移走或所在硬盘断开后，调整存不上，macOS 和 Windows 版就不让关窗口；改为说明原因，并允许不保存直接关闭。

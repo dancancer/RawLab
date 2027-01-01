@@ -32,6 +32,11 @@ struct LocalMaskInspector: View {
                 } else {
                     headerBar
                     SubjectMaskControls(model: model)
+                    if let isolated = model.isolatedMaskLayer {
+                        MaskLayerIsolationBanner(layerName: displayName(for: isolated)) {
+                            model.exitMaskLayerIsolation()
+                        }
+                    }
                     layerListSection
                     if let layer = model.selectedMaskLayer {
                         Divider()
@@ -123,10 +128,18 @@ struct LocalMaskInspector: View {
         }
     }
 
+    private func displayName(for layer: LocalMaskLayer) -> String {
+        if !layer.name.isEmpty { return layer.name }
+        let idx = layers.firstIndex(where: { $0.id == layer.id }) ?? 0
+        return L10n.format("蒙版 %d", idx + 1)
+    }
+
     private func layerRow(_ layer: LocalMaskLayer, index: Int) -> some View {
         let selected = layer.id == model.selectedMaskLayerID
+        let isolated = layer.id == model.activeIsolatedMaskLayerID
+        let dimmedByIsolation = model.activeIsolatedMaskLayerID != nil && !isolated
         let modified = layer.isActive || !layer.components.isEmpty
-        return HStack(spacing: 6) {
+        return HStack(spacing: 4) {
             MaskEnabledCheckbox(isOn: layer.enabled, help: L10n.text(layer.enabled ? "停用此图层的调整" : "启用此图层的调整")) {
                 model.toggleMaskLayerEnabled(id: layer.id)
             }
@@ -151,11 +164,20 @@ struct LocalMaskInspector: View {
                             .font(.system(size: 12, weight: selected || modified ? .semibold : .regular))
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .foregroundStyle(layer.enabled ? .primary : .secondary)
+                            .foregroundStyle(layer.enabled || isolated ? .primary : .secondary)
                         Spacer(minLength: 2)
+                        if isolated {
+                            Image(systemName: "eye.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.orange)
+                                .help(L10n.text("只看这一层"))
+                                .accessibilityIdentifier("localMasks.layer.isolatedBadge.\(index)")
+                        }
                         if layer.inverted {
                             Text(L10n.text("反相"))
                                 .font(.system(size: 9, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize()
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 1)
                                 .background(Color.secondary.opacity(0.2), in: Capsule())
@@ -164,74 +186,36 @@ struct LocalMaskInspector: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .onTapGesture(count: 2) {
-                    beginRename(layer)
-                }
+                .onTapGesture(count: 2) { beginRename(layer) }
                 .accessibilityIdentifier("localMasks.layer.\(index)")
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityValue(L10n.text(layer.enabled ? "已启用" : "已停用") + (modified ? ", " + L10n.text("已调整") : ""))
             }
 
-            Button {
-                beginRename(layer)
-            } label: {
-                Image(systemName: "pencil")
-                    .font(.system(size: 10))
-            }
-            .buttonStyle(.borderless)
-            .help(L10n.text("重命名图层"))
-            .accessibilityIdentifier("localMasks.layer.rename.\(index)")
-
-            Button {
-                model.toggleMaskLayerInverted(id: layer.id)
-            } label: {
-                Image(systemName: "circle.lefthalf.filled")
-                    .font(.system(size: 11))
-                    .foregroundStyle(layer.inverted ? Color.yellow : .secondary)
-            }
-            .buttonStyle(.borderless)
-            .help(L10n.text("反转蒙版"))
-            .accessibilityIdentifier("localMasks.layer.invert.\(index)")
-
-            Button {
-                model.moveMaskLayer(id: layer.id, delta: -1)
-            } label: {
-                Image(systemName: "chevron.up")
-                    .font(.system(size: 10))
-            }
-            .buttonStyle(.borderless)
-            .disabled(index == 0)
-            .help(L10n.text("上移图层"))
-            .accessibilityIdentifier("localMasks.layer.up.\(index)")
-
-            Button {
-                model.moveMaskLayer(id: layer.id, delta: 1)
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10))
-            }
-            .buttonStyle(.borderless)
-            .disabled(index >= layers.count - 1)
-            .help(L10n.text("下移图层"))
-            .accessibilityIdentifier("localMasks.layer.down.\(index)")
-
-            Button {
-                model.deleteMaskLayer(id: layer.id)
-            } label: {
-                Image(systemName: "trash")
-                    .font(.system(size: 10))
-            }
-            .buttonStyle(.borderless)
-            .help(L10n.text("删除图层"))
-            .accessibilityIdentifier("localMasks.layer.delete.\(index)")
+            LocalMaskLayerTrailingControls(
+                model: model,
+                layer: layer,
+                index: index,
+                layerCount: layers.count,
+                beginRename: beginRename
+            )
         }
+        .opacity(dimmedByIsolation ? 0.6 : 1.0)
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .background(selected ? Color.yellow.opacity(0.14) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+        .background(
+            selected ? Color.yellow.opacity(0.14) : (isolated ? Color.orange.opacity(0.10) : Color.primary.opacity(0.04)),
+            in: RoundedRectangle(cornerRadius: 6)
+        )
         .overlay {
             if selected {
                 RoundedRectangle(cornerRadius: 6).stroke(Color.yellow.opacity(0.55), lineWidth: 1)
+            } else if isolated {
+                RoundedRectangle(cornerRadius: 6).stroke(Color.orange.opacity(0.55), lineWidth: 1)
             }
+        }
+        .contextMenu {
+            MaskLayerActionMenuItems(model: model, layer: layer, index: index)
         }
     }
 
