@@ -1,6 +1,8 @@
 #include "domain/store/edit_store_sqlite_internal.h"
+#include "base/sha256.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <optional>
 #include <utility>
 
@@ -139,6 +141,32 @@ void closeDbHandleQuietly(sqlite3*& db) {
         sqlite3_close_v2(db);
         db = nullptr;
     }
+}
+
+void recordOpenFileIdentity(
+    const std::filesystem::path& dbPath,
+    uint64_t& dev,
+    uint64_t& ino,
+    bool& idValid) {
+    const OpenFileIdentity id = readFileDeviceInode(dbPath);
+    dev = id.dev;
+    ino = id.ino;
+    idValid = id.valid;
+}
+
+void writePendingRecoveryNoticeInDb(
+    sqlite3* editsDb,
+    bool restoredFromBackup,
+    const std::string& backupDate,
+    const std::string& quarantinedFile) {
+    const Json payload = {
+        {"recovered_from_backup", restoredFromBackup},
+        {"backup_date", restoredFromBackup ? backupDate : ""},
+        {"quarantined_file", quarantinedFile},
+    };
+    SqliteTx tx(editsDb);
+    setMetaValue(editsDb, kPendingRecoveryNoticeMetaKey, dumpCompactJson(payload));
+    tx.commit();
 }
 
 void createEditsSchemaAndCheckColumns(
@@ -343,54 +371,90 @@ void EditStoreSqlite::quarantineDbFilesLocked(
     const std::filesystem::path& dbPath,
     sqlite3*& dbHandle,
     std::string& outQuarantinedName) {
-    if (dbHandle) {
-        sqlite3_close_v2(dbHandle);
-        dbHandle = nullptr;
-    }
-    const std::string ts = utcTimestampCompact();
-    const std::string base = platform::pathToUtf8(dbPath.filename()) + ".corrupt-" + ts;
-    const std::filesystem::path parent = dbPath.parent_path();
-    std::filesystem::path target = parent / platform::pathFromUtf8(base);
-    int suffix = 1;
-    std::error_code ec;
-    while (std::filesystem::exists(std::filesystem::symlink_status(target, ec)) && !ec) {
-        target = parent / platform::pathFromUtf8(base + "-" + std::to_string(suffix++));
-    }
-    if (std::filesystem::exists(dbPath, ec)) {
-        std::filesystem::rename(dbPath, target, ec);
-        if (ec) {
-            throw StoreError(6, "output_io_error", "Cannot quarantine corrupt DB: " + ec.message());
-        }
-    }
-    for (const char* sidecar : {"-wal", "-shm"}) {
-        const std::filesystem::path srcSidecar = platform::pathFromUtf8(platform::pathToUtf8(dbPath) + sidecar);
-        if (std::filesystem::exists(srcSidecar, ec)) {
-            const std::filesystem::path dstSidecar = platform::pathFromUtf8(platform::pathToUtf8(target) + sidecar);
-            std::filesystem::rename(srcSidecar, dstSidecar, ec);
-        }
-    }
-    outQuarantinedName = platform::pathToUtf8(target.filename());
+    quarantineCorruptDbFiles(dbPath, dbHandle, outQuarantinedName);
 }
 
-bool EditStoreSqlite::recoverCorruptDbLocked(
+EditStoreSqlite::CorruptRecoveryOutcome EditStoreSqlite::recoverCorruptDbLocked(
     const std::filesystem::path& dbPath,
     const std::filesystem::path& notifyPath,
     sqlite3*& dbHandle,
     StoreDomain domain,
     std::string& outQuarantinedName) {
-    quarantineDbFilesLocked(dbPath, dbHandle, outQuarantinedName);
-    std::string restoredDate;
-    uint64_t restoredSeq = 0;
-    const bool restored = tryRestoreDatabaseFromBackup(
-        dbPath, notifyPath, domain, restoredDate, restoredSeq);
-    if (domain == StoreDomain::Edits) {
-        std::lock_guard<std::mutex> noticeLk(recoveryNoticeMutex_);
-        pendingRecoveryNotice_.hasNotice = true;
-        pendingRecoveryNotice_.recoveredFromBackup = restored;
-        pendingRecoveryNotice_.backupDate = restored ? restoredDate : "";
-        pendingRecoveryNotice_.quarantinedFile = outQuarantinedName;
+    // 顺序：先从完好备份做出校验通过的临时文件 -> 再隔离坏库 -> 最后把临时文件换上。
+    PreparedBackupRestore prep = prepareDatabaseRestoreFromBackup(dbPath, notifyPath, domain);
+    struct TempGuard {
+        std::filesystem::path path;
+        ~TempGuard() { cleanupPreparedBackupTemp(path); }
+    } tmpGuard{prep.stagedTmpPath};
+
+    if (prep.outcome == BackupPrepareOutcome::FailedIo) {
+        throw StoreError(6, "output_io_error", "Cannot prepare backup restore: " + prep.diagnostic);
     }
-    return restored;
+
+    quarantineDbFilesLocked(dbPath, dbHandle, outQuarantinedName);
+
+    CorruptRecoveryOutcome out;
+    out.quarantinedFile = outQuarantinedName;
+    if (prep.outcome == BackupPrepareOutcome::Prepared) {
+        std::string commitErr;
+        if (!commitPreparedBackupRestore(prep.stagedTmpPath, dbPath, notifyPath, prep.newNotifySeq, commitErr)) {
+            throw StoreError(6, "output_io_error", "Cannot install prepared backup: " + commitErr);
+        }
+        tmpGuard.path.clear();
+        out.restoredFromBackup = true;
+        out.backupDate = prep.backupDate;
+        out.backupPath = prep.backupPath;
+    }
+    return out;
+}
+
+void EditStoreSqlite::reconcileExternalJsonAfterBackupRestoreLocked(
+    StoreDomain domain,
+    const std::filesystem::path& backupPath) {
+    std::error_code ec;
+    const auto& jsonPath = (domain == StoreDomain::Edits) ? editsJsonPath_ : presetsJsonPath_;
+    sqlite3* db = (domain == StoreDomain::Edits) ? editsDb_ : presetsDb_;
+    if (!db || !std::filesystem::exists(jsonPath, ec) || ec) {
+        return;
+    }
+    auto recordCurrentFingerprint = [&]() {
+        const std::string rawBytes = platform::readFileBytes(jsonPath, 6, "output_io_error");
+        const std::string sha = hash::sha256Bytes(rawBytes.data(), rawBytes.size());
+        SqliteTx tx(db);
+        setMetaValue(db, "bridge_json_sha256", sha);
+        if (domain == StoreDomain::Edits) {
+            uint64_t sz = 0;
+            const std::string statSig = readFileStatSignature(jsonPath, sz);
+            if (!statSig.empty()) setMetaValue(db, "bridge_json_stat", statSig);
+        }
+        tx.commit();
+    };
+    // 只有 JSON 的修改时间明确比所选备份文件新，才把备份后写入文件的改动并回来；否则只同步指纹，绝不拿旧文件盖掉恢复结果。
+    std::error_code ecJson;
+    std::error_code ecBak;
+    const auto jsonMtime = std::filesystem::last_write_time(jsonPath, ecJson);
+    const auto bakMtime = !backupPath.empty()
+        ? std::filesystem::last_write_time(backupPath, ecBak)
+        : std::filesystem::file_time_type{};
+    const bool jsonIsNewer = !backupPath.empty() && !ecJson && !ecBak && (jsonMtime > bakMtime);
+    try {
+        if (!jsonIsNewer) {
+            recordCurrentFingerprint();
+            return;
+        }
+        if (domain == StoreDomain::Edits) {
+            reconcileExternalEditsJsonLocked(platform_ == StorePlatform::Windows, true);
+        } else {
+            reconcileExternalPresetsJsonLocked();
+        }
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "RawLab: skipped unreadable %s after backup restore: %s\n",
+                     platform::pathToUtf8(jsonPath.filename()).c_str(), e.what());
+        try {
+            recordCurrentFingerprint();
+        } catch (...) {
+        }
+    }
 }
 
 StoreBackupResult EditStoreSqlite::backupIfDue(const std::string& dateOverride) const noexcept {
@@ -402,14 +466,36 @@ StoreBackupResult EditStoreSqlite::backupIfDue(const std::string& dateOverride) 
 }
 
 StoreRecoveryNotice EditStoreSqlite::takeRecoveryNotice() {
-    std::lock_guard<std::mutex> noticeLk(recoveryNoticeMutex_);
-    StoreRecoveryNotice out = pendingRecoveryNotice_;
-    pendingRecoveryNotice_ = StoreRecoveryNotice{};
+    std::lock_guard<std::mutex> lk(editsMutex_);
+    ScopedFileLock fileLock(editsLockPath_);
+    StoreRecoveryNotice out;
+    executeWithEditsCorruptRecoveryLocked([&]() {
+        const std::string raw = getMetaValue(editsDb_, kPendingRecoveryNoticeMetaKey);
+        if (raw.empty()) return;
+        {
+            SqliteTx tx(editsDb_);
+            SqliteStmt del(editsDb_, "DELETE FROM store_meta WHERE key = ?1;");
+            del.bindText(1, kPendingRecoveryNoticeMetaKey);
+            del.stepDone(editsDb_);
+            tx.commit();
+        }
+        try {
+            const Json j = Json::parse(raw);
+            if (j.is_object()) {
+                out.hasNotice = true;
+                out.recoveredFromBackup = j.value("recovered_from_backup", false);
+                out.backupDate = j.value("backup_date", std::string());
+                out.quarantinedFile = j.value("quarantined_file", std::string());
+            }
+        } catch (...) {
+        }
+    });
     return out;
 }
 
-void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
+void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate, const CorruptRecoveryOutcome* externalRecovery) {
     validateEditsControlledPathsLocked();
+    closeIfDiskFileReplaced(editsDbPath_, editsDb_, editsDbDev_, editsDbIno_, editsDbIdValid_);
     if (editsDb_) {
         return;
     }
@@ -425,51 +511,67 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
         throw StoreError(3, "io_error", "Cannot stat edits.db: " + ec.message());
     }
 
+    std::optional<CorruptRecoveryOutcome> recovery;
+    if (externalRecovery) recovery = *externalRecovery;
+
     bool schemaReady = false;
     std::string openErr;
     const DbOpenOutcome openOutcome = openAndValidateStoreDb(
         editsDbPath_, true, noCkptOnClose_, existedBeforeOpen, editsDb_, schemaReady, openErr);
+    if (openOutcome == DbOpenOutcome::UnsupportedVersion) {
+        throw StoreError(4, "unsupported", openErr);
+    }
     if (openOutcome == DbOpenOutcome::FailedIo) {
         throw StoreError(3, "io_error", "Cannot open edits.db: " + openErr);
     }
     if (openOutcome == DbOpenOutcome::Corrupt) {
-        existedBeforeOpen = recoverCorruptDbLocked(
+        recovery = recoverCorruptDbLocked(
             editsDbPath_, editsNotifyPath_, editsDb_, StoreDomain::Edits, lastSummary_.quarantinedEditsPath);
+        existedBeforeOpen = recovery->restoredFromBackup;
         if (openAndValidateStoreDb(
                 editsDbPath_, true, noCkptOnClose_, existedBeforeOpen, editsDb_, schemaReady, openErr)
             != DbOpenOutcome::Ok) {
             throw StoreError(6, "output_io_error", "Failed to initialize edits.db after quarantine: " + openErr);
         }
     }
+    recordOpenFileIdentity(editsDbPath_, editsDbDev_, editsDbIno_, editsDbIdValid_);
 
-    if (schemaReady && (!allowMigrate || getMetaValue(editsDb_, "legacy_migrated") == "1")) {
-        return;
+    const bool effectiveAllowMigrate = allowMigrate && !(recovery.has_value() && recovery->restoredFromBackup);
+    if (!(schemaReady && (!effectiveAllowMigrate || getMetaValue(editsDb_, "legacy_migrated") == "1"))) {
+        const uint64_t prevNotifySeq = existedBeforeOpen ? 0u : readNotifyFileSequence(editsNotifyPath_);
+        SqliteTx tx(editsDb_);
+        bool upgradedFromV1 = false;
+        bool upgradedColumns = false;
+        createEditsSchemaAndCheckColumns(editsDb_, upgradedFromV1, upgradedColumns);
+        if (prevNotifySeq > 0u) {
+            setMetaValue(editsDb_, "notify_seq", std::to_string(prevNotifySeq));
+        }
+
+        std::optional<uint64_t> migratedSeq;
+        if (effectiveAllowMigrate && getMetaValue(editsDb_, "legacy_migrated") != "1") {
+            migrateLegacyEditsInTxLocked();
+            migratedSeq = bumpNotifySeqInTxLocked(editsDb_);
+        } else if (upgradedFromV1 || upgradedColumns || prevNotifySeq > 0u) {
+            migratedSeq = bumpNotifySeqInTxLocked(editsDb_);
+        }
+        tx.commit();
+        if (migratedSeq.has_value()) {
+            writeNotifyFileLocked(editsNotifyPath_, *migratedSeq);
+        }
     }
 
-    const uint64_t prevNotifySeq = existedBeforeOpen ? 0u : readNotifyFileSequence(editsNotifyPath_);
-    SqliteTx tx(editsDb_);
-    bool upgradedFromV1 = false;
-    bool upgradedColumns = false;
-    createEditsSchemaAndCheckColumns(editsDb_, upgradedFromV1, upgradedColumns);
-    if (prevNotifySeq > 0u) {
-        setMetaValue(editsDb_, "notify_seq", std::to_string(prevNotifySeq));
-    }
-
-    std::optional<uint64_t> migratedSeq;
-    if (allowMigrate && getMetaValue(editsDb_, "legacy_migrated") != "1") {
-        migrateLegacyEditsInTxLocked();
-        migratedSeq = bumpNotifySeqInTxLocked(editsDb_);
-    } else if (upgradedFromV1 || upgradedColumns || prevNotifySeq > 0u) {
-        migratedSeq = bumpNotifySeqInTxLocked(editsDb_);
-    }
-    tx.commit();
-    if (migratedSeq.has_value()) {
-        writeNotifyFileLocked(editsNotifyPath_, *migratedSeq);
+    if (recovery.has_value()) {
+        if (recovery->restoredFromBackup) {
+            reconcileExternalJsonAfterBackupRestoreLocked(StoreDomain::Edits, recovery->backupPath);
+        }
+        writePendingRecoveryNoticeInDb(
+            editsDb_, recovery->restoredFromBackup, recovery->backupDate, recovery->quarantinedFile);
     }
 }
 
-void EditStoreSqlite::ensurePresetsOpenLocked(bool allowMigrate) {
+void EditStoreSqlite::ensurePresetsOpenLocked(bool allowMigrate, const CorruptRecoveryOutcome* externalRecovery) {
     validatePresetsControlledPathsLocked();
+    closeIfDiskFileReplaced(presetsDbPath_, presetsDb_, presetsDbDev_, presetsDbIno_, presetsDbIdValid_);
     if (presetsDb_) {
         return;
     }
@@ -485,69 +587,64 @@ void EditStoreSqlite::ensurePresetsOpenLocked(bool allowMigrate) {
         throw StoreError(3, "io_error", "Cannot stat presets.db: " + ec.message());
     }
 
+    std::optional<CorruptRecoveryOutcome> recovery;
+    if (externalRecovery) recovery = *externalRecovery;
+
     bool schemaReady = false;
     std::string openErr;
     const DbOpenOutcome openOutcome = openAndValidateStoreDb(
         presetsDbPath_, false, noCkptOnClose_, existedBeforeOpen, presetsDb_, schemaReady, openErr);
+    if (openOutcome == DbOpenOutcome::UnsupportedVersion) {
+        throw StoreError(4, "unsupported", openErr);
+    }
     if (openOutcome == DbOpenOutcome::FailedIo) {
         throw StoreError(3, "io_error", "Cannot open presets.db: " + openErr);
     }
     if (openOutcome == DbOpenOutcome::Corrupt) {
-        existedBeforeOpen = recoverCorruptDbLocked(
+        recovery = recoverCorruptDbLocked(
             presetsDbPath_, presetsNotifyPath_, presetsDb_, StoreDomain::Presets, lastSummary_.quarantinedPresetsPath);
+        existedBeforeOpen = recovery->restoredFromBackup;
         if (openAndValidateStoreDb(
                 presetsDbPath_, false, noCkptOnClose_, existedBeforeOpen, presetsDb_, schemaReady, openErr)
             != DbOpenOutcome::Ok) {
             throw StoreError(6, "output_io_error", "Failed to initialize presets.db after quarantine: " + openErr);
         }
     }
+    recordOpenFileIdentity(presetsDbPath_, presetsDbDev_, presetsDbIno_, presetsDbIdValid_);
 
-    if (schemaReady && (!allowMigrate || getMetaValue(presetsDb_, "legacy_migrated") == "1")) {
-        return;
-    }
+    const bool effectiveAllowMigrate = allowMigrate && !(recovery.has_value() && recovery->restoredFromBackup);
+    if (!(schemaReady && (!effectiveAllowMigrate || getMetaValue(presetsDb_, "legacy_migrated") == "1"))) {
+        const uint64_t prevNotifySeq = existedBeforeOpen ? 0u : readNotifyFileSequence(presetsNotifyPath_);
+        SqliteTx tx(presetsDb_);
+        execSql(presetsDb_,
+            "CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+            "CREATE TABLE IF NOT EXISTS presets ("
+            "  id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL,"
+            "  updated_at INTEGER NOT NULL, payload_json TEXT NOT NULL,"
+            "  is_unusable INTEGER NOT NULL DEFAULT 0, raw_unusable_json TEXT);"
+            "CREATE INDEX IF NOT EXISTS idx_presets_name ON presets(name);"
+            "CREATE INDEX IF NOT EXISTS idx_presets_unusable_name ON presets(is_unusable, name);"
+            "CREATE TABLE IF NOT EXISTS retired_preset_ids (id TEXT PRIMARY KEY);");
 
-    const uint64_t prevNotifySeq = existedBeforeOpen ? 0u : readNotifyFileSequence(presetsNotifyPath_);
-    SqliteTx tx(presetsDb_);
-    execSql(presetsDb_,
-        "CREATE TABLE IF NOT EXISTS store_meta ("
-        "  key TEXT PRIMARY KEY,"
-        "  value TEXT NOT NULL"
-        ");"
-        "CREATE TABLE IF NOT EXISTS presets ("
-        "  id TEXT PRIMARY KEY,"
-        "  name TEXT NOT NULL,"
-        "  created_at INTEGER NOT NULL,"
-        "  updated_at INTEGER NOT NULL,"
-        "  payload_json TEXT NOT NULL,"
-        "  is_unusable INTEGER NOT NULL DEFAULT 0,"
-        "  raw_unusable_json TEXT"
-        ");"
-        "CREATE INDEX IF NOT EXISTS idx_presets_name ON presets(name);"
-        "CREATE INDEX IF NOT EXISTS idx_presets_unusable_name ON presets(is_unusable, name);"
-        "CREATE TABLE IF NOT EXISTS retired_preset_ids ("
-        "  id TEXT PRIMARY KEY"
-        ");");
+        if (getMetaValue(presetsDb_, "registry_version").empty()) setMetaValue(presetsDb_, "registry_version", "1");
+        if (getMetaValue(presetsDb_, "notify_seq").empty()) setMetaValue(presetsDb_, "notify_seq", "0");
+        if (prevNotifySeq > 0u) setMetaValue(presetsDb_, "notify_seq", std::to_string(prevNotifySeq));
 
-    if (getMetaValue(presetsDb_, "registry_version").empty()) {
-        setMetaValue(presetsDb_, "registry_version", "1");
-    }
-    if (getMetaValue(presetsDb_, "notify_seq").empty()) {
-        setMetaValue(presetsDb_, "notify_seq", "0");
-    }
-    if (prevNotifySeq > 0u) {
-        setMetaValue(presetsDb_, "notify_seq", std::to_string(prevNotifySeq));
+        std::optional<uint64_t> migratedSeq;
+        if (effectiveAllowMigrate && getMetaValue(presetsDb_, "legacy_migrated") != "1") {
+            migrateLegacyPresetsInTxLocked();
+            migratedSeq = bumpNotifySeqInTxLocked(presetsDb_);
+        } else if (prevNotifySeq > 0u) {
+            migratedSeq = bumpNotifySeqInTxLocked(presetsDb_);
+        }
+        tx.commit();
+        if (migratedSeq.has_value()) {
+            writeNotifyFileLocked(presetsNotifyPath_, *migratedSeq);
+        }
     }
 
-    std::optional<uint64_t> migratedSeq;
-    if (allowMigrate && getMetaValue(presetsDb_, "legacy_migrated") != "1") {
-        migrateLegacyPresetsInTxLocked();
-        migratedSeq = bumpNotifySeqInTxLocked(presetsDb_);
-    } else if (prevNotifySeq > 0u) {
-        migratedSeq = bumpNotifySeqInTxLocked(presetsDb_);
-    }
-    tx.commit();
-    if (migratedSeq.has_value()) {
-        writeNotifyFileLocked(presetsNotifyPath_, *migratedSeq);
+    if (recovery.has_value() && recovery->restoredFromBackup) {
+        reconcileExternalJsonAfterBackupRestoreLocked(StoreDomain::Presets, recovery->backupPath);
     }
 }
 
@@ -575,6 +672,8 @@ void EditStoreSqlite::executeWithEditsCorruptRecoveryLocked(const std::function<
         fn();
     } catch (const SqliteCorruptError&) {
         closeDbHandleQuietly(editsDb_);
+        clearProcessQuickChecked(OpenFileIdentity{editsDbIdValid_, editsDbDev_, editsDbIno_});
+        editsDbIdValid_ = false;
         std::error_code ec;
         const bool existsNow = std::filesystem::exists(editsDbPath_, ec);
         if (ec) throw StoreError(3, "io_error", "Cannot stat edits.db: " + ec.message());
@@ -583,13 +682,14 @@ void EditStoreSqlite::executeWithEditsCorruptRecoveryLocked(const std::function<
         const DbOpenOutcome recheck = existsNow
             ? openAndValidateStoreDb(editsDbPath_, true, noCkptOnClose_, true, editsDb_, ready, openErr)
             : DbOpenOutcome::Corrupt;
-        if (recheck == DbOpenOutcome::FailedIo) {
-            throw StoreError(3, "io_error", "Cannot reopen edits.db: " + openErr);
-        }
-        if (recheck == DbOpenOutcome::Corrupt) {
-            const bool restored = recoverCorruptDbLocked(
+        if (recheck == DbOpenOutcome::UnsupportedVersion) throw StoreError(4, "unsupported", openErr);
+        if (recheck == DbOpenOutcome::FailedIo) throw StoreError(3, "io_error", "Cannot reopen edits.db: " + openErr);
+        if (recheck == DbOpenOutcome::Ok) {
+            recordOpenFileIdentity(editsDbPath_, editsDbDev_, editsDbIno_, editsDbIdValid_);
+        } else {
+            const auto rec = recoverCorruptDbLocked(
                 editsDbPath_, editsNotifyPath_, editsDb_, StoreDomain::Edits, lastSummary_.quarantinedEditsPath);
-            ensureEditsOpenLocked(!restored);
+            ensureEditsOpenLocked(!rec.restoredFromBackup, &rec);
         }
         fn();
     }
@@ -601,6 +701,8 @@ void EditStoreSqlite::executeWithPresetsCorruptRecoveryLocked(const std::functio
         fn();
     } catch (const SqliteCorruptError&) {
         closeDbHandleQuietly(presetsDb_);
+        clearProcessQuickChecked(OpenFileIdentity{presetsDbIdValid_, presetsDbDev_, presetsDbIno_});
+        presetsDbIdValid_ = false;
         std::error_code ec;
         const bool existsNow = std::filesystem::exists(presetsDbPath_, ec);
         if (ec) throw StoreError(3, "io_error", "Cannot stat presets.db: " + ec.message());
@@ -609,13 +711,14 @@ void EditStoreSqlite::executeWithPresetsCorruptRecoveryLocked(const std::functio
         const DbOpenOutcome recheck = existsNow
             ? openAndValidateStoreDb(presetsDbPath_, false, noCkptOnClose_, true, presetsDb_, ready, openErr)
             : DbOpenOutcome::Corrupt;
-        if (recheck == DbOpenOutcome::FailedIo) {
-            throw StoreError(3, "io_error", "Cannot reopen presets.db: " + openErr);
-        }
-        if (recheck == DbOpenOutcome::Corrupt) {
-            const bool restored = recoverCorruptDbLocked(
+        if (recheck == DbOpenOutcome::UnsupportedVersion) throw StoreError(4, "unsupported", openErr);
+        if (recheck == DbOpenOutcome::FailedIo) throw StoreError(3, "io_error", "Cannot reopen presets.db: " + openErr);
+        if (recheck == DbOpenOutcome::Ok) {
+            recordOpenFileIdentity(presetsDbPath_, presetsDbDev_, presetsDbIno_, presetsDbIdValid_);
+        } else {
+            const auto rec = recoverCorruptDbLocked(
                 presetsDbPath_, presetsNotifyPath_, presetsDb_, StoreDomain::Presets, lastSummary_.quarantinedPresetsPath);
-            ensurePresetsOpenLocked(!restored);
+            ensurePresetsOpenLocked(!rec.restoredFromBackup, &rec);
         }
         fn();
     }

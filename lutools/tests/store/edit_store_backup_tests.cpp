@@ -1,5 +1,6 @@
 #include "domain/store/edit_store_backup.h"
 #include "domain/store/edit_store_sqlite.h"
+#include "domain/store/edit_store_sqlite_raii.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
@@ -10,10 +11,13 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -485,7 +489,7 @@ void testCorruptLatestBackupFallbackAndAllBadFallback() {
     }
 }
 
-// 10. 恢复后，旧 edits.json 里有而备份里没有的记录不得回来。
+// 10. 恢复后，旧版迁移残留的 edits.json 里已删除记录不得回来；备份后新写进 edits.json 的编辑能捡回且不覆盖恢复后新改、超 128 条全部保留。
 void testRestoreFromBackupNeverReimportsLegacyEditsJson() {
     TempDirGuard guard("rawlab-backup-no-legacy-reimport");
     const auto dataDir = guard.dir / pathFromUtf8("data");
@@ -499,14 +503,15 @@ void testRestoreFromBackupNeverReimportsLegacyEditsJson() {
         }
     })";
 
+    // 先按真实升级流程从旧 edits.json 迁移，再删掉旧照片并备份，保证 edits.json 指纹与备份一致。
+    writeRaw(dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.json"), oldLegacyJson);
     {
         auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        assert(store->deleteEdit("/Legacy/Ancient.ARW", false, true));
         store->upsertEdit("/Backup/Current.ARW", makeEditRecord("/Backup/Current.ARW", 0.3));
         assert(store->backupIfDue("2027-01-04").edits.status == BackupStatus::Created);
     }
 
-    // 放回一份很早以前的 edits.json，然后写坏 edits.db。
-    writeRaw(dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.json"), oldLegacyJson);
     writeRaw(dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db"), "BAD_DB");
 
     auto reopened = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
@@ -519,9 +524,8 @@ void testRestoreFromBackupNeverReimportsLegacyEditsJson() {
     assert(!reopened->getEdit("/Legacy/Ancient.ARW", false, e));
 }
 
-// 11. 两个进程同时打开坏库：只恢复一次，两边都能读写。
+// 11. 两个进程（Windows 上为两个并发连接线程）同时打开坏库：只恢复一次，两边都能读写。
 void testTwoProcessesSimultaneousCorruptRecovery() {
-#if !defined(_WIN32)
     TempDirGuard guard("rawlab-backup-two-procs");
     const auto dataDir = guard.dir / pathFromUtf8("data");
     {
@@ -531,6 +535,7 @@ void testTwoProcessesSimultaneousCorruptRecovery() {
     }
     writeRaw(dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db"), "CORRUPT_FOR_TWO_PROCS");
 
+#if !defined(_WIN32)
     int startPipe[2];
     assert(::pipe(startPipe) == 0);
     std::vector<pid_t> pids;
@@ -567,6 +572,43 @@ void testTwoProcessesSimultaneousCorruptRecovery() {
         assert(::waitpid(pid, &status, 0) == pid);
         assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     }
+#else
+    std::mutex m;
+    std::condition_variable cv;
+    int ready = 0;
+    bool go = false;
+    std::atomic<int> failures{0};
+    std::vector<std::thread> workers;
+    for (int p = 0; p < 2; ++p) {
+        workers.emplace_back([&, p]() {
+            {
+                std::unique_lock<std::mutex> lk(m);
+                ++ready;
+                cv.notify_all();
+                cv.wait(lk, [&]() { return go; });
+            }
+            try {
+                auto s = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
+                EditRecordEntry base;
+                if (!s->getEdit("/Shared/Base.ARW", false, base)) failures.fetch_add(1);
+                const std::string key = "/Shared/Proc_" + std::to_string(p) + ".ARW";
+                s->upsertEdit(key, makeEditRecord(key, 0.2 * (p + 1)));
+                EditRecordEntry written;
+                if (!s->getEdit(key, false, written)) failures.fetch_add(1);
+            } catch (...) {
+                failures.fetch_add(1);
+            }
+        });
+    }
+    {
+        std::unique_lock<std::mutex> lk(m);
+        cv.wait(lk, [&]() { return ready == 2; });
+        go = true;
+    }
+    cv.notify_all();
+    for (auto& w : workers) w.join();
+    assert(failures.load() == 0);
+#endif
 
     assert(countCorruptFiles(dataDir / pathFromUtf8("Edits"), "edits.db") == 1);
     auto verify = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
@@ -574,7 +616,6 @@ void testTwoProcessesSimultaneousCorruptRecovery() {
     assert(verify->getEdit("/Shared/Base.ARW", false, e));
     assert(verify->getEdit("/Shared/Proc_0.ARW", false, e));
     assert(verify->getEdit("/Shared/Proc_1.ARW", false, e));
-#endif
 }
 
 // 12. 文件夹名含中文（奇数字节/生僻字）和表情符号，以及 C API 往返与后台线程调用。
@@ -805,7 +846,745 @@ void testUnreadableDbDoesNotQuarantineOrLoseData() {
     assert(presetsListed.at("presets").size() == 6);
 }
 
-// 14. 5 万条记录大库备份用时基准。
+// 14. 读到一半出错（短读）与更高版本库：原文件逐字节不变，无 .corrupt-*，报错清晰。
+void testShortReadAndFutureVersionNeverQuarantineOrModifyDb() {
+    // 14a. 文件长度 >= 100 字节但读到一半只返回 40 字节：当作 IO 失败，不挪走原库。
+    {
+        TempDirGuard guard("rawlab-backup-short-read");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        const auto editsDb = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+        {
+            auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+            store->upsertEdit("/ShortRead/A.ARW", makeEditRecord("/ShortRead/A.ARW", 0.4));
+            assert(store->backupIfDue("2027-01-01").edits.status == BackupStatus::Created);
+        }
+        const std::string bytesBefore = readRaw(editsDb);
+        auto shortReadHook = [](const std::filesystem::path&, char* buf, size_t cap, bool& outIoErr) -> int {
+            outIoErr = false;
+            const size_t n = std::min<size_t>(cap, 40u);
+            std::memset(buf, 'X', n);
+            return static_cast<int>(n);
+        };
+        setHeaderReadHookForTesting(shortReadHook);
+        bool threw = false;
+        std::string errMsg;
+        try {
+            (void)EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        } catch (const StoreError& e) {
+            threw = true;
+            errMsg = e.what();
+        }
+        setHeaderReadHookForTesting(nullptr);
+        assert(threw);
+        assert(errMsg.find("Short read") != std::string::npos);
+        assert(countCorruptFiles(dataDir / pathFromUtf8("Edits"), "edits.db") == 0);
+        assert(readRaw(editsDb) == bytesBefore);
+    }
+
+    // 14b. schema_version > 2 与 registry_version > 1：报不支持的更新版本，原库逐字节不变，不写 .notify。
+    {
+        TempDirGuard guard("rawlab-backup-future-ver");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        const auto editsDb = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+        const auto presetsDb = dataDir / pathFromUtf8("Presets") / pathFromUtf8("presets.db");
+        const auto editsNotify = dataDir / pathFromUtf8("Edits") / pathFromUtf8(".edits.notify");
+        {
+            auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+            store->upsertEdit("/Future/A.ARW", makeEditRecord("/Future/A.ARW", 0.25));
+            (void)store->upsertPresetJson(makePresetRequest("55555555-5555-4555-8555-555555555555", "FutureP", 0.1));
+            assert(store->backupIfDue("2027-01-01").edits.status == BackupStatus::Created);
+        }
+        auto bumpMetaVersion = [](const std::filesystem::path& p, const char* key, const char* val) {
+            sqlite3* db = nullptr;
+            assert(sqlite3_open_v2(pathToUtf8(p).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+            assert(sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_stmt* st = nullptr;
+            assert(sqlite3_prepare_v2(db, "UPDATE store_meta SET value=?1 WHERE key=?2;", -1, &st, nullptr) == SQLITE_OK);
+            sqlite3_bind_text(st, 1, val, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, key, -1, SQLITE_TRANSIENT);
+            assert(sqlite3_step(st) == SQLITE_DONE);
+            sqlite3_finalize(st);
+            assert(sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_close_v2(db);
+        };
+        bumpMetaVersion(editsDb, "schema_version", "9");
+        bumpMetaVersion(presetsDb, "registry_version", "9");
+
+        const std::string editsBytesBefore = readRaw(editsDb);
+        const std::string presetsBytesBefore = readRaw(presetsDb);
+        const uint64_t notifyBefore = readNotifyFileSequence(editsNotify);
+
+        bool editsUnsupported = false;
+        try {
+            (void)EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        } catch (const StoreError& e) {
+            editsUnsupported = (e.status == 4 && std::string(e.what()).find("schema_version=9") != std::string::npos);
+        }
+        assert(editsUnsupported);
+        assert(countCorruptFiles(dataDir / pathFromUtf8("Edits"), "edits.db") == 0);
+        assert(readRaw(editsDb) == editsBytesBefore);
+        assert(readNotifyFileSequence(editsNotify) == notifyBefore);
+
+        bool presetsUnsupported = false;
+        try {
+            (void)EditStoreSqlite::openPresetsOnly(dataDir, StorePlatform::MacOS);
+        } catch (const StoreError& e) {
+            presetsUnsupported = (e.status == 4 && std::string(e.what()).find("registry_version=9") != std::string::npos);
+        }
+        assert(presetsUnsupported);
+        assert(countCorruptFiles(dataDir / pathFromUtf8("Presets"), "presets.db") == 0);
+        assert(readRaw(presetsDb) == presetsBytesBefore);
+    }
+}
+
+// 15. 有好备份但临时文件写不出来：坏库留在原地不建空库；目录恢复可写后再开能恢复。
+void testStagingFailurePreservesCorruptDbAndRecoversLater() {
+#if !defined(_WIN32)
+    if (::geteuid() == 0) return;
+    TempDirGuard guard("rawlab-backup-stage-fail");
+    const auto dataDir = guard.dir / pathFromUtf8("data");
+    const auto editsDir = dataDir / pathFromUtf8("Edits");
+    const auto editsDb = editsDir / pathFromUtf8("edits.db");
+    {
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        store->upsertEdit("/Stage/Keep.ARW", makeEditRecord("/Stage/Keep.ARW", 0.55));
+        assert(store->backupIfDue("2027-01-02").edits.status == BackupStatus::Created);
+    }
+    const std::string badBytes = "CORRUPT_WHILE_DIR_READONLY";
+    writeRaw(editsDb, badBytes);
+    // Edits/ 只读而 .edits.lock 可写：拿锁成功，但新建 .restore-*.tmp 必然失败。
+    assert(::chmod(editsDir.c_str(), 0555) == 0);
+    bool threw = false;
+    try {
+        (void)EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+    } catch (const StoreError&) {
+        threw = true;
+    }
+    assert(threw);
+    assert(countCorruptFiles(editsDir, "edits.db") == 0);
+    assert(readRaw(editsDb) == badBytes);
+
+    // 恢复目录权限后再次打开：自动从 2027-01-02 备份恢复。
+    assert(::chmod(editsDir.c_str(), 0755) == 0);
+    auto recovered = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+    EditRecordEntry e;
+    assert(recovered->getEdit("/Stage/Keep.ARW", false, e));
+    const auto notice = recovered->takeRecoveryNotice();
+    assert(notice.hasNotice && notice.recoveredFromBackup && notice.backupDate == "2027-01-02");
+#endif
+}
+
+// 16. 恢复后按修改时间决定是否并入 edits.json/presets.json，并保留超 128 条；坏 JSON 不影响恢复。
+void testBackupRestoreReconcilesJsonAndPreservesOver128Records() {
+    TempDirGuard guard("rawlab-backup-reconcile-json");
+    const auto dataDir = guard.dir / pathFromUtf8("data");
+    const auto editsDb = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+    const auto editsJson = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.json");
+    std::filesystem::path editsBakPath;
+    {
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        seedManyEdits(editsDb, 150);
+        store->upsertEdit("/Over128/Anchor.ARW", makeEditRecord("/Over128/Anchor.ARW", 0.3));
+        const auto res = store->backupIfDue("2027-01-04");
+        assert(res.edits.status == BackupStatus::Created);
+        editsBakPath = pathFromUtf8(res.edits.backupPath);
+
+        // 1) edits.json 比备份新：备份后写进文件的编辑捡回来，同时覆盖同路径旧值，并保留超 128 条。
+        const std::string postBackupJson = R"({
+            "version": 1,
+            "records": {
+                "/PostBackup/FromJson.ARW": {
+                    "identity": {"path": "/PostBackup/FromJson.ARW", "size": 512, "modified": 760000000.0, "fileNumber": 77},
+                    "state": {"filmID": "builtin:astia", "settings": {"settingsVersion": 2, "exposure": 0.85}}
+                },
+                "/Over128/Anchor.ARW": {
+                    "identity": {"path": "/Over128/Anchor.ARW", "size": 512, "modified": 760000000.0, "fileNumber": 78},
+                    "state": {"filmID": "builtin:provia", "settings": {"settingsVersion": 2, "exposure": 0.65}}
+                }
+            }
+        })";
+        writeRaw(editsJson, postBackupJson);
+        std::filesystem::last_write_time(
+            editsJson, std::filesystem::last_write_time(editsBakPath) + std::chrono::seconds(5));
+    }
+
+    writeRaw(editsDb, "CORRUPT_FOR_RECONCILE");
+    {
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        EditRecordEntry pickedUp;
+        assert(store->getEdit("/PostBackup/FromJson.ARW", false, pickedUp));
+        assert(std::abs(Json::parse(pickedUp.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.85) < 1e-9);
+        EditRecordEntry updatedAnchor;
+        assert(store->getEdit("/Over128/Anchor.ARW", false, updatedAnchor));
+        assert(std::abs(Json::parse(updatedAnchor.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.65) < 1e-9);
+
+        // 恢复后再修改一张照片，并调用 bridge 同步另一张照片：刚改的值不被旧 JSON 盖掉，且超 128 条记录全部保留。
+        store->upsertEdit("/PostBackup/FromJson.ARW", makeEditRecord("/PostBackup/FromJson.ARW", 1.4));
+        store->syncEditWithJsonBridge(false, "/PostBackup/BridgePeer.ARW",
+            [](const EditStoreSqlite::EditSyncBridgeContext&) {
+                EditStoreSqlite::EditSyncBridgeUpdate upd;
+                upd.identityJson = R"({"path":"/PostBackup/BridgePeer.ARW","size":1024})";
+                upd.canonicalStateJson = R"({"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.2}})";
+                upd.rawRecordSlice = R"({"identity":{"path":"/PostBackup/BridgePeer.ARW","size":1024},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.2}}})";
+                upd.updatedAtMs = 1700000002000LL;
+                return upd;
+            });
+
+        EditRecordEntry afterSync;
+        assert(store->getEdit("/PostBackup/FromJson.ARW", false, afterSync));
+        assert(std::abs(Json::parse(afterSync.canonicalStateJson).at("settings").at("exposure").get<double>() - 1.4) < 1e-9);
+        const Json listed = Json::parse(store->listEditsJson());
+        assert(listed.at("keys").size() >= 153);
+    }
+
+    // 2) edits.json 比备份旧：恢复出来的内容绝不被旧文件盖掉，且指纹同步后后续 bridge 同步也不会拿旧文件覆盖。
+    const std::string staleOldJson = R"({
+        "version": 1,
+        "records": {
+            "/Over128/Anchor.ARW": {
+                "identity": {"path": "/Over128/Anchor.ARW", "size": 512, "modified": 700000000.0, "fileNumber": 1},
+                "state": {"filmID": "builtin:provia", "settings": {"settingsVersion": 2, "exposure": -1.9}}
+            },
+            "/StaleOnly/ShouldSkip.ARW": {
+                "identity": {"path": "/StaleOnly/ShouldSkip.ARW", "size": 512, "modified": 700000000.0, "fileNumber": 2},
+                "state": {"filmID": "builtin:provia", "settings": {"settingsVersion": 2, "exposure": -1.5}}
+            }
+        }
+    })";
+    writeRaw(editsJson, staleOldJson);
+    std::filesystem::last_write_time(
+        editsJson, std::filesystem::last_write_time(editsBakPath) - std::chrono::seconds(10));
+    writeRaw(editsDb, "CORRUPT_FOR_OLD_JSON");
+    {
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        EditRecordEntry anchor;
+        assert(store->getEdit("/Over128/Anchor.ARW", false, anchor));
+        assert(std::abs(Json::parse(anchor.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.3) < 1e-9);
+        EditRecordEntry stale;
+        assert(!store->getEdit("/StaleOnly/ShouldSkip.ARW", false, stale));
+        store->syncEditWithJsonBridge(false, "/AfterOldJson/New.ARW",
+            [](const EditStoreSqlite::EditSyncBridgeContext&) {
+                EditStoreSqlite::EditSyncBridgeUpdate upd;
+                upd.identityJson = R"({"path":"/AfterOldJson/New.ARW","size":256})";
+                upd.canonicalStateJson = R"({"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.4}})";
+                upd.rawRecordSlice = R"({"identity":{"path":"/AfterOldJson/New.ARW","size":256},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.4}}})";
+                upd.updatedAtMs = 1700000002500LL;
+                return upd;
+            });
+        assert(store->getEdit("/Over128/Anchor.ARW", false, anchor));
+        assert(std::abs(Json::parse(anchor.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.3) < 1e-9);
+    }
+
+    // 3) 坏 edits.json（即使比备份新）也不影响备份恢复，且指纹记下后后续 bridge 同步不被绊倒。
+    writeRaw(editsJson, "{NOT_VALID_JSON");
+    std::filesystem::last_write_time(
+        editsJson, std::filesystem::last_write_time(editsBakPath) + std::chrono::seconds(10));
+    writeRaw(editsDb, "CORRUPT_AGAIN");
+    {
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        EditRecordEntry anchor;
+        assert(store->getEdit("/Over128/Anchor.ARW", false, anchor));
+        store->syncEditWithJsonBridge(false, "/AfterBadJson/New.ARW",
+            [](const EditStoreSqlite::EditSyncBridgeContext&) {
+                EditStoreSqlite::EditSyncBridgeUpdate upd;
+                upd.identityJson = R"({"path":"/AfterBadJson/New.ARW","size":256})";
+                upd.canonicalStateJson = R"({"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.5}})";
+                upd.rawRecordSlice = R"({"identity":{"path":"/AfterBadJson/New.ARW","size":256},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.5}}})";
+                upd.updatedAtMs = 1700000003000LL;
+                return upd;
+            });
+        EditRecordEntry added;
+        assert(store->getEdit("/AfterBadJson/New.ARW", false, added));
+    }
+}
+
+// 17. 双连接同时开着，其一触发恢复后，另一连接检测到 inode 变化自动重开，后续保存进新库。
+void testSecondOpenHandleReopensAfterRecoveryAndWritesToNewDb() {
+#if !defined(_WIN32)
+    TempDirGuard guard("rawlab-backup-inode-reopen");
+    const auto dataDir = guard.dir / pathFromUtf8("data");
+    const auto editsDb = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+    {
+        auto initStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(editsDb).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        assert(sqlite3_exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_stmt* st = nullptr;
+        assert(sqlite3_prepare_v2(db,
+            "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, "
+            "canonical_state_json, unknown_slices_json, is_unusable, deleted_tombstone, updated_at_ms) "
+            "VALUES(?1, ?1, 'macos', '{}', '{\"filmID\":\"builtin:provia\",\"settings\":{\"settingsVersion\":2}}', ?2, 0, 0, 1000);",
+            -1, &st, nullptr) == SQLITE_OK);
+        const std::string padJson = std::string("{\"pad\":\"") + std::string(60000, 'y') + "\"}";
+        for (int i = 0; i < 180; ++i) {
+            const std::string k = "/Inode/Pad_" + std::to_string(i) + ".ARW";
+            sqlite3_bind_text(st, 1, k.c_str(), static_cast<int>(k.size()), SQLITE_TRANSIENT);
+            sqlite3_bind_text(st, 2, padJson.c_str(), static_cast<int>(padJson.size()), SQLITE_TRANSIENT);
+            assert(sqlite3_step(st) == SQLITE_DONE);
+            sqlite3_reset(st);
+        }
+        sqlite3_finalize(st);
+        assert(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK);
+        assert(sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close_v2(db);
+
+        initStore->upsertEdit("/Inode/Base.ARW", makeEditRecord("/Inode/Base.ARW", 0.3));
+        assert(initStore->backupIfDue("2027-01-07").edits.status == BackupStatus::Created);
+    }
+
+    auto storeA = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    auto storeB = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    // 写坏数据页，让 storeA 触发恢复换上新文件（新 inode）。
+    {
+        const uintmax_t sz = std::filesystem::file_size(editsDb);
+        std::fstream f(editsDb, std::ios::binary | std::ios::in | std::ios::out);
+        f.seekp(4096, std::ios::beg);
+        std::string zeros(static_cast<size_t>(sz - 4096), '\0');
+        f.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+        f.flush();
+    }
+    (void)storeA->exportEditsSnapshotJson();
+    // storeB 仍拿着旧连接 fd，此时写入必须自动切换到新库。
+    storeB->upsertEdit("/Inode/FromStoreB.ARW", makeEditRecord("/Inode/FromStoreB.ARW", 0.88));
+
+    auto verify = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    EditRecordEntry eBase, eFromB;
+    assert(verify->getEdit("/Inode/Base.ARW", false, eBase));
+    assert(verify->getEdit("/Inode/FromStoreB.ARW", false, eFromB));
+    assert(std::abs(Json::parse(eFromB.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.88) < 1e-9);
+#endif
+}
+
+// 18. 恢复提示持久化在 store_meta：不取提示的连接先触发恢复并关闭，后续界面连接仍能取到且只取一次。
+void testRecoveryNoticePersistsAcrossConnectionsAndIsOneShot() {
+    TempDirGuard guard("rawlab-backup-persist-notice");
+    const auto dataDir = guard.dir / pathFromUtf8("data");
+    {
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        store->upsertEdit("/Notice/A.ARW", makeEditRecord("/Notice/A.ARW", 0.5));
+        assert(store->backupIfDue("2027-01-09").edits.status == BackupStatus::Created);
+    }
+    writeRaw(dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db"), "CORRUPT_PERSIST_NOTICE");
+
+    // 连接 1（例如后台/CLI/预设端）打开并完成恢复，不调用 takeRecoveryNotice 就关闭。
+    {
+        auto headless = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        EditRecordEntry e;
+        assert(headless->getEdit("/Notice/A.ARW", false, e));
+    }
+
+    // 连接 2（界面端）稍后打开，应取到同一条恢复提示；再取一次或换连接 3 均为空。
+    auto uiStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    const auto n1 = uiStore->takeRecoveryNotice();
+    assert(n1.hasNotice && n1.recoveredFromBackup && n1.backupDate == "2027-01-09");
+    assert(n1.quarantinedFile.rfind("edits.db.corrupt-", 0) == 0);
+    assert(!uiStore->takeRecoveryNotice().hasNotice);
+
+    auto thirdStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    assert(!thirdStore->takeRecoveryNotice().hasNotice);
+}
+
+// 19. 同进程反复打开同一库只执行一次整库 quick_check；清理旧备份时不删刚建那一份。
+void testSingleQuickCheckPerProcessAndPruneProtectsJustCreatedBackup() {
+    TempDirGuard guard("rawlab-backup-qc-and-prune");
+    const auto dataDir = guard.dir / pathFromUtf8("data");
+    {
+        auto store = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        store->upsertEdit("/QC/A.ARW", makeEditRecord("/QC/A.ARW", 0.3));
+    }
+
+    resetProcessQuickCheckCacheForTesting();
+    for (int i = 0; i < 5; ++i) {
+        auto s = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        EditRecordEntry e;
+        assert(s->getEdit("/QC/A.ARW", false, e));
+    }
+    assert(quickCheckRunCountForTesting() == 1);
+
+    // 目录里已有 10 份未来日期备份，此时生成更早日期的当次备份时，刚建的那一份绝不能被清理删掉。
+    auto store = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+    for (int d = 1; d <= 10; ++d) {
+        store->upsertEdit("/QC/F_" + std::to_string(d) + ".ARW", makeEditRecord("/QC/F_" + std::to_string(d) + ".ARW", 0.1 * d));
+        char dateBuf[16];
+        std::snprintf(dateBuf, sizeof(dateBuf), "2028-01-%02d", d);
+        assert(store->backupIfDue(dateBuf).edits.status == BackupStatus::Created);
+    }
+    store->upsertEdit("/QC/JustCreated.ARW", makeEditRecord("/QC/JustCreated.ARW", 0.9));
+    const auto backdated = store->backupIfDue("2027-01-01");
+    assert(backdated.edits.status == BackupStatus::Created);
+    const auto backupsDir = dataDir / pathFromUtf8("Edits") / pathFromUtf8("Backups");
+    assert(std::filesystem::exists(backupsDir / pathFromUtf8("edits-2027-01-01.db")));
+    assert(!std::filesystem::exists(backupsDir / pathFromUtf8("edits-2028-01-01.db")));
+}
+
+// 20. 外部改 edits.json 合并规则：200 条/20 条、无 synced_at 键、Windows 忽略大小写均以库里较新修改为准。
+void testBridgeMergeEditsRespectsNewerDbAndCaseInsensitive() {
+    auto readMetaInt64 = [](const std::filesystem::path& dbPath, const char* key) -> int64_t {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dbPath).c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        sqlite3_stmt* st = nullptr;
+        assert(sqlite3_prepare_v2(db, "SELECT value FROM store_meta WHERE key = ?1;", -1, &st, nullptr) == SQLITE_OK);
+        sqlite3_bind_text(st, 1, key, -1, SQLITE_TRANSIENT);
+        int64_t out = 0;
+        if (sqlite3_step(st) == SQLITE_ROW && sqlite3_column_text(st, 0)) {
+            out = std::stoll(reinterpret_cast<const char*>(sqlite3_column_text(st, 0)));
+        }
+        sqlite3_finalize(st);
+        sqlite3_close(db);
+        return out;
+    };
+
+    // (a) 200 条库 + 128 条 edits.json：第 5 张应用新改、第 10 张外部改文件、第 199 张命令行同步。
+    {
+        TempDirGuard guard("rawlab-merge-200");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        const auto editsDb = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+        const auto editsJson = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.json");
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        for (int i = 1; i <= 128; ++i) {
+            const std::string pk = "/Merge200/P_" + std::to_string(i) + ".ARW";
+            if (i < 128) {
+                store->upsertEdit(pk, Json{
+                    {"identity", {{"path", pk}, {"size", 1024}}},
+                    {"state", {{"filmID", "builtin:provia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 0.01 * i}}}}},
+                    {"updated_at_ms", 1000LL + i},
+                }.dump());
+            } else {
+                store->syncEditWithJsonBridge(false, pk, [&](const EditStoreSqlite::EditSyncBridgeContext&) {
+                    EditStoreSqlite::EditSyncBridgeUpdate u;
+                    u.identityJson = Json{{"path", pk}, {"size", 1024}}.dump();
+                    u.canonicalStateJson = Json{{"filmID", "builtin:provia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 1.28}}}}.dump();
+                    u.rawRecordSlice = Json{{"identity", Json::parse(u.identityJson)}, {"state", Json::parse(u.canonicalStateJson)}}.dump();
+                    u.updatedAtMs = 1000LL + i;
+                    return u;
+                });
+            }
+        }
+        const int64_t syncedAt = readMetaInt64(editsDb, "bridge_json_synced_at_ms");
+        assert(syncedAt > 0);
+        // 补足到 200 条（此时 edits.json 停留在 128 条）。
+        for (int i = 129; i <= 200; ++i) {
+            const std::string pk = "/Merge200/P_" + std::to_string(i) + ".ARW";
+            store->upsertEdit(pk, Json{
+                {"identity", {{"path", pk}, {"size", 1024}}},
+                {"state", {{"filmID", "builtin:provia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 0.005 * i}}}}},
+                {"updated_at_ms", syncedAt + 100 + i},
+            }.dump());
+        }
+        // 第 5 张后来在应用里改过（时间明确晚于写文件时刻）。
+        store->upsertEdit("/Merge200/P_5.ARW", Json{
+            {"identity", {{"path", "/Merge200/P_5.ARW"}, {"size", 1024}}},
+            {"state", {{"filmID", "builtin:velvia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 1.75}}}}},
+            {"updated_at_ms", syncedAt + 5000},
+        }.dump());
+        // 外部修改 edits.json 里的第 10 张（文件里的第 5 张仍是旧值 0.05）。
+        Json diskDoc = Json::parse(readRaw(editsJson));
+        assert(diskDoc.at("records").size() == 128);
+        diskDoc["records"]["/Merge200/P_10.ARW"]["state"]["settings"]["exposure"] = -0.85;
+        writeRaw(editsJson, diskDoc.dump());
+
+        // 从命令行同步第 199 张。
+        store->syncEditWithJsonBridge(false, "/Merge200/P_199.ARW", [&](const EditStoreSqlite::EditSyncBridgeContext&) {
+            EditStoreSqlite::EditSyncBridgeUpdate u;
+            u.identityJson = R"({"path":"/Merge200/P_199.ARW","size":1024})";
+            u.canonicalStateJson = R"({"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.99}})";
+            u.rawRecordSlice = R"({"identity":{"path":"/Merge200/P_199.ARW","size":1024},"state":{"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.99}}})";
+            u.updatedAtMs = syncedAt + 6000;
+            return u;
+        });
+
+        assert(Json::parse(store->listEditsJson()).at("keys").size() == 200);
+        EditRecordEntry e5, e10, e199;
+        assert(store->getEdit("/Merge200/P_5.ARW", false, e5));
+        assert(store->getEdit("/Merge200/P_10.ARW", false, e10));
+        assert(store->getEdit("/Merge200/P_199.ARW", false, e199));
+        assert(std::abs(Json::parse(e5.canonicalStateJson).at("settings").at("exposure").get<double>() - 1.75) < 1e-9);
+        assert(std::abs(Json::parse(e10.canonicalStateJson).at("settings").at("exposure").get<double>() - (-0.85)) < 1e-9);
+        assert(std::abs(Json::parse(e199.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.99) < 1e-9);
+    }
+
+    // (b) 20 条库（<=128）：同步后不仅库里第 5 张保住新值，写出的 edits.json 里第 5 张也更新成应用新值。
+    {
+        TempDirGuard guard("rawlab-merge-20");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        const auto editsDb = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+        const auto editsJson = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.json");
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        for (int i = 1; i <= 20; ++i) {
+            const std::string pk = "/Merge20/P_" + std::to_string(i) + ".ARW";
+            if (i < 20) {
+                store->upsertEdit(pk, Json{
+                    {"identity", {{"path", pk}, {"size", 1024}}},
+                    {"state", {{"filmID", "builtin:provia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 0.01 * i}}}}},
+                    {"updated_at_ms", 1000LL + i},
+                }.dump());
+            } else {
+                store->syncEditWithJsonBridge(false, pk, [&](const EditStoreSqlite::EditSyncBridgeContext&) {
+                    EditStoreSqlite::EditSyncBridgeUpdate u;
+                    u.identityJson = Json{{"path", pk}, {"size", 1024}}.dump();
+                    u.canonicalStateJson = Json{{"filmID", "builtin:provia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 0.2}}}}.dump();
+                    u.rawRecordSlice = Json{{"identity", Json::parse(u.identityJson)}, {"state", Json::parse(u.canonicalStateJson)}}.dump();
+                    u.updatedAtMs = 1020LL;
+                    return u;
+                });
+            }
+        }
+        const int64_t syncedAt = readMetaInt64(editsDb, "bridge_json_synced_at_ms");
+        store->upsertEdit("/Merge20/P_5.ARW", Json{
+            {"identity", {{"path", "/Merge20/P_5.ARW"}, {"size", 1024}}},
+            {"state", {{"filmID", "builtin:velvia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 1.65}}}}},
+            {"updated_at_ms", syncedAt + 5000},
+        }.dump());
+        Json diskDoc = Json::parse(readRaw(editsJson));
+        diskDoc["records"]["/Merge20/P_10.ARW"]["state"]["settings"]["exposure"] = -0.65;
+        writeRaw(editsJson, diskDoc.dump());
+
+        store->syncEditWithJsonBridge(false, "/Merge20/P_19.ARW", [&](const EditStoreSqlite::EditSyncBridgeContext&) {
+            EditStoreSqlite::EditSyncBridgeUpdate u;
+            u.identityJson = R"({"path":"/Merge20/P_19.ARW","size":1024})";
+            u.canonicalStateJson = R"({"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.77}})";
+            u.rawRecordSlice = R"({"identity":{"path":"/Merge20/P_19.ARW","size":1024},"state":{"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.77}}})";
+            u.updatedAtMs = syncedAt + 6000;
+            return u;
+        });
+
+        const Json afterDisk = Json::parse(readRaw(editsJson));
+        assert(afterDisk.at("records").size() == 20);
+        assert(std::abs(afterDisk.at("records").at("/Merge20/P_5.ARW").at("state").at("settings").at("exposure").get<double>() - 1.65) < 1e-9);
+        assert(std::abs(afterDisk.at("records").at("/Merge20/P_10.ARW").at("state").at("settings").at("exposure").get<double>() - (-0.65)) < 1e-9);
+        assert(std::abs(afterDisk.at("records").at("/Merge20/P_19.ARW").at("state").at("settings").at("exposure").get<double>() - 0.77) < 1e-9);
+    }
+
+    // (c) 模拟从 0.20 升级（无 bridge_json_synced_at_ms 键）：应用存过的不被盖掉，从文件导入后未动过的按文件更新。
+    {
+        TempDirGuard guard("rawlab-merge-no-key");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        const auto editsJson = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.json");
+        writeRaw(editsJson, R"({
+            "version": 1,
+            "records": {
+                "/Up/Imported.ARW": {"identity":{"path":"/Up/Imported.ARW","size":1},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.1}}},
+                "/Up/AppEdited.ARW": {"identity":{"path":"/Up/AppEdited.ARW","size":1},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.2}}}
+            }
+        })");
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        // 应用里修改 AppEdited（updated_at_ms > 0），Imported 保持导入时的 0。
+        store->upsertEdit("/Up/AppEdited.ARW", makeEditRecord("/Up/AppEdited.ARW", 1.25));
+        writeRaw(editsJson, R"({
+            "version": 1,
+            "records": {
+                "/Up/Imported.ARW": {"identity":{"path":"/Up/Imported.ARW","size":1},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.9}}},
+                "/Up/AppEdited.ARW": {"identity":{"path":"/Up/AppEdited.ARW","size":1},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":-0.5}}}
+            }
+        })");
+        store->syncEditWithJsonBridge(false, "/Up/Peer.ARW", [](const EditStoreSqlite::EditSyncBridgeContext&) {
+            EditStoreSqlite::EditSyncBridgeUpdate u;
+            u.identityJson = R"({"path":"/Up/Peer.ARW","size":1})";
+            u.canonicalStateJson = R"({"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.3}})";
+            u.rawRecordSlice = R"({"identity":{"path":"/Up/Peer.ARW","size":1},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.3}}})";
+            u.updatedAtMs = 1700000005000LL;
+            return u;
+        });
+        EditRecordEntry eImp, eApp;
+        assert(store->getEdit("/Up/Imported.ARW", false, eImp));
+        assert(store->getEdit("/Up/AppEdited.ARW", false, eApp));
+        assert(std::abs(Json::parse(eImp.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.9) < 1e-9);
+        assert(std::abs(Json::parse(eApp.canonicalStateJson).at("settings").at("exposure").get<double>() - 1.25) < 1e-9);
+    }
+
+    // (d) Windows 路径仅大小写不同时同样以库里较新修改为准，不删除也不产生重复行。
+    {
+        auto makeWinRec = [](const std::string& p, double ev) {
+            return Json{
+                {"Identity", {{"Path", p}, {"Size", 100}}},
+                {"Settings", {{"SettingsVersion", 1}, {"Values", Json::array({100, ev, 6500, 0, 20, -30, 40, 10, 15, 50})}}},
+            };
+        };
+        auto readWinEv = [](const EditRecordEntry& rec) -> double {
+            const Json st = Json::parse(rec.canonicalStateJson).at("settings");
+            return st.contains("exposure") ? st.at("exposure").get<double>() : st.at("Values").at(1).get<double>();
+        };
+        TempDirGuard guard("rawlab-merge-win-case");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        const auto editsDb = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+        const auto editsJson = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.json");
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
+        Json init5 = makeWinRec(R"(C:\Photos\IMG_005.ARW)", 0.1);
+        init5["updated_at_ms"] = 1000LL;
+        store->upsertEdit(R"(C:\Photos\IMG_005.ARW)", init5.dump());
+        store->syncEditWithJsonBridge(true, R"(C:\Photos\IMG_010.ARW)", [&](const EditStoreSqlite::EditSyncBridgeContext&) {
+            EditStoreSqlite::EditSyncBridgeUpdate u;
+            u.identityJson = R"({"Path":"C:\\Photos\\IMG_010.ARW","Size":100})";
+            u.canonicalStateJson = R"({"settings":{"exposure":0.2}})";
+            u.rawRecordSlice = makeWinRec(R"(C:\Photos\IMG_010.ARW)", 0.2).dump();
+            u.updatedAtMs = 1001LL;
+            return u;
+        });
+        const int64_t syncedAt = readMetaInt64(editsDb, "bridge_json_synced_at_ms");
+        Json upd5 = makeWinRec(R"(C:\Photos\IMG_005.ARW)", 1.55);
+        upd5["updated_at_ms"] = syncedAt + 5000;
+        store->upsertEdit(R"(C:\Photos\IMG_005.ARW)", upd5.dump());
+        writeRaw(editsJson, Json{
+            {"Version", 1},
+            {"Records", {
+                {R"(c:\photos\img_005.arw)", makeWinRec(R"(c:\photos\img_005.arw)", -0.3)},
+                {R"(c:\photos\img_010.arw)", makeWinRec(R"(c:\photos\img_010.arw)", -0.7)},
+            }},
+        }.dump());
+        store->syncEditWithJsonBridge(true, R"(C:\Photos\IMG_011.ARW)", [&](const EditStoreSqlite::EditSyncBridgeContext&) {
+            EditStoreSqlite::EditSyncBridgeUpdate u;
+            u.identityJson = R"({"Path":"C:\\Photos\\IMG_011.ARW","Size":100})";
+            u.canonicalStateJson = R"({"settings":{"exposure":0.4}})";
+            u.rawRecordSlice = makeWinRec(R"(C:\Photos\IMG_011.ARW)", 0.4).dump();
+            u.updatedAtMs = syncedAt + 6000;
+            return u;
+        });
+        assert(Json::parse(store->listEditsJson()).at("keys").size() == 3);
+        EditRecordEntry w5, w10;
+        assert(store->getEdit(R"(c:\photos\img_005.arw)", false, w5));
+        assert(store->getEdit(R"(C:\Photos\IMG_010.ARW)", false, w10));
+        assert(w5.photoKey == R"(C:\Photos\IMG_005.ARW)");
+        assert(std::abs(readWinEv(w5) - 1.55) < 1e-9);
+        assert(std::abs(readWinEv(w10) - (-0.7)) < 1e-9);
+    }
+}
+
+// 21. presets.json 外部合并与备份恢复：保留应用新存预设、按 updated_at 合并、尊重 retired_ids、同名冲突跳过不报错、is_unusable 不重复。
+void testPresetsExternalMergeRetireAndBackupMtime() {
+    auto makePresetEntry = [](const std::string& id, const std::string& name, int64_t created, int64_t updated, double exp) {
+        return Json{
+            {"id", id},
+            {"name", name},
+            {"created_at", created},
+            {"updated_at", updated},
+            {"payload", {
+                {"payload_version", 1},
+                {"scope_version", 1},
+                {"source", {{"identifier", "preset:" + id}, {"is_raw", true}, {"processing_version", 3}, {"recipe", nullptr}}},
+                {"values", {{"light.exposure", exp}}},
+            }},
+        };
+    };
+
+    TempDirGuard guard("rawlab-presets-merge");
+    const auto dataDir = guard.dir / pathFromUtf8("data");
+    const auto presetsDb = dataDir / pathFromUtf8("Presets") / pathFromUtf8("presets.db");
+    const auto presetsJson = dataDir / pathFromUtf8("Presets") / pathFromUtf8("presets.json");
+
+    const std::string idKeep = "11111111-1111-4111-8111-111111111111";
+    const std::string idRetire = "22222222-2222-4222-8222-222222222222";
+    const std::string idDbRetired = "33333333-3333-4333-8333-333333333333";
+    const std::string idConflict = "44444444-4444-4444-8444-444444444444";
+    const std::string idExtNew = "55555555-5555-4555-8555-555555555555";
+    const std::string idApp1 = "66666666-6666-4666-8666-666666666666";
+    const std::string idApp2 = "77777777-7777-4777-8777-777777777777";
+    const std::string idApp3 = "88888888-8888-4888-8888-888888888888";
+    const Json unusableEntry = {{"id", "99999999-9999-4999-8999-999999999999"}, {"name", "FutureV9"}, {"future_only", true}};
+
+    writeRaw(presetsJson, Json{
+        {"registry_version", 1},
+        {"presets", Json::array({
+            makePresetEntry(idKeep, "KeepPreset", 1000, 1000, 0.1),
+            makePresetEntry(idRetire, "RetireMe", 1000, 1000, 0.2),
+            unusableEntry,
+        })},
+        {"retired_ids", Json::array()},
+    }.dump());
+
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    // 应用里新存 3 个预设、把 KeepPreset 更新到更晚的 updated_at=5000，并退役 idDbRetired。
+    PresetCallbacks appCbs;
+    appCbs.clockMillis = []() { return 2000LL; };
+    const std::string actualApp1Id = Json::parse(
+        store->upsertPresetJson(makePresetEntry(idApp1, "AppPreset1", 2000, 2000, 1.1).dump(), appCbs)).at("id").get<std::string>();
+    (void)store->upsertPresetJson(makePresetEntry(idApp2, "AppPreset2", 2000, 2000, 1.2).dump(), appCbs);
+    (void)store->upsertPresetJson(makePresetEntry(idApp3, "AppPreset3", 2000, 2000, 1.3).dump(), appCbs);
+    PresetCallbacks updCbs;
+    updCbs.clockMillis = []() { return 5000LL; };
+    Json keepUpd = makePresetEntry(idKeep, "KeepPreset", 1000, 5000, 0.95);
+    keepUpd["overwrite"] = true;
+    (void)store->upsertPresetJson(keepUpd.dump(), updCbs);
+    store->retirePresetId(idDbRetired);
+
+    // 外部改写 presets.json：KeepPreset 较旧(2000)、idRetire 进 retired_ids、试图复活 idDbRetired、同名不同 id 冲突、新增 ExternalNew。
+    writeRaw(presetsJson, Json{
+        {"registry_version", 1},
+        {"presets", Json::array({
+            makePresetEntry(idKeep, "KeepPreset", 1000, 2000, -0.5),
+            makePresetEntry(idDbRetired, "ResurrectAttempt", 1000, 9000, 0.4),
+            makePresetEntry(idConflict, "AppPreset1", 3000, 9000, -0.9),
+            makePresetEntry(idExtNew, "ExternalNew", 3000, 3000, 0.6),
+            unusableEntry,
+        })},
+        {"retired_ids", Json::array({idRetire})},
+    }.dump());
+
+    PresetCallbacks cbs;
+    const auto saved = store->savePresetWithJsonBridge(
+        "CliSaved", false, false, std::nullopt, true, 3, nullptr, Json{{"light.exposure", 0.35}}, cbs);
+    assert(saved.action == "created");
+
+    std::string outJson;
+    assert(store->getPresetJson("AppPreset1", true, outJson));
+    assert(Json::parse(outJson).at("id") == actualApp1Id);
+    assert(std::abs(Json::parse(outJson).at("payload").at("values").at("light.exposure").get<double>() - 1.1) < 1e-9);
+    assert(store->getPresetJson("AppPreset2", true, outJson));
+    assert(store->getPresetJson("AppPreset3", true, outJson));
+    assert(store->getPresetJson(idKeep, false, outJson));
+    assert(std::abs(Json::parse(outJson).at("payload").at("values").at("light.exposure").get<double>() - 0.95) < 1e-9);
+    assert(!store->getPresetJson(idRetire, false, outJson));
+    assert(!store->getPresetJson(idDbRetired, false, outJson));
+    assert(!store->getPresetJson(idConflict, false, outJson));
+    assert(store->getPresetJson(idExtNew, false, outJson));
+    assert(store->getPresetJson("CliSaved", true, outJson));
+
+    // 验证 is_unusable 条目没有重复。
+    sqlite3* db = nullptr;
+    assert(sqlite3_open_v2(pathToUtf8(presetsDb).c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+    sqlite3_stmt* st = nullptr;
+    assert(sqlite3_prepare_v2(db, "SELECT count(*) FROM presets WHERE is_unusable = 1;", -1, &st, nullptr) == SQLITE_OK);
+    assert(sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) == 1);
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+
+    // 备份恢复时按 presets.json 修改时间判断：比备份旧时不导入，比备份新时合并进来。
+    const auto bakRes = store->backupIfDue("2027-01-11");
+    assert(bakRes.presets.status == BackupStatus::Created);
+    const auto presetsBakPath = pathFromUtf8(bakRes.presets.backupPath);
+    const std::string idPostBak = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const std::string idStaleBak = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    writeRaw(presetsJson, Json{
+        {"registry_version", 1},
+        {"presets", Json::array({makePresetEntry(idStaleBak, "StalePreset", 1000, 1000, 0.2)})},
+        {"retired_ids", Json::array()},
+    }.dump());
+    std::filesystem::last_write_time(
+        presetsJson, std::filesystem::last_write_time(presetsBakPath) - std::chrono::seconds(10));
+    store.reset();
+    writeRaw(presetsDb, "CORRUPT_PRESETS_OLD_JSON");
+    {
+        auto rec = EditStoreSqlite::openPresetsOnly(dataDir, StorePlatform::MacOS);
+        assert(!rec->getPresetJson(idStaleBak, false, outJson));
+        assert(rec->getPresetJson("AppPreset1", true, outJson));
+    }
+
+    writeRaw(presetsJson, Json{
+        {"registry_version", 1},
+        {"presets", Json::array({makePresetEntry(idPostBak, "PostBakPreset", 4000, 4000, 0.8)})},
+        {"retired_ids", Json::array()},
+    }.dump());
+    std::filesystem::last_write_time(
+        presetsJson, std::filesystem::last_write_time(presetsBakPath) + std::chrono::seconds(10));
+    writeRaw(presetsDb, "CORRUPT_PRESETS_NEW_JSON");
+    {
+        auto rec = EditStoreSqlite::openPresetsOnly(dataDir, StorePlatform::MacOS);
+        assert(rec->getPresetJson(idPostBak, false, outJson));
+        assert(rec->getPresetJson("AppPreset1", true, outJson));
+    }
+}
+
+// 22. 5 万条记录大库备份用时基准。
 void testLargeStore50kBackupTiming() {
     TempDirGuard guard("rawlab-backup-50k");
     const auto dataDir = guard.dir / pathFromUtf8("data");
@@ -841,6 +1620,14 @@ int main() {
     testUnicodeEmojiPathAndCApi();
     testPresetsRecoveryAndMidSessionBackupRestore();
     testUnreadableDbDoesNotQuarantineOrLoseData();
+    testShortReadAndFutureVersionNeverQuarantineOrModifyDb();
+    testStagingFailurePreservesCorruptDbAndRecoversLater();
+    testBackupRestoreReconcilesJsonAndPreservesOver128Records();
+    testSecondOpenHandleReopensAfterRecoveryAndWritesToNewDb();
+    testRecoveryNoticePersistsAcrossConnectionsAndIsOneShot();
+    testSingleQuickCheckPerProcessAndPruneProtectsJustCreatedBackup();
+    testBridgeMergeEditsRespectsNewerDbAndCaseInsensitive();
+    testPresetsExternalMergeRetireAndBackupMtime();
     testLargeStore50kBackupTiming();
     std::cout << "edit_store_backup_tests passed\n";
     return 0;

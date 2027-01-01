@@ -78,15 +78,9 @@ int daysInMonth(int year, int month) noexcept {
     return kDays[month - 1];
 }
 
-// 严格匹配 <prefix>-YYYY-MM-DD.db，提取日期部分。
-bool parseBackupFilename(
-    const std::string& filename,
-    const std::string& prefix,
-    std::string& outDate) {
-    const size_t expectedLen = prefix.size() + 1u + 10u + 3u;
-    if (filename.size() != expectedLen) return false;
-    if (filename.compare(0, prefix.size(), prefix) != 0) return false;
-    if (filename[prefix.size()] != '-') return false;
+bool parseBackupFilename(const std::string& filename, const std::string& prefix, std::string& outDate) {
+    if (filename.size() != prefix.size() + 14u) return false;
+    if (filename.compare(0, prefix.size(), prefix) != 0 || filename[prefix.size()] != '-') return false;
     if (filename.compare(filename.size() - 3u, 3u, ".db") != 0) return false;
     const std::string datePart = filename.substr(prefix.size() + 1u, 10u);
     if (!isValidIsoDate(datePart)) return false;
@@ -99,35 +93,31 @@ struct BackupFileEntry {
     std::filesystem::path path;
 };
 
-std::vector<BackupFileEntry> listMatchingBackupFiles(
-    const std::filesystem::path& backupsDir,
-    StoreDomain domain) {
+std::vector<BackupFileEntry> listMatchingBackupFiles(const std::filesystem::path& backupsDir, StoreDomain domain) {
     std::vector<BackupFileEntry> entries;
     std::error_code ec;
     const auto dirSt = std::filesystem::symlink_status(backupsDir, ec);
-    if (ec || !std::filesystem::exists(dirSt) || std::filesystem::is_symlink(dirSt) ||
-        !std::filesystem::is_directory(dirSt)) {
+    if (ec || !std::filesystem::exists(dirSt) || std::filesystem::is_symlink(dirSt) || !std::filesystem::is_directory(dirSt)) {
         return entries;
     }
-
     const std::string prefix = backupPrefixForDomain(domain);
     for (const auto& item : std::filesystem::directory_iterator(backupsDir, ec)) {
         if (ec) break;
         std::error_code itemEc;
         const auto itemSt = std::filesystem::symlink_status(item.path(), itemEc);
-        if (itemEc || std::filesystem::is_symlink(itemSt) || !std::filesystem::is_regular_file(itemSt)) {
-            continue;
-        }
-        const std::string name = platform::pathToUtf8(item.path().filename());
+        if (itemEc || std::filesystem::is_symlink(itemSt) || !std::filesystem::is_regular_file(itemSt)) continue;
         std::string date;
-        if (parseBackupFilename(name, prefix, date)) {
+        if (parseBackupFilename(platform::pathToUtf8(item.path().filename()), prefix, date)) {
             entries.push_back(BackupFileEntry{std::move(date), item.path()});
         }
     }
     return entries;
 }
 
-void pruneOldBackups(const std::filesystem::path& backupsDir, StoreDomain domain) noexcept {
+void pruneOldBackups(
+    const std::filesystem::path& backupsDir,
+    StoreDomain domain,
+    const std::filesystem::path& protectedPath) noexcept {
     try {
         auto entries = listMatchingBackupFiles(backupsDir, domain);
         if (entries.size() <= kDailyBackupKeepCount) {
@@ -136,12 +126,46 @@ void pruneOldBackups(const std::filesystem::path& backupsDir, StoreDomain domain
         std::sort(entries.begin(), entries.end(), [](const BackupFileEntry& a, const BackupFileEntry& b) {
             return a.date < b.date;
         });
-        const size_t toDelete = entries.size() - kDailyBackupKeepCount;
-        for (size_t i = 0; i < toDelete; ++i) {
+        size_t toDelete = entries.size() - kDailyBackupKeepCount;
+        for (const auto& entry : entries) {
+            if (toDelete == 0) break;
+            // 绝不删除本次刚生成的备份文件。
+            if (!protectedPath.empty() && entry.path == protectedPath) {
+                continue;
+            }
             std::error_code ec;
-            std::filesystem::remove(entries[i].path, ec);
+            std::filesystem::remove(entry.path, ec);
+            --toDelete;
         }
     } catch (...) {
+    }
+}
+
+bool hasSufficientBackupSpace(
+    const std::filesystem::path& dbPath,
+    const std::filesystem::path& spaceCheckDir,
+    std::string& outDiag) noexcept {
+    try {
+        std::error_code ec;
+        uint64_t totalBytes = 0;
+        const uintmax_t dbSz = std::filesystem::file_size(dbPath, ec);
+        if (!ec) totalBytes += static_cast<uint64_t>(dbSz);
+        const auto walPath = platform::pathFromUtf8(platform::pathToUtf8(dbPath) + "-wal");
+        const uintmax_t walSz = std::filesystem::file_size(walPath, ec);
+        if (!ec) totalBytes += static_cast<uint64_t>(walSz);
+
+        constexpr uint64_t kReserveBytes = 64ULL * 1024ULL * 1024ULL;
+        const uint64_t requiredBytes = totalBytes * 2ULL + kReserveBytes;
+        const auto sp = std::filesystem::space(spaceCheckDir, ec);
+        if (ec) return true;  // 无法查询余量时不误拦，交给后续写入本身判断。
+        if (sp.available < requiredBytes) {
+            outDiag = "Insufficient disk space for backup (available=" +
+                      std::to_string(sp.available) + ", required=" + std::to_string(requiredBytes) + ")";
+            return false;
+        }
+        return true;
+    } catch (...) {
+        return true;
     }
 }
 
@@ -155,66 +179,41 @@ bool hasExpectedSchema(sqlite3* db, StoreDomain domain) {
         SqliteStmt stReq(db,
             "SELECT count(*) FROM sqlite_master WHERE type='table' "
             "AND name IN ('store_meta','edit_records','processing_migrations');");
-        if (!stReq.stepRow(db) || stReq.colInt(0) != 3) {
-            return false;
-        }
+        if (!stReq.stepRow(db) || stReq.colInt(0) != 3) return false;
         const std::string schemaVer = getMetaValue(db, "schema_version");
         return schemaVer == "1" || schemaVer == "2";
     }
-
     SqliteStmt stReq(db,
         "SELECT count(*) FROM sqlite_master WHERE type='table' "
         "AND name IN ('store_meta','presets','retired_preset_ids');");
-    if (!stReq.stepRow(db) || stReq.colInt(0) != 3) {
-        return false;
-    }
-    return getMetaValue(db, "registry_version") == "1";
+    return stReq.stepRow(db) && stReq.colInt(0) == 3 && getMetaValue(db, "registry_version") == "1";
 }
 
 bool hasNonEmptyRecords(sqlite3* db, StoreDomain domain) {
     if (domain == StoreDomain::Edits) {
-        SqliteStmt stTbl(db,
-            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='edit_records';");
-        if (!stTbl.stepRow(db) || stTbl.colInt(0) != 1) {
-            return false;
-        }
+        SqliteStmt stTbl(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='edit_records';");
+        if (!stTbl.stepRow(db) || stTbl.colInt(0) != 1) return false;
         {
             SqliteStmt stRec(db, "SELECT 1 FROM edit_records WHERE deleted_tombstone = 0 LIMIT 1;");
-            if (stRec.stepRow(db)) {
-                return true;
-            }
+            if (stRec.stepRow(db)) return true;
         }
-        SqliteStmt stSnapTbl(db,
-            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='edit_snapshots';");
+        SqliteStmt stSnapTbl(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='edit_snapshots';");
         if (stSnapTbl.stepRow(db) && stSnapTbl.colInt(0) == 1) {
             SqliteStmt stSnap(db, "SELECT 1 FROM edit_snapshots LIMIT 1;");
-            if (stSnap.stepRow(db)) {
-                return true;
-            }
+            if (stSnap.stepRow(db)) return true;
         }
         return false;
     }
-
-    SqliteStmt stTbl(db,
-        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='presets';");
-    if (!stTbl.stepRow(db) || stTbl.colInt(0) != 1) {
-        return false;
-    }
+    SqliteStmt stTbl(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='presets';");
+    if (!stTbl.stepRow(db) || stTbl.colInt(0) != 1) return false;
     SqliteStmt stPreset(db, "SELECT 1 FROM presets LIMIT 1;");
     return stPreset.stepRow(db);
 }
 
 // 用独立的只读连接打开源库；若 WAL 尚未建立 -shm 导致只读打开被拒，退回到 query_only 连接且关闭时不 checkpoint。
-bool openSourceDbReadOnly(
-    const std::filesystem::path& dbPath,
-    ScopedSqliteDb& outDb,
-    std::string& outErr) {
+bool openSourceDbReadOnly(const std::filesystem::path& dbPath, ScopedSqliteDb& outDb, std::string& outErr) {
     const std::string utf8Path = platform::pathToUtf8(dbPath);
-    int rc = sqlite3_open_v2(
-        utf8Path.c_str(),
-        &outDb.db,
-        SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX,
-        nullptr);
+    int rc = sqlite3_open_v2(utf8Path.c_str(), &outDb.db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr);
     if (rc == SQLITE_OK && outDb.db) {
         try {
             execSql(outDb.db, "PRAGMA busy_timeout=5000;");
@@ -228,12 +227,7 @@ bool openSourceDbReadOnly(
     } else {
         outDb.close();
     }
-
-    rc = sqlite3_open_v2(
-        utf8Path.c_str(),
-        &outDb.db,
-        SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
-        nullptr);
+    rc = sqlite3_open_v2(utf8Path.c_str(), &outDb.db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr);
     if (rc != SQLITE_OK || !outDb.db) {
         outErr = outDb.db ? sqlite3_errmsg(outDb.db) : ("sqlite3_open_v2 failed: " + std::to_string(rc));
         outDb.close();
@@ -251,25 +245,14 @@ bool openSourceDbReadOnly(
     }
 }
 
-enum class PublishOutcome {
-    Published,
-    AlreadyExists,
-    Failed,
-};
+enum class PublishOutcome { Published, AlreadyExists, Failed };
 
-// 将临时备份原子发布到目标名，若目标已存在则不覆盖。
 PublishOutcome publishFileWithoutOverwrite(
-    const std::filesystem::path& tmpPath,
-    const std::filesystem::path& targetPath,
-    std::string& outErr) {
+    const std::filesystem::path& tmpPath, const std::filesystem::path& targetPath, std::string& outErr) {
 #if defined(_WIN32)
-    if (::MoveFileExW(tmpPath.c_str(), targetPath.c_str(), 0) != 0) {
-        return PublishOutcome::Published;
-    }
+    if (::MoveFileExW(tmpPath.c_str(), targetPath.c_str(), 0) != 0) return PublishOutcome::Published;
     const DWORD winErr = ::GetLastError();
-    if (winErr == ERROR_ALREADY_EXISTS || winErr == ERROR_FILE_EXISTS) {
-        return PublishOutcome::AlreadyExists;
-    }
+    if (winErr == ERROR_ALREADY_EXISTS || winErr == ERROR_FILE_EXISTS) return PublishOutcome::AlreadyExists;
     outErr = "MoveFileExW failed with error " + std::to_string(winErr);
     return PublishOutcome::Failed;
 #else
@@ -279,19 +262,13 @@ PublishOutcome publishFileWithoutOverwrite(
         return PublishOutcome::Published;
     }
     const int linkErr = errno;
-    if (linkErr == EEXIST) {
-        return PublishOutcome::AlreadyExists;
-    }
+    if (linkErr == EEXIST) return PublishOutcome::AlreadyExists;
     if (linkErr == EPERM || linkErr == ENOTSUP || linkErr == EOPNOTSUPP || linkErr == EXDEV) {
         std::error_code ec;
         const auto st = std::filesystem::symlink_status(targetPath, ec);
-        if (!ec && std::filesystem::exists(st)) {
-            return PublishOutcome::AlreadyExists;
-        }
+        if (!ec && std::filesystem::exists(st)) return PublishOutcome::AlreadyExists;
         std::filesystem::rename(tmpPath, targetPath, ec);
-        if (!ec) {
-            return PublishOutcome::Published;
-        }
+        if (!ec) return PublishOutcome::Published;
         outErr = "rename fallback failed: " + ec.message();
         return PublishOutcome::Failed;
     }
@@ -300,13 +277,10 @@ PublishOutcome publishFileWithoutOverwrite(
 #endif
 }
 
-bool copyFileBytesBinary(
-    const std::filesystem::path& srcPath,
-    const std::filesystem::path& dstPath) {
+bool copyFileBytesBinary(const std::filesystem::path& srcPath, const std::filesystem::path& dstPath) {
     std::ifstream in(srcPath, std::ios::binary);
-    if (!in) return false;
     std::ofstream out(dstPath, std::ios::binary | std::ios::trunc);
-    if (!out) return false;
+    if (!in || !out) return false;
     char buf[65536];
     while (in) {
         in.read(buf, sizeof(buf));
@@ -320,14 +294,9 @@ bool copyFileBytesBinary(
     return out.good();
 }
 
-bool atomicReplaceFile(
-    const std::filesystem::path& tmpPath,
-    const std::filesystem::path& dstPath) {
+bool atomicReplaceFile(const std::filesystem::path& tmpPath, const std::filesystem::path& dstPath) {
 #if defined(_WIN32)
-    return ::MoveFileExW(
-        tmpPath.c_str(),
-        dstPath.c_str(),
-        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    return ::MoveFileExW(tmpPath.c_str(), dstPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
     std::error_code ec;
     std::filesystem::rename(tmpPath, dstPath, ec);
@@ -393,8 +362,13 @@ bool runOnlineBackupToTempFile(
         return false;
     }
 
-    // 切回独立单文件日志模式，避免备份目录下残留 -wal / -shm。
+    // 切回独立单文件日志模式，避免备份目录下残留 -wal / -shm；顺带清掉未消费的恢复提示键。
     execSql(dstDb.db, "PRAGMA journal_mode=DELETE;");
+    if (domain == StoreDomain::Edits) {
+        SqliteStmt delNotice(dstDb.db, "DELETE FROM store_meta WHERE key = ?1;");
+        delNotice.bindText(1, kPendingRecoveryNoticeMetaKey);
+        delNotice.stepDone(dstDb.db);
+    }
     if (!passesQuickCheck(dstDb.db) || !hasExpectedSchema(dstDb.db, domain)) {
         outErr = "Backup integrity quick_check failed";
         return false;
@@ -586,6 +560,15 @@ DomainBackupResult backupSqliteDatabaseIfDue(
             return res;
         }
 
+        std::string spaceDiag;
+        const std::filesystem::path spaceDir =
+            (!ec && std::filesystem::exists(backupsSt)) ? backupsDir : dbPath.parent_path();
+        if (!hasSufficientBackupSpace(dbPath, spaceDir, spaceDiag)) {
+            res.status = BackupStatus::Failed;
+            res.diagnostic = std::move(spaceDiag);
+            return res;
+        }
+
         std::filesystem::create_directories(backupsDir, ec);
         if (ec) {
             res.status = BackupStatus::Failed;
@@ -619,7 +602,7 @@ DomainBackupResult backupSqliteDatabaseIfDue(
         }
 
         tmpCleanup.active = false;
-        pruneOldBackups(backupsDir, domain);
+        pruneOldBackups(backupsDir, domain, targetPath);
         res.status = BackupStatus::Created;
         res.backupPath = platform::pathToUtf8(targetPath);
         return res;
@@ -634,55 +617,90 @@ DomainBackupResult backupSqliteDatabaseIfDue(
     }
 }
 
-bool tryRestoreDatabaseFromBackup(
+namespace {
+
+enum class CandidateInspect { Valid, Corrupt, Unreadable };
+
+CandidateInspect inspectBackupCandidateReadOnly(const std::filesystem::path& p, StoreDomain domain, std::string& outErr) {
+    const SqliteHeaderProbe probe = probeSqliteHeader100(p, &outErr);
+    if (probe == SqliteHeaderProbe::Corrupt) return CandidateInspect::Corrupt;
+    if (probe == SqliteHeaderProbe::Unreadable) return CandidateInspect::Unreadable;
+
+    ScopedSqliteDb roDb;
+    const std::string utf8 = platform::pathToUtf8(p);
+    const int rc = sqlite3_open_v2(utf8.c_str(), &roDb.db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr);
+    if (rc != SQLITE_OK || !roDb.db) {
+        outErr = roDb.db ? sqlite3_errmsg(roDb.db) : ("sqlite3_open_v2 failed: " + std::to_string(rc));
+        return isSqliteCorruptRc(rc) ? CandidateInspect::Corrupt : CandidateInspect::Unreadable;
+    }
+    try {
+        execSql(roDb.db, "PRAGMA busy_timeout=1000;");
+        execSql(roDb.db, "PRAGMA query_only=ON;");
+        if (!passesQuickCheck(roDb.db) || !hasExpectedSchema(roDb.db, domain)) {
+            return CandidateInspect::Corrupt;
+        }
+        return CandidateInspect::Valid;
+    } catch (const SqliteCorruptError&) {
+        return CandidateInspect::Corrupt;
+    } catch (const std::exception& e) {
+        outErr = e.what();
+        return CandidateInspect::Unreadable;
+    }
+}
+
+}  // namespace
+
+PreparedBackupRestore prepareDatabaseRestoreFromBackup(
     const std::filesystem::path& dbPath,
     const std::filesystem::path& notifyPath,
-    StoreDomain domain,
-    std::string& outRestoredDate,
-    uint64_t& outNewNotifySeq) noexcept {
-    outRestoredDate.clear();
-    outNewNotifySeq = 0;
-
+    StoreDomain domain) noexcept {
+    PreparedBackupRestore out;
     try {
         const std::filesystem::path parentDir = dbPath.parent_path();
         const std::filesystem::path backupsDir = parentDir / platform::pathFromUtf8("Backups");
         auto candidates = listMatchingBackupFiles(backupsDir, domain);
         if (candidates.empty()) {
-            return false;
+            out.outcome = BackupPrepareOutcome::NoUsableBackup;
+            return out;
         }
-
-        // 按日期从新到旧尝试恢复。
         std::sort(candidates.begin(), candidates.end(), [](const BackupFileEntry& a, const BackupFileEntry& b) {
             return a.date > b.date;
         });
 
         const uint64_t prevNotifySeq = readNotifyFileSequence(notifyPath);
         const std::string dbFilename = platform::pathToUtf8(dbPath.filename());
+        bool sawIoError = false;
+        std::string lastIoErr;
 
         for (const auto& candidate : candidates) {
-            std::error_code ec;
-            const uintmax_t sz = std::filesystem::file_size(candidate.path, ec);
-            if (ec || sz < 100 || !hasSqliteHeader100(candidate.path)) {
+            std::string inspectErr;
+            const CandidateInspect state = inspectBackupCandidateReadOnly(candidate.path, domain, inspectErr);
+            if (state == CandidateInspect::Corrupt) continue;
+            if (state == CandidateInspect::Unreadable) {
+                sawIoError = true;
+                lastIoErr = inspectErr;
                 continue;
             }
 
+            // 确认候选备份完好后再复制到临时文件；若写临时文件失败属于 IO/满盘错误，绝不降级建空库。
             const std::filesystem::path tmpPath = parentDir / platform::pathFromUtf8(
                 "." + dbFilename + ".restore-" + platform::generateUuidV4Lowercase() + ".tmp");
             ScopedTempDbCleanup tmpCleanup(tmpPath);
 
-            // 原备份文件绝不原地修改：先复制到同目录临时文件，再校验与更新元数据。
             if (!copyFileBytesBinary(candidate.path, tmpPath)) {
-                continue;
+                out.outcome = BackupPrepareOutcome::FailedIo;
+                out.diagnostic = "Failed to copy backup into staging temp file";
+                return out;
             }
 
             ScopedSqliteDb tmpDb;
             const std::string tmpUtf8 = platform::pathToUtf8(tmpPath);
-            if (sqlite3_open_v2(
-                    tmpUtf8.c_str(),
-                    &tmpDb.db,
-                    SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
-                    nullptr) != SQLITE_OK || !tmpDb.db) {
-                continue;
+            const int openRc = sqlite3_open_v2(
+                tmpUtf8.c_str(), &tmpDb.db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, nullptr);
+            if (openRc != SQLITE_OK || !tmpDb.db) {
+                out.outcome = BackupPrepareOutcome::FailedIo;
+                out.diagnostic = tmpDb.db ? sqlite3_errmsg(tmpDb.db) : "Cannot open staging restore DB";
+                return out;
             }
 
             uint64_t newSeq = 0;
@@ -692,13 +710,8 @@ bool tryRestoreDatabaseFromBackup(
                 if (!passesQuickCheck(tmpDb.db) || !hasExpectedSchema(tmpDb.db, domain)) {
                     continue;
                 }
-
                 SqliteTx tx(tmpDb.db);
-                // 标记已迁移，防止恢复后把很早以前的 edits.json / presets.json 重新搬回库里。
                 setMetaValue(tmpDb.db, "legacy_migrated", "1");
-
-                // 通知序号必须同时严格大于恢复库自身与原 .notify 文件，
-                // 以同时满足各端的“不相等”与“更大”比较逻辑。
                 const uint64_t dbSeq = parseUint64Safe(getMetaValue(tmpDb.db, "notify_seq", "0"));
                 newSeq = std::max(prevNotifySeq, dbSeq) + 1u;
                 setMetaValue(tmpDb.db, "notify_seq", std::to_string(newSeq));
@@ -706,33 +719,75 @@ bool tryRestoreDatabaseFromBackup(
                     "PRAGMA user_version=" + std::to_string(static_cast<int64_t>(newSeq & 0x7FFFFFFFULL)) + ";";
                 execSql(tmpDb.db, pragmaSql.c_str());
                 tx.commit();
-            } catch (const std::exception&) {
+            } catch (const SqliteCorruptError&) {
                 continue;
+            } catch (const std::exception& e) {
+                out.outcome = BackupPrepareOutcome::FailedIo;
+                out.diagnostic = std::string("Failed to update staging restore DB: ") + e.what();
+                return out;
             }
 
             if (tmpDb.close() != SQLITE_OK) {
-                continue;
+                out.outcome = BackupPrepareOutcome::FailedIo;
+                out.diagnostic = "Failed to close staging restore DB cleanly";
+                return out;
             }
             ScopedTempDbCleanup::removeSidecars(tmpPath);
-            ScopedTempDbCleanup::removeSidecars(dbPath);
-
-            if (!atomicReplaceFile(tmpPath, dbPath)) {
-                continue;
-            }
             tmpCleanup.active = false;
-
-            try {
-                platform::atomicWriteBytesFast(notifyPath, std::to_string(newSeq) + "\n");
-            } catch (...) {
-                // 通知文件写入失败不应阻止数据库恢复本身。
-            }
-            outRestoredDate = candidate.date;
-            outNewNotifySeq = newSeq;
-            return true;
+            out.outcome = BackupPrepareOutcome::Prepared;
+            out.stagedTmpPath = tmpPath;
+            out.backupPath = candidate.path;
+            out.backupDate = candidate.date;
+            out.newNotifySeq = newSeq;
+            return out;
         }
+
+        if (sawIoError) {
+            out.outcome = BackupPrepareOutcome::FailedIo;
+            out.diagnostic = lastIoErr.empty() ? "Cannot read candidate backup" : lastIoErr;
+        } else {
+            out.outcome = BackupPrepareOutcome::NoUsableBackup;
+        }
+        return out;
+    } catch (const std::exception& e) {
+        out.outcome = BackupPrepareOutcome::FailedIo;
+        out.diagnostic = e.what();
+        return out;
+    } catch (...) {
+        out.outcome = BackupPrepareOutcome::FailedIo;
+        out.diagnostic = "Unknown error preparing backup restore";
+        return out;
+    }
+}
+
+bool commitPreparedBackupRestore(
+    const std::filesystem::path& stagedTmpPath,
+    const std::filesystem::path& dbPath,
+    const std::filesystem::path& notifyPath,
+    uint64_t newNotifySeq,
+    std::string& outErr) noexcept {
+    try {
+        if (!atomicReplaceFile(stagedTmpPath, dbPath)) {
+            outErr = "Failed to rename prepared backup into place";
+            return false;
+        }
+        try {
+            platform::atomicWriteBytesFast(notifyPath, std::to_string(newNotifySeq) + "\n");
+        } catch (...) {
+        }
+        return true;
+    } catch (const std::exception& e) {
+        outErr = e.what();
         return false;
     } catch (...) {
+        outErr = "Unknown error committing prepared backup restore";
         return false;
+    }
+}
+
+void cleanupPreparedBackupTemp(const std::filesystem::path& stagedTmpPath) noexcept {
+    if (!stagedTmpPath.empty()) {
+        ScopedTempDbCleanup::removePathAndSidecars(stagedTmpPath);
     }
 }
 

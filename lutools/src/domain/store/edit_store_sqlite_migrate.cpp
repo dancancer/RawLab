@@ -41,10 +41,23 @@ void mergeUnknownRootSlicesMeta(
     setMetaValue(editsDb, "root_unknown_json", encodeRawMapSorted(merged));
 }
 
+int64_t readBridgeJsonSyncedAtMs(sqlite3* db) {
+    const std::string raw = getMetaValue(db, "bridge_json_synced_at_ms");
+    if (raw.empty()) return 0;
+    try {
+        return std::stoll(raw);
+    } catch (...) {
+        return 0;
+    }
+}
+
 class LegacyEditInserter {
 public:
     explicit LegacyEditInserter(sqlite3* db)
         : db_(db)
+        , syncedAtMs_(readBridgeJsonSyncedAtMs(db))
+        , checkNewerEditStmt_(db,
+            "SELECT updated_at_ms FROM edit_records WHERE lookup_key = ?1 ORDER BY updated_at_ms DESC LIMIT 1;")
         , delCaseDiffEditStmt_(db,
             "DELETE FROM edit_records WHERE lookup_key = ?1 AND photo_key != ?2;")
         , insertEditStmt_(db,
@@ -76,6 +89,12 @@ public:
         bool isUnusable,
         bool deletedTombstone,
         int64_t updatedAtMs) {
+        // 库里在上次写出 edits.json 之后又改过的记录以库为准，跳过文件中的旧条目（要在删大小写不同旧行之前判断）。
+        checkNewerEditStmt_.reset();
+        checkNewerEditStmt_.bindText(1, lookupKey);
+        if (checkNewerEditStmt_.stepRow(db_) && checkNewerEditStmt_.colInt64(0) > syncedAtMs_) {
+            return;
+        }
         if (platformKind == "windows") {
             // Windows 路径忽略大小写：合并外部 edits.json 时，若原库存在仅大小写不同的同路径行，先移除旧键避免重复。
             delCaseDiffEditStmt_.reset();
@@ -114,6 +133,8 @@ public:
 
 private:
     sqlite3* db_;
+    int64_t syncedAtMs_ = 0;
+    SqliteStmt checkNewerEditStmt_;
     SqliteStmt delCaseDiffEditStmt_;
     SqliteStmt insertEditStmt_;
     SqliteStmt delCaseDiffMigStmt_;
@@ -567,6 +588,52 @@ void migrateLegacyEditsPropsLocked(
     summary.editsMigrated = true;
 }
 
+bool presetIdExistsInDb(sqlite3* db, const std::string& id) {
+    SqliteStmt st(db, "SELECT 1 FROM presets WHERE id = ?1 LIMIT 1;");
+    st.bindText(1, id);
+    return st.stepRow(db);
+}
+
+void mergeParsedPresetIntoDb(sqlite3* db, const Json& parsedEntry) {
+    const std::string idStr = parsedEntry.at("id").get<std::string>();
+    const std::string nameStr = parsedEntry.at("name").get<std::string>();
+    const int64_t createdAt = parsedEntry.at("created_at").get<int64_t>();
+    const int64_t updatedAt = parsedEntry.at("updated_at").get<int64_t>();
+
+    // 库里已经退役的 id 不再导入。
+    {
+        SqliteStmt retSt(db, "SELECT 1 FROM retired_preset_ids WHERE id = ?1 LIMIT 1;");
+        retSt.bindText(1, idStr);
+        if (retSt.stepRow(db)) return;
+    }
+    // 同一个 id：文件里的 updated_at 比库里旧则跳过。
+    {
+        SqliteStmt curSt(db, "SELECT updated_at FROM presets WHERE id = ?1 AND is_unusable = 0 LIMIT 1;");
+        curSt.bindText(1, idStr);
+        if (curSt.stepRow(db) && updatedAt < curSt.colInt64(0)) return;
+    }
+    // 名字与库里另一个 id 冲突时，保留库里的，跳过文件里的。
+    {
+        SqliteStmt nameSt(db, "SELECT 1 FROM presets WHERE is_unusable = 0 AND name = ?1 AND id != ?2 LIMIT 1;");
+        nameSt.bindText(1, nameStr);
+        nameSt.bindText(2, idStr);
+        if (nameSt.stepRow(db)) return;
+    }
+
+    SqliteStmt st(db,
+        "INSERT INTO presets(id, name, created_at, updated_at, payload_json, is_unusable, raw_unusable_json) "
+        "VALUES(?1, ?2, ?3, ?4, ?5, 0, NULL) "
+        "ON CONFLICT(id) DO UPDATE SET "
+        "name=excluded.name, created_at=excluded.created_at, updated_at=excluded.updated_at, "
+        "payload_json=excluded.payload_json, is_unusable=0, raw_unusable_json=NULL;");
+    st.bindText(1, idStr);
+    st.bindText(2, nameStr);
+    st.bindInt64(3, createdAt);
+    st.bindInt64(4, updatedAt);
+    st.bindText(5, dumpCompactJson(parsedEntry.at("payload")));
+    st.stepDone(db);
+}
+
 }
 
 void EditStoreSqlite::migrateLegacyEditsInTxLocked() {
@@ -615,6 +682,9 @@ void EditStoreSqlite::migrateLegacyPresetsInTxLocked() {
         throw StoreError(6, "output_io_error", "Unsupported or corrupt presets.json");
     }
 
+    // 先清理旧的读不懂条目再按文件重新导入，避免重复；其余已有预设按规则合并保留。
+    execSql(presetsDb_, "DELETE FROM presets WHERE is_unusable = 1;");
+
     std::unordered_set<std::string> retiredSet;
     if (retiredNode != nullptr) {
         if (retiredNode->kind != JsonNode::Kind::Array) {
@@ -631,6 +701,9 @@ void EditStoreSqlite::migrateLegacyPresetsInTxLocked() {
                 "INSERT INTO retired_preset_ids(id) VALUES(?1) ON CONFLICT(id) DO NOTHING;");
             st.bindText(1, item.stringVal);
             st.stepDone(presetsDb_);
+            SqliteStmt delSt(presetsDb_, "DELETE FROM presets WHERE id = ?1;");
+            delSt.bindText(1, item.stringVal);
+            delSt.stepDone(presetsDb_);
             ++lastSummary_.migratedRetiredPresetCount;
         }
     }
@@ -669,17 +742,11 @@ void EditStoreSqlite::migrateLegacyPresetsInTxLocked() {
             if (!seenIds.insert(idStr).second || !seenNames.insert(nameStr).second || retiredSet.count(idStr)) {
                 throw StoreError(6, "output_io_error", "Corrupt presets.json identity collision");
             }
-            SqliteStmt st(presetsDb_,
-                "INSERT INTO presets(id, name, created_at, updated_at, payload_json, is_unusable, raw_unusable_json) "
-                "VALUES(?1, ?2, ?3, ?4, ?5, 0, NULL);");
-            st.bindText(1, idStr);
-            st.bindText(2, nameStr);
-            st.bindInt64(3, parsedEntry.at("created_at").get<int64_t>());
-            st.bindInt64(4, parsedEntry.at("updated_at").get<int64_t>());
-            st.bindText(5, dumpCompactJson(parsedEntry.at("payload")));
-            st.stepDone(presetsDb_);
+            mergeParsedPresetIntoDb(presetsDb_, parsedEntry);
         } else {
-            std::string rowId = (entryId.has_value() && !entryId->empty() && seenIds.insert(*entryId).second)
+            const bool canUseEntryId = entryId.has_value() && !entryId->empty() &&
+                !presetIdExistsInDb(presetsDb_, *entryId) && seenIds.insert(*entryId).second;
+            std::string rowId = canUseEntryId
                 ? *entryId
                 : ("__unusable__:" + std::to_string(unusableSeq++));
             std::string normName;

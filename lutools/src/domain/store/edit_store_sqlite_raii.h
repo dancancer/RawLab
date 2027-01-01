@@ -77,11 +77,50 @@ enum class DbOpenOutcome {
     Ok,
     Corrupt,
     FailedIo,
+    UnsupportedVersion,
 };
 
-// 统一判定“确认损坏”与“临时打不开/IO 失败”：
-// 只有文件可读但头/长度不对、SQLITE_CORRUPT/SQLITE_NOTADB、quick_check 失败、
-// 缺表或版本号不认得才返回 Corrupt；权限、IO、忙碌等一律返回 FailedIo，原库不动。
+struct OpenFileIdentity {
+    bool valid = false;
+    uint64_t dev = 0;
+    uint64_t ino = 0;
+    bool operator==(const OpenFileIdentity& o) const noexcept {
+        return valid && o.valid && dev == o.dev && ino == o.ino;
+    }
+};
+
+// 读取文件设备号与 inode（Windows 使用卷序列号与文件索引）；失败时 valid == false。
+OpenFileIdentity readFileDeviceInode(const std::filesystem::path& p) noexcept;
+
+// 隔离损坏数据库及其 -wal/-shm/-journal 附属文件（先挪附属文件再挪主库，任一步失败回滚）。
+void quarantineCorruptDbFiles(
+    const std::filesystem::path& dbPath,
+    sqlite3*& dbHandle,
+    std::string& outQuarantinedName);
+
+// POSIX 下持锁核对磁盘上当前文件的 (dev, ino) 与打开时是否一致，不一致则关掉旧句柄以便重开。
+void closeIfDiskFileReplaced(
+    const std::filesystem::path& dbPath,
+    sqlite3*& dbHandle,
+    uint64_t& dev,
+    uint64_t& ino,
+    bool& idValid);
+
+// 清除进程级 quick_check 缓存里的单个文件记录（隔离或出错时调用）。
+void clearProcessQuickChecked(const OpenFileIdentity& id) noexcept;
+
+// 仅用于测试：读取本进程累计执行 PRAGMA quick_check(1) 的次数与清空缓存。
+uint64_t quickCheckRunCountForTesting() noexcept;
+void resetProcessQuickCheckCacheForTesting() noexcept;
+
+// 仅用于测试：注入文件头读取钩子以模拟短读/I/O 出错（返回读取字节数，outIoError 置 true 表示 I/O 错误）。
+using HeaderReadHookFn = int (*)(const std::filesystem::path& p, char* buf, size_t cap, bool& outIoError);
+void setHeaderReadHookForTesting(HeaderReadHookFn hook) noexcept;
+
+// 统一判定“确认损坏”、“版本更新不支持”与“临时打不开/IO 失败”：
+// 只有文件可读但长度本来不足 100 字节/魔数不对、SQLITE_CORRUPT/SQLITE_NOTADB、quick_check 失败、
+// 缺表或非数字版本号才返回 Corrupt；更高版本号返回 UnsupportedVersion（原库一字节不动）；
+// 读到一半出错、权限、IO、忙碌等一律返回 FailedIo，原库不动。
 DbOpenOutcome openAndValidateStoreDb(
     const std::filesystem::path& dbPath,
     bool isEdits,

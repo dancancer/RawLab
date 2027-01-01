@@ -274,15 +274,26 @@ private:
 
     std::mutex editsMutex_;
     std::mutex presetsMutex_;
-    std::mutex recoveryNoticeMutex_;
     sqlite3* editsDb_ = nullptr;
     sqlite3* presetsDb_ = nullptr;
+    uint64_t editsDbDev_ = 0;
+    uint64_t editsDbIno_ = 0;
+    bool editsDbIdValid_ = false;
+    uint64_t presetsDbDev_ = 0;
+    uint64_t presetsDbIno_ = 0;
+    bool presetsDbIdValid_ = false;
     bool noCkptOnClose_ = false;
     StoreMigrationSummary lastSummary_{};
-    StoreRecoveryNotice pendingRecoveryNotice_{};
 
-    void ensureEditsOpenLocked(bool allowMigrate = true);
-    void ensurePresetsOpenLocked(bool allowMigrate = true);
+    struct CorruptRecoveryOutcome {
+        bool restoredFromBackup = false;
+        std::string backupDate;
+        std::string quarantinedFile;
+        std::filesystem::path backupPath;
+    };
+
+    void ensureEditsOpenLocked(bool allowMigrate = true, const CorruptRecoveryOutcome* externalRecovery = nullptr);
+    void ensurePresetsOpenLocked(bool allowMigrate = true, const CorruptRecoveryOutcome* externalRecovery = nullptr);
     void executeWithEditsCorruptRecoveryLocked(const std::function<void()>& fn);
     void executeWithPresetsCorruptRecoveryLocked(const std::function<void()>& fn);
     void validateEditsControlledPathsLocked() const;
@@ -291,16 +302,19 @@ private:
         const std::filesystem::path& dbPath,
         sqlite3*& dbHandle,
         std::string& outQuarantinedName);
-    bool recoverCorruptDbLocked(
+    CorruptRecoveryOutcome recoverCorruptDbLocked(
         const std::filesystem::path& dbPath,
         const std::filesystem::path& notifyPath,
         sqlite3*& dbHandle,
         StoreDomain domain,
         std::string& outQuarantinedName);
+    void reconcileExternalJsonAfterBackupRestoreLocked(
+        StoreDomain domain,
+        const std::filesystem::path& backupPath);
 
     void migrateLegacyEditsInTxLocked();
     void migrateLegacyPresetsInTxLocked();
-    void reconcileExternalEditsJsonLocked(bool isWindows);
+    void reconcileExternalEditsJsonLocked(bool isWindows, bool forceFileWins = false);
     void reconcileExternalPresetsJsonLocked();
     uint64_t bumpNotifySeqInTxLocked(sqlite3* db);
     void writeNotifyFileLocked(const std::filesystem::path& notifyPath, uint64_t seq);

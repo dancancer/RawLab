@@ -12,6 +12,21 @@ namespace store {
 using platform::ScopedFileLock;
 using platform::StoreError;
 
+namespace {
+
+// 记录 edits.json 与库最近一次一致的时刻（取当前时间与库内最大 updated_at_ms 中的较大者）。
+void recordBridgeJsonSyncedAtMs(sqlite3* editsDb) {
+    int64_t maxUpdatedAt = 0;
+    SqliteStmt maxSt(editsDb, "SELECT COALESCE(MAX(updated_at_ms), 0) FROM edit_records;");
+    if (maxSt.stepRow(editsDb)) {
+        maxUpdatedAt = maxSt.colInt64(0);
+    }
+    const int64_t syncedAtMs = std::max<int64_t>(platform::currentUnixMillis(), maxUpdatedAt);
+    setMetaValue(editsDb, "bridge_json_synced_at_ms", std::to_string(syncedAtMs));
+}
+
+}  // namespace
+
 void EditStoreSqlite::reconcileExternalPresetsJsonLocked() {
     std::error_code ec;
     if (!std::filesystem::exists(presetsJsonPath_, ec)) {
@@ -23,8 +38,8 @@ void EditStoreSqlite::reconcileExternalPresetsJsonLocked() {
         return;
     }
 
+    // 外部改过 presets.json 时按规则合并，不清空库里已有预设和已退役记录。
     SqliteTx tx(presetsDb_);
-    execSql(presetsDb_, "DELETE FROM presets; DELETE FROM retired_preset_ids;");
     migrateLegacyPresetsInTxLocked();
     tx.commit();
 }
@@ -202,7 +217,7 @@ EditStoreSqlite::PresetSaveOutcome EditStoreSqlite::savePresetWithJsonBridge(
     return outcome;
 }
 
-void EditStoreSqlite::reconcileExternalEditsJsonLocked(bool isWindows) {
+void EditStoreSqlite::reconcileExternalEditsJsonLocked(bool isWindows, bool forceFileWins) {
     std::error_code ec;
     if (!std::filesystem::exists(editsJsonPath_, ec)) {
         return;
@@ -256,6 +271,10 @@ void EditStoreSqlite::reconcileExternalEditsJsonLocked(bool isWindows) {
 
     // 外部改过 edits.json（最多只镜像 128 条）时，按既有规则合并文件里的记录与回执，保留库中其余记录不清空。
     SqliteTx tx(editsDb_);
+    if (forceFileWins) {
+        // 备份恢复且 edits.json 比备份新时，这一次以文件为准，同时记录基准时刻保护恢复后的新保存。
+        recordBridgeJsonSyncedAtMs(editsDb_);
+    }
     migrateLegacyEditsInTxLocked();
     tx.commit();
 }
@@ -503,6 +522,7 @@ void EditStoreSqlite::syncEditWithJsonBridge(
                 }
                 encodedJson = encodeRawMapSorted(rootSlices);
                 setMetaValue(editsDb_, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
+                recordBridgeJsonSyncedAtMs(editsDb_);
                 wroteJsonMirror = true;
             }
             seq = bumpNotifySeqInTxLocked(editsDb_);
