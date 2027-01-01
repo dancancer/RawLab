@@ -65,6 +65,453 @@ private func waitForPhotoRendered(_ model: EditorModel, label: String, timeout: 
     try checkAuto(model.result != nil && !model.busy, "\(label) rendered")
 }
 
+private func checkPureMappingAndTintRange() throws {
+    var base = Adjustments()
+    base.whiteBalanceMode = .custom
+    base.temperature = 7200
+    base.tint = -18
+    base.saturation = 1.22
+    base.toneCurve = 0.35
+    base.sharpening = 0.6
+    base.waveletNoiseReduction = WaveletDenoiseSettings(enabled: true, luma: 12, chroma: 45, coarse: 55)
+    var geom = GeometrySettings()
+    geom.cropWidth = 0.8
+    geom.straightenDegrees = 2.5
+    base.setGeometrySettings(geom)
+    let maskLayer = LocalMaskLayer(
+        id: "l1", name: "M1",
+        components: [LocalMaskComponent(id: "g1", payload: .linear(LocalMaskLinear()))]
+    )
+    base.localMaskSettings = LocalMaskStackSettings(layers: [maskLayer])
+
+    let unavailableEstimate = AutoAdjustEstimate(
+        exposure: 0.75,
+        whiteBalance: .unavailable,
+        contrast: 0.12,
+        highlights: -0.35,
+        shadows: 0.25,
+        blackPoint: -0.10,
+        whitePoint: 0.08,
+        vibrance: 0.18
+    )
+    let applied = EditorModel.applyingAutoAdjust(unavailableEstimate, to: base, isRaw: true)
+    try checkAuto(applied.exposure == 0.75, "exposure written in UI direction")
+    try checkAuto(applied.contrast == 1.12, "contrast delta applied on top of 1.0")
+    try checkAuto(applied.highlights == 0.35, "highlights negated into model storage (-0.35 UI -> +0.35 model)")
+    try checkAuto(applied.shadows == 0.25, "shadows written in UI direction")
+    try checkAuto(applied.blackPoint == -10.0, "blackPoint scaled to -100..100")
+    try checkAuto(applied.whitePoint == 8.0, "whitePoint scaled to -100..100")
+    try checkAuto(applied.vibrance == 18.0, "vibrance scaled to -100..100")
+    try checkAuto(applied.whiteBalanceMode == .custom && applied.temperature == 7200 && applied.tint == -18,
+                  "WB_UNAVAILABLE leaves existing white balance untouched")
+    try checkAuto(applied.saturation == base.saturation &&
+                  applied.toneCurve == base.toneCurve &&
+                  applied.sharpening == base.sharpening &&
+                  applied.waveletNoiseReduction == base.waveletNoiseReduction &&
+                  applied.geometrySettings == base.geometrySettings &&
+                  applied.localMaskSettings == base.localMaskSettings,
+                  "non-basic controls remain untouched")
+
+    // WB_RELATIVE 的色调范围必须按处理版本取（v5 栅格为 -100..100，v4 栅格为 -150..150）。
+    let extremeRelative = AutoAdjustEstimate(
+        exposure: 0, whiteBalance: .relative(temperature: 7000, tint: 135),
+        contrast: 0, highlights: 0, shadows: 0, blackPoint: 0, whitePoint: 0, vibrance: 0
+    )
+    var v5Raster = Adjustments(); v5Raster.processing = .v5
+    let appliedV5 = EditorModel.applyingAutoAdjust(extremeRelative, to: v5Raster, isRaw: false)
+    try checkAuto(appliedV5.tint == 100.0, "v5 raster WB_RELATIVE clamps tint to -100...100 (got \(appliedV5.tint))")
+
+    var v4Raster = Adjustments(); v4Raster.processing = .v4
+    let appliedV4 = EditorModel.applyingAutoAdjust(extremeRelative, to: v4Raster, isRaw: false)
+    try checkAuto(appliedV4.tint == 135.0, "v4 raster WB_RELATIVE preserves tint within -150...150 (got \(appliedV4.tint))")
+}
+
+private func checkRealRasterAutoAdjust(dir: URL, photoA: URL) throws {
+    let model = EditorModel(
+        lookDirectory: dir.appendingPathComponent("looks"),
+        editDirectory: dir.appendingPathComponent("edits-real"),
+        batchDirectory: dir.appendingPathComponent("batch")
+    )
+    model.open(photoA)
+    try waitForPhotoRendered(model, label: "photoA")
+    try checkAuto(model.canAutoAdjust && model.autoAdjustDisabledReason == nil,
+                  "v5 SDR raster photo supports auto-adjust")
+
+    let engineBefore = model.engine.map(ObjectIdentifier.init)
+    model.autoAdjust()
+    try waitForAutoAdjustIdle(model)
+    try checkAuto(model.error == nil, "real autoAdjust succeeded without error")
+    try checkAuto(model.engine.map(ObjectIdentifier.init) == engineBefore,
+                  "autoAdjust reuses active RenderEngine instead of rebuilding")
+    let fromNeutral = model.settings
+    try checkAuto(fromNeutral.exposure > 0 && fromNeutral.tint > 0,
+                  "dark green raster lifts exposure and corrects green tint")
+
+    let txAfterFirst = model.adjustmentSession!.transactions.count
+    try checkAuto(txAfterFirst == 1, "first autoAdjust creates exactly 1 undo transaction (got \(txAfterFirst))")
+    model.autoAdjust()
+    try waitForAutoAdjustIdle(model)
+    try checkAuto(model.settings == fromNeutral, "pressing autoAdjust twice produces identical settings")
+    try checkAuto(model.adjustmentSession!.transactions.count == txAfterFirst,
+                  "second identical autoAdjust does not push duplicate history")
+
+    model.undoAdjustment()
+    try waitForPhotoRendered(model, label: "undo to neutral")
+    try checkAuto(model.settings.exposure == 0 && model.settings.tint == 0 &&
+                  model.settings.highlights == 0 && model.settings.shadows == 0 &&
+                  model.settings.blackPoint == 0 && model.settings.whitePoint == 0 &&
+                  model.settings.vibrance == 0 && model.settings.contrast == 1.0,
+                  "single undo reverts all auto-adjusted sliders")
+
+    var preset = model.settings
+    preset.exposure = -1.5
+    preset.contrast = 1.35
+    preset.highlights = -0.4
+    preset.shadows = -0.2
+    preset.blackPoint = 25
+    preset.whitePoint = -20
+    preset.vibrance = -30
+    preset.temperature = 4200
+    preset.tint = -45
+    preset.saturation = 1.25
+    preset.strength = 0.65
+    preset.toneCurve = 0.3
+    preset.curveSettings = ToneCurveSettings(
+        mode: .custom,
+        points: [ToneCurvePoint(x: 0, y: 0), ToneCurvePoint(x: 0.5, y: 0.62), ToneCurvePoint(x: 1, y: 1)]
+    )
+    preset.localMaskSettings = LocalMaskStackSettings(layers: [
+        LocalMaskLayer(id: "l2", name: "Keep", components: [LocalMaskComponent(id: "g2", payload: .linear(LocalMaskLinear()))])
+    ])
+    var geom = GeometrySettings()
+    geom.cropWidth = 0.85
+    geom.straightenDegrees = -1.5
+    preset.setGeometrySettings(geom)
+    preset.waveletNoiseReduction = WaveletDenoiseSettings(enabled: true, luma: 18, chroma: 42, coarse: 55)
+    preset.applySharpenV2Edit(amount: 0.5, radius: 1.3, detail: 35, masking: 20, luminanceV2: true)
+    model.settings = preset
+    if let firstFilm = model.films.first { model.selectedFilmID = firstFilm.id }
+    let savedFilmID = model.selectedFilmID
+    try checkAuto(model.saveEdits(), "save dirty custom edits before autoAdjust")
+    try waitForPhotoRendered(model, label: "custom edits rendered")
+
+    let beforeAuto = model.settings
+    let txBefore = model.adjustmentSession!.transactions.count
+    model.autoAdjust()
+    try waitForAutoAdjustIdle(model)
+    let afterAuto = model.settings
+
+    try checkAuto(afterAuto.exposure == fromNeutral.exposure &&
+                  afterAuto.contrast == fromNeutral.contrast &&
+                  afterAuto.highlights == fromNeutral.highlights &&
+                  afterAuto.shadows == fromNeutral.shadows &&
+                  afterAuto.blackPoint == fromNeutral.blackPoint &&
+                  afterAuto.whitePoint == fromNeutral.whitePoint &&
+                  afterAuto.vibrance == fromNeutral.vibrance &&
+                  afterAuto.temperature == fromNeutral.temperature &&
+                  afterAuto.tint == fromNeutral.tint,
+                  "autoAdjust starts from original pixels rather than stacking on existing sliders")
+    try checkAuto(model.selectedFilmID == savedFilmID &&
+                  afterAuto.strength == beforeAuto.strength &&
+                  afterAuto.masterRecipeID == beforeAuto.masterRecipeID &&
+                  afterAuto.toneCurve == beforeAuto.toneCurve &&
+                  afterAuto.curveSettings == beforeAuto.curveSettings &&
+                  afterAuto.localMaskSettings == beforeAuto.localMaskSettings &&
+                  afterAuto.geometrySettings == beforeAuto.geometrySettings &&
+                  afterAuto.waveletNoiseReduction == beforeAuto.waveletNoiseReduction &&
+                  afterAuto.sharpening == beforeAuto.sharpening &&
+                  afterAuto.sharpenV2Settings == beforeAuto.sharpenV2Settings &&
+                  afterAuto.saturation == beforeAuto.saturation,
+                  "look, recipe, curve, masks, crop, denoise, sharpening, and saturation stay untouched")
+    try checkAuto(model.adjustmentSession!.transactions.count == txBefore + 1,
+                  "autoAdjust records exactly one undo step")
+
+    model.undoAdjustment()
+    try waitForPhotoRendered(model, label: "undo custom autoAdjust")
+    try checkAuto(model.settings == beforeAuto, "single undo restores exact pre-autoAdjust state")
+    model.redoAdjustment()
+    try waitForPhotoRendered(model, label: "redo custom autoAdjust")
+    try checkAuto(model.settings == afterAuto, "redo restores exact autoAdjust state")
+}
+
+private func checkRealBayerDNGAutoAdjust(dir: URL, bayerDNG: URL) throws {
+    let model = EditorModel(
+        lookDirectory: dir.appendingPathComponent("looks"),
+        editDirectory: dir.appendingPathComponent("edits-raw"),
+        batchDirectory: dir.appendingPathComponent("batch")
+    )
+    model.open(bayerDNG)
+    try waitForPhotoRendered(model, label: "bayerDNG real")
+    try checkAuto(model.canAutoAdjust, "bayerDNG supports autoAdjust")
+
+    // 真实拜耳 DNG 走核心 JSON 接口估算（不设自定义桩），并复用当前引擎。
+    let engineBefore = model.engine.map(ObjectIdentifier.init)
+    let realEstimate = try model.engine!.estimateAutoAdjust(bayerDNG, settings: model.settings)
+    model.autoAdjust()
+    try waitForAutoAdjustIdle(model)
+    try checkAuto(model.error == nil, "bayerDNG real autoAdjust succeeded without error")
+    try checkAuto(model.engine.map(ObjectIdentifier.init) == engineBefore,
+                  "bayerDNG autoAdjust reuses active RenderEngine")
+    let expectedReal = EditorModel.applyingAutoAdjust(realEstimate, to: model.settings, isRaw: true)
+    try checkAuto(model.settings == expectedReal, "bayerDNG real autoAdjust matches engine estimate")
+    let rawBaseline = model.settings
+
+    // 故意改乱白平衡与滑杆后再走真实估算，结果应与原片起点一致（且能覆盖 RAW 写回逻辑）。
+    model.settings.whiteBalanceMode = .custom
+    model.settings.temperature = 3600
+    model.settings.tint = -36
+    model.settings.exposure = -1.25
+    try checkAuto(model.saveEdits(), "save dirty bayerDNG edits")
+    try waitForPhotoRendered(model, label: "bayerDNG dirty")
+
+    model.autoAdjust()
+    try waitForAutoAdjustIdle(model)
+    try checkAuto(model.settings.exposure == rawBaseline.exposure &&
+                  model.settings.whiteBalanceMode == rawBaseline.whiteBalanceMode &&
+                  model.settings.temperature == rawBaseline.temperature &&
+                  model.settings.tint == rawBaseline.tint &&
+                  model.settings.contrast == rawBaseline.contrast &&
+                  model.settings.highlights == rawBaseline.highlights &&
+                  model.settings.shadows == rawBaseline.shadows &&
+                  model.settings.blackPoint == rawBaseline.blackPoint &&
+                  model.settings.whitePoint == rawBaseline.whitePoint &&
+                  model.settings.vibrance == rawBaseline.vibrance,
+                  "bayerDNG real autoAdjust ignores prior custom WB and sliders")
+
+    // 分别验证拜耳 DNG 下的两种 RAW 白平衡写回路径：拍摄时白平衡（WB_AS_SHOT）与写入色温（WB_TEMPERATURE）。
+    let stageEstimate = try model.engine!.estimateAutoAdjust(
+        bayerDNG, settings: model.settings, scene: SONY2FUJI_AUTO_ADJUST_SCENE_STAGE
+    )
+    if case .asShot = stageEstimate.whiteBalance {
+        // 舞台场景下真实估算回到拍摄时白平衡，验证从自定义色温切回拍摄时白平衡。
+        model.settings.whiteBalanceMode = .custom
+        model.settings.temperature = 3400
+        model.settings.tint = -28
+        try checkAuto(model.saveEdits(), "save custom WB before real asShot stage estimate")
+        try waitForPhotoRendered(model, label: "bayerDNG custom before asShot")
+        model.autoAdjustOperation = { [weak model] url, settings, isCancelled in
+            try model!.engine!.estimateAutoAdjust(
+                url, settings: settings, scene: SONY2FUJI_AUTO_ADJUST_SCENE_STAGE, shouldCancel: isCancelled
+            )
+        }
+        model.autoAdjust()
+        try waitForAutoAdjustIdle(model)
+        try checkAuto(model.settings.whiteBalanceMode == .asShot,
+                      "bayerDNG WB_AS_SHOT switches whiteBalanceMode back to .asShot")
+        if let cam = model.settings.asShotWhiteBalance {
+            try checkAuto(model.settings.temperature == cam.temperature && model.settings.tint == cam.tint,
+                          "bayerDNG WB_AS_SHOT restores camera as-shot temperature and tint")
+        }
+    } else {
+        let appliedAsShot = EditorModel.applyingAutoAdjust(
+            AutoAdjustEstimate(
+                exposure: 0, whiteBalance: .asShot(temperature: 5200, tint: 4),
+                contrast: 0, highlights: 0, shadows: 0, blackPoint: 0, whitePoint: 0, vibrance: 0
+            ),
+            to: model.settings,
+            isRaw: true
+        )
+        try checkAuto(appliedAsShot.whiteBalanceMode == .asShot, "WB_AS_SHOT switches RAW mode to .asShot")
+    }
+
+    // 写入色温（WB_TEMPERATURE）：无论该 DNG 的默认场景是否改白平衡，均验证完整 model.autoAdjust() 写回。
+    let tempEstimate: AutoAdjustEstimate
+    if case .temperature = realEstimate.whiteBalance {
+        tempEstimate = realEstimate
+    } else {
+        tempEstimate = AutoAdjustEstimate(
+            exposure: realEstimate.exposure,
+            whiteBalance: .temperature(5850, tint: 11),
+            contrast: realEstimate.contrast,
+            highlights: realEstimate.highlights,
+            shadows: realEstimate.shadows,
+            blackPoint: realEstimate.blackPoint,
+            whitePoint: realEstimate.whitePoint,
+            vibrance: realEstimate.vibrance
+        )
+    }
+    model.autoAdjustOperation = { _, _, _ in tempEstimate }
+    model.autoAdjust()
+    try waitForAutoAdjustIdle(model)
+    try checkAuto(model.settings.whiteBalanceMode == .custom,
+                  "bayerDNG WB_TEMPERATURE switches whiteBalanceMode to .custom")
+    if case .temperature(let t, let tint) = tempEstimate.whiteBalance {
+        try checkAuto(model.settings.temperature == t.rounded() && model.settings.tint == tint.rounded(),
+                      "bayerDNG WB_TEMPERATURE writes estimated kelvin and tint")
+    }
+    model.autoAdjustOperation = nil
+}
+
+private func checkConcurrencyCancellationAndExportDiscard(dir: URL, photoA: URL, photoB: URL) throws {
+    let model = EditorModel(
+        lookDirectory: dir.appendingPathComponent("looks"),
+        editDirectory: dir.appendingPathComponent("edits-switch"),
+        batchDirectory: dir.appendingPathComponent("batch")
+    )
+    model.open(photoA)
+    try waitForPhotoRendered(model, label: "switch photoA")
+
+    // 1. 拖动滑杆时按钮禁用，松开后恢复。
+    model.setInteracting(true)
+    try checkAuto(!model.canAutoAdjust, "autoAdjust is disabled while dragging a slider")
+    model.setInteracting(false)
+    try checkAuto(model.canAutoAdjust, "autoAdjust is re-enabled after slider interaction ends")
+
+    // 2. 估算进行时互斥自动曝光、导出与改设置；切图时触发取消信号并丢弃旧结果。
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    var sawCancelOnSwitch = false
+    model.autoAdjustOperation = { _, _, isCancelled in
+        entered.signal()
+        _ = release.wait(timeout: .now() + 10)
+        sawCancelOnSwitch = isCancelled()
+        return AutoAdjustEstimate(
+            exposure: 1.85,
+            whiteBalance: .relative(temperature: 7800, tint: 24),
+            contrast: 0.14, highlights: -0.4, shadows: 0.3,
+            blackPoint: -0.15, whitePoint: 0.1, vibrance: 0.2
+        )
+    }
+
+    model.autoAdjust()
+    try checkAuto(model.autoAdjusting, "autoAdjust sets in-progress state immediately on main thread")
+    try checkAuto(!model.canAutoExposure && !model.canExport && !model.canApplySettings,
+                  "auto-exposure, export, and setting changes are blocked while autoAdjusting")
+    try checkAuto(entered.wait(timeout: .now() + 5) == .success, "autoAdjust runs work on background queue")
+
+    model.open(photoB)
+    try checkAuto(!model.autoAdjusting, "switching photos immediately clears in-progress state")
+    release.signal()
+    try waitForPhotoRendered(model, label: "switch photoB")
+    try waitForAutoAdjustIdle(model)
+    try checkAuto(sawCancelOnSwitch, "switching photos signals cancellation callback to in-flight autoAdjust")
+    try checkAuto(model.file == photoB && model.settings.exposure == 0 &&
+                  model.settings.contrast == 1.0 && model.settings.highlights == 0 &&
+                  model.settings.temperature == 6500 && model.settings.tint == 0 &&
+                  model.error == nil,
+                  "stale autoAdjust result from photoA is discarded after switching to photoB")
+
+    // 3. 正在导出时到达的估算结果必须作废，不能覆盖当前参数。
+    let expEntered = DispatchSemaphore(value: 0)
+    let expRelease = DispatchSemaphore(value: 0)
+    model.autoAdjustOperation = { _, _, _ in
+        expEntered.signal()
+        _ = expRelease.wait(timeout: .now() + 10)
+        return AutoAdjustEstimate(
+            exposure: 1.4, whiteBalance: .relative(temperature: 7100, tint: 12),
+            contrast: 0.1, highlights: -0.2, shadows: 0.2,
+            blackPoint: -0.05, whitePoint: 0.05, vibrance: 0.15
+        )
+    }
+    model.autoAdjust()
+    try checkAuto(expEntered.wait(timeout: .now() + 5) == .success, "export-discard autoAdjust entered")
+    model.exporting = true
+    expRelease.signal()
+    try waitForAutoAdjustIdle(model)
+    model.exporting = false
+    try checkAuto(model.settings.exposure == 0 && model.settings.temperature == 6500 && model.error == nil,
+                  "autoAdjust result arriving while exporting is discarded")
+
+    // 4. 估算期间开始拖滑杆：写回前再次检查，丢弃结果避免和拖动混成一步撤销。
+    let dragEntered = DispatchSemaphore(value: 0)
+    let dragRelease = DispatchSemaphore(value: 0)
+    model.autoAdjustOperation = { _, _, _ in
+        dragEntered.signal()
+        _ = dragRelease.wait(timeout: .now() + 10)
+        return AutoAdjustEstimate(
+            exposure: 1.2, whiteBalance: .relative(temperature: 6900, tint: 8),
+            contrast: 0.05, highlights: 0, shadows: 0, blackPoint: 0, whitePoint: 0, vibrance: 0.1
+        )
+    }
+    model.autoAdjust()
+    try checkAuto(dragEntered.wait(timeout: .now() + 5) == .success, "drag-guard autoAdjust entered")
+    model.setInteracting(true)
+    dragRelease.signal()
+    let dragDeadline = Date().addingTimeInterval(5)
+    while model.autoAdjusting && Date() < dragDeadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+    }
+    try checkAuto(!model.autoAdjusting && model.settings.exposure == 0 && model.error == nil,
+                  "autoAdjust result arriving during slider drag is discarded")
+    model.setInteracting(false)
+    try waitForPhotoRendered(model, label: "post drag")
+
+    // 5. 关窗口取消（cancelAutoAdjust）触发取消标志且不弹错误。
+    let closeEntered = DispatchSemaphore(value: 0)
+    let closeRelease = DispatchSemaphore(value: 0)
+    var sawCancelOnClose = false
+    model.autoAdjustOperation = { _, _, isCancelled in
+        closeEntered.signal()
+        _ = closeRelease.wait(timeout: .now() + 10)
+        sawCancelOnClose = isCancelled()
+        if isCancelled() { throw RenderError.aiCancelled }
+        return AutoAdjustEstimate(
+            exposure: 1.0, whiteBalance: .unavailable,
+            contrast: 0, highlights: 0, shadows: 0, blackPoint: 0, whitePoint: 0, vibrance: 0
+        )
+    }
+    model.autoAdjust()
+    try checkAuto(closeEntered.wait(timeout: .now() + 5) == .success, "close-cancel autoAdjust entered")
+    model.cancelAutoAdjust()
+    closeRelease.signal()
+    try waitForAutoAdjustIdle(model)
+    try checkAuto(sawCancelOnClose && model.settings.exposure == 0 && model.error == nil,
+                  "cancelAutoAdjust cancels in-flight work cleanly without surfacing error")
+
+    // 6. 失败时通过现有 error 状态说明原因并恢复按钮状态。
+    model.autoAdjustOperation = { _, _, _ in
+        throw RenderError.failed("simulated auto-adjust failure")
+    }
+    model.autoAdjust()
+    try waitForAutoAdjustIdle(model)
+    try checkAuto(!model.autoAdjusting && model.error == "simulated auto-adjust failure",
+                  "autoAdjust failure clears busy state and surfaces error through model.error")
+    model.error = nil
+    model.autoAdjustOperation = nil
+}
+
+private func checkFormatAndVersionGates(dir: URL, bayerDNG: URL) throws {
+    let model = EditorModel(
+        lookDirectory: dir.appendingPathComponent("looks"),
+        editDirectory: dir.appendingPathComponent("edits-gates"),
+        batchDirectory: dir.appendingPathComponent("batch")
+    )
+    model.open(bayerDNG)
+    try waitForPhotoRendered(model, label: "bayerDNG")
+    try checkAuto(model.canAutoAdjust && model.autoAdjustDisabledReason == nil, "v5 RAW supports autoAdjust")
+
+    model.settings.processing = .v4
+    try checkAuto(model.autoAdjustDisabledReason == nil, "v4 RAW supports autoAdjust")
+    model.settings.processing = .v3
+    try checkAuto(model.autoAdjustDisabledReason == nil, "v3 RAW supports autoAdjust")
+
+    model.settings.processing = .c5
+    try checkAuto(!model.canAutoAdjust &&
+                  model.autoAdjustDisabledReason == L10n.text("自动调整仅支持处理版本 v3 及以上。"),
+                  "v2 processing disables autoAdjust with clear reason")
+    model.settings.processing = .legacy
+    try checkAuto(!model.canAutoAdjust &&
+                  model.autoAdjustDisabledReason == L10n.text("自动调整仅支持处理版本 v3 及以上。"),
+                  "v1 processing disables autoAdjust with clear reason")
+
+    model.settings.processing = .v5
+    model.settings.hdr = HDRSettings()
+    try checkAuto(!model.canAutoAdjust &&
+                  model.autoAdjustDisabledReason == L10n.text("HDR 模式暂不支持自动调整。"),
+                  "HDR editing mode disables autoAdjust with clear reason")
+    model.settings.hdr = nil
+
+    let fakeX3f = dir.appendingPathComponent("sample.x3f")
+    try Data("FOVb".utf8).write(to: fakeX3f)
+    model.file = fakeX3f
+    model.settings.x3fMode = .normal
+    try checkAuto(model.autoAdjustDisabledReason == nil, "normal X3F is eligible for autoAdjust")
+    model.settings.x3fMode = .legacy
+    try checkAuto(!model.canAutoAdjust &&
+                  model.autoAdjustDisabledReason == L10n.text("伪红外模式暂不支持自动调整。"),
+                  "legacy false-color X3F disables autoAdjust with clear reason")
+}
+
 func runAutoAdjustChecks(root: URL, bayerDNG: URL) throws {
     let dir = root.appendingPathComponent("auto-adjust-checks", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -73,259 +520,11 @@ func runAutoAdjustChecks(root: URL, bayerDNG: URL) throws {
     try makeDarkGreenPNG(to: photoA)
     try makeDarkGreenPNG(to: photoB)
 
-    // 1. 纯函数方向换算 + WB_UNAVAILABLE 不动白平衡 + 不动其他项
-    do {
-        var base = Adjustments()
-        base.whiteBalanceMode = .custom
-        base.temperature = 7200
-        base.tint = -18
-        base.saturation = 1.22
-        base.toneCurve = 0.35
-        base.sharpening = 0.6
-        base.waveletNoiseReduction = WaveletDenoiseSettings(enabled: true, luma: 12, chroma: 45, coarse: 55)
-        var geom = GeometrySettings()
-        geom.cropWidth = 0.8
-        geom.straightenDegrees = 2.5
-        base.setGeometrySettings(geom)
-        let maskLayer = LocalMaskLayer(id: "l1", name: "M1", components: [LocalMaskComponent(id: "g1", payload: .linear(LocalMaskLinear()))])
-        base.localMaskSettings = LocalMaskStackSettings(layers: [maskLayer])
+    try checkPureMappingAndTintRange()
+    try checkRealRasterAutoAdjust(dir: dir, photoA: photoA)
+    try checkRealBayerDNGAutoAdjust(dir: dir, bayerDNG: bayerDNG)
+    try checkConcurrencyCancellationAndExportDiscard(dir: dir, photoA: photoA, photoB: photoB)
+    try checkFormatAndVersionGates(dir: dir, bayerDNG: bayerDNG)
 
-        let unavailableEstimate = AutoAdjustEstimate(
-            exposure: 0.75,
-            whiteBalance: .unavailable,
-            contrast: 0.12,
-            highlights: -0.35,
-            shadows: 0.25,
-            blackPoint: -0.10,
-            whitePoint: 0.08,
-            vibrance: 0.18
-        )
-        let applied = EditorModel.applyingAutoAdjust(unavailableEstimate, to: base, isRaw: true)
-        try checkAuto(applied.exposure == 0.75, "exposure written in UI direction")
-        try checkAuto(applied.contrast == 1.12, "contrast delta applied on top of 1.0")
-        try checkAuto(applied.highlights == 0.35, "highlights negated into model storage (-0.35 UI -> +0.35 model)")
-        try checkAuto(applied.shadows == 0.25, "shadows written in UI direction")
-        try checkAuto(applied.blackPoint == -10.0, "blackPoint scaled to -100..100")
-        try checkAuto(applied.whitePoint == 8.0, "whitePoint scaled to -100..100")
-        try checkAuto(applied.vibrance == 18.0, "vibrance scaled to -100..100")
-        try checkAuto(applied.whiteBalanceMode == .custom && applied.temperature == 7200 && applied.tint == -18,
-                      "WB_UNAVAILABLE leaves existing white balance untouched")
-        try checkAuto(applied.saturation == base.saturation &&
-                      applied.toneCurve == base.toneCurve &&
-                      applied.sharpening == base.sharpening &&
-                      applied.waveletNoiseReduction == base.waveletNoiseReduction &&
-                      applied.geometrySettings == base.geometrySettings &&
-                      applied.localMaskSettings == base.localMaskSettings,
-                      "non-basic controls remain untouched")
-    }
-
-    // 2. 真实引擎：连按两次一致、不叠加、一步撤销、不该动的项没动
-    do {
-        let model = EditorModel(
-            lookDirectory: dir.appendingPathComponent("looks"),
-            editDirectory: dir.appendingPathComponent("edits-real"),
-            batchDirectory: dir.appendingPathComponent("batch")
-        )
-        model.open(photoA)
-        try waitForPhotoRendered(model, label: "photoA")
-        try checkAuto(model.canAutoAdjust && model.autoAdjustDisabledReason == nil,
-                      "v5 SDR raster photo supports auto-adjust")
-
-        // 先从原片测一次作为真值基准。
-        model.autoAdjust()
-        try waitForAutoAdjustIdle(model)
-        try checkAuto(model.error == nil, "real autoAdjust succeeded without error")
-        let fromNeutral = model.settings
-        try checkAuto(fromNeutral.exposure > 0 && fromNeutral.tint > 0,
-                      "dark green raster lifts exposure and corrects green tint")
-
-        // 连按两次：结果完全相同，且不增加多余历史记录。
-        let txAfterFirst = model.adjustmentSession!.transactions.count
-        try checkAuto(txAfterFirst == 1, "first autoAdjust creates exactly 1 undo transaction (got \(txAfterFirst))")
-        model.autoAdjust()
-        try waitForAutoAdjustIdle(model)
-        try checkAuto(model.settings == fromNeutral, "pressing autoAdjust twice produces identical settings")
-        try checkAuto(model.adjustmentSession!.transactions.count == txAfterFirst,
-                      "second identical autoAdjust does not push duplicate history")
-
-        // 一步撤销回到原片默认。
-        model.undoAdjustment()
-        try waitForPhotoRendered(model, label: "undo to neutral")
-        try checkAuto(model.settings.exposure == 0 && model.settings.tint == 0 &&
-                      model.settings.highlights == 0 && model.settings.shadows == 0 &&
-                      model.settings.blackPoint == 0 && model.settings.whitePoint == 0 &&
-                      model.settings.vibrance == 0 && model.settings.contrast == 1.0,
-                      "single undo reverts all auto-adjusted sliders")
-
-        // 预置外观、曲线、蒙版、裁切、降噪、锐化，并把普通滑杆调乱；再点自动调整验证不叠加且不破坏其他项。
-        var preset = model.settings
-        preset.exposure = -1.5
-        preset.contrast = 1.35
-        preset.highlights = -0.4
-        preset.shadows = -0.2
-        preset.blackPoint = 25
-        preset.whitePoint = -20
-        preset.vibrance = -30
-        preset.temperature = 4200
-        preset.tint = -45
-        preset.saturation = 1.25
-        preset.strength = 0.65
-        preset.toneCurve = 0.3
-        preset.curveSettings = ToneCurveSettings(mode: .custom, points: [ToneCurvePoint(x: 0, y: 0), ToneCurvePoint(x: 0.5, y: 0.62), ToneCurvePoint(x: 1, y: 1)])
-        preset.localMaskSettings = LocalMaskStackSettings(layers: [LocalMaskLayer(id: "l2", name: "Keep", components: [LocalMaskComponent(id: "g2", payload: .linear(LocalMaskLinear()))])])
-        var geom = GeometrySettings()
-        geom.cropWidth = 0.85
-        geom.straightenDegrees = -1.5
-        preset.setGeometrySettings(geom)
-        preset.waveletNoiseReduction = WaveletDenoiseSettings(enabled: true, luma: 18, chroma: 42, coarse: 55)
-        preset.applySharpenV2Edit(amount: 0.5, radius: 1.3, detail: 35, masking: 20, luminanceV2: true)
-        model.settings = preset
-        if let firstFilm = model.films.first {
-            model.selectedFilmID = firstFilm.id
-        }
-        let savedFilmID = model.selectedFilmID
-        try checkAuto(model.saveEdits(), "save dirty custom edits before autoAdjust")
-        try waitForPhotoRendered(model, label: "custom edits rendered")
-
-        let beforeAuto = model.settings
-        let txBefore = model.adjustmentSession!.transactions.count
-        model.autoAdjust()
-        try waitForAutoAdjustIdle(model)
-        let afterAuto = model.settings
-
-        // 验证与从原片算出的结果完全一致（不叠加），且其余项毫发无损。
-        try checkAuto(afterAuto.exposure == fromNeutral.exposure &&
-                      afterAuto.contrast == fromNeutral.contrast &&
-                      afterAuto.highlights == fromNeutral.highlights &&
-                      afterAuto.shadows == fromNeutral.shadows &&
-                      afterAuto.blackPoint == fromNeutral.blackPoint &&
-                      afterAuto.whitePoint == fromNeutral.whitePoint &&
-                      afterAuto.vibrance == fromNeutral.vibrance &&
-                      afterAuto.temperature == fromNeutral.temperature &&
-                      afterAuto.tint == fromNeutral.tint,
-                      "autoAdjust starts from original pixels rather than stacking on existing sliders")
-        try checkAuto(model.selectedFilmID == savedFilmID &&
-                      afterAuto.strength == beforeAuto.strength &&
-                      afterAuto.masterRecipeID == beforeAuto.masterRecipeID &&
-                      afterAuto.toneCurve == beforeAuto.toneCurve &&
-                      afterAuto.curveSettings == beforeAuto.curveSettings &&
-                      afterAuto.localMaskSettings == beforeAuto.localMaskSettings &&
-                      afterAuto.geometrySettings == beforeAuto.geometrySettings &&
-                      afterAuto.waveletNoiseReduction == beforeAuto.waveletNoiseReduction &&
-                      afterAuto.sharpening == beforeAuto.sharpening &&
-                      afterAuto.sharpenV2Settings == beforeAuto.sharpenV2Settings &&
-                      afterAuto.saturation == beforeAuto.saturation,
-                      "look, recipe, curve, masks, crop, denoise, sharpening, and saturation stay untouched")
-        try checkAuto(model.adjustmentSession!.transactions.count == txBefore + 1,
-                      "autoAdjust records exactly one undo step")
-
-        // 一步撤销完整回到 beforeAuto，重做完整回到 afterAuto。
-        model.undoAdjustment()
-        try waitForPhotoRendered(model, label: "undo custom autoAdjust")
-        try checkAuto(model.settings == beforeAuto, "single undo restores exact pre-autoAdjust state")
-        model.redoAdjustment()
-        try waitForPhotoRendered(model, label: "redo custom autoAdjust")
-        try checkAuto(model.settings == afterAuto, "redo restores exact autoAdjust state")
-    }
-
-    // 3. 后台计算 + 换照片立即作废，不写到另一张照片上 + 失败提示
-    do {
-        let model = EditorModel(
-            lookDirectory: dir.appendingPathComponent("looks"),
-            editDirectory: dir.appendingPathComponent("edits-switch"),
-            batchDirectory: dir.appendingPathComponent("batch")
-        )
-        model.open(photoA)
-        try waitForPhotoRendered(model, label: "switch photoA")
-
-        let entered = DispatchSemaphore(value: 0)
-        let release = DispatchSemaphore(value: 0)
-        model.autoAdjustOperation = { _, _, _ in
-            entered.signal()
-            _ = release.wait(timeout: .now() + 10)
-            return AutoAdjustEstimate(
-                exposure: 1.85,
-                whiteBalance: .relative(temperature: 7800, tint: 24),
-                contrast: 0.14,
-                highlights: -0.4,
-                shadows: 0.3,
-                blackPoint: -0.15,
-                whitePoint: 0.1,
-                vibrance: 0.2
-            )
-        }
-
-        model.autoAdjust()
-        try checkAuto(model.autoAdjusting, "autoAdjust sets in-progress state immediately on main thread")
-        try checkAuto(entered.wait(timeout: .now() + 5) == .success, "autoAdjust runs work on background queue")
-
-        // 后台还在算时切到另一张照片 B。
-        model.open(photoB)
-        try checkAuto(!model.autoAdjusting, "switching photos immediately clears in-progress state")
-        try waitForPhotoRendered(model, label: "switch photoB")
-        release.signal()
-        try waitForAutoAdjustIdle(model)
-
-        try checkAuto(model.file == photoB && model.settings.exposure == 0 &&
-                      model.settings.contrast == 1.0 && model.settings.highlights == 0 &&
-                      model.settings.temperature == 6500 && model.settings.tint == 0 &&
-                      model.error == nil,
-                      "stale autoAdjust result from photoA is discarded after switching to photoB")
-
-        // 失败时通过现有 error 状态说明原因并恢复按钮状态。
-        model.autoAdjustOperation = { _, _, _ in
-            throw RenderError.failed("simulated auto-adjust failure")
-        }
-        model.autoAdjust()
-        try waitForAutoAdjustIdle(model)
-        try checkAuto(!model.autoAdjusting && model.error == "simulated auto-adjust failure",
-                      "autoAdjust failure clears busy state and surfaces error through model.error")
-        model.error = nil
-    }
-
-    // 4. 格式与处理版本门禁：RAW v5 / v4 / v3 支持，v1 / v2 / HDR / 伪红外 X3F 置灰并给出原因
-    do {
-        let model = EditorModel(
-            lookDirectory: dir.appendingPathComponent("looks"),
-            editDirectory: dir.appendingPathComponent("edits-gates"),
-            batchDirectory: dir.appendingPathComponent("batch")
-        )
-        model.open(bayerDNG)
-        try waitForPhotoRendered(model, label: "bayerDNG")
-        try checkAuto(model.canAutoAdjust && model.autoAdjustDisabledReason == nil, "v5 RAW supports autoAdjust")
-
-        model.settings.processing = .v4
-        try checkAuto(model.autoAdjustDisabledReason == nil, "v4 RAW supports autoAdjust")
-        model.settings.processing = .v3
-        try checkAuto(model.autoAdjustDisabledReason == nil, "v3 RAW supports autoAdjust")
-
-        model.settings.processing = .c5
-        try checkAuto(!model.canAutoAdjust &&
-                      model.autoAdjustDisabledReason == L10n.text("自动调整仅支持处理版本 v3 及以上。"),
-                      "v2 processing disables autoAdjust with clear reason")
-        model.settings.processing = .legacy
-        try checkAuto(!model.canAutoAdjust &&
-                      model.autoAdjustDisabledReason == L10n.text("自动调整仅支持处理版本 v3 及以上。"),
-                      "v1 processing disables autoAdjust with clear reason")
-
-        model.settings.processing = .v5
-        model.settings.hdr = HDRSettings()
-        try checkAuto(!model.canAutoAdjust &&
-                      model.autoAdjustDisabledReason == L10n.text("HDR 模式暂不支持自动调整。"),
-                      "HDR editing mode disables autoAdjust with clear reason")
-        model.settings.hdr = nil
-
-        // 构造一个假的 .x3f 路径检查 X3F 正常模式与伪红外模式的门禁区分。
-        let fakeX3f = dir.appendingPathComponent("sample.x3f")
-        try Data("FOVb".utf8).write(to: fakeX3f)
-        model.file = fakeX3f
-        model.settings.x3fMode = .normal
-        try checkAuto(model.autoAdjustDisabledReason == nil, "normal X3F is eligible for autoAdjust")
-        model.settings.x3fMode = .legacy
-        try checkAuto(!model.canAutoAdjust &&
-                      model.autoAdjustDisabledReason == L10n.text("伪红外模式暂不支持自动调整。"),
-                      "legacy false-color X3F disables autoAdjust with clear reason")
-    }
-
-    print("PASS: Mac auto-adjust model checks (undo, repeatability, photo-switch cancellation, isolation, format/version gates)")
+    print("PASS: Mac auto-adjust model checks (undo, repeatability, real Bayer DNG WB, export/drag/switch/close guards, tint range, format/version gates)")
 }

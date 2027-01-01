@@ -641,9 +641,7 @@ int main(int argc, char** argv) {
     testInvalidArguments();
     testUnsupportedVersionsHdrLegacyX3fAndBlackFrame();
     testDisplayBufferMatchesCppDirtyStateAndSessionIsolation();
-#ifdef SONY2FUJI_TEST_FIXTURES_DIR
     testFixturesMatchCppAndDirtyRawState(SONY2FUJI_TEST_FIXTURES_DIR);
-#endif
     std::puts("auto adjust abi tests passed");
     return 0;
 }
