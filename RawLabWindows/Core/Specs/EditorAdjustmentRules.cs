@@ -209,7 +209,7 @@ public static class EditorAdjustmentRules
             detached ? "Recipe values and white balance are materialized as independent adjustments." : null, materialized);
     }
     public static bool ShowsProcessingVersionPicker(bool isRawSource, bool isX3fSource, Adjustments settings, bool isCameraRawHDR = false) =>
-        isRawSource && !isX3fSource && (!settings.IsHDREditing || isCameraRawHDR);
+        !isX3fSource && (!settings.IsHDREditing || (isRawSource && isCameraRawHDR));
     public static bool ShowsRawDetailToggle(bool isRawSource, bool isX3fSource, Adjustments settings, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>
         isRawSource && !isX3fSource && sourceSupportsRawDetail && settings.Processing.SupportsRawFrontEndV4 && (!settings.IsHDREditing || isCameraRawHDR);
     public static bool CanToggleRawDetail(bool isRawSource, bool isX3fSource, Adjustments settings, bool locked, bool sourceSupportsRawDetail = true, bool isCameraRawHDR = false) =>

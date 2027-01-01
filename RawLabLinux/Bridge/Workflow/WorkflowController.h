@@ -10,6 +10,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QUrl>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -109,6 +110,13 @@ public:
     Q_INVOKABLE bool pasteToCurrentPhoto();
     Q_INVOKABLE int pasteToSelectedPhotos();
     Q_INVOKABLE int syncCurrentToSelectedPhotos(const QVariantMap& scopeMap);
+    Q_INVOKABLE QString defaultTransferJsonPath() const;
+    Q_INVOKABLE QUrl defaultTransferJsonFolderUrl() const;
+    Q_INVOKABLE QUrl defaultTransferJsonUrl() const;
+    Q_INVOKABLE bool exportTransferJsonToPath(const QString& filePath);
+    Q_INVOKABLE bool exportTransferJsonToUrl(const QUrl& fileUrl);
+    Q_INVOKABLE bool importTransferJsonFromPath(const QString& filePath);
+    Q_INVOKABLE bool importTransferJsonFromUrl(const QUrl& fileUrl);
 
     // Library Filtering
     int filterMinRating() const noexcept;
@@ -201,6 +209,7 @@ private:
     const UserPresetEntry* findPresetById(const QString& id) const;
     bool applyTransferPayloadToActivePhoto(const QJsonObject& payload, const QString& historyLabel, QString* errorOut);
     int applyTransferPayloadToPaths(const QJsonObject& payload, const QStringList& targetPaths, const QString& historyLabel, QString* statusOut);
+    void reportTransferNotice(const QString& message, bool isError);
     QStringList resolveCullTargets(bool applyToSelection) const;
     PhotoCullMetadata firstTargetMarks(const QStringList& targets) const;
     bool changeMarks(const QStringList& targets, const std::function<void(PhotoCullMetadata&)>& change);

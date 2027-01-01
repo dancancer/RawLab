@@ -94,7 +94,7 @@ object EditorAdjustmentRules {
         edits: EditSettings,
         isCameraRawHDR: Boolean = false,
     ): Boolean =
-        input == PhotoInputKind.RAW && !isX3f && (!edits.isHDREditing || isCameraRawHDR)
+        !isX3f && (!edits.isHDREditing || (input == PhotoInputKind.RAW && isCameraRawHDR))
     fun showsRawDetailToggle(
         input: PhotoInputKind,
         isX3f: Boolean,
@@ -102,7 +102,10 @@ object EditorAdjustmentRules {
         sourceSupportsRawDetail: Boolean = true,
         isCameraRawHDR: Boolean = false,
     ): Boolean =
-        showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) && edits.processing.supportsRawFrontEndV4 && sourceSupportsRawDetail
+        input == PhotoInputKind.RAW &&
+            showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) &&
+            edits.processing.supportsRawFrontEndV4 &&
+            sourceSupportsRawDetail
     fun showsCaptureSharpeningCard(
         input: PhotoInputKind,
         isX3f: Boolean,
@@ -110,7 +113,8 @@ object EditorAdjustmentRules {
         sourceSupportsRawDetail: Boolean = true,
         isCameraRawHDR: Boolean = false,
     ): Boolean =
-        showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) &&
+        input == PhotoInputKind.RAW &&
+            showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) &&
             (edits.processing.version < 4 || sourceSupportsRawDetail)
     fun isGroupAvailable(group: EditorAdjustmentGroup, isHDREditing: Boolean): Boolean =
         !isHDREditing || tools(group).any(::supportsHDR)
