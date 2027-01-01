@@ -83,7 +83,7 @@ public partial class MainWindow
         RefreshInspection();
         RefreshHDRPresentation();
         if (documentController.Ready && !documentController.Syncing && !documentController.Closing)
-            SyncMasterRecipePreviews();
+            SyncLookPreviews();
     }
 
     private void RefreshToolbarOverflow()
