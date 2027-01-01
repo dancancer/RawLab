@@ -143,7 +143,7 @@ internal static class EditDurabilityChecks
                     "HDR transfer rejects unknown ProRAWDecodeVersion");
             }
         }
-        finally { Directory.Delete(root, true); }
+        finally { EditStore.ReleaseNativeStoresUnder(root); Directory.Delete(root, true); }
     }
 
     private static void UnknownProcessingVersionIsolatesEntryAndRecoversOnResetToUnmodified()
@@ -295,7 +295,7 @@ internal static class EditDurabilityChecks
                 System.Diagnostics.Trace.Listeners.Remove(listener);
             }
         }
-        finally { Directory.Delete(root, true); }
+        finally { EditStore.ReleaseNativeStoresUnder(root); Directory.Delete(root, true); }
     }
 
     private sealed class QuarantineTraceListener(Action onWarning) : System.Diagnostics.TraceListener
@@ -498,7 +498,7 @@ internal static class EditDurabilityChecks
                 System.Diagnostics.Trace.Listeners.Remove(tableListener);
             }
         }
-        finally { Directory.Delete(root, true); }
+        finally { EditStore.ReleaseNativeStoresUnder(root); Directory.Delete(root, true); }
     }
 
     private static void CorruptReceiptDoesNotBreakStoreAndActsAsAbsent()
@@ -552,7 +552,7 @@ internal static class EditDurabilityChecks
                 catch (AdjustmentOperationExpiredException) { }
             }
         }
-        finally { Directory.Delete(root, true); }
+        finally { EditStore.ReleaseNativeStoresUnder(root); Directory.Delete(root, true); }
     }
 
     private static void ResetTransactionClearsReceiptAndUndoRestoresValuesWithoutRestoringReceipt()
@@ -649,7 +649,7 @@ internal static class EditDurabilityChecks
                 }
                 catch (AdjustmentOperationExpiredException) { }
             }
-            finally { Directory.Delete(root, true); }
+            finally { EditStore.ReleaseNativeStoresUnder(root); Directory.Delete(root, true); }
         }
     }
 

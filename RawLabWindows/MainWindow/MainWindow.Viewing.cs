@@ -301,7 +301,7 @@ public partial class MainWindow
         var canRedo = fileReady && documentController.AdjustmentSession?.PhotoHistoryID(documentController.File!, false) != null;
         menu.Items.Add(MakeItem(Loc.Text("撤销"), () => RunPhotoHistory(true), enabled: canUndo));
         menu.Items.Add(MakeItem(Loc.Text("重做"), () => RunPhotoHistory(false), enabled: canRedo));
-        menu.Items.Add(MakeItem(Loc.Text("自动调整曝光"), () => AutoExposureClicked(this, new RoutedEventArgs()), enabled: CanAutoExpose));
+        menu.Items.Add(MakeItem(Loc.Text("自动调整"), () => AutoAdjustClicked(this, new RoutedEventArgs()), enabled: CanAutoAdjust));
         menu.Items.Add(MakeItem(Loc.Text("复制调整…"), () => CopyAdjustmentsClicked(this, new RoutedEventArgs()), enabled: fileReady && LookAvailable));
         menu.Items.Add(MakeItem(Loc.Text("粘贴调整…"), () => PasteAdjustmentsClicked(this, new RoutedEventArgs()), enabled: fileReady && documentController.AdjustmentSession?.Clipboard != null));
 

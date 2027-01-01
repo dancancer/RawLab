@@ -50,7 +50,7 @@ internal static class AdjustmentHistoryChecks
             ConcurrentIndependentWrites(root);
             LegacyAndReplacement(root);
             Console.WriteLine("PASS: Windows in-memory edit generations, ordered history, retry, legacy registry and photo identity");
-        } finally {Directory.Delete(root,true);}
+        } finally {EditStore.ReleaseNativeStoresUnder(root);Directory.Delete(root,true);}
     }
 
     private static void ExpiredOperation(string root)

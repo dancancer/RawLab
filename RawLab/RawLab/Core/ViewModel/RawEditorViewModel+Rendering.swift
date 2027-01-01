@@ -98,11 +98,7 @@ extension RawEditorViewModel {
     ) {
         guard !isBusy else { return }
         currentPreviewSettings = settings
-        if !masterRecipePreviewPanelVisible,
-           masterRecipePreviewCache.key != nil,
-           masterRecipePreviewCache.key != masterRecipePreviewKey(for: settings) {
-            clearMasterRecipePreviews()
-        }
+        clearStaleClosedLookPreviewsIfNeeded(for: settings)
         if !settings.denoise.enabled, previewResizeWorkItem != nil {
             previewResizeWorkItem?.cancel()
             previewResizeWorkItem = nil
@@ -151,6 +147,7 @@ extension RawEditorViewModel {
         onPreviewRequest?(request, sourceRevision)
         lastPreviewRequest = request
         clearDetailState(releaseRaster: false, keepRequest: true)
+        bumpLookPreviewCancelEpoch()
         previewRendering = true
         previewFailed = false
 
@@ -196,9 +193,7 @@ extension RawEditorViewModel {
                                 self.updateDetailRequest(detailRequest)
                             }
                         }
-                        if self.masterRecipePreviewPanelVisible {
-                            self.pumpNextMasterRecipePreview()
-                        }
+                        self.pumpNextLookPreview()
                     }
                 }
             }
@@ -545,6 +540,7 @@ extension RawEditorViewModel {
                 updateDetailRequest(detailRequest)
             }
         }
+        pumpNextLookPreview()
     }
 
     func cacheCompletedPreview(for key: PreviewCacheKey, histogramInput: Sony2FujiProcessor.Buffer? = nil) {
@@ -685,11 +681,8 @@ extension RawEditorViewModel {
             return
         }
         currentPreviewSettings = settings
-        if !masterRecipePreviewPanelVisible,
-           masterRecipePreviewCache.key != nil,
-           masterRecipePreviewCache.key != masterRecipePreviewKey(for: settings) {
-            clearMasterRecipePreviews()
-        }
+        clearStaleClosedLookPreviewsIfNeeded(for: settings)
+        bumpLookPreviewCancelEpoch()
         clearDetailState(releaseRaster: false, keepRequest: true)
         previewWorkItem?.cancel()
         setLatestRenderID(UUID())

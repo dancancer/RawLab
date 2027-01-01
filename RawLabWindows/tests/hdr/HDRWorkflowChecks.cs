@@ -721,7 +721,10 @@ internal static class HDRWorkflowChecks
             Capture(exportMenu,Path.Combine(root,"sdr-export-menu.png"));exportMenu.IsOpen=false;
             var settings=window.Settings;
             check(settings.IsHDREditing,"Fresh HDR phone photo opens with HDR editing enabled");
-            check(window.AutoExposureButton.IsEnabled && window.MenuAutoExposure.IsEnabled,"HDR editing enables automatic exposure");
+            check(!window.AutoAdjustButton.IsEnabled && !window.MenuAutoAdjust.IsEnabled &&
+                  Equals(window.AutoAdjustButton.ToolTip, Loc.Text("HDR 模式暂不支持自动调整。")) &&
+                  ToolTipService.GetShowOnDisabled(window.AutoAdjustButton),
+                "HDR editing disables Auto Adjust with hover reason");
             window.MenuCompareSwipe.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Ready(window);
             check(window.ReferenceCurrentForTests,
                 "HDR comparison publishes a current neutral reference");
@@ -752,38 +755,22 @@ internal static class HDRWorkflowChecks
                 Summary<TextBlock>("adjustment.copy.summary.empty").Text==Loc.Text("尚无已修改的调整。"),
                 "Native neutral HDR modified scope is empty and cannot be copied");
             summaryDialog.Close();
-            var beforeAutoExposure=window.Settings;
-            var previousExposure=beforeAutoExposure[Parameter.Exposure];
-            var dormantExposure=beforeAutoExposure.Capture().Values[(int)Parameter.Exposure];
+            var beforeAutoAdjust=window.Settings;
+            var previousExposure=beforeAutoAdjust[Parameter.Exposure];
+            var dormantExposure=beforeAutoAdjust.Capture().Values[(int)Parameter.Exposure];
             using (var hdrMeter=new RenderEngine(appPaths:window.Paths)) {
-                var expected=hdrMeter.AutoExposure(source,beforeAutoExposure);
+                var expected=hdrMeter.AutoExposure(source,beforeAutoAdjust);
                 check(expected!=previousExposure,"HDR workflow fixture produces an exposure correction");
-                window.AutoExposureButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                WpfTestHost.PumpUntil(()=>!window.AutoExposing);Ready(window);
-                var afterAutoExposure=window.Settings;
-                check(afterAutoExposure[Parameter.Exposure]==expected &&
-                    afterAutoExposure.Capture().Values[(int)Parameter.Exposure]==dormantExposure,
-                    "Automatic exposure commits the HDR value without changing the dormant SDR value");
-                window.MenuAutoExposure.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                WpfTestHost.PumpUntil(()=>!window.AutoExposing);Ready(window);
-                window.UndoAdjustmentMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Ready(window);
-                check(window.Settings[Parameter.Exposure]==previousExposure,
-                    "One undo restores the HDR exposure after repeated automatic metering");
-                window.RedoAdjustmentMenu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Ready(window);
-                check(window.Settings[Parameter.Exposure]==expected,
-                    "Redo restores the HDR automatic exposure");
-                window.OpenFile(source);Ready(window);
-                var reopened=window.Settings;
-                check(reopened[Parameter.Exposure]==expected &&
-                    reopened.Capture().Values[(int)Parameter.Exposure]==dormantExposure,
-                    "Reopening preserves HDR automatic exposure and the dormant SDR value");
-                var destination=Path.Combine(root,"hdr-auto-exposure.jpg");
-                var export=window.ExportPhoto(ExportFormat.HdrJpeg,destination);
-                WpfTestHost.PumpUntil(()=>export.IsCompleted);
-                export.GetAwaiter().GetResult();
-                check(File.Exists(destination) && HDRNative.Probe(destination,out _)==HDRProbeState.Supported,
-                    "The reopened automatic exposure exports a readable HDR JPEG");
             }
+            check(!window.AutoAdjustButton.IsEnabled && !window.MenuAutoAdjust.IsEnabled &&
+                  Equals(window.AutoAdjustButton.ToolTip, Loc.Text("HDR 模式暂不支持自动调整。")),
+                "HDR editing keeps Auto Adjust button and menu disabled with reason");
+            window.AutoAdjustButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.MenuAutoAdjust.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            WpfTestHost.PumpUntil(()=>!window.AutoAdjusting);Ready(window);
+            check(window.Settings[Parameter.Exposure]==previousExposure &&
+                  window.Settings.Capture().Values[(int)Parameter.Exposure]==dormantExposure,
+                "Disabled Auto Adjust in HDR editing does not alter HDR or dormant SDR settings");
             var tools=window.WorkspaceTools;
             foreach(var (tool,parameter,value) in new[] {
                 (EditorAdjustmentTool.Exposure,Parameter.Exposure,.5),
@@ -834,7 +821,9 @@ internal static class HDRWorkflowChecks
             ToggleHDRMode(window, false);
             check(!window.Settings.IsHDREditing && window.CurrentResult!.HDR==null,
                 "HDR toggle produces the ordinary SDR editing frame");
-            check(window.AutoExposureButton.IsEnabled && window.MenuAutoExposure.IsEnabled,"SDR editing restores automatic exposure controls");
+            check(window.AutoAdjustButton.IsEnabled && window.MenuAutoAdjust.IsEnabled &&
+                  Equals(window.AutoAdjustButton.ToolTip, Loc.Text("自动调整")),
+                "SDR editing enables Auto Adjust controls");
             var lut=Path.Combine(root,"unknown.cube");File.WriteAllText(lut,"LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n");
             var draft=LUTCompatibility.Inspect(lut)!;
             using var previewWorker=new LUTPreviewWorker(lut,source);

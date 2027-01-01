@@ -135,6 +135,7 @@ rawlab_ios_processor_export_sources() {
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+HDRExport.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+PreviewOutput.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+WBAndStats.swift"
+        "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+AutoAdjust.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Errors/ProcessorError.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+Helpers.swift"
         "$ROOT/RawLab/RawLab/Core/RawProcessing/Sony2FujiProcessor+CaptureSharpening.swift"

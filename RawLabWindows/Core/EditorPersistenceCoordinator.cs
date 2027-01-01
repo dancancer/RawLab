@@ -102,12 +102,14 @@ internal sealed class EditorPersistenceCoordinator
 
     internal void RebindStore(EditStore? nextStore)
     {
+        var previous = store;
         store = nextStore;
         sessionStore = null;
         adjustmentSession = null;
         Interlocked.Increment(ref persistenceEpoch);
         ClearDeferredFlags();
         ExternalReloadBanner = ExternalReloadBannerState.Empty;
+        if (previous != null && !ReferenceEquals(previous, nextStore)) previous.Dispose();
     }
 
     internal long BeginOpen(string path, PhotoEditState record)

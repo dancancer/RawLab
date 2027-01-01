@@ -446,6 +446,7 @@ public sealed class SidebarThumbnailScrollingTests
         finally
         {
             LibraryEntry.SharedThumbnailCache.Clear();
+            EditStore.ReleaseNativeStoresUnder(root);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
@@ -565,6 +566,7 @@ public sealed class SidebarThumbnailScrollingTests
         finally
         {
             LibraryEntry.SharedThumbnailCache.Clear();
+            EditStore.ReleaseNativeStoresUnder(root);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }

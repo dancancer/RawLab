@@ -141,6 +141,9 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             Loc.Changed -= RefreshLanguage;
+            CancelPendingCloudOpen();
+            documentController.StopActiveStoreMaintenance();
+            documentController.EditStore?.Dispose();
             ShutdownAgentSubsystem();
             InvalidateMaskOverlayCache();
             DisposeLookPreviews();
@@ -174,6 +177,7 @@ public partial class MainWindow : Window
         RefreshCopyLabels();
         RefreshRenderLabels();
         RefreshSaveNotice();
+        RefreshStoreRecoveryBanner();
         RefreshInspection();
         ScopesPanelHost?.RefreshLocalization();
         RefreshAgentUiState();
@@ -234,7 +238,11 @@ public partial class MainWindow : Window
         ToolsScroller.SizeChanged += (_, _) => OnLookViewportChanged();
         FilmStrip.SizeChanged += (_, _) => OnLookViewportChanged();
         RecipeStrip.SizeChanged += (_, _) => OnLookViewportChanged();
-        StateChanged += (_, _) => OnLookWindowActivationChanged(WindowState != WindowState.Minimized);
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Minimized) CancelAutoAdjust();
+            OnLookWindowActivationChanged(WindowState != WindowState.Minimized);
+        };
         viewport.ResolutionChanged += () => { if (!documentController.Syncing) UpdatePreviewSize(viewport.ActualPixels ? 0 : ResultCanvas.PreviewLongEdge); };
         previewResize.Tick += (_, _) => CommitPreviewSize();
         renderIndicatorDelay.Tick += (_, _) => RenderIndicatorDelayElapsed();

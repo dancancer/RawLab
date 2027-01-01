@@ -142,6 +142,8 @@ public sealed class AdjustmentPresetStore : IDisposable
         if (File.Exists(path) && !File.Exists(path + ".migrated") && IsNativePresetsDbEmpty(handle))
         {
             handle.Dispose();
+            // 同一个 dataDir 的 EditStore 常驻句柄可能同时持有 presets.db，删空库重迁移前先释放它。
+            EditStore.ReleaseNativeStore(Path.Combine(dataDir, "Edits"));
             DeleteDbFilesIfPresent(dbPath);
             handle = OpenAndMigrateNativeStore(dataDir);
         }
