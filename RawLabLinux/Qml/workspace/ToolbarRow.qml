@@ -32,7 +32,7 @@ Rectangle {
     signal exportRequested()
 
     implicitHeight: 48
-    color: "#303033"
+    color: Theme.raisedSurface
 
     RowLayout {
         anchors.fill: parent
@@ -276,10 +276,10 @@ Rectangle {
         width: 224
         padding: 4
         background: Rectangle {
-            color: "#292c32"
+            color: Theme.popupSurface
             border.width: 1
-            border.color: "#444449"
-            radius: 5
+            border.color: Theme.outline
+            radius: Theme.radiusControl
         }
 
         MenuItem {
@@ -332,10 +332,10 @@ Rectangle {
         width: 210
         padding: 4
         background: Rectangle {
-            color: "#292c32"
+            color: Theme.popupSurface
             border.width: 1
-            border.color: "#444449"
-            radius: 5
+            border.color: Theme.outline
+            radius: Theme.radiusControl
         }
         MenuItem {
             enabled: root.controller.hasPhoto && !root.controller.exporting && !root.takeoverLocked
@@ -416,6 +416,6 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: 1
-        color: "#444449"
+        color: Theme.divider
     }
 }

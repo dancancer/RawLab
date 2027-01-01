@@ -8,8 +8,11 @@ Rectangle {
     objectName: "inspectorDock"
 
     required property var controller
+    // 兼容外部调用方（快捷键、CLI、测试）继续读写 "masks" 和 "heal"；"local" 表示展开局部组但两个子分区都收起。
     property string activeGroup: "light"
+    property string lastLocalSubGroup: "masks"
     property bool editingModeActive: true
+    readonly property bool isLocalGroup: activeGroup === "local" || activeGroup === "masks" || activeGroup === "heal"
     readonly property bool processingPopupOpen: processingPopup.opened
     readonly property bool lensPickerOpen: geometryPanel.lensPickerOpen
     readonly property bool takeoverLocked: controller && controller.agent && controller.agent.takeoverLocked
@@ -43,6 +46,9 @@ Rectangle {
     }
 
     onActiveGroupChanged: {
+        if (activeGroup === "masks" || activeGroup === "heal") {
+            lastLocalSubGroup = activeGroup
+        }
         if (activeGroup !== "geometry" && controller && controller.cropToolActive) {
             controller.setCropToolActive(false)
         }
@@ -80,19 +86,24 @@ Rectangle {
         processingPopup.open()
     }
 
-    color: "#272729"
+    color: Theme.dockSurface
     clip: true
 
+    // 按 Mac 分组与顺序排列：外观、光线、颜色、效果、细节、局部、几何与镜头。
     readonly property var groups: [
         { id: "looks", labelKey: "外观" },
         { id: "light", labelKey: "光线" },
         { id: "color", labelKey: "颜色" },
-        { id: "detail", labelKey: "细节" },
         { id: "effects", labelKey: "效果" },
-        { id: "geometry", labelKey: "几何" },
-        { id: "masks", labelKey: "蒙版" },
-        { id: "heal", labelKey: "修复" }
+        { id: "detail", labelKey: "细节" },
+        { id: "local", labelKey: "局部" },
+        { id: "geometry", labelKey: "几何与镜头" }
     ]
+
+    function isTabActive(tabId) {
+        if (tabId === "local") return root.isLocalGroup
+        return root.activeGroup === tabId
+    }
 
     function isGroupModified(groupId) {
         if (groupId === "looks") return root.controller.looksGroupModified
@@ -101,9 +112,20 @@ Rectangle {
         if (groupId === "detail") return root.controller.detailGroupModified
         if (groupId === "effects") return root.controller.effectsGroupModified
         if (groupId === "geometry") return root.controller.geometryGroupModified
+        if (groupId === "local") return root.controller.localMasksModified || root.controller.spotHealModified
         if (groupId === "masks") return root.controller.localMasksModified
         if (groupId === "heal") return root.controller.spotHealModified
         return false
+    }
+
+    function selectGroupTab(tabId) {
+        if (tabId === "local") {
+            if (!root.isLocalGroup) {
+                root.activeGroup = (root.lastLocalSubGroup === "heal") ? "heal" : "masks"
+            }
+            return
+        }
+        root.activeGroup = tabId
     }
 
     ColumnLayout {
@@ -114,15 +136,15 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: 34
-            Layout.leftMargin: 10
+            Layout.leftMargin: Theme.panelPadding
             Layout.rightMargin: 6
             spacing: 4
 
             Text {
                 Layout.fillWidth: true
                 text: root.controller.trKey("调整栏")
-                color: "#eeeef2"
-                font.pixelSize: 12
+                color: Theme.foreground
+                font.pixelSize: Theme.bodySize
                 font.weight: Font.DemiBold
                 verticalAlignment: Text.AlignVCenter
             }
@@ -142,14 +164,14 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
-            color: "#444449"
+            color: Theme.divider
         }
 
-        // Collapsible 68 px 256-bin RGB Histogram (lutools sony2fuji_analyze_image)
+        // Collapsible 68 px 256-bin RGB Histogram (Mac-style header + clipping % footer; HistogramItem painting untouched)
         ColumnLayout {
             Layout.fillWidth: true
-            Layout.leftMargin: 10
-            Layout.rightMargin: 10
+            Layout.leftMargin: Theme.panelPadding
+            Layout.rightMargin: Theme.panelPadding
             Layout.topMargin: 6
             Layout.bottomMargin: 6
             spacing: 4
@@ -159,98 +181,83 @@ Rectangle {
                 spacing: 4
 
                 Button {
-                    objectName: "shadowClipToggle"
-                    readonly property bool active: root.controller.loupe && root.controller.loupe.clippingWarningsEnabled
-                    implicitWidth: 20
-                    implicitHeight: 20
-                    padding: 0
-                    hoverEnabled: true
-                    focusPolicy: Qt.NoFocus
-                    enabled: root.controller.hasPhoto
-                    onClicked: if (root.controller.loupe) root.controller.loupe.toggleClippingWarnings()
-                    contentItem: Text {
-                        anchors.centerIn: parent
-                        text: "▲"
-                        font.pixelSize: 9
-                        color: root.controller.shadowClipped ? "#4ea8ff" : (parent.active ? "#8fc4ff" : "#6c6c76")
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 3
-                        color: parent.active ? "#2a4ea8ff" : (parent.hovered ? "#3a3c43" : "transparent")
-                        border.width: parent.active ? 1 : 0
-                        border.color: "#4ea8ff"
-                    }
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 400
-                    ToolTip.text: root.controller.trKey("阴影溢出") + " (" +
-                                  (root.controller.loupe ? root.controller.loupe.shadowClipPctText : "0.0%") + ") · J"
-                }
-
-                Button {
                     objectName: "histogramToggleButton"
                     Layout.fillWidth: true
-                    implicitHeight: 20
+                    implicitHeight: 24
                     padding: 0
+                    hoverEnabled: true
                     focusPolicy: Qt.NoFocus
                     onClicked: root.controller.setHistogramCollapsed(!root.controller.histogramCollapsed)
 
+                    Accessible.role: Accessible.Button
+                    Accessible.name: root.controller.trKey("直方图")
+                    Accessible.checkable: true
+                    Accessible.checked: !root.controller.histogramCollapsed
+
                     contentItem: RowLayout {
-                        spacing: 5
+                        spacing: 6
                         EditorIcon {
-                            Layout.preferredWidth: 13
-                            Layout.preferredHeight: 13
-                            kind: "Histogram"
-                            color: "#b1b1bc"
+                            Layout.preferredWidth: 10
+                            Layout.preferredHeight: 10
+                            kind: "ChevronDown"
+                            rotation: root.controller.histogramCollapsed ? -90 : 0
+                            color: Theme.muted
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: root.controller.trKey("RGB 直方图")
-                            color: "#b1b1bc"
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
+                            text: root.controller.trKey("直方图")
+                            color: Theme.foreground
+                            font.pixelSize: Theme.bodySize
+                            font.weight: Font.DemiBold
                             verticalAlignment: Text.AlignVCenter
-                        }
-                        EditorIcon {
-                            Layout.preferredWidth: 11
-                            Layout.preferredHeight: 11
-                            kind: "ChevronDown"
-                            rotation: root.controller.histogramCollapsed ? -90 : 0
-                            color: "#b1b1bc"
+                            elide: Text.ElideRight
                         }
                     }
-                    background: Rectangle { color: "transparent" }
+                    background: Rectangle {
+                        radius: Theme.radiusSmall
+                        color: parent.hovered ? Theme.hoverSurface : "transparent"
+                    }
                 }
 
                 Button {
-                    objectName: "highlightClipToggle"
+                    objectName: "clippingWarningToggle"
                     readonly property bool active: root.controller.loupe && root.controller.loupe.clippingWarningsEnabled
-                    implicitWidth: 20
-                    implicitHeight: 20
+                    readonly property bool anyClipped: root.controller.highlightClipped || root.controller.shadowClipped
+                    implicitWidth: 24
+                    implicitHeight: 24
                     padding: 0
                     hoverEnabled: true
                     focusPolicy: Qt.NoFocus
                     enabled: root.controller.hasPhoto
                     onClicked: if (root.controller.loupe) root.controller.loupe.toggleClippingWarnings()
-                    contentItem: Text {
-                        anchors.centerIn: parent
-                        text: "▲"
-                        font.pixelSize: 9
-                        color: root.controller.highlightClipped ? "#ff5c5c" : (parent.active ? "#ff9898" : "#6c6c76")
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
+
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.name: root.controller.trKey("溢出警告")
+                    Accessible.checkable: true
+                    Accessible.checked: active
+
+                    contentItem: Item {
+                        EditorIcon {
+                            anchors.centerIn: parent
+                            width: 14
+                            height: 14
+                            kind: "Clipping"
+                            color: parent.parent.active
+                                   ? Theme.accent
+                                   : (parent.parent.anyClipped ? Theme.danger : Theme.muted)
+                        }
                     }
                     background: Rectangle {
-                        radius: 3
-                        color: parent.active ? "#2aff5c5c" : (parent.hovered ? "#3a3c43" : "transparent")
-                        border.width: parent.active ? 1 : 0
-                        border.color: "#ff5c5c"
+                        radius: Theme.radiusSmall
+                        color: parent.active
+                               ? Theme.selectedSurface
+                               : (parent.hovered ? Theme.hoverSurface : "transparent")
                     }
                     ToolTip.visible: hovered
                     ToolTip.delay: 400
-                    ToolTip.text: root.controller.trKey("高光溢出") + " (" +
-                                  (root.controller.loupe ? root.controller.loupe.highlightClipPctText : "0.0%") + ") · J"
+                    ToolTip.text: root.controller.trKey("溢出警告") + " (J) · " +
+                                  root.controller.trKey("高光 {0}").replace("{0}", root.controller.loupe ? root.controller.loupe.highlightClipPctText : "0.0%") + " / " +
+                                  root.controller.trKey("黑位 {0}").replace("{0}", root.controller.loupe ? root.controller.loupe.shadowClipPctText : "0.0%")
                 }
             }
 
@@ -262,18 +269,50 @@ Rectangle {
                 Layout.preferredHeight: 68
                 Component.onCompleted: root.controller.attachHistogram(histogramItem)
             }
+
+            RowLayout {
+                objectName: "histogramClippingSummary"
+                visible: !root.controller.histogramCollapsed
+                Layout.fillWidth: true
+                spacing: 12
+
+                Text {
+                    text: root.controller.trKey("高光 {0}").replace(
+                        "{0}",
+                        root.controller.loupe ? root.controller.loupe.highlightClipPctText : "0.0%"
+                    )
+                    color: root.controller.highlightClipped ? "#ff6b6b" : Theme.muted
+                    font.pixelSize: Theme.captionSize
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    text: root.controller.trKey("黑位 {0}").replace(
+                        "{0}",
+                        root.controller.loupe ? root.controller.loupe.shadowClipPctText : "0.0%"
+                    )
+                    color: root.controller.shadowClipped ? "#6cb4ff" : Theme.muted
+                    font.pixelSize: Theme.captionSize
+                    elide: Text.ElideRight
+                }
+
+                Item { Layout.fillWidth: true }
+            }
         }
 
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
-            color: "#444449"
+            color: Theme.divider
         }
 
-        // Live SDR group tabs (Looks / Light / Color)
+        // 7 Mac-ordered group tabs
         Flow {
             Layout.fillWidth: true
-            Layout.margins: 8
+            Layout.leftMargin: Theme.panelPadding
+            Layout.rightMargin: Theme.panelPadding
+            Layout.topMargin: 6
+            Layout.bottomMargin: 6
             spacing: 4
 
             Repeater {
@@ -283,14 +322,18 @@ Rectangle {
                     id: groupBtn
                     objectName: "inspectorTab_" + modelData.id
                     required property var modelData
-                    readonly property bool isActive: root.activeGroup === modelData.id
+                    readonly property bool isActive: root.isTabActive(modelData.id)
 
-                    implicitHeight: 27
-                    leftPadding: 8
-                    rightPadding: 8
+                    implicitHeight: 28
+                    leftPadding: 7
+                    rightPadding: 7
                     hoverEnabled: true
                     focusPolicy: Qt.NoFocus
-                    onClicked: root.activeGroup = modelData.id
+                    onClicked: root.selectGroupTab(modelData.id)
+
+                    Accessible.role: Accessible.Button
+                    Accessible.name: root.controller.trKey(modelData.labelKey)
+                    Accessible.checked: groupBtn.isActive
 
                     contentItem: Row {
                         spacing: 4
@@ -298,9 +341,9 @@ Rectangle {
 
                         Text {
                             text: root.controller.trKey(modelData.labelKey)
-                            color: groupBtn.isActive ? "#f2ce48" : "#eeeef2"
-                            font.pixelSize: 12
-                            font.weight: groupBtn.isActive ? Font.DemiBold : Font.Medium
+                            color: groupBtn.isActive ? Theme.accent : Theme.foreground
+                            font.pixelSize: Theme.bodySize
+                            font.weight: groupBtn.isActive ? Font.DemiBold : Font.Normal
                             verticalAlignment: Text.AlignVCenter
                         }
 
@@ -310,15 +353,17 @@ Rectangle {
                             height: 4
                             radius: 2
                             anchors.verticalCenter: parent.verticalCenter
-                            color: "#f2ce48"
+                            color: Theme.accent
                         }
                     }
 
                     background: Rectangle {
-                        radius: 4
-                        color: groupBtn.isActive
-                               ? "#21f2ce48"
-                               : (groupBtn.hovered ? "#41454d" : "transparent")
+                        radius: Theme.radiusControl
+                        color: groupBtn.down
+                               ? Theme.pressedSurface
+                               : (groupBtn.isActive
+                                  ? Theme.selectedSurface
+                                  : (groupBtn.hovered ? Theme.hoverSurface : "transparent"))
                     }
                 }
             }
@@ -327,7 +372,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
-            color: "#444449"
+            color: Theme.divider
         }
 
         // Non-overlapping takeover lock notice above scrollable adjustment tools
@@ -335,12 +380,12 @@ Rectangle {
             objectName: "inspectorTakeoverLockBanner"
             visible: root.takeoverLocked
             Layout.fillWidth: true
-            Layout.leftMargin: 10
-            Layout.rightMargin: 10
+            Layout.leftMargin: Theme.panelPadding
+            Layout.rightMargin: Theme.panelPadding
             Layout.topMargin: 8
             Layout.bottomMargin: 2
             Layout.preferredHeight: lockNoticeText.implicitHeight + 14
-            radius: 5
+            radius: Theme.radiusControl
             color: "#e62d2416"
             border.width: 1
             border.color: "#e5a93c"
@@ -350,8 +395,8 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 7
                 text: root.controller.trKey("Agent 接管期间调色参数已锁定（直方图与看图对比仍可用）")
-                color: "#f7da6e"
-                font.pixelSize: 11
+                color: Theme.accentHover
+                font.pixelSize: Theme.captionSize
                 wrapMode: Text.WordWrap
             }
         }
@@ -372,10 +417,10 @@ Rectangle {
                 ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
             ColumnLayout {
-                width: Math.max(0, root.width - 20)
-                x: 10
-                y: 10
-                spacing: 12
+                width: Math.max(0, root.width - Theme.panelPadding * 2)
+                x: Theme.panelPadding
+                y: 8
+                spacing: 0
 
                 LooksPanel {
                     id: looksPanel
@@ -400,6 +445,12 @@ Rectangle {
                     controller: root.controller
                 }
 
+                EffectsPanel {
+                    Layout.fillWidth: true
+                    visible: root.activeGroup === "effects"
+                    controller: root.controller
+                }
+
                 DetailPanel {
                     Layout.fillWidth: true
                     visible: root.activeGroup === "detail"
@@ -407,10 +458,50 @@ Rectangle {
                     onManageAiModelRequested: root.manageAiModelRequested()
                 }
 
-                EffectsPanel {
+                // 局部组：局部蒙版与污点修复两个互斥可折叠分区，展开哪个就启用对应工具。
+                ColumnLayout {
+                    id: localGroupPanel
+                    objectName: "localGroupPanel"
                     Layout.fillWidth: true
-                    visible: root.activeGroup === "effects"
-                    controller: root.controller
+                    visible: root.isLocalGroup
+                    spacing: 0
+
+                    CollapsibleSection {
+                        id: localMasksSection
+                        Layout.fillWidth: true
+                        showTopDivider: false
+                        headerObjectName: "localMasksSectionHeader"
+                        title: root.controller.trKey("局部蒙版")
+                        modified: root.controller.localMasksModified
+                        expanded: root.activeGroup === "masks"
+                        onToggled: function(nextExpanded) {
+                            root.activeGroup = nextExpanded ? "masks" : "local"
+                        }
+
+                        LocalMasksPanel {
+                            Layout.fillWidth: true
+                            controller: root.controller
+                            onManageAiModelRequested: root.manageAiModelRequested()
+                        }
+                    }
+
+                    CollapsibleSection {
+                        id: spotHealSection
+                        Layout.fillWidth: true
+                        showTopDivider: true
+                        headerObjectName: "spotHealSectionHeader"
+                        title: root.controller.trKey("污点修复")
+                        modified: root.controller.spotHealModified
+                        expanded: root.activeGroup === "heal"
+                        onToggled: function(nextExpanded) {
+                            root.activeGroup = nextExpanded ? "heal" : "local"
+                        }
+
+                        SpotHealPanel {
+                            Layout.fillWidth: true
+                            controller: root.controller
+                        }
+                    }
                 }
 
                 GeometryPanel {
@@ -419,19 +510,6 @@ Rectangle {
                     visible: root.activeGroup === "geometry"
                     controller: root.controller
                     onPopupClosed: root.popupClosed()
-                }
-
-                LocalMasksPanel {
-                    Layout.fillWidth: true
-                    visible: root.activeGroup === "masks"
-                    controller: root.controller
-                    onManageAiModelRequested: root.manageAiModelRequested()
-                }
-
-                SpotHealPanel {
-                    Layout.fillWidth: true
-                    visible: root.activeGroup === "heal"
-                    controller: root.controller
                 }
 
                 Item {
@@ -457,19 +535,19 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
-            color: "#444449"
+            color: Theme.divider
         }
 
-        // Bottom active look + processing settings footer
+        // Bottom active look + icon-only processing settings button (version in tooltip)
         Rectangle {
             id: footerBar
             Layout.fillWidth: true
-            Layout.preferredHeight: 46
-            color: "#252528"
+            Layout.preferredHeight: 48
+            color: Theme.dockSurface
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 10
+                anchors.leftMargin: Theme.panelPadding
                 anchors.rightMargin: 8
                 spacing: 8
 
@@ -479,54 +557,33 @@ Rectangle {
 
                     Text {
                         text: root.controller.trKey("当前外观")
-                        color: "#b1b1bc"
-                        font.pixelSize: 10
+                        color: Theme.muted
+                        font.pixelSize: Theme.captionSize
                     }
 
                     Text {
                         objectName: "activeLookFooterLabel"
                         Layout.fillWidth: true
                         text: root.controller.activeLookTitle
-                        color: root.controller.lookKind !== "neutral" ? "#f2ce48" : "#eeeef2"
-                        font.pixelSize: 12
+                        color: root.controller.lookKind !== "neutral" ? Theme.accent : Theme.foreground
+                        font.pixelSize: Theme.bodySize
                         font.weight: Font.DemiBold
                         elide: Text.ElideRight
                     }
                 }
 
-                Button {
+                ToolbarIconButton {
                     id: processingBtn
                     objectName: "processingSettingsButton"
                     enabled: !root.takeoverLocked
-                    implicitHeight: 28
-                    leftPadding: 8
-                    rightPadding: 8
-                    hoverEnabled: true
-                    focusPolicy: Qt.NoFocus
+                    implicitWidth: 30
+                    implicitHeight: 30
+                    iconKind: "Processing"
+                    iconSize: 16
+                    active: processingPopup.opened
+                    tooltipText: root.controller.trKey("照片处理") + " · " + root.controller.processingSummaryText
+                    Accessible.name: root.controller.trKey("照片处理") + " " + root.controller.processingSummaryText
                     onClicked: processingPopup.opened ? processingPopup.close() : processingPopup.open()
-
-                    contentItem: RowLayout {
-                        spacing: 4
-                        EditorIcon {
-                            Layout.preferredWidth: 14
-                            Layout.preferredHeight: 14
-                            kind: "Processing"
-                            color: processingPopup.opened ? "#f2ce48" : "#b1b1bc"
-                        }
-                        Text {
-                            text: root.controller.processingSummaryText
-                            color: processingPopup.opened ? "#f2ce48" : "#eeeef2"
-                            font.family: "monospace"
-                            font.pixelSize: 11
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: processingPopup.opened ? "#21f2ce48" : (parent.hovered ? "#3a3c43" : "#212124")
-                        border.width: 1
-                        border.color: processingPopup.opened ? "#f2ce48" : "#444449"
-                    }
                 }
             }
         }

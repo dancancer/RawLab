@@ -11,8 +11,8 @@ Rectangle {
     signal agentPillClicked()
     signal colorPillClicked()
 
-    implicitHeight: 40
-    color: "#303033"
+    implicitHeight: 36
+    color: Theme.raisedSurface
 
     function gpuModeToIndex(mode) {
         if (mode === 0) return 1
@@ -26,68 +26,105 @@ Rectangle {
         return 1
     }
 
+    function previewSummaryText() {
+        if (!root.controller.hasPhoto) return root.controller.trKey("就绪")
+        const parts = []
+        if (root.controller.imageWidth > 0 && root.controller.imageHeight > 0) {
+            parts.push(root.controller.trKey("预览") + " " + root.controller.imageWidth + " × " + root.controller.imageHeight)
+        }
+        if (root.controller.fileName.length > 0) {
+            parts.push(root.controller.fileName)
+        }
+        return parts.length > 0 ? parts.join(" · ") : root.controller.trKey("就绪")
+    }
+
     Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
         height: 1
-        color: "#444449"
+        color: Theme.divider
     }
 
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 12
         anchors.rightMargin: 12
-        spacing: 14
+        spacing: 8
 
-        Row {
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 0
             spacing: 6
-            Layout.alignment: Qt.AlignVCenter
 
             Rectangle {
                 visible: root.controller.renderIndicatorVisible
-                width: 6
-                height: 6
+                Layout.preferredWidth: 6
+                Layout.preferredHeight: 6
                 radius: 3
-                anchors.verticalCenter: parent.verticalCenter
-                color: "#f2ce48"
+                color: Theme.accent
             }
 
             Text {
+                objectName: "statusPreviewSummary"
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
                 text: root.controller.renderIndicatorVisible
                       ? root.controller.trKey("正在显影…")
-                      : root.controller.trKey("就绪")
-                color: root.controller.renderIndicatorVisible ? "#f2ce48" : "#eeeef2"
-                font.pixelSize: 12
-                font.weight: Font.Medium
+                      : root.previewSummaryText()
+                color: root.controller.renderIndicatorVisible ? Theme.accent : Theme.muted
+                font.pixelSize: Theme.captionSize
+                elide: Text.ElideMiddle
                 verticalAlignment: Text.AlignVCenter
             }
         }
 
-        Text {
-            text: (root.controller.imageWidth > 0 && root.controller.imageHeight > 0)
-                  ? (root.controller.imageWidth + " × " + root.controller.imageHeight)
-                  : "—"
-            color: "#b1b1bc"
-            font.family: "monospace"
-            font.pixelSize: 11
-            verticalAlignment: Text.AlignVCenter
-        }
+        // 右侧：Agent 入口（无框） + 保存状态 · 渲染后端 · 色彩管理入口（无框） + GPU 下拉框
+        Button {
+            id: agentPill
+            objectName: "statusAgentPill"
+            readonly property var ag: root.controller.agent
+            readonly property bool activeTakeover: ag && ag.takeoverActive
+            readonly property bool ipcReady: ag && ag.ipcRunning
+            Layout.preferredHeight: 24
+            leftPadding: 6
+            rightPadding: 6
+            hoverEnabled: true
+            focusPolicy: Qt.NoFocus
+            onClicked: root.agentPillClicked()
 
-        Text {
-            text: !root.controller.hasPhoto
-                  ? "—"
-                  : (root.controller.fitMode
-                     ? root.controller.trKey("适合窗口")
-                     : (Math.round(root.controller.zoomScale * 100) + "%"))
-            color: "#b1b1bc"
-            font.family: "monospace"
-            font.pixelSize: 11
-            verticalAlignment: Text.AlignVCenter
-        }
+            Accessible.role: Accessible.Button
+            Accessible.name: root.controller.trKey("Agent 窗口接管")
 
-        Item {
-            Layout.fillWidth: true
+            contentItem: Row {
+                spacing: 5
+                Rectangle {
+                    width: 6
+                    height: 6
+                    radius: 3
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: agentPill.activeTakeover ? Theme.accent : (agentPill.ipcReady ? Theme.success : Theme.subtle)
+                }
+                Text {
+                    objectName: "statusAgentLabel"
+                    text: agentPill.activeTakeover
+                          ? root.controller.trKey("Agent 接管中")
+                          : (agentPill.ipcReady ? "Agent IPC" : root.controller.trKey("Agent 已停用"))
+                    color: agentPill.activeTakeover ? Theme.accent : Theme.muted
+                    font.pixelSize: Theme.captionSize
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+            background: Rectangle {
+                radius: Theme.radiusSmall
+                color: agentPill.activeTakeover
+                       ? Theme.selectedSurface
+                       : (agentPill.hovered ? Theme.hoverSurface : "transparent")
+            }
+
+            ToolTip.visible: hovered
+            ToolTip.delay: 450
+            ToolTip.text: root.controller.trKey("Agent 窗口接管")
         }
 
         Text {
@@ -108,62 +145,40 @@ Rectangle {
                      ? root.controller.saveStatusText
                      : (exportText.length > 0
                         ? exportText
-                        : root.controller.saveStatusText))
-            color: (root.controller.exporting && agentNotice.length === 0 && !saveErrorWins) ? "#f2ce48" : "#b1b1bc"
-            font.pixelSize: 11
+                        : (root.controller.saveStatusText.length > 0
+                           ? root.controller.saveStatusText
+                           : (root.controller.hasPhoto ? root.controller.trKey("已保存") : ""))))
+            color: (root.controller.exporting && agentNotice.length === 0 && !saveErrorWins) ? Theme.accent : Theme.muted
+            font.pixelSize: Theme.captionSize
             elide: Text.ElideRight
-            // 窗口够宽就把整句话放下；其余各项合起来不到 760
-            Layout.maximumWidth: Math.max(260, root.width - 760)
+            Layout.maximumWidth: Math.max(220, root.width - 780)
             verticalAlignment: Text.AlignVCenter
-            // 出错原因里常带文件路径，放不下时悬停看全文
             HoverHandler { id: statusHover }
             ToolTip.visible: statusHover.hovered && truncated
             ToolTip.text: text
         }
 
-        Button {
-            id: agentPill
-            objectName: "statusAgentPill"
-            readonly property var ag: root.controller.agent
-            readonly property bool activeTakeover: ag && ag.takeoverActive
-            readonly property bool ipcReady: ag && ag.ipcRunning
-            Layout.preferredHeight: 24
-            leftPadding: 7
-            rightPadding: 7
-            hoverEnabled: true
-            focusPolicy: Qt.NoFocus
-            onClicked: root.agentPillClicked()
+        Text {
+            visible: root.controller.hasPhoto || root.controller.saveStatusText.length > 0
+            text: "·"
+            color: Theme.subtle
+            font.pixelSize: Theme.captionSize
+            verticalAlignment: Text.AlignVCenter
+        }
 
-            contentItem: Row {
-                spacing: 5
-                Rectangle {
-                    width: 7
-                    height: 7
-                    radius: 4
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: agentPill.activeTakeover ? "#f2ce48" : (agentPill.ipcReady ? "#3ecf8e" : "#777985")
-                }
-                Text {
-                    objectName: "statusAgentLabel"
-                    text: agentPill.activeTakeover
-                          ? root.controller.trKey("Agent 接管中")
-                          : (agentPill.ipcReady ? "Agent IPC" : root.controller.trKey("Agent 已停用"))
-                    color: agentPill.activeTakeover ? "#f2ce48" : "#eeeef2"
-                    font.family: "monospace"
-                    font.pixelSize: 11
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-            }
-            background: Rectangle {
-                radius: 4
-                color: agentPill.activeTakeover ? "#2ef2ce48" : (agentPill.hovered ? "#3a3c43" : "#212124")
-                border.width: 1
-                border.color: agentPill.activeTakeover ? "#f2ce48" : "#444449"
-            }
+        Text {
+            objectName: "backendReadout"
+            text: root.controller.backendName
+            color: Theme.muted
+            font.pixelSize: Theme.captionSize
+            verticalAlignment: Text.AlignVCenter
+        }
 
-            ToolTip.visible: hovered
-            ToolTip.delay: 450
-            ToolTip.text: root.controller.trKey("Agent 窗口接管")
+        Text {
+            text: "·"
+            color: Theme.subtle
+            font.pixelSize: Theme.captionSize
+            verticalAlignment: Text.AlignVCenter
         }
 
         Button {
@@ -171,35 +186,38 @@ Rectangle {
             objectName: "statusColorProfilePill"
             readonly property bool proofing: root.controller.loupe && root.controller.loupe.softProofEnabled
             Layout.preferredHeight: 24
-            leftPadding: 7
-            rightPadding: 7
+            leftPadding: 6
+            rightPadding: 6
             hoverEnabled: true
             focusPolicy: Qt.NoFocus
             onClicked: root.colorPillClicked()
 
+            Accessible.role: Accessible.Button
+            Accessible.name: root.controller.trKey("显示色彩管理")
+
             contentItem: Row {
-                spacing: 5
+                spacing: 4
                 EditorIcon {
-                    width: 13
-                    height: 13
+                    visible: colorPill.proofing
+                    width: 12
+                    height: 12
                     anchors.verticalCenter: parent.verticalCenter
-                    kind: colorPill.proofing ? "SoftProof" : "ColorProfile"
-                    color: colorPill.proofing ? "#f2ce48" : "#b1b1bc"
+                    kind: "SoftProof"
+                    color: Theme.accent
                 }
                 Text {
                     objectName: "statusColorProfileLabel"
                     text: root.controller.loupe ? root.controller.loupe.statusBarColorLabel : "sRGB"
-                    color: colorPill.proofing ? "#f2ce48" : "#eeeef2"
-                    font.family: "monospace"
-                    font.pixelSize: 11
+                    color: colorPill.proofing ? Theme.accent : Theme.muted
+                    font.pixelSize: Theme.captionSize
                     anchors.verticalCenter: parent.verticalCenter
                 }
             }
             background: Rectangle {
-                radius: 4
-                color: colorPill.proofing ? "#21f2ce48" : (colorPill.hovered ? "#3a3c43" : "#212124")
-                border.width: 1
-                border.color: colorPill.proofing ? "#f2ce48" : "#444449"
+                radius: Theme.radiusSmall
+                color: colorPill.proofing
+                       ? Theme.selectedSurface
+                       : (colorPill.hovered ? Theme.hoverSurface : "transparent")
             }
 
             ToolTip.visible: hovered
@@ -208,21 +226,11 @@ Rectangle {
         }
 
         Text {
-            objectName: "backendReadout"
-            text: root.controller.backendName
-            color: "#b1b1bc"
-            font.family: "monospace"
-            font.pixelSize: 11
-            verticalAlignment: Text.AlignVCenter
-        }
-
-        Text {
             objectName: "hdrAsSdrLabel"
             visible: root.controller.isHdrPhoto
             text: "HDR → SDR"
-            color: "#f2ce48"
-            font.family: "monospace"
-            font.pixelSize: 11
+            color: Theme.accent
+            font.pixelSize: Theme.captionSize
             verticalAlignment: Text.AlignVCenter
             HoverHandler { id: hdrHover }
             ToolTip.visible: hdrHover.hovered
@@ -230,12 +238,12 @@ Rectangle {
             ToolTip.text: root.controller.trKey("HDR 照片，按 SDR 编辑和导出")
         }
 
-        ComboBox {
+        DarkComboBox {
             id: gpuCombo
             objectName: "gpuModeCombo"
-            Layout.preferredWidth: 142
+            compact: true
+            Layout.preferredWidth: 136
             Layout.preferredHeight: 26
-            focusPolicy: Qt.NoFocus
             model: [
                 root.controller.trKey("GPU 自动"),
                 root.controller.trKey("仅 CPU"),
@@ -256,48 +264,6 @@ Rectangle {
                 }
             }
 
-            contentItem: Text {
-                leftPadding: 8
-                rightPadding: 22
-                text: gpuCombo.displayText
-                color: "#eeeef2"
-                font.pixelSize: 11
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-            }
-
-            indicator: EditorIcon {
-                x: gpuCombo.width - width - 6
-                y: (gpuCombo.height - height) / 2
-                width: 12
-                height: 12
-                kind: "ChevronDown"
-                color: "#b1b1bc"
-            }
-
-            background: Rectangle {
-                radius: 4
-                color: gpuCombo.hovered ? "#2a2b30" : "#212124"
-                border.width: 1
-                border.color: gpuCombo.popup.visible ? "#f2ce48" : "#444449"
-            }
-
-            delegate: ItemDelegate {
-                width: Math.max(0, gpuCombo.width - 8)
-                height: 28
-                highlighted: gpuCombo.highlightedIndex === index
-                contentItem: Text {
-                    text: modelData
-                    color: highlighted ? "#f2ce48" : "#eeeef2"
-                    font.pixelSize: 11
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
-                }
-                background: Rectangle {
-                    color: highlighted ? "#41454d" : "transparent"
-                }
-            }
-
             popup: Popup {
                 y: -height - 4
                 width: gpuCombo.width
@@ -309,10 +275,10 @@ Rectangle {
                     currentIndex: gpuCombo.highlightedIndex
                 }
                 background: Rectangle {
-                    radius: 5
-                    color: "#292c32"
+                    radius: Theme.radiusControl
+                    color: Theme.popupSurface
                     border.width: 1
-                    border.color: "#444449"
+                    border.color: Theme.outline
                 }
             }
         }
