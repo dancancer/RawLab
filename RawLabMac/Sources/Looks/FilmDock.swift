@@ -107,24 +107,27 @@ struct FilmDock: View {
         let selected = model.settings.masterRecipeID == nil && model.selectedFilmID == id
         return Button { model.selectFilm(id) } label: {
             VStack(spacing: 5) {
-                Group {
-                    if let live = model.liveFilmPreview(for: id) {
-                        Image(nsImage: live).resizable().interpolation(.high).scaledToFill()
-                    } else {
-                        FilmPackageImage(name: name, neutral: id.isEmpty, isCustom: isCustom)
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(card.previewAspectRatio, contentMode: .fit)
+                    .overlay {
+                        if let live = model.liveFilmPreview(for: id) {
+                            Image(nsImage: live).resizable().interpolation(.high).scaledToFill()
+                        } else {
+                            FilmPackageImage(name: name, neutral: id.isEmpty, isCustom: isCustom)
+                                .frame(width: card.artworkSize, height: card.artworkSize)
+                        }
                     }
-                }
-                .frame(width: card.artworkSize, height: card.artworkSize)
-                .clipShape(RoundedRectangle(cornerRadius: 3))
-                .overlay(alignment: .topTrailing) {
-                    if isCompatibility {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.yellow)
-                            .padding(3).background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 3))
-                            .padding(2).accessibilityHidden(true)
+                    .clipShape(RoundedRectangle(cornerRadius: card.previewCornerRadius))
+                    .overlay(alignment: .topTrailing) {
+                        if isCompatibility {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 13, weight: .semibold)).foregroundStyle(.yellow)
+                                .padding(3).background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: card.previewCornerRadius))
+                                .padding(2).accessibilityHidden(true)
+                        }
                     }
-                }
-                .accessibilityHidden(true)
+                    .accessibilityHidden(true)
                 VStack(spacing: 2) {
                     Text(name)
                         .font(.system(size: card.titleSize, weight: selected ? .semibold : .regular))
