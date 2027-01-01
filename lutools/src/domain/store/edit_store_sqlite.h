@@ -302,12 +302,13 @@ private:
         const std::filesystem::path& dbPath,
         sqlite3*& dbHandle,
         std::string& outQuarantinedName);
-    CorruptRecoveryOutcome recoverCorruptDbLocked(
+    std::optional<CorruptRecoveryOutcome> recoverCorruptDbLocked(
         const std::filesystem::path& dbPath,
         const std::filesystem::path& notifyPath,
         sqlite3*& dbHandle,
         StoreDomain domain,
-        std::string& outQuarantinedName);
+        std::string& outQuarantinedName,
+        bool missingFileOnly = false);
     void reconcileExternalJsonAfterBackupRestoreLocked(
         StoreDomain domain,
         const std::filesystem::path& backupPath);

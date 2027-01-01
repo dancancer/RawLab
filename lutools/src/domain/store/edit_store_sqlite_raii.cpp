@@ -567,6 +567,19 @@ bool hasSqliteHeader100(const std::filesystem::path& p) {
     return probeSqliteHeader100(p) == SqliteHeaderProbe::Valid;
 }
 
+void removeOrphanSidecarsOrThrow(const std::filesystem::path& dbPath) {
+    std::error_code rmEc;
+    for (const char* suf : {"-wal", "-shm", "-journal"}) {
+        const auto sp = platform::pathFromUtf8(platform::pathToUtf8(dbPath) + suf);
+        if (std::filesystem::exists(sp, rmEc) && !rmEc) {
+            std::filesystem::remove(sp, rmEc);
+            if (rmEc) {
+                throw StoreError(6, "output_io_error", "Cannot clear stale sidecar: " + rmEc.message());
+            }
+        }
+    }
+}
+
 DbOpenOutcome openAndValidateStoreDb(
     const std::filesystem::path& dbPath,
     bool isEdits,

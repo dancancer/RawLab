@@ -867,16 +867,15 @@ void testShortReadAndFutureVersionNeverQuarantineOrModifyDb() {
         };
         setHeaderReadHookForTesting(shortReadHook);
         bool threw = false;
-        std::string errMsg;
+        int errStatus = 0;
         try {
             (void)EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
         } catch (const StoreError& e) {
             threw = true;
-            errMsg = e.what();
+            errStatus = e.status;
         }
         setHeaderReadHookForTesting(nullptr);
-        assert(threw);
-        assert(errMsg.find("Short read") != std::string::npos);
+        assert(threw && errStatus == 3);
         assert(countCorruptFiles(dataDir / pathFromUtf8("Edits"), "edits.db") == 0);
         assert(readRaw(editsDb) == bytesBefore);
     }
@@ -937,7 +936,7 @@ void testShortReadAndFutureVersionNeverQuarantineOrModifyDb() {
     }
 }
 
-// 15. 有好备份但临时文件写不出来：坏库留在原地不建空库；目录恢复可写后再开能恢复。
+// 15. Edits/ 可写但备份文件不可读（读备份/准备阶段 IO 失败）：绝不提前挪走坏库也不建空库；恢复可读后再开能恢复。
 void testStagingFailurePreservesCorruptDbAndRecoversLater() {
 #if !defined(_WIN32)
     if (::geteuid() == 0) return;
@@ -945,15 +944,18 @@ void testStagingFailurePreservesCorruptDbAndRecoversLater() {
     const auto dataDir = guard.dir / pathFromUtf8("data");
     const auto editsDir = dataDir / pathFromUtf8("Edits");
     const auto editsDb = editsDir / pathFromUtf8("edits.db");
+    std::filesystem::path bakPath;
     {
         auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
         store->upsertEdit("/Stage/Keep.ARW", makeEditRecord("/Stage/Keep.ARW", 0.55));
-        assert(store->backupIfDue("2027-01-02").edits.status == BackupStatus::Created);
+        const auto res = store->backupIfDue("2027-01-02");
+        assert(res.edits.status == BackupStatus::Created);
+        bakPath = pathFromUtf8(res.edits.backupPath);
     }
-    const std::string badBytes = "CORRUPT_WHILE_DIR_READONLY";
+    const std::string badBytes = "CORRUPT_WITH_UNREADABLE_BACKUP";
     writeRaw(editsDb, badBytes);
-    // Edits/ 只读而 .edits.lock 可写：拿锁成功，但新建 .restore-*.tmp 必然失败。
-    assert(::chmod(editsDir.c_str(), 0555) == 0);
+    // 保持 Edits/ 可写（旧代码会先隔离坏库再建空库），只让备份文件本身不可读（000）。
+    assert(::chmod(bakPath.c_str(), 0000) == 0);
     bool threw = false;
     try {
         (void)EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
@@ -964,8 +966,8 @@ void testStagingFailurePreservesCorruptDbAndRecoversLater() {
     assert(countCorruptFiles(editsDir, "edits.db") == 0);
     assert(readRaw(editsDb) == badBytes);
 
-    // 恢复目录权限后再次打开：自动从 2027-01-02 备份恢复。
-    assert(::chmod(editsDir.c_str(), 0755) == 0);
+    // 恢复备份文件可读后再次打开：自动从 2027-01-02 备份恢复。
+    assert(::chmod(bakPath.c_str(), 0644) == 0);
     auto recovered = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
     EditRecordEntry e;
     assert(recovered->getEdit("/Stage/Keep.ARW", false, e));
@@ -1098,60 +1100,53 @@ void testBackupRestoreReconcilesJsonAndPreservesOver128Records() {
     }
 }
 
-// 17. 双连接同时开着，其一触发恢复后，另一连接检测到 inode 变化自动重开，后续保存进新库。
+// 17. 旧连接持有的原文件保持完好，但磁盘上的 edits.db 已被替换成新文件（新 inode）：旧连接下次保存必须自动重开写进新库，绝不写入旧文件。
 void testSecondOpenHandleReopensAfterRecoveryAndWritesToNewDb() {
 #if !defined(_WIN32)
     TempDirGuard guard("rawlab-backup-inode-reopen");
     const auto dataDir = guard.dir / pathFromUtf8("data");
-    const auto editsDb = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+    const auto editsDir = dataDir / pathFromUtf8("Edits");
+    const auto editsDb = editsDir / pathFromUtf8("edits.db");
+    std::filesystem::path bakPath;
     {
         auto initStore = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
-        sqlite3* db = nullptr;
-        assert(sqlite3_open_v2(pathToUtf8(editsDb).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
-        assert(sqlite3_exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) == SQLITE_OK);
-        sqlite3_stmt* st = nullptr;
-        assert(sqlite3_prepare_v2(db,
-            "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, "
-            "canonical_state_json, unknown_slices_json, is_unusable, deleted_tombstone, updated_at_ms) "
-            "VALUES(?1, ?1, 'macos', '{}', '{\"filmID\":\"builtin:provia\",\"settings\":{\"settingsVersion\":2}}', ?2, 0, 0, 1000);",
-            -1, &st, nullptr) == SQLITE_OK);
-        const std::string padJson = std::string("{\"pad\":\"") + std::string(60000, 'y') + "\"}";
-        for (int i = 0; i < 180; ++i) {
-            const std::string k = "/Inode/Pad_" + std::to_string(i) + ".ARW";
-            sqlite3_bind_text(st, 1, k.c_str(), static_cast<int>(k.size()), SQLITE_TRANSIENT);
-            sqlite3_bind_text(st, 2, padJson.c_str(), static_cast<int>(padJson.size()), SQLITE_TRANSIENT);
-            assert(sqlite3_step(st) == SQLITE_DONE);
-            sqlite3_reset(st);
-        }
-        sqlite3_finalize(st);
-        assert(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK);
-        assert(sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", nullptr, nullptr, nullptr) == SQLITE_OK);
-        sqlite3_close_v2(db);
-
         initStore->upsertEdit("/Inode/Base.ARW", makeEditRecord("/Inode/Base.ARW", 0.3));
-        assert(initStore->backupIfDue("2027-01-07").edits.status == BackupStatus::Created);
+        const auto res = initStore->backupIfDue("2027-01-07");
+        assert(res.edits.status == BackupStatus::Created);
+        bakPath = pathFromUtf8(res.edits.backupPath);
     }
 
-    auto storeA = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
-    auto storeB = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
-    // 写坏数据页，让 storeA 触发恢复换上新文件（新 inode）。
-    {
-        const uintmax_t sz = std::filesystem::file_size(editsDb);
-        std::fstream f(editsDb, std::ios::binary | std::ios::in | std::ios::out);
-        f.seekp(4096, std::ios::beg);
-        std::string zeros(static_cast<size_t>(sz - 4096), '\0');
-        f.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
-        f.flush();
-    }
-    (void)storeA->exportEditsSnapshotJson();
-    // storeB 仍拿着旧连接 fd，此时写入必须自动切换到新库。
+    // storeB 打开原 edits.db（旧 inode），并先读一次确保句柄已打开。
+    auto storeB = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+    EditRecordEntry preCheck;
+    assert(storeB->getEdit("/Inode/Base.ARW", false, preCheck));
+
+    // 将完好的原 edits.db 挪到 edits.db.old-valid（storeB 的 fd 仍指向这份完好文件），再把备份拷到 edits.db（新 inode）。
+    const auto oldValidDb = editsDir / pathFromUtf8("edits.db.old-valid");
+    std::filesystem::rename(editsDb, oldValidDb);
+    std::error_code ec;
+    std::filesystem::remove(editsDir / pathFromUtf8("edits.db-wal"), ec);
+    std::filesystem::remove(editsDir / pathFromUtf8("edits.db-shm"), ec);
+    std::filesystem::copy_file(bakPath, editsDb);
+
+    // storeB 写入必须先发现 (dev, ino) 变化并自动重开新库，不能静默写进 oldValidDb。
     storeB->upsertEdit("/Inode/FromStoreB.ARW", makeEditRecord("/Inode/FromStoreB.ARW", 0.88));
+    storeB.reset();
 
-    auto verify = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    auto verify = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
     EditRecordEntry eBase, eFromB;
     assert(verify->getEdit("/Inode/Base.ARW", false, eBase));
     assert(verify->getEdit("/Inode/FromStoreB.ARW", false, eFromB));
     assert(std::abs(Json::parse(eFromB.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.88) < 1e-9);
+
+    // 验证被挪开的旧文件里绝没有 FromStoreB。
+    sqlite3* oldDb = nullptr;
+    assert(sqlite3_open_v2(pathToUtf8(oldValidDb).c_str(), &oldDb, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+    sqlite3_stmt* st = nullptr;
+    assert(sqlite3_prepare_v2(oldDb, "SELECT count(*) FROM edit_records WHERE photo_key = '/Inode/FromStoreB.ARW';", -1, &st, nullptr) == SQLITE_OK);
+    assert(sqlite3_step(st) == SQLITE_ROW && sqlite3_column_int(st, 0) == 0);
+    sqlite3_finalize(st);
+    sqlite3_close(oldDb);
 #endif
 }
 
@@ -1584,7 +1579,276 @@ void testPresetsExternalMergeRetireAndBackupMtime() {
     }
 }
 
-// 22. 5 万条记录大库备份用时基准。
+// 22. 库文件缺失但备份完好：换库失败一次后下次打开、或直接删库后打开，均从备份恢复不建空库；无备份全新目录正常建库无提示。
+void testMissingDbRestoresFromBackupAndFreshDirCreatesEmpty() {
+    // (a) 换库那一步注入失败 -> 报错；下次打开从备份恢复，50 条一条不少，且提示 quarantinedFile 为空。
+    {
+        TempDirGuard guard("rawlab-missing-commit-fail");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        const auto editsDb = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+        {
+            auto store = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+            seedManyEdits(editsDb, 50);
+            assert(store->backupIfDue("2027-01-03").edits.status == BackupStatus::Created);
+        }
+        writeRaw(editsDb, "CORRUPT_FOR_COMMIT_FAIL");
+        setBackupCommitFailOnceForTesting(true);
+        bool commitThrew = false;
+        try {
+            (void)EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        } catch (const StoreError&) {
+            commitThrew = true;
+        }
+        setBackupCommitFailOnceForTesting(false);
+        assert(commitThrew);
+        assert(!std::filesystem::exists(editsDb));
+
+        auto recovered = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        assert(Json::parse(recovered->listEditsJson()).at("keys").size() == 50u);
+        const auto notice = recovered->takeRecoveryNotice();
+        assert(notice.hasNotice && notice.recoveredFromBackup && notice.backupDate == "2027-01-03");
+        assert(notice.quarantinedFile.empty());
+    }
+
+    // (b) 直接删掉 edits.db 和 presets.db（留遗留 -wal），下次打开均从备份恢复并合并较新的 edits.json。
+    {
+        TempDirGuard guard("rawlab-missing-direct-del");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        const auto editsDir = dataDir / pathFromUtf8("Edits");
+        const auto editsDb = editsDir / pathFromUtf8("edits.db");
+        const auto editsJson = editsDir / pathFromUtf8("edits.json");
+        const auto presetsDb = dataDir / pathFromUtf8("Presets") / pathFromUtf8("presets.db");
+        std::filesystem::path editsBakPath;
+        {
+            auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+            seedManyEdits(editsDb, 25);
+            (void)store->upsertPresetJson(makePresetRequest("12345678-1234-4123-8123-1234567890ab", "SavedBeforeDel", 0.4));
+            const auto res = store->backupIfDue("2027-01-05");
+            assert(res.edits.status == BackupStatus::Created);
+            assert(res.presets.status == BackupStatus::Created);
+            editsBakPath = pathFromUtf8(res.edits.backupPath);
+        }
+        writeRaw(editsJson, R"({
+            "version": 1,
+            "records": {
+                "/Missing/FromNewerJson.ARW": {
+                    "identity": {"path": "/Missing/FromNewerJson.ARW", "size": 100},
+                    "state": {"filmID": "builtin:provia", "settings": {"settingsVersion": 2, "exposure": 0.9}}
+                }
+            }
+        })");
+        std::filesystem::last_write_time(
+            editsJson, std::filesystem::last_write_time(editsBakPath) + std::chrono::seconds(5));
+
+        std::error_code ec;
+        std::filesystem::remove(editsDb, ec);
+        writeRaw(editsDir / pathFromUtf8("edits.db-wal"), "STALE_ORPHAN_WAL_GARBAGE");
+        std::filesystem::remove(presetsDb, ec);
+
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        assert(Json::parse(store->listEditsJson()).at("keys").size() == 26u);
+        EditRecordEntry fromJson;
+        assert(store->getEdit("/Missing/FromNewerJson.ARW", false, fromJson));
+        const auto notice = store->takeRecoveryNotice();
+        assert(notice.hasNotice && notice.recoveredFromBackup && notice.backupDate == "2027-01-05" && notice.quarantinedFile.empty());
+        std::string pOut;
+        assert(store->getPresetJson("SavedBeforeDel", true, pOut));
+    }
+
+    // (c) 全新目录没有任何备份：正常建空库，不产生恢复提示。
+    {
+        TempDirGuard guard("rawlab-fresh-no-backup");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        assert(Json::parse(store->listEditsJson()).at("keys").empty());
+        assert(!store->takeRecoveryNotice().hasNotice);
+    }
+}
+
+// 23. 写 edits.json 失败一次后，库里不应提前记“已同步”；恢复可写后再同步别的照片，刚存的和之前应用改的都还在。
+void testFailedJsonWriteDoesNotRecordSyncedMetaOrClobberEdits() {
+#if !defined(_WIN32)
+    if (::geteuid() == 0) return;
+    TempDirGuard guard("rawlab-json-write-fail");
+    const auto dataDir = guard.dir / pathFromUtf8("data");
+    const auto editsDir = dataDir / pathFromUtf8("Edits");
+    const auto editsDb = editsDir / pathFromUtf8("edits.db");
+    const auto editsJson = editsDir / pathFromUtf8("edits.json");
+    auto store = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+    store->upsertEdit("/WF/P1.ARW", Json{
+        {"identity", {{"path", "/WF/P1.ARW"}, {"size", 100}}},
+        {"state", {{"filmID", "builtin:provia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 0.1}}}}},
+        {"updated_at_ms", 1000LL},
+    }.dump());
+    store->syncEditWithJsonBridge(false, "/WF/P2.ARW", [](const EditStoreSqlite::EditSyncBridgeContext&) {
+        EditStoreSqlite::EditSyncBridgeUpdate u;
+        u.identityJson = R"({"path":"/WF/P2.ARW","size":100})";
+        u.canonicalStateJson = R"({"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.2}})";
+        u.rawRecordSlice = R"({"identity":{"path":"/WF/P2.ARW","size":100},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.2}}})";
+        u.updatedAtMs = 1001LL;
+        return u;
+    });
+
+    sqlite3* roDb = nullptr;
+    assert(sqlite3_open_v2(pathToUtf8(editsDb).c_str(), &roDb, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+    sqlite3_stmt* st = nullptr;
+    assert(sqlite3_prepare_v2(roDb, "SELECT value FROM store_meta WHERE key='bridge_json_synced_at_ms';", -1, &st, nullptr) == SQLITE_OK);
+    assert(sqlite3_step(st) == SQLITE_ROW);
+    const int64_t syncedAt = std::stoll(reinterpret_cast<const char*>(sqlite3_column_text(st, 0)));
+    sqlite3_finalize(st);
+    sqlite3_close(roDb);
+
+    // 应用里把 P1 改成 1.5（晚于写文件时刻）。
+    store->upsertEdit("/WF/P1.ARW", Json{
+        {"identity", {{"path", "/WF/P1.ARW"}, {"size", 100}}},
+        {"state", {{"filmID", "builtin:velvia"}, {"settings", {{"settingsVersion", 2}, {"exposure", 1.5}}}}},
+        {"updated_at_ms", syncedAt + 2000},
+    }.dump());
+
+    // 让 Edits/ 只读：已打开的 edits.db/WAL 可提交，但 atomicWriteBytes(edits.json) 创建临时文件必败。
+    assert(::chmod(editsDir.c_str(), 0555) == 0);
+    bool writeThrew = false;
+    try {
+        store->syncEditWithJsonBridge(false, "/WF/P2.ARW", [&](const EditStoreSqlite::EditSyncBridgeContext&) {
+            EditStoreSqlite::EditSyncBridgeUpdate u;
+            u.identityJson = R"({"path":"/WF/P2.ARW","size":100})";
+            u.canonicalStateJson = R"({"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.8}})";
+            u.rawRecordSlice = R"({"identity":{"path":"/WF/P2.ARW","size":100},"state":{"filmID":"builtin:astia","settings":{"settingsVersion":2,"exposure":0.8}}})";
+            u.updatedAtMs = syncedAt + 3000;
+            return u;
+        });
+    } catch (const StoreError&) {
+        writeThrew = true;
+    }
+    assert(::chmod(editsDir.c_str(), 0755) == 0);
+    assert(writeThrew);
+
+    // 恢复可写后再同步 P3：P1 的应用修改 (1.5) 和 P2 刚才存进库里的修改 (0.8) 均不得被旧 edits.json 盖掉。
+    store->syncEditWithJsonBridge(false, "/WF/P3.ARW", [&](const EditStoreSqlite::EditSyncBridgeContext&) {
+        EditStoreSqlite::EditSyncBridgeUpdate u;
+        u.identityJson = R"({"path":"/WF/P3.ARW","size":100})";
+        u.canonicalStateJson = R"({"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.9}})";
+        u.rawRecordSlice = R"({"identity":{"path":"/WF/P3.ARW","size":100},"state":{"filmID":"builtin:provia","settings":{"settingsVersion":2,"exposure":0.9}}})";
+        u.updatedAtMs = syncedAt + 4000;
+        return u;
+    });
+
+    EditRecordEntry e1, e2, e3;
+    assert(store->getEdit("/WF/P1.ARW", false, e1));
+    assert(store->getEdit("/WF/P2.ARW", false, e2));
+    assert(store->getEdit("/WF/P3.ARW", false, e3));
+    assert(std::abs(Json::parse(e1.canonicalStateJson).at("settings").at("exposure").get<double>() - 1.5) < 1e-9);
+    assert(std::abs(Json::parse(e2.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.8) < 1e-9);
+    assert(std::abs(Json::parse(e3.canonicalStateJson).at("settings").at("exposure").get<double>() - 0.9) < 1e-9);
+    const Json diskDoc = Json::parse(readRaw(editsJson));
+    assert(std::abs(diskDoc.at("records").at("/WF/P1.ARW").at("state").at("settings").at("exposure").get<double>() - 1.5) < 1e-9);
+    assert(std::abs(diskDoc.at("records").at("/WF/P2.ARW").at("state").at("settings").at("exposure").get<double>() - 0.8) < 1e-9);
+#endif
+}
+
+// 24. 用到一半发现损坏也会合并较新的 edits.json；旧 -wal 随坏库一起挪走不留在新库旁。
+void testMidSessionCorruptMergesNewerJsonAndQuarantinesWal() {
+    // (a) 运行中途损坏触发恢复：同样合并比备份更新的 edits.json。
+    {
+        TempDirGuard guard("rawlab-midsess-merge-json");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        const auto editsDb = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.db");
+        const auto editsJson = dataDir / pathFromUtf8("Edits") / pathFromUtf8("edits.json");
+        std::filesystem::path bakPath;
+        {
+            auto initStore = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+            sqlite3* db = nullptr;
+            assert(sqlite3_open_v2(pathToUtf8(editsDb).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+            assert(sqlite3_exec(db, "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_stmt* st = nullptr;
+            assert(sqlite3_prepare_v2(db,
+                "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, "
+                "canonical_state_json, unknown_slices_json, is_unusable, deleted_tombstone, updated_at_ms) "
+                "VALUES(?1, ?1, 'macos', '{}', '{\"filmID\":\"builtin:provia\",\"settings\":{\"settingsVersion\":2}}', ?2, 0, 0, 1000);",
+                -1, &st, nullptr) == SQLITE_OK);
+            const std::string padJson = std::string("{\"pad\":\"") + std::string(60000, 'm') + "\"}";
+            for (int i = 0; i < 180; ++i) {
+                const std::string k = "/MidJson/Pad_" + std::to_string(i) + ".ARW";
+                sqlite3_bind_text(st, 1, k.c_str(), static_cast<int>(k.size()), SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 2, padJson.c_str(), static_cast<int>(padJson.size()), SQLITE_TRANSIENT);
+                assert(sqlite3_step(st) == SQLITE_DONE);
+                sqlite3_reset(st);
+            }
+            sqlite3_finalize(st);
+            assert(sqlite3_exec(db, "COMMIT;", nullptr, nullptr, nullptr) == SQLITE_OK);
+            assert(sqlite3_exec(db, "PRAGMA wal_checkpoint(TRUNCATE);", nullptr, nullptr, nullptr) == SQLITE_OK);
+            sqlite3_close_v2(db);
+
+            initStore->upsertEdit("/MidJson/Keep.ARW", makeEditRecord("/MidJson/Keep.ARW", 0.35));
+            const auto res = initStore->backupIfDue("2027-01-08");
+            assert(res.edits.status == BackupStatus::Created);
+            bakPath = pathFromUtf8(res.edits.backupPath);
+        }
+
+        writeRaw(editsJson, R"({
+            "version": 1,
+            "records": {
+                "/MidJson/FromNewerJson.ARW": {
+                    "identity": {"path": "/MidJson/FromNewerJson.ARW", "size": 512},
+                    "state": {"filmID": "builtin:astia", "settings": {"settingsVersion": 2, "exposure": 1.15}}
+                }
+            }
+        })");
+        std::filesystem::last_write_time(
+            editsJson, std::filesystem::last_write_time(bakPath) + std::chrono::seconds(5));
+
+        auto store = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        {
+            const uintmax_t sz = std::filesystem::file_size(editsDb);
+            std::fstream f(editsDb, std::ios::binary | std::ios::in | std::ios::out);
+            f.seekp(4096, std::ios::beg);
+            std::string zeros(static_cast<size_t>(sz - 4096), '\0');
+            f.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+            f.flush();
+        }
+        (void)store->exportEditsSnapshotJson();
+        EditRecordEntry picked;
+        assert(store->getEdit("/MidJson/FromNewerJson.ARW", false, picked));
+        assert(std::abs(Json::parse(picked.canonicalStateJson).at("settings").at("exposure").get<double>() - 1.15) < 1e-9);
+    }
+
+    // (b) 坏库旁边有活跃未合并的 -wal 时，旧 -wal 必须跟着坏库一起挪成 .corrupt-*-wal，绝不留在新库旁。
+    {
+        TempDirGuard guard("rawlab-wal-quarantine");
+        const auto dataDir = guard.dir / pathFromUtf8("data");
+        const auto editsDir = dataDir / pathFromUtf8("Edits");
+        const auto editsDb = editsDir / pathFromUtf8("edits.db");
+        const auto editsWal = editsDir / pathFromUtf8("edits.db-wal");
+        {
+            auto store = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+            store->upsertEdit("/WalQ/Good.ARW", makeEditRecord("/WalQ/Good.ARW", 0.45));
+            assert(store->backupIfDue("2027-01-08").edits.status == BackupStatus::Created);
+
+            // 挂一个只读事务锁住 checkpoint，确保新写入留在 -wal 里不落主库。
+            sqlite3* reader = nullptr;
+            assert(sqlite3_open_v2(pathToUtf8(editsDb).c_str(), &reader, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+            assert(sqlite3_exec(reader, "BEGIN; SELECT count(*) FROM edit_records;", nullptr, nullptr, nullptr) == SQLITE_OK);
+            store->upsertEdit("/WalQ/OnlyInWal.ARW", makeEditRecord("/WalQ/OnlyInWal.ARW", -1.2));
+            store.reset();
+            assert(std::filesystem::exists(editsWal) && std::filesystem::file_size(editsWal) > 0);
+            sqlite3_close_v2(reader);
+        }
+        // 不删 -wal，直接破坏主库头，触发隔离恢复。
+        writeRaw(editsDb, "CORRUPT_HEADER_WITH_LIVE_WAL");
+        assert(std::filesystem::exists(editsWal));
+
+        auto recovered = EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        const auto notice = recovered->takeRecoveryNotice();
+        assert(notice.hasNotice && notice.recoveredFromBackup && !notice.quarantinedFile.empty());
+        assert(std::filesystem::exists(editsDir / pathFromUtf8(notice.quarantinedFile)));
+        assert(std::filesystem::exists(editsDir / pathFromUtf8(notice.quarantinedFile + "-wal")));
+        EditRecordEntry goodRec, walOnlyRec;
+        assert(recovered->getEdit("/WalQ/Good.ARW", false, goodRec));
+        assert(!recovered->getEdit("/WalQ/OnlyInWal.ARW", false, walOnlyRec));
+    }
+}
+
+// 25. 5 万条记录大库备份用时基准。
 void testLargeStore50kBackupTiming() {
     TempDirGuard guard("rawlab-backup-50k");
     const auto dataDir = guard.dir / pathFromUtf8("data");
@@ -1628,6 +1892,9 @@ int main() {
     testSingleQuickCheckPerProcessAndPruneProtectsJustCreatedBackup();
     testBridgeMergeEditsRespectsNewerDbAndCaseInsensitive();
     testPresetsExternalMergeRetireAndBackupMtime();
+    testMissingDbRestoresFromBackupAndFreshDirCreatesEmpty();
+    testFailedJsonWriteDoesNotRecordSyncedMetaOrClobberEdits();
+    testMidSessionCorruptMergesNewerJsonAndQuarantinesWal();
     testLargeStore50kBackupTiming();
     std::cout << "edit_store_backup_tests passed\n";
     return 0;

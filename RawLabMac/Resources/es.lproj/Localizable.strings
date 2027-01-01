@@ -1179,6 +1179,7 @@
 "没有可映射的调整参数。" = "No hay parámetros de ajuste asignables.";
 "没有批量任务" = "No hay ninguna exportación por lotes";
 "没有找到明显的主体。" = "No se encontró un sujeto claro.";
+"没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "No se encontró la biblioteca de ediciones y se restauró desde la copia de seguridad del %@. Es posible que se hayan perdido los ajustes posteriores.";
 "没有被忽略或不支持的项。" = "No hay elementos omitidos ni no compatibles.";
 "油润复古 · 城市胶片" = "Vintage cálido · película urbana";
 "洋红" = "Magenta";

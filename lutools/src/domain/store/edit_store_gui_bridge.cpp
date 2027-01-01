@@ -25,6 +25,30 @@ void recordBridgeJsonSyncedAtMs(sqlite3* editsDb) {
     setMetaValue(editsDb, "bridge_json_synced_at_ms", std::to_string(syncedAtMs));
 }
 
+// 在 edits.json 写盘成功之后再用小事务记下指纹与同步时刻，避免写盘失败时误把旧文件当外部改动。
+void recordEditsBridgeMirrorMetaAfterWrite(
+    sqlite3* editsDb,
+    const std::filesystem::path& editsJsonPath,
+    const std::string& encodedJson) {
+    SqliteTx metaTx(editsDb);
+    setMetaValue(editsDb, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
+    recordBridgeJsonSyncedAtMs(editsDb);
+    if (encodedJson.size() > kAlwaysHashBridgeThresholdBytes) {
+        uint64_t writtenSize = 0;
+        const std::string statSig = readFileStatSignature(editsJsonPath, writtenSize);
+        if (!statSig.empty()) {
+            setMetaValue(editsDb, "bridge_json_stat", statSig);
+        }
+    }
+    metaTx.commit();
+}
+
+void recordPresetsBridgeShaAfterWrite(sqlite3* presetsDb, const std::string& encodedJson) {
+    SqliteTx metaTx(presetsDb);
+    setMetaValue(presetsDb, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
+    metaTx.commit();
+}
+
 }  // namespace
 
 void EditStoreSqlite::reconcileExternalPresetsJsonLocked() {
@@ -204,7 +228,6 @@ EditStoreSqlite::PresetSaveOutcome EditStoreSqlite::savePresetWithJsonBridge(
             encodedJson += dumpCompactJson(Json(retiredIds));
             encodedJson.push_back('}');
 
-            setMetaValue(presetsDb_, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
             seq = bumpNotifySeqInTxLocked(presetsDb_);
             tx.commit();
         }
@@ -212,6 +235,7 @@ EditStoreSqlite::PresetSaveOutcome EditStoreSqlite::savePresetWithJsonBridge(
     });
 
     platform::atomicWriteBytes(presetsJsonPath_, encodedJson);
+    recordPresetsBridgeShaAfterWrite(presetsDb_, encodedJson);
     writeNotifyFileLocked(presetsNotifyPath_, seq);
 
     return outcome;
@@ -521,8 +545,6 @@ void EditStoreSqlite::syncEditWithJsonBridge(
                     rootSlices["version"] = "1";
                 }
                 encodedJson = encodeRawMapSorted(rootSlices);
-                setMetaValue(editsDb_, "bridge_json_sha256", hash::sha256Bytes(encodedJson.data(), encodedJson.size()));
-                recordBridgeJsonSyncedAtMs(editsDb_);
                 wroteJsonMirror = true;
             }
             seq = bumpNotifySeqInTxLocked(editsDb_);
@@ -532,13 +554,7 @@ void EditStoreSqlite::syncEditWithJsonBridge(
 
     if (wroteJsonMirror) {
         platform::atomicWriteBytes(editsJsonPath_, encodedJson);
-        if (encodedJson.size() > kAlwaysHashBridgeThresholdBytes) {
-            uint64_t writtenSize = 0;
-            const std::string statSig = readFileStatSignature(editsJsonPath_, writtenSize);
-            if (!statSig.empty()) {
-                setMetaValue(editsDb_, "bridge_json_stat", statSig);
-            }
-        }
+        recordEditsBridgeMirrorMetaAfterWrite(editsDb_, editsJsonPath_, encodedJson);
     }
     writeNotifyFileLocked(editsNotifyPath_, seq);
 }

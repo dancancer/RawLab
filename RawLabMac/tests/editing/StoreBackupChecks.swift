@@ -222,7 +222,58 @@ enum StoreBackupChecks {
         try check(reopenedModel.storeRecoveryNotice == nil,
                   "dismissed recovery notice must not reappear on next open")
 
-        // 2. 无可用备份：独立提示显示“没有可用的备份”，不写进 error，打开照片后仍在，关闭后消失。
+        // 2. 缺失 edits.db 但有完好备份：自动从备份恢复，提示使用“没有找到编辑库”文案且后台异步取提示不占主线程。
+        let missingRoot = root.appendingPathComponent("mac-recover-missing-db", isDirectory: true)
+        let missingEdits = missingRoot.appendingPathComponent("Edits", isDirectory: true)
+        try FileManager.default.createDirectory(at: missingEdits, withIntermediateDirectories: true)
+        var missingBakDate = ""
+        do {
+            let store = try MacEditPersistence(directory: missingEdits)
+            var s = Adjustments(); s.exposure = 0.65
+            try store.save(photo, state: MacPhotoEditState(settings: s, filmID: ""))
+            let events = RecordedEvents()
+            store.startDailyBackup { res, ranOnMain in
+                events.recordExecution(res, ranOnMain: ranOnMain)
+            }
+            store.waitForPendingBackup()
+            missingBakDate = events.snapshot().2?.edits.date ?? ""
+            try check(!missingBakDate.isEmpty, "missing-db test backup date should be non-empty")
+        }
+        try FileManager.default.removeItem(at: missingEdits.appendingPathComponent("edits.db"))
+        try? FileManager.default.removeItem(at: missingEdits.appendingPathComponent("edits.db-wal"))
+        try? FileManager.default.removeItem(at: missingEdits.appendingPathComponent("edits.db-shm"))
+
+        let missingModel = EditorModel(
+            lookDirectory: missingRoot.appendingPathComponent("Looks"),
+            editDirectory: missingEdits,
+            batchDirectory: missingRoot.appendingPathComponent("Batch"),
+            presetDirectory: missingRoot.appendingPathComponent("Presets")
+        )
+        missingModel.editStore?.waitForPendingBackup()
+        let expectedMissingMsg = L10n.format(
+            "没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。",
+            missingBakDate
+        )
+        try check(missingModel.error == nil, "missing-db recovery must not reuse self.error")
+        try check(missingModel.storeRecoveryNotice == expectedMissingMsg,
+                  "missing-db notice mismatch, got: \(missingModel.storeRecoveryNotice ?? "nil")")
+        missingModel.open(photo)
+        try check(missingModel.file == photo, "model.open(photo) should bind photo")
+        try check(missingModel.storeRecoveryNotice == expectedMissingMsg,
+                  "missing-db notice must survive model.open(photo)")
+        missingModel.dismissStoreRecoveryNotice()
+
+        // 验证 takeRecoveryNoticeAsync 在后台线程取提示（不阻塞主线程）。
+        let asyncSem = DispatchSemaphore(value: 0)
+        var asyncRanOnMain = true
+        missingModel.editStore?.takeRecoveryNoticeAsync { _, ranOnMain in
+            asyncRanOnMain = ranOnMain
+            asyncSem.signal()
+        }
+        try check(asyncSem.wait(timeout: .now() + 5) == .success, "takeRecoveryNoticeAsync timed out")
+        try check(!asyncRanOnMain, "takeRecoveryNoticeAsync must execute off main thread")
+
+        // 3. 无可用备份：独立提示显示“没有可用的备份”，不写进 error，打开照片后仍在，关闭后消失。
         let noBakRoot = root.appendingPathComponent("mac-recover-no-bak", isDirectory: true)
         let noBakEdits = noBakRoot.appendingPathComponent("Edits", isDirectory: true)
         try FileManager.default.createDirectory(at: noBakEdits, withIntermediateDirectories: true)

@@ -4946,6 +4946,12 @@
       "formats": [],
       "source": "没有找到明显的主体。"
     },
+    "没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。": {
+      "formats": [
+        "%@"
+      ],
+      "source": "没有找到编辑库，已用 {0} 的备份恢复。这之后的调整可能丢失。"
+    },
     "没有被忽略或不支持的项。": {
       "formats": [],
       "source": "没有被忽略或不支持的项。"
@@ -8993,6 +8999,14 @@
       "fr": "Aucune exportation par lots",
       "ja": "一括書き出しはありません",
       "zh-Hans": "没有批量任务"
+    },
+    "没有找到编辑库，已用 {0} 的备份恢复。这之后的调整可能丢失。": {
+      "de": "Die Bearbeitungsbibliothek wurde nicht gefunden und aus dem Backup vom {0} wiederhergestellt. Danach vorgenommene Anpassungen könnten verloren sein.",
+      "en": "The edit library was missing and restored from the {0} backup. Adjustments made after that may be lost.",
+      "es": "No se encontró la biblioteca de ediciones y se restauró desde la copia de seguridad del {0}. Es posible que se hayan perdido los ajustes posteriores.",
+      "fr": "La bibliothèque d’éditions est introuvable et a été restaurée à partir de la sauvegarde du {0}. Les réglages effectués depuis peuvent être perdus.",
+      "ja": "編集ライブラリが見つからなかったため、{0} のバックアップから復元しました。それ以降の調整は失われている可能性があります。",
+      "zh-Hans": "没有找到编辑库，已用 {0} 的备份恢复。这之后的调整可能丢失。"
     },
     "洋红蒙版叠加": {
       "de": "Magenta-Maskenüberlagerung",

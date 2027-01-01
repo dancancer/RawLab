@@ -159,6 +159,21 @@ public extension MacEditPersistence {
         try? sqlStore?.takeRecoveryNotice()
     }
 
+    // 后台线程取出恢复提示，避免通知序号跳变时在主线程等待跨进程文件锁。
+    func takeRecoveryNoticeAsync(
+        completion: @escaping @Sendable (CoreEditStoreRecoveryNotice?, Bool) -> Void
+    ) {
+        guard let sqlStore else {
+            completion(nil, Thread.isMainThread)
+            return
+        }
+        DispatchQueue.global(qos: .utility).async {
+            let ranOnMain = Thread.isMainThread
+            let notice = try? sqlStore.takeRecoveryNotice()
+            completion(notice, ranOnMain)
+        }
+    }
+
     func startDailyBackup(
         dateProvider: @escaping @Sendable () -> Date = { Date() },
         onExecuted: (@Sendable (CoreEditStoreBackupResult?, Bool) -> Void)? = nil

@@ -670,6 +670,12 @@ final class EditorModel {
 
     static func recoveryNoticeMessage(for notice: CoreEditStoreRecoveryNotice) -> String {
         if notice.recoveredFromBackup && !notice.backupDate.isEmpty {
+            if notice.quarantinedFile.isEmpty {
+                return L10n.format(
+                    "没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。",
+                    notice.backupDate
+                )
+            }
             return L10n.format(
                 "编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。",
                 notice.backupDate
@@ -689,9 +695,12 @@ final class EditorModel {
 
     func activateEditStore(_ store: MacEditPersistence) {
         editStore = store
-        store.setOnPossibleRecovery { [weak self] in
-            DispatchQueue.main.async {
-                self?.consumeEditStoreRecoveryNotice()
+        store.setOnPossibleRecovery { [weak self, weak store] in
+            store?.takeRecoveryNoticeAsync { notice, _ in
+                guard let notice else { return }
+                DispatchQueue.main.async { [weak self] in
+                    self?.storeRecoveryNotice = Self.recoveryNoticeMessage(for: notice)
+                }
             }
         }
         consumeEditStoreRecoveryNotice()

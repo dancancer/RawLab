@@ -98,6 +98,9 @@ void quarantineCorruptDbFiles(
     sqlite3*& dbHandle,
     std::string& outQuarantinedName);
 
+// 主库文件缺失、即将从备份恢复前清理遗留的 -wal/-shm/-journal 旁路文件；清理不动则抛错避免新库套上旧日志。
+void removeOrphanSidecarsOrThrow(const std::filesystem::path& dbPath);
+
 // POSIX 下持锁核对磁盘上当前文件的 (dev, ino) 与打开时是否一致，不一致则关掉旧句柄以便重开。
 void closeIfDiskFileReplaced(
     const std::filesystem::path& dbPath,

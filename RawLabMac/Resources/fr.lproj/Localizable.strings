@@ -1179,6 +1179,7 @@
 "没有可映射的调整参数。" = "Aucun paramètre de réglage mappable.";
 "没有批量任务" = "Aucune exportation par lots";
 "没有找到明显的主体。" = "Aucun sujet net n’a été trouvé.";
+"没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "La bibliothèque d’éditions est introuvable et a été restaurée à partir de la sauvegarde du %@. Les réglages effectués depuis peuvent être perdus.";
 "没有被忽略或不支持的项。" = "Aucun élément ignoré ou non pris en charge.";
 "油润复古 · 城市胶片" = "Vintage riche · film urbain";
 "洋红" = "Magenta";

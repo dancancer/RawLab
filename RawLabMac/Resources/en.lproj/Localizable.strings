@@ -1179,6 +1179,7 @@
 "没有可映射的调整参数。" = "No mappable adjustment parameters.";
 "没有批量任务" = "No Batch Task";
 "没有找到明显的主体。" = "No clear subject was found.";
+"没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "The edit library was missing and restored from the %@ backup. Adjustments made after that may be lost.";
 "没有被忽略或不支持的项。" = "No skipped or unsupported items.";
 "油润复古 · 城市胶片" = "Rich vintage · urban film";
 "洋红" = "Magenta";

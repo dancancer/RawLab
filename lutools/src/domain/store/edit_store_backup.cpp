@@ -5,6 +5,7 @@
 #include "platform/file_lock.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <chrono>
@@ -648,7 +649,13 @@ CandidateInspect inspectBackupCandidateReadOnly(const std::filesystem::path& p, 
     }
 }
 
+std::atomic<bool> gFailBackupCommitOnce{false};
+
 }  // namespace
+
+void setBackupCommitFailOnceForTesting(bool failOnce) noexcept {
+    gFailBackupCommitOnce.store(failOnce, std::memory_order_release);
+}
 
 PreparedBackupRestore prepareDatabaseRestoreFromBackup(
     const std::filesystem::path& dbPath,
@@ -750,13 +757,9 @@ PreparedBackupRestore prepareDatabaseRestoreFromBackup(
         }
         return out;
     } catch (const std::exception& e) {
-        out.outcome = BackupPrepareOutcome::FailedIo;
-        out.diagnostic = e.what();
-        return out;
+        out.outcome = BackupPrepareOutcome::FailedIo; out.diagnostic = e.what(); return out;
     } catch (...) {
-        out.outcome = BackupPrepareOutcome::FailedIo;
-        out.diagnostic = "Unknown error preparing backup restore";
-        return out;
+        out.outcome = BackupPrepareOutcome::FailedIo; out.diagnostic = "Unknown error preparing backup restore"; return out;
     }
 }
 
@@ -767,28 +770,23 @@ bool commitPreparedBackupRestore(
     uint64_t newNotifySeq,
     std::string& outErr) noexcept {
     try {
+        if (gFailBackupCommitOnce.exchange(false, std::memory_order_acq_rel)) {
+            outErr = "Injected backup commit failure"; return false;
+        }
         if (!atomicReplaceFile(stagedTmpPath, dbPath)) {
-            outErr = "Failed to rename prepared backup into place";
-            return false;
+            outErr = "Failed to rename prepared backup into place"; return false;
         }
-        try {
-            platform::atomicWriteBytesFast(notifyPath, std::to_string(newNotifySeq) + "\n");
-        } catch (...) {
-        }
+        try { platform::atomicWriteBytesFast(notifyPath, std::to_string(newNotifySeq) + "\n"); } catch (...) {}
         return true;
     } catch (const std::exception& e) {
-        outErr = e.what();
-        return false;
+        outErr = e.what(); return false;
     } catch (...) {
-        outErr = "Unknown error committing prepared backup restore";
-        return false;
+        outErr = "Unknown error committing prepared backup restore"; return false;
     }
 }
 
 void cleanupPreparedBackupTemp(const std::filesystem::path& stagedTmpPath) noexcept {
-    if (!stagedTmpPath.empty()) {
-        ScopedTempDbCleanup::removePathAndSidecars(stagedTmpPath);
-    }
+    if (!stagedTmpPath.empty()) ScopedTempDbCleanup::removePathAndSidecars(stagedTmpPath);
 }
 
 }

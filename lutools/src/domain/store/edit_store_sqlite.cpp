@@ -374,13 +374,14 @@ void EditStoreSqlite::quarantineDbFilesLocked(
     quarantineCorruptDbFiles(dbPath, dbHandle, outQuarantinedName);
 }
 
-EditStoreSqlite::CorruptRecoveryOutcome EditStoreSqlite::recoverCorruptDbLocked(
+std::optional<EditStoreSqlite::CorruptRecoveryOutcome> EditStoreSqlite::recoverCorruptDbLocked(
     const std::filesystem::path& dbPath,
     const std::filesystem::path& notifyPath,
     sqlite3*& dbHandle,
     StoreDomain domain,
-    std::string& outQuarantinedName) {
-    // 顺序：先从完好备份做出校验通过的临时文件 -> 再隔离坏库 -> 最后把临时文件换上。
+    std::string& outQuarantinedName,
+    bool missingFileOnly) {
+    // 顺序：先从完好备份做出校验通过的临时文件 -> 再清理旧文件（或隔离坏库）-> 最后把临时文件换上。
     PreparedBackupRestore prep = prepareDatabaseRestoreFromBackup(dbPath, notifyPath, domain);
     struct TempGuard {
         std::filesystem::path path;
@@ -390,11 +391,12 @@ EditStoreSqlite::CorruptRecoveryOutcome EditStoreSqlite::recoverCorruptDbLocked(
     if (prep.outcome == BackupPrepareOutcome::FailedIo) {
         throw StoreError(6, "output_io_error", "Cannot prepare backup restore: " + prep.diagnostic);
     }
-
-    quarantineDbFilesLocked(dbPath, dbHandle, outQuarantinedName);
+    if (missingFileOnly && prep.outcome == BackupPrepareOutcome::NoUsableBackup) return std::nullopt;
+    if (missingFileOnly) removeOrphanSidecarsOrThrow(dbPath);
+    else quarantineDbFilesLocked(dbPath, dbHandle, outQuarantinedName);
 
     CorruptRecoveryOutcome out;
-    out.quarantinedFile = outQuarantinedName;
+    out.quarantinedFile = missingFileOnly ? std::string() : outQuarantinedName;
     if (prep.outcome == BackupPrepareOutcome::Prepared) {
         std::string commitErr;
         if (!commitPreparedBackupRestore(prep.stagedTmpPath, dbPath, notifyPath, prep.newNotifySeq, commitErr)) {
@@ -414,14 +416,11 @@ void EditStoreSqlite::reconcileExternalJsonAfterBackupRestoreLocked(
     std::error_code ec;
     const auto& jsonPath = (domain == StoreDomain::Edits) ? editsJsonPath_ : presetsJsonPath_;
     sqlite3* db = (domain == StoreDomain::Edits) ? editsDb_ : presetsDb_;
-    if (!db || !std::filesystem::exists(jsonPath, ec) || ec) {
-        return;
-    }
+    if (!db || !std::filesystem::exists(jsonPath, ec) || ec) return;
     auto recordCurrentFingerprint = [&]() {
         const std::string rawBytes = platform::readFileBytes(jsonPath, 6, "output_io_error");
-        const std::string sha = hash::sha256Bytes(rawBytes.data(), rawBytes.size());
         SqliteTx tx(db);
-        setMetaValue(db, "bridge_json_sha256", sha);
+        setMetaValue(db, "bridge_json_sha256", hash::sha256Bytes(rawBytes.data(), rawBytes.size()));
         if (domain == StoreDomain::Edits) {
             uint64_t sz = 0;
             const std::string statSig = readFileStatSignature(jsonPath, sz);
@@ -430,30 +429,20 @@ void EditStoreSqlite::reconcileExternalJsonAfterBackupRestoreLocked(
         tx.commit();
     };
     // 只有 JSON 的修改时间明确比所选备份文件新，才把备份后写入文件的改动并回来；否则只同步指纹，绝不拿旧文件盖掉恢复结果。
-    std::error_code ecJson;
-    std::error_code ecBak;
+    std::error_code ecJson, ecBak;
     const auto jsonMtime = std::filesystem::last_write_time(jsonPath, ecJson);
     const auto bakMtime = !backupPath.empty()
         ? std::filesystem::last_write_time(backupPath, ecBak)
         : std::filesystem::file_time_type{};
     const bool jsonIsNewer = !backupPath.empty() && !ecJson && !ecBak && (jsonMtime > bakMtime);
     try {
-        if (!jsonIsNewer) {
-            recordCurrentFingerprint();
-            return;
-        }
-        if (domain == StoreDomain::Edits) {
-            reconcileExternalEditsJsonLocked(platform_ == StorePlatform::Windows, true);
-        } else {
-            reconcileExternalPresetsJsonLocked();
-        }
+        if (!jsonIsNewer) { recordCurrentFingerprint(); return; }
+        if (domain == StoreDomain::Edits) reconcileExternalEditsJsonLocked(platform_ == StorePlatform::Windows, true);
+        else reconcileExternalPresetsJsonLocked();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "RawLab: skipped unreadable %s after backup restore: %s\n",
                      platform::pathToUtf8(jsonPath.filename()).c_str(), e.what());
-        try {
-            recordCurrentFingerprint();
-        } catch (...) {
-        }
+        try { recordCurrentFingerprint(); } catch (...) {}
     }
 }
 
@@ -513,17 +502,21 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate, const CorruptReco
 
     std::optional<CorruptRecoveryOutcome> recovery;
     if (externalRecovery) recovery = *externalRecovery;
+    if (!existedBeforeOpen && !recovery.has_value()) {
+        std::string unusedQuarantine;
+        if (auto restored = recoverCorruptDbLocked(
+                editsDbPath_, editsNotifyPath_, editsDb_, StoreDomain::Edits, unusedQuarantine, true)) {
+            recovery = std::move(*restored);
+            existedBeforeOpen = true;
+        }
+    }
 
     bool schemaReady = false;
     std::string openErr;
     const DbOpenOutcome openOutcome = openAndValidateStoreDb(
         editsDbPath_, true, noCkptOnClose_, existedBeforeOpen, editsDb_, schemaReady, openErr);
-    if (openOutcome == DbOpenOutcome::UnsupportedVersion) {
-        throw StoreError(4, "unsupported", openErr);
-    }
-    if (openOutcome == DbOpenOutcome::FailedIo) {
-        throw StoreError(3, "io_error", "Cannot open edits.db: " + openErr);
-    }
+    if (openOutcome == DbOpenOutcome::UnsupportedVersion) throw StoreError(4, "unsupported", openErr);
+    if (openOutcome == DbOpenOutcome::FailedIo) throw StoreError(3, "io_error", "Cannot open edits.db: " + openErr);
     if (openOutcome == DbOpenOutcome::Corrupt) {
         recovery = recoverCorruptDbLocked(
             editsDbPath_, editsNotifyPath_, editsDb_, StoreDomain::Edits, lastSummary_.quarantinedEditsPath);
@@ -589,17 +582,21 @@ void EditStoreSqlite::ensurePresetsOpenLocked(bool allowMigrate, const CorruptRe
 
     std::optional<CorruptRecoveryOutcome> recovery;
     if (externalRecovery) recovery = *externalRecovery;
+    if (!existedBeforeOpen && !recovery.has_value()) {
+        std::string unusedQuarantine;
+        if (auto restored = recoverCorruptDbLocked(
+                presetsDbPath_, presetsNotifyPath_, presetsDb_, StoreDomain::Presets, unusedQuarantine, true)) {
+            recovery = std::move(*restored);
+            existedBeforeOpen = true;
+        }
+    }
 
     bool schemaReady = false;
     std::string openErr;
     const DbOpenOutcome openOutcome = openAndValidateStoreDb(
         presetsDbPath_, false, noCkptOnClose_, existedBeforeOpen, presetsDb_, schemaReady, openErr);
-    if (openOutcome == DbOpenOutcome::UnsupportedVersion) {
-        throw StoreError(4, "unsupported", openErr);
-    }
-    if (openOutcome == DbOpenOutcome::FailedIo) {
-        throw StoreError(3, "io_error", "Cannot open presets.db: " + openErr);
-    }
+    if (openOutcome == DbOpenOutcome::UnsupportedVersion) throw StoreError(4, "unsupported", openErr);
+    if (openOutcome == DbOpenOutcome::FailedIo) throw StoreError(3, "io_error", "Cannot open presets.db: " + openErr);
     if (openOutcome == DbOpenOutcome::Corrupt) {
         recovery = recoverCorruptDbLocked(
             presetsDbPath_, presetsNotifyPath_, presetsDb_, StoreDomain::Presets, lastSummary_.quarantinedPresetsPath);
@@ -687,7 +684,7 @@ void EditStoreSqlite::executeWithEditsCorruptRecoveryLocked(const std::function<
         if (recheck == DbOpenOutcome::Ok) {
             recordOpenFileIdentity(editsDbPath_, editsDbDev_, editsDbIno_, editsDbIdValid_);
         } else {
-            const auto rec = recoverCorruptDbLocked(
+            const auto rec = *recoverCorruptDbLocked(
                 editsDbPath_, editsNotifyPath_, editsDb_, StoreDomain::Edits, lastSummary_.quarantinedEditsPath);
             ensureEditsOpenLocked(!rec.restoredFromBackup, &rec);
         }
@@ -716,7 +713,7 @@ void EditStoreSqlite::executeWithPresetsCorruptRecoveryLocked(const std::functio
         if (recheck == DbOpenOutcome::Ok) {
             recordOpenFileIdentity(presetsDbPath_, presetsDbDev_, presetsDbIno_, presetsDbIdValid_);
         } else {
-            const auto rec = recoverCorruptDbLocked(
+            const auto rec = *recoverCorruptDbLocked(
                 presetsDbPath_, presetsNotifyPath_, presetsDb_, StoreDomain::Presets, lastSummary_.quarantinedPresetsPath);
             ensurePresetsOpenLocked(!rec.restoredFromBackup, &rec);
         }

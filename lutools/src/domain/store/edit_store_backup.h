@@ -86,6 +86,7 @@ bool commitPreparedBackupRestore(
     std::string& outErr) noexcept;
 
 void cleanupPreparedBackupTemp(const std::filesystem::path& stagedTmpPath) noexcept;
+void setBackupCommitFailOnceForTesting(bool failOnce) noexcept;
 
 const char* backupStatusToString(BackupStatus status) noexcept;
 
