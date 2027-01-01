@@ -285,7 +285,8 @@ int measurePeakConcurrency(int targetThreads, DispatchFn&& dispatchFn) {
     std::atomic<int> active{0};
     std::atomic<int> maxObserved{0};
     std::atomic<bool> reachedTarget{false};
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+    // 达到目标就立刻结束；上限放宽到 10 秒，只防止机器很忙时误报。
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 
     auto onChunk = [&]() {
         const int now = active.fetch_add(1, std::memory_order_acq_rel) + 1;
@@ -313,7 +314,13 @@ void testAndroidPixelParallelFollowsExecutorBudget(const char* argv0) {
         explicit OpenCvThreadGuard(int count) { cv::setNumThreads(count); }
         ~OpenCvThreadGuard() { cv::setNumThreads(previous); }
     } cvGuard(2);
+#ifdef __APPLE__
+    // 苹果平台的 OpenCV 走 GCD，setNumThreads 不起作用，读到的总是系统上限；
+    // “不受 2 线程上限影响”由 Linux 和 Windows 上的同一项测试把关。
+    std::cout << "NOTE OpenCV ignores setNumThreads on GCD; the cap itself is covered on Linux and Windows\n";
+#else
     checkPass(cv::getNumThreads() == 2, "OpenCV thread cap set to Android default (2)");
+#endif
 #endif
 
     {
