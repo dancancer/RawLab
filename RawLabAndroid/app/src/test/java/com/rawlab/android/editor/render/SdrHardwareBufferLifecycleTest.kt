@@ -147,7 +147,6 @@ class SdrHardwareBufferLifecycleTest {
                     longEdge: Int?, inputKind: PhotoInputKind, cancellationGeneration: Long,
                 ): Int = 0
 
-                override fun autoExposure(input: File, settings: EditSettings, inputKind: PhotoInputKind): Float = 0f
                 override fun decodeHDRCamera(
                     file: File, info: HDRSourceInfo, edge: Int, cancellationGeneration: Long,
                     camera: HDRCameraDevelopmentSettings, profileDirectory: File?,

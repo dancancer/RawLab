@@ -110,7 +110,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     expanded: Boolean, toggleExpanded: () -> Unit, compare: Boolean, toggleCompare: () -> Unit,
     onEdit: (EditSettings, Boolean) -> Unit,
     onImportLook: () -> Unit, onRenameLook: (String, String) -> Unit, onDeleteLook: (String) -> Unit,
-    onAutoExposure: () -> Unit, onDraftEdit: (EditSettings, Boolean) -> Unit,
+    onDraftEdit: (EditSettings, Boolean) -> Unit,
     onApplyDraft: () -> Unit, onDiscardDraft: () -> Unit,
     onFilmSelected: (UsageFilmKind) -> Unit, onGeometryRatio: (GeometryRatio, Boolean) -> Unit,
     selectGroup: (EditorAdjustmentGroup) -> Unit, channel: Int, onChannelChange: (Int) -> Unit,
@@ -155,7 +155,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
         }
     }
     val selectFilm: (String) -> Boolean = { id -> ownsDraft() && onSelectFilm(id) }
-    val autoExposure = { if (ownsDraft()) onAutoExposure() }
     val importLook = { if (ownsDraft()) onImportLook() }
     val importHDRLook = { if (ownsDraft()) onImportHDRLook() }
     val applyHDRSilver: (Boolean) -> Unit = { master -> if (ownsDraft()) onApplyHDRSilver(master) }
@@ -341,8 +340,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                     R.string.exposure_sensor,
                     R.string.exposure_preview_legacy,
                 )
-                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box {
                     TextButton(onClick = { modeMenu = true }, enabled = parameterEnabled && rawInput && !normalX3f,
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
                         Text(stringResource(modes[com.rawlab.android.settings.ExposureModeOrder.displayIndexForMode(edits.exposureMode)]), style = MaterialTheme.typography.labelMedium)
@@ -354,12 +353,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                             })
                         }
                     }
-                }
-                TextButton(onClick = autoExposure, enabled = parameterEnabled && !state.rendering,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
-                    modifier = Modifier.testTag("exposure.auto")) {
-                    Icon(AppIcons.Outlined.AutoFixHigh, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.auto_exposure), style = MaterialTheme.typography.labelMedium)
                 }
                 }
             }

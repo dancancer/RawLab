@@ -300,7 +300,7 @@ In RawLab 0.20, the basic sliders have been rebuilt so your muscle memory from L
 
 ### Light Controls & Tone Curve
 
-1. **Exposure & tone**: Drag **Exposure** (`±5 EV` in SDR, `±4 EV` in HDR). For a quick starting point, press `Cmd+U` (or click the magic wand at the top of the inspector) for **Auto Adjust** on Mac (sets exposure, white balance, contrast, highlights, shadows, whites, blacks, and vibrance together; not yet available in HDR mode), or press `Ctrl+U` for **Auto Exposure** on Windows. Pull **Highlights** down to hold sky and cloud detail, lift **Shadows** to open dark foregrounds, and set **Whites**, **Blacks**, and **Contrast**.
+1. **Exposure & tone**: Drag **Exposure** (`±5 EV` in SDR, `±4 EV` in HDR). For a quick starting point, press `Cmd+U` (or click the magic wand at the top of the inspector) on Mac or tap the magic wand on the main toolbar on Android for **Auto Adjust** (sets exposure, white balance, contrast, highlights, shadows, whites, blacks, and vibrance together; not yet available in HDR mode), or press `Ctrl+U` for **Auto Exposure** on Windows. Pull **Highlights** down to hold sky and cloud detail, lift **Shadows** to open dark foregrounds, and set **Whites**, **Blacks**, and **Contrast**.
 2. **Tone Curve**: Switch between **RGB**, individual **Red / Green / Blue** channels, **Luminosity** (adjusts brightness without shifting saturation), and **4-band Parametric** sliders. Drag black or white endpoints freely along either edge to create matte blacks or soft film highlights, or click the target button and drag directly up or down on the photo. Press `Cmd/Ctrl+Z` to step back, or double-click any slider to reset it.
 
 ![RawLab for Mac Light panel and Tone Curve interactive graph](../images/manual/mac-light-curve-en.jpg)
