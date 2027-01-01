@@ -10,6 +10,20 @@ final class EditStoreBackupCoordinator: @unchecked Sendable {
     private var settledDay: String?
     private var dateProvider: @Sendable () -> Date = { Date() }
     private var onBackupExecuted: (@Sendable (CoreEditStoreBackupResult?, Bool) -> Void)?
+    private var onPossibleRecovery: (@Sendable () -> Void)?
+
+    func setOnPossibleRecovery(_ handler: (@Sendable () -> Void)?) {
+        lock.lock()
+        onPossibleRecovery = handler
+        lock.unlock()
+    }
+
+    func notifyPossibleRecovery() {
+        lock.lock()
+        let handler = onPossibleRecovery
+        lock.unlock()
+        handler?()
+    }
 
     private static func localDayString(from date: Date) -> String {
         let comps = Calendar.current.dateComponents([.year, .month, .day], from: date)
@@ -162,6 +176,14 @@ public extension MacEditPersistence {
 
     func waitForPendingBackup() {
         backupCoordinator.waitForPendingBackup()
+    }
+
+    func setOnPossibleRecovery(_ handler: (@Sendable () -> Void)?) {
+        backupCoordinator.setOnPossibleRecovery(handler)
+    }
+
+    internal func notifyPossibleRecovery() {
+        backupCoordinator.notifyPossibleRecovery()
     }
 
     internal func notifySuccessfulSaveForDailyBackup(_ sqlStore: CoreEditStoreInstance) {

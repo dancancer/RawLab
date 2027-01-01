@@ -54,7 +54,6 @@ extension EditorModel {
             adjustmentHistoryRevision &+= 1
             saveError = nil; saveStatusKey = "调整已保存"
             clearSaveStatusLater()
-            consumeEditStoreRecoveryNotice()
             return true
         } catch {
             saveError = L10n.format("调整未保存：%@", adjustmentErrorMessage(error))
@@ -108,7 +107,6 @@ extension EditorModel {
                             self.documentState.pendingEditCommitRevision &+= 1
                             self.flushDeferredExternalEditsCheckIfNeeded()
                         }
-                        self.consumeEditStoreRecoveryNotice()
                     case .unchanged:
                         self.unsettledAsyncCommitTokens.removeAll { $0 == commitToken }
                         if let clearToken, self.pendingMigrationClearToken == clearToken {
@@ -160,7 +158,6 @@ extension EditorModel {
             adjustmentHistoryRevision &+= 1
             saveError = nil; saveStatusKey = "调整已保存"
             clearSaveStatusLater()
-            consumeEditStoreRecoveryNotice()
             return true
         } catch {
             saveError = L10n.format("调整未保存：%@", adjustmentErrorMessage(error))

@@ -370,6 +370,11 @@ struct EditorView: View {
             set: { if !$0 { model.error = nil } }
         )) { Button(L10n.text("关闭"), role: .cancel) { model.error = nil } }
         message: { Text(model.error ?? "") }
+        .alert(L10n.text("编辑库已恢复"), isPresented: Binding(
+            get: { model.storeRecoveryNotice != nil },
+            set: { if !$0 { model.dismissStoreRecoveryNotice() } }
+        )) { Button(L10n.text("关闭"), role: .cancel) { model.dismissStoreRecoveryNotice() } }
+        message: { Text(model.storeRecoveryNotice ?? "") }
         .sheet(isPresented: Binding(
             get: { model.lookImportReport != nil },
             set: { if !$0 { model.lookImportReport = nil } }

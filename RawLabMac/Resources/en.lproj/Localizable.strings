@@ -1381,6 +1381,7 @@
 "绿边数量" = "Green Defringe Amount";
 "绿边色相" = "Green Defringe Hue";
 "编辑" = "Edit";
+"编辑库已恢复" = "Edit Library Restored";
 "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。" = "The edit library was damaged and no usable backup was found, so a new empty library was created; the damaged file was kept in the same folder.";
 "编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。" = "The edit library was damaged and restored from the %@ backup. Adjustments made after that may be lost; the damaged file was kept in the same folder.";
 "缩小" = "Zoom out";

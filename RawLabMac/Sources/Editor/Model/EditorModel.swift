@@ -184,6 +184,7 @@ final class EditorModel {
         var saveStatusNotice = ""
         var adjustmentPasteNotices: [AdjustmentTransferNotice] = []
         var saveError: String?
+        var storeRecoveryNotice: String?
     }
 
     @Observable
@@ -679,16 +680,20 @@ final class EditorModel {
 
     func consumeEditStoreRecoveryNotice() {
         guard let notice = editStore?.takeRecoveryNotice() else { return }
-        let message = Self.recoveryNoticeMessage(for: notice)
-        if let existing = self.error, !existing.isEmpty {
-            self.error = existing + "\n" + message
-        } else {
-            self.error = message
-        }
+        storeRecoveryNotice = Self.recoveryNoticeMessage(for: notice)
+    }
+
+    func dismissStoreRecoveryNotice() {
+        storeRecoveryNotice = nil
     }
 
     func activateEditStore(_ store: MacEditPersistence) {
         editStore = store
+        store.setOnPossibleRecovery { [weak self] in
+            DispatchQueue.main.async {
+                self?.consumeEditStoreRecoveryNotice()
+            }
+        }
         consumeEditStoreRecoveryNotice()
         store.startDailyBackup()
     }

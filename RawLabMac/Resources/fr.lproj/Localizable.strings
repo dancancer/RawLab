@@ -1381,6 +1381,7 @@
 "绿边数量" = "Quantité franges vertes";
 "绿边色相" = "Teinte franges vertes";
 "编辑" = "Modifier";
+"编辑库已恢复" = "Bibliothèque d’éditions restaurée";
 "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。" = "La bibliothèque d’éditions était endommagée et aucune sauvegarde utilisable n’a été trouvée ; une nouvelle bibliothèque vide a été créée et le fichier endommagé a été conservé dans le même dossier.";
 "编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。" = "La bibliothèque d’éditions était endommagée et a été restaurée à partir de la sauvegarde du %@. Les réglages effectués depuis peuvent être perdus ; le fichier endommagé a été conservé dans le même dossier.";
 "缩小" = "Zoom arrière";

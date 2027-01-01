@@ -1381,6 +1381,7 @@
 "绿边数量" = "Grüner Farbsaum";
 "绿边色相" = "Farbton Grünsaum";
 "编辑" = "Bearbeiten";
+"编辑库已恢复" = "Bearbeitungsbibliothek wiederhergestellt";
 "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。" = "Die Bearbeitungsbibliothek war beschädigt und es wurde kein verwendbares Backup gefunden, daher wurde eine neue leere Bibliothek erstellt; die beschädigte Datei wurde im selben Ordner behalten.";
 "编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。" = "Die Bearbeitungsbibliothek war beschädigt und wurde aus dem Backup vom %@ wiederhergestellt. Danach vorgenommene Anpassungen könnten verloren sein; die beschädigte Datei wurde im selben Ordner behalten.";
 "缩小" = "Verkleinern";

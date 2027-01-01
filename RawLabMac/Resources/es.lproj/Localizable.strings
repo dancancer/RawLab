@@ -1381,6 +1381,7 @@
 "绿边数量" = "Cantidad halo verde";
 "绿边色相" = "Tono halo verde";
 "编辑" = "Editar";
+"编辑库已恢复" = "Biblioteca de ediciones restaurada";
 "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。" = "La biblioteca de ediciones estaba dañada y no se encontró ninguna copia de seguridad utilizable, por lo que se creó una biblioteca vacía nueva; el archivo dañado se conservó en la misma carpeta.";
 "编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。" = "La biblioteca de ediciones estaba dañada y se restauró desde la copia de seguridad del %@. Es posible que se hayan perdido los ajustes posteriores; el archivo dañado se conservó en la misma carpeta.";
 "缩小" = "Alejar";

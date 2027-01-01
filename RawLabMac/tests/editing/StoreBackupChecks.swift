@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import RawLabKit
 import RawLabNative
 
@@ -134,7 +136,9 @@ enum StoreBackupChecks {
     }
 
     private static func testEditorModelRecoveryNoticeWithAndWithoutBackup(root: URL) throws {
-        // 1. 有可用备份：自动恢复编辑，且 EditorModel.error 显示带日期的一次性提示。
+        // 1. 有可用备份：先由另一个连接（模拟缩略图/预设端）触发恢复且不消费提示，
+        //    再打开 EditorModel：未开照片时就有独立恢复提示且不混入 error；
+        //    随后调用 model.open(photo) 提示仍在；关闭后不再出现。
         let withBakRoot = root.appendingPathComponent("mac-recover-with-bak", isDirectory: true)
         let editsDir = withBakRoot.appendingPathComponent("Edits", isDirectory: true)
         let presetsDir = withBakRoot.appendingPathComponent("Presets", isDirectory: true)
@@ -142,8 +146,18 @@ enum StoreBackupChecks {
         let batchDir = withBakRoot.appendingPathComponent("Batch", isDirectory: true)
         try FileManager.default.createDirectory(at: editsDir, withIntermediateDirectories: true)
 
-        let photo = withBakRoot.appendingPathComponent("recover.jpg")
-        try Data("photo-recover".utf8).write(to: photo)
+        let photo = withBakRoot.appendingPathComponent("recover.png")
+        let rgbBytes: [UInt8] = [255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255]
+        let cgImage = CGImage(
+            width: 2, height: 2, bitsPerComponent: 8, bitsPerPixel: 24, bytesPerRow: 6,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: CGDataProvider(data: Data(rgbBytes) as CFData)!, decode: nil,
+            shouldInterpolate: false, intent: .defaultIntent
+        )!
+        let dest = CGImageDestinationCreateWithURL(photo as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, cgImage, nil)
+        try check(CGImageDestinationFinalize(dest), "failed to write test PNG fixture")
 
         var expectedDate = ""
         do {
@@ -161,10 +175,15 @@ enum StoreBackupChecks {
             try check(!expectedDate.isEmpty, "backup date should be non-empty")
         }
 
-        // 破坏 edits.db。
+        // 破坏 edits.db，并先用独立连接触发恢复（不取提示），验证提示持久在库里。
         try Data("CORRUPT_MAC_DB".utf8).write(to: editsDir.appendingPathComponent("edits.db"))
         try? FileManager.default.removeItem(at: editsDir.appendingPathComponent("edits.db-wal"))
         try? FileManager.default.removeItem(at: editsDir.appendingPathComponent("edits.db-shm"))
+        do {
+            let backgroundStore = try MacEditPersistence(directory: editsDir)
+            try check((try backgroundStore.state(for: photo))?.settings.exposure == 0.75,
+                      "background handle should recover edit from backup")
+        }
 
         let recoveredModel = EditorModel(
             lookDirectory: looksDir,
@@ -177,15 +196,33 @@ enum StoreBackupChecks {
             "编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。",
             expectedDate
         )
-        try check(recoveredModel.error == expectedMsg,
-                  "EditorModel should display backup recovery notice with date, got: \(recoveredModel.error ?? "nil")")
+        try check(recoveredModel.error == nil,
+                  "recovery notice must not reuse self.error, got: \(recoveredModel.error ?? "nil")")
+        try check(recoveredModel.storeRecoveryNotice == expectedMsg,
+                  "EditorModel should display dedicated recovery notice even with no photo open, got: \(recoveredModel.storeRecoveryNotice ?? "nil")")
+
+        // 打开照片后（模拟带图启动或选片页打开首张图），恢复提示必须仍在、不被 error=nil 抹掉。
+        recoveredModel.open(photo)
+        try check(recoveredModel.storeRecoveryNotice == expectedMsg,
+                  "opening a photo must not clear pending storeRecoveryNotice")
+
+        // 关掉提示后不再出现；再次打开模型也不会再弹出。
+        recoveredModel.dismissStoreRecoveryNotice()
+        try check(recoveredModel.storeRecoveryNotice == nil,
+                  "dismissing storeRecoveryNotice should clear it")
         try check(recoveredModel.editStore?.takeRecoveryNotice() == nil,
                   "recovery notice must be one-shot")
-        let restoredEdit = try recoveredModel.editStore?.state(for: photo)
-        try check(restoredEdit?.settings.exposure == 0.75,
-                  "recovered EditorModel should restore saved edit from backup")
+        let reopenedModel = EditorModel(
+            lookDirectory: looksDir,
+            editDirectory: editsDir,
+            batchDirectory: batchDir,
+            presetDirectory: presetsDir
+        )
+        reopenedModel.editStore?.waitForPendingBackup()
+        try check(reopenedModel.storeRecoveryNotice == nil,
+                  "dismissed recovery notice must not reappear on next open")
 
-        // 2. 无可用备份：显示“没有可用的备份”提示。
+        // 2. 无可用备份：独立提示显示“没有可用的备份”，不写进 error，打开照片后仍在，关闭后消失。
         let noBakRoot = root.appendingPathComponent("mac-recover-no-bak", isDirectory: true)
         let noBakEdits = noBakRoot.appendingPathComponent("Edits", isDirectory: true)
         try FileManager.default.createDirectory(at: noBakEdits, withIntermediateDirectories: true)
@@ -199,7 +236,14 @@ enum StoreBackupChecks {
         )
         emptyModel.editStore?.waitForPendingBackup()
         let expectedNoBakMsg = L10n.text("编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。")
-        try check(emptyModel.error == expectedNoBakMsg,
-                  "EditorModel should display no-backup notice, got: \(emptyModel.error ?? "nil")")
+        try check(emptyModel.error == nil, "no-backup recovery notice must not write to self.error")
+        try check(emptyModel.storeRecoveryNotice == expectedNoBakMsg,
+                  "EditorModel should display no-backup notice, got: \(emptyModel.storeRecoveryNotice ?? "nil")")
+        emptyModel.open(photo)
+        try check(emptyModel.storeRecoveryNotice == expectedNoBakMsg,
+                  "no-backup recovery notice must survive model.open(photo)")
+        emptyModel.dismissStoreRecoveryNotice()
+        try check(emptyModel.storeRecoveryNotice == nil,
+                  "dismissing no-backup notice should clear it")
     }
 }

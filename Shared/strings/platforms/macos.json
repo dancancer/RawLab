@@ -5789,6 +5789,10 @@
       "formats": [],
       "source": "编辑"
     },
+    "编辑库已恢复": {
+      "formats": [],
+      "source": "编辑库已恢复"
+    },
     "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。": {
       "formats": [],
       "source": "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。"
@@ -9213,6 +9217,14 @@
       "fr": "Terminer cette tâche par lot ?",
       "ja": "この一括処理を終了しますか？",
       "zh-Hans": "结束此批量任务？"
+    },
+    "编辑库已恢复": {
+      "de": "Bearbeitungsbibliothek wiederhergestellt",
+      "en": "Edit Library Restored",
+      "es": "Biblioteca de ediciones restaurada",
+      "fr": "Bibliothèque d’éditions restaurée",
+      "ja": "編集ライブラリを復元しました",
+      "zh-Hans": "编辑库已恢复"
     },
     "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。": {
       "de": "Die Bearbeitungsbibliothek war beschädigt und es wurde kein verwendbares Backup gefunden, daher wurde eine neue leere Bibliothek erstellt; die beschädigte Datei wurde im selben Ordner behalten.",
