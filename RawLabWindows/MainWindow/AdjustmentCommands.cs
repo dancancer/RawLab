@@ -113,7 +113,8 @@ public partial class MainWindow
         var promptOwner = action == AdjustmentHistoryAction.Synchronize
             ? workspaceController.CollectionWindow ?? (Window)this
             : this;
-        await ResolveBatchContentChangedIfNeededAsync(pathList, promptOwner);
+        if (!await ResolveBatchContentChangedIfNeededAsync(pathList, promptOwner))
+            return null;
         return await inspectorController.PrepareAdjustmentTargets(payload, pathList, TransferHost, action, frozenSource, collectionTargets);
     }
 

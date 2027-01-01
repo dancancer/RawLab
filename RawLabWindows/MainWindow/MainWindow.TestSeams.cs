@@ -220,6 +220,7 @@ public partial class MainWindow
     internal void ExitHslTargetClickedForTests(object sender, RoutedEventArgs e) => ExitHslTargetClicked(sender, e);
     internal void BeginEditGestureForTests() => BeginEditGesture();
     internal void CancelEditGestureForTests() => CancelEditGesture();
+    internal void EnsureEditorNotBusyForAgentForTests() => EnsureEditorNotBusyForAgent();
 
     internal void IsolateForTests(AppPaths isolatedPaths, UsageAnalytics isolatedAnalytics, string? editDirectory = null)
     {

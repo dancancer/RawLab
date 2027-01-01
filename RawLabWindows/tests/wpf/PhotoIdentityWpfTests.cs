@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using RawLab.Windows;
+using RawLab.Windows.Agent;
 using Xunit;
 
 namespace RawLab.Windows.Tests;
@@ -421,6 +422,109 @@ public sealed class PhotoIdentityWpfTests
             {
                 CloseWindowQuietly(window1);
                 CloseWindowQuietly(window2);
+                EditStore.ReleaseNativeStoresUnder(root);
+                if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+            }
+        });
+
+    // 测试 5b：批量询问框被直接关掉时取消导出与同步（无文件输出、旧记录不动）；窗口不可见仍放行；询问期间拦截助手请求
+    [StaFact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editor-shell")]
+    public void BatchContentChanged_DismissedDialogCancelsExportSyncAndBlocksAgent() =>
+        WpfTestHost.Run(() =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "rawlab-wpf-batch-dismiss-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var profile = Path.Combine(root, "profile");
+            var editsDir = Path.Combine(profile, "Edits");
+            MainWindow? window = null;
+            try
+            {
+                var dir = Path.Combine(root, "photos");
+                var p0 = WriteTestPng(Path.Combine(dir, "p0.png"), 100, 100, 100, seed: 10);
+                var p1 = WriteTestPng(Path.Combine(dir, "p1.png"), 210, 50, 50, seed: 11);
+                var p2 = WriteTestPng(Path.Combine(dir, "p2.png"), 50, 210, 50, seed: 12);
+
+                window = TestWindowState.CreateIsolatedWindow(profile, editDirectory: editsDir, width: 1200, height: 760);
+                window.GpuMode.SelectedIndex = 1;
+                var store = window.EditStoreInstance!;
+
+                SeedFingerprintedEdit(store, p1, 0.8);
+                SeedFingerprintedEdit(store, p2, 0.9);
+                OverwriteWithDifferentContent(p1, 15, 25, 35, seed: 81);
+                OverwriteWithDifferentContent(p2, 25, 35, 45, seed: 82);
+
+                // 先打开未变化的 p0，方便验证询问期间助手忙检查生效且同步有来源
+                window.OpenFile(p0);
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(20));
+                window.Settings.Set(Parameter.Exposure, 0.4);
+                window.MarkEditedForTests();
+                Assert.True(window.SaveEditsForTests());
+
+                // 模拟用户直接关掉批量询问框（返回 null）：批量导出与同步都取消，且询问期间助手被判忙
+                var batchBusyBlocked = false;
+                var batchPrompts = 0;
+                window.ConfirmBatchContentChangedDecisionForTests = (count, _) =>
+                {
+                    batchPrompts++;
+                    Assert.Equal(2, count);
+                    var ex = Assert.Throws<AgentRpcException>(() => window.EnsureEditorNotBusyForAgentForTests());
+                    Assert.Equal(AgentIpcErrorCode.Busy, ex.Code);
+                    batchBusyBlocked = true;
+                    return null;
+                };
+
+                var outDir = Path.Combine(root, "out");
+                Directory.CreateDirectory(outDir);
+                window.AddCollectionPhotos([p1, p2]);
+                foreach (var photo in window.Collection.Photos)
+                    window.Collection.Select(photo.ID, true);
+
+                var reviewTask = window.PrepareCollectionExportAsync([], ExportFormat.Jpeg, null, outDir);
+                PumpUntil(() => reviewTask.IsCompleted, TimeSpan.FromSeconds(20));
+                Assert.Null(reviewTask.GetAwaiter().GetResult());
+                Assert.Equal(1, batchPrompts);
+                Assert.True(batchBusyBlocked);
+                Assert.Empty(Directory.EnumerateFileSystemEntries(outDir));
+                Assert.True(store.InspectPhotoIdentity(p1, allowCloudDownload: true).NeedsDecision);
+                Assert.True(store.InspectPhotoIdentity(p2, allowCloudDownload: true).NeedsDecision);
+
+                // 同步调整：关掉询问框后 PrepareAdjustmentTargets 返回 null，不写任何照片
+                var payload = window.CopyCurrentAdjustments(AdjustmentScope.All);
+                var syncTask = window.PrepareAdjustmentTargets(payload, [p1, p2], AdjustmentHistoryAction.Synchronize);
+                PumpUntil(() => syncTask.IsCompleted, TimeSpan.FromSeconds(20));
+                Assert.Null(syncTask.GetAwaiter().GetResult());
+                Assert.Equal(2, batchPrompts);
+                Assert.True(store.InspectPhotoIdentity(p1, allowCloudDownload: true).NeedsDecision);
+                Assert.True(store.InspectPhotoIdentity(p2, allowCloudDownload: true).NeedsDecision);
+
+                // 单张打开询问期间同样拦截助手请求，结束后恢复正常
+                var singleBusyBlocked = false;
+                window.ConfirmContentChangedDecisionForTests = _ =>
+                {
+                    var ex = Assert.Throws<AgentRpcException>(() => window.EnsureEditorNotBusyForAgentForTests());
+                    Assert.Equal(AgentIpcErrorCode.Busy, ex.Code);
+                    singleBusyBlocked = true;
+                    return null;
+                };
+                window.OpenFile(p1);
+                PumpUntil(() => window.ExactReady && !window.SchedulerBusy, TimeSpan.FromSeconds(20));
+                Assert.True(singleBusyBlocked);
+                window.EnsureEditorNotBusyForAgentForTests(); // 询问结束后不再报忙
+
+                // 窗口不可见且未注入弹窗钩子时，批量检查保持放行（测试/后台场景）
+                window.ConfirmBatchContentChangedDecisionForTests = null;
+                var headlessTask = window.ResolveBatchContentChangedIfNeededAsync([p1, p2]);
+                PumpUntil(() => headlessTask.IsCompleted, TimeSpan.FromSeconds(20));
+                Assert.True(headlessTask.GetAwaiter().GetResult());
+                Assert.True(store.InspectPhotoIdentity(p1, allowCloudDownload: true).NeedsDecision);
+                Assert.True(store.InspectPhotoIdentity(p2, allowCloudDownload: true).NeedsDecision);
+            }
+            finally
+            {
+                CloseWindowQuietly(window);
+                EditStore.SetSessionContentChangedDecision(editsDir, null);
                 EditStore.ReleaseNativeStoresUnder(root);
                 if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             }

@@ -27,6 +27,7 @@ public sealed partial class EditStore
     private sealed class SharedNativeStore
     {
         private readonly object handleGate = new();
+        private readonly ThreadLocal<int> threadLeaseDepth = new();
         private SafeStoreHandle? handle;
         private int activeLeases;
         private int instanceRefs;
@@ -62,11 +63,14 @@ public sealed partial class EditStore
 
         internal NativeHandleLease AcquireLease(EditStore owner)
         {
+            var isNested = threadLeaseDepth.Value > 0;
             lock (handleGate)
             {
-                if (!closing && handle is { IsInvalid: false, IsClosed: false } existing)
+                // 同线程嵌套拿第二份租约时，即便正在关闭也直接复用现有句柄（关闭方需等计数归零，句柄仍有效），避免互相等死。
+                if ((!closing || isNested) && handle is { IsInvalid: false, IsClosed: false } existing)
                 {
                     activeLeases++;
+                    threadLeaseDepth.Value = threadLeaseDepth.Value + 1;
                     return new NativeHandleLease(this, existing);
                 }
             }
@@ -76,13 +80,14 @@ public sealed partial class EditStore
                 var opened = EnsureHandleOpenLocked(owner);
                 lock (handleGate)
                 {
-                    while (closing)
+                    while (closing && threadLeaseDepth.Value == 0)
                         Monitor.Wait(handleGate);
                     if (handle is not { IsInvalid: false, IsClosed: false })
                         opened = EnsureHandleOpenLocked(owner);
                     else
                         opened = handle;
                     activeLeases++;
+                    threadLeaseDepth.Value = threadLeaseDepth.Value + 1;
                     return new NativeHandleLease(this, opened);
                 }
             }
@@ -90,11 +95,13 @@ public sealed partial class EditStore
 
         internal bool TryAcquireExistingLease(out NativeHandleLease lease)
         {
+            var isNested = threadLeaseDepth.Value > 0;
             lock (handleGate)
             {
-                if (!closing && handle is { IsInvalid: false, IsClosed: false } existing)
+                if ((!closing || isNested) && handle is { IsInvalid: false, IsClosed: false } existing)
                 {
                     activeLeases++;
+                    threadLeaseDepth.Value = threadLeaseDepth.Value + 1;
                     lease = new NativeHandleLease(this, existing);
                     return true;
                 }
@@ -107,6 +114,7 @@ public sealed partial class EditStore
         {
             lock (handleGate)
             {
+                if (threadLeaseDepth.Value > 0) threadLeaseDepth.Value = threadLeaseDepth.Value - 1;
                 if (activeLeases > 0) activeLeases--;
                 if (activeLeases == 0 && closing)
                     Monitor.PulseAll(handleGate);
@@ -195,6 +203,9 @@ public sealed partial class EditStore
 
     private NativeHandleLease AcquireNativeLease() =>
         sharedNativeStore!.AcquireLease(this);
+
+    internal IDisposable AcquireHandleLeaseForTests() =>
+        AcquireNativeLease();
 
     /// <summary>
     /// 显式停掉指定编辑库目录的后台补算与备份，并释放常驻原生句柄（用于应用退出或测试清理临时目录）。

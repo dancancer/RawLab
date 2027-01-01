@@ -163,9 +163,12 @@ public partial class MainWindow
         if (scope.ShowDialog() != true || payload == null) return;
         try
         {
+            var targetPaths = targets.Select(photo => photo.Path).ToArray();
+            if (!await ResolveBatchContentChangedIfNeededAsync(targetPaths, owner))
+                return;
             BeginTransferPrepare();
             var expected = targets.ToDictionary(photo => photo.Path, StringComparer.OrdinalIgnoreCase);
-            var operation = await PrepareAdjustmentTargets(payload, targets.Select(photo => photo.Path), AdjustmentHistoryAction.Synchronize, source, expected);
+            var operation = await PrepareAdjustmentTargets(payload, targetPaths, AdjustmentHistoryAction.Synchronize, source, expected);
             if (!owner.IsVisible) return;
             if (operation == null) throw new InvalidOperationException(Loc.Text("照片或调整已变化，请重新检查。"));
             var initial = operation.Targets.Select(target => new AdjustmentOutcome(
@@ -252,10 +255,11 @@ public partial class MainWindow
         try
         {
             var activePaths = photos.Where(photo => !skipped.Contains(photo.ID)).Select(photo => photo.Path).ToArray();
-            await ResolveBatchContentChangedIfNeededAsync(
-                activePaths,
-                owner: workspaceController.CollectionWindow ?? (Window)this,
-                isCancelled: () => documentController.Closing || generation != inspectorController.TransferGeneration);
+            if (!await ResolveBatchContentChangedIfNeededAsync(
+                    activePaths,
+                    owner: workspaceController.CollectionWindow ?? (Window)this,
+                    isCancelled: () => documentController.Closing || generation != inspectorController.TransferGeneration))
+                return null;
             if (documentController.Closing || generation != inspectorController.TransferGeneration)
                 return null;
             var result = await Task.Run(() => exporter.Prepare(photos, skipped, format, longEdge, directory, id => failures.GetValueOrDefault(id), outputSharpening, tiffCompression, exportColorSpace, includeLocation, includeSerialNumbers, jpegQuality));

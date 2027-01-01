@@ -15,6 +15,7 @@ public partial class MainWindow
     private long cloudOpenGeneration;
     private CancellationTokenSource? cloudOpenCts;
     private bool cloudOpenPending;
+    private bool contentChangedPromptActive;
     private Task? pendingCloudOpenTask;
     private EditStore? maintainedEditStore;
 
@@ -171,113 +172,138 @@ public partial class MainWindow
     private PhotoContentChangedDecision? ConfirmContentChangedOnOpen(string input)
     {
         if (documentController.ConfirmContentChangedDecision != null)
-            return documentController.ConfirmContentChangedDecision(input);
+        {
+            contentChangedPromptActive = true;
+            try { return documentController.ConfirmContentChangedDecision(input); }
+            finally { contentChangedPromptActive = false; }
+        }
         if (!IsLoaded || !IsVisible) return null;
 
-        var dialog = new Window
+        contentChangedPromptActive = true;
+        try
         {
-            Title = Loc.Text("沿用之前的调整？"),
-            Owner = this,
-            Width = 520,
-            MaxHeight = Math.Max(240, ActualHeight - 80),
-            SizeToContent = SizeToContent.Height,
-            ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        AutomationProperties.SetAutomationId(dialog, "editor.photoIdentity.contentChanged");
-        KeyboardNavigation.SetTabNavigation(dialog, KeyboardNavigationMode.Cycle);
+            var dialog = new Window
+            {
+                Title = Loc.Text("沿用之前的调整？"),
+                Owner = this,
+                Width = 520,
+                MaxHeight = Math.Max(240, ActualHeight - 80),
+                SizeToContent = SizeToContent.Height,
+                ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            AutomationProperties.SetAutomationId(dialog, "editor.photoIdentity.contentChanged");
+            KeyboardNavigation.SetTabNavigation(dialog, KeyboardNavigationMode.Cycle);
 
-        var grid = new Grid { Margin = new Thickness(24) };
-        grid.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
-        grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            var grid = new Grid { Margin = new Thickness(24) };
+            grid.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
 
-        grid.Children.Add(new TextBlock
+            grid.Children.Add(new TextBlock
+            {
+                Text = Loc.Text("这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。"),
+                TextWrapping = TextWrapping.Wrap
+            });
+
+            var applyToRemaining = new CheckBox
+            {
+                Content = Loc.Text("其余照片也这样处理"),
+                Margin = new Thickness(0, 14, 0, 0)
+            };
+            Grid.SetRow(applyToRemaining, 1);
+            grid.Children.Add(applyToRemaining);
+
+            bool? chosen = null;
+            var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+            var keep = new Button { Content = Loc.Text("沿用"), IsDefault = true };
+            keep.Click += (_, _) => { chosen = true; dialog.DialogResult = true; };
+            var discard = new Button { Content = Loc.Text("不沿用"), Margin = new Thickness(8, 0, 0, 0) };
+            discard.Click += (_, _) => { chosen = false; dialog.DialogResult = false; };
+            actions.Children.Add(keep);
+            actions.Children.Add(discard);
+            Grid.SetRow(actions, 2);
+            grid.Children.Add(actions);
+
+            dialog.Content = grid;
+            var focus = Keyboard.FocusedElement;
+            _ = dialog.ShowDialog();
+            if (focus is UIElement control && control.IsVisible) control.Focus();
+            // 只有明确点击了“沿用”或“不沿用”才作数；关掉对话框当作没选，不动旧记录。
+            return chosen is { } adopt
+                ? new PhotoContentChangedDecision(adopt, applyToRemaining.IsChecked == true)
+                : null;
+        }
+        finally
         {
-            Text = Loc.Text("这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。"),
-            TextWrapping = TextWrapping.Wrap
-        });
-
-        var applyToRemaining = new CheckBox
-        {
-            Content = Loc.Text("其余照片也这样处理"),
-            Margin = new Thickness(0, 14, 0, 0)
-        };
-        Grid.SetRow(applyToRemaining, 1);
-        grid.Children.Add(applyToRemaining);
-
-        bool? chosen = null;
-        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
-        var keep = new Button { Content = Loc.Text("沿用"), IsDefault = true };
-        keep.Click += (_, _) => { chosen = true; dialog.DialogResult = true; };
-        var discard = new Button { Content = Loc.Text("不沿用"), Margin = new Thickness(8, 0, 0, 0) };
-        discard.Click += (_, _) => { chosen = false; dialog.DialogResult = false; };
-        actions.Children.Add(keep);
-        actions.Children.Add(discard);
-        Grid.SetRow(actions, 2);
-        grid.Children.Add(actions);
-
-        dialog.Content = grid;
-        var focus = Keyboard.FocusedElement;
-        _ = dialog.ShowDialog();
-        if (focus is UIElement control && control.IsVisible) control.Focus();
-        // 只有明确点击了“沿用”或“不沿用”才作数；关掉对话框当作没选，不动旧记录。
-        return chosen is { } adopt
-            ? new PhotoContentChangedDecision(adopt, applyToRemaining.IsChecked == true)
-            : null;
+            contentChangedPromptActive = false;
+        }
     }
 
-    private bool? ConfirmBatchContentChanged(int count, IReadOnlyList<string> paths, Window? owner = null)
+    private (bool? Adopt, bool Prompted) ConfirmBatchContentChanged(int count, IReadOnlyList<string> paths, Window? owner = null)
     {
         if (documentController.ConfirmBatchContentChangedDecision != null)
-            return documentController.ConfirmBatchContentChangedDecision(count, paths);
+        {
+            contentChangedPromptActive = true;
+            try { return (documentController.ConfirmBatchContentChangedDecision(count, paths), true); }
+            finally { contentChangedPromptActive = false; }
+        }
         var host = owner ?? this;
-        if (!host.IsLoaded || !host.IsVisible) return null;
+        if (!host.IsLoaded || !host.IsVisible) return (null, false);
 
-        var dialog = new Window
+        contentChangedPromptActive = true;
+        try
         {
-            Title = Loc.Format("有 {0} 张照片的内容变了", count),
-            Owner = host,
-            Width = 520,
-            MaxHeight = Math.Max(240, host.ActualHeight - 80),
-            SizeToContent = SizeToContent.Height,
-            ResizeMode = ResizeMode.NoResize,
-            ShowInTaskbar = false,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner
-        };
-        AutomationProperties.SetAutomationId(dialog, "editor.photoIdentity.batchContentChanged");
-        KeyboardNavigation.SetTabNavigation(dialog, KeyboardNavigationMode.Cycle);
+            var dialog = new Window
+            {
+                Title = Loc.Format("有 {0} 张照片的内容变了", count),
+                Owner = host,
+                Width = 520,
+                MaxHeight = Math.Max(240, host.ActualHeight - 80),
+                SizeToContent = SizeToContent.Height,
+                ResizeMode = ResizeMode.NoResize,
+                ShowInTaskbar = false,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            AutomationProperties.SetAutomationId(dialog, "editor.photoIdentity.batchContentChanged");
+            KeyboardNavigation.SetTabNavigation(dialog, KeyboardNavigationMode.Cycle);
 
-        var grid = new Grid { Margin = new Thickness(24) };
-        grid.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
-        grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            var grid = new Grid { Margin = new Thickness(24) };
+            grid.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+            grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
 
-        grid.Children.Add(new TextBlock
+            grid.Children.Add(new TextBlock
+            {
+                Text = Loc.Text("这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。"),
+                TextWrapping = TextWrapping.Wrap
+            });
+
+            bool? chosen = null;
+            var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+            var keep = new Button { Content = Loc.Text("沿用"), IsDefault = true };
+            keep.Click += (_, _) => { chosen = true; dialog.DialogResult = true; };
+            var discard = new Button { Content = Loc.Text("不沿用"), Margin = new Thickness(8, 0, 0, 0) };
+            discard.Click += (_, _) => { chosen = false; dialog.DialogResult = false; };
+            actions.Children.Add(keep);
+            actions.Children.Add(discard);
+            Grid.SetRow(actions, 1);
+            grid.Children.Add(actions);
+
+            dialog.Content = grid;
+            var focus = Keyboard.FocusedElement;
+            _ = dialog.ShowDialog();
+            if (focus is UIElement control && control.IsVisible) control.Focus();
+            return (chosen, true);
+        }
+        finally
         {
-            Text = Loc.Text("这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。"),
-            TextWrapping = TextWrapping.Wrap
-        });
-
-        bool? chosen = null;
-        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
-        var keep = new Button { Content = Loc.Text("沿用"), IsDefault = true };
-        keep.Click += (_, _) => { chosen = true; dialog.DialogResult = true; };
-        var discard = new Button { Content = Loc.Text("不沿用"), Margin = new Thickness(8, 0, 0, 0) };
-        discard.Click += (_, _) => { chosen = false; dialog.DialogResult = false; };
-        actions.Children.Add(keep);
-        actions.Children.Add(discard);
-        Grid.SetRow(actions, 1);
-        grid.Children.Add(actions);
-
-        dialog.Content = grid;
-        var focus = Keyboard.FocusedElement;
-        _ = dialog.ShowDialog();
-        if (focus is UIElement control && control.IsVisible) control.Focus();
-        return chosen;
+            contentChangedPromptActive = false;
+        }
     }
 
-    internal async Task ResolveBatchContentChangedIfNeededAsync(
+    // 返回是否继续：没有内容变化、明确选了“沿用/不沿用”或窗口不可见无法询问时继续；用户直接关掉询问框则取消本次操作。
+    internal async Task<bool> ResolveBatchContentChangedIfNeededAsync(
         IEnumerable<string> paths,
         Window? owner = null,
         Func<bool>? isCancelled = null)
@@ -287,11 +313,11 @@ public partial class MainWindow
             .Select(Path.GetFullPath)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        if (unique.Length == 0) return;
+        if (unique.Length == 0) return true;
 
         EditStore store;
         try { store = documentController.Persistence.EnsureStore(); }
-        catch { return; }
+        catch { return true; }
 
         var pending = await Task.Run(() =>
         {
@@ -312,12 +338,16 @@ public partial class MainWindow
             return found;
         });
 
-        if (pending.Count == 0 || isCancelled?.Invoke() == true || documentController.Closing)
-            return;
+        if (isCancelled?.Invoke() == true || documentController.Closing)
+            return false;
+        if (pending.Count == 0)
+            return true;
 
-        var decision = ConfirmBatchContentChanged(pending.Count, pending.Select(x => x.Path).ToArray(), owner);
-        if (decision is not { } adopt || isCancelled?.Invoke() == true || documentController.Closing)
-            return;
+        var (decision, prompted) = ConfirmBatchContentChanged(pending.Count, pending.Select(x => x.Path).ToArray(), owner);
+        if (isCancelled?.Invoke() == true || documentController.Closing)
+            return false;
+        if (decision is not { } adopt)
+            return !prompted;
 
         await Task.Run(() =>
         {
@@ -336,6 +366,7 @@ public partial class MainWindow
                 }
             }
         });
+        return isCancelled?.Invoke() != true && !documentController.Closing;
     }
 
     private void StartStoreBackgroundMaintenance(EditStore? store, bool takeRecoveryNotice = true)

@@ -577,6 +577,70 @@ public sealed class PhotoIdentityPersistenceTests(ITestOutputHelper output)
         }
     }
 
+    // 测试 9b：同线程嵌套拿第二份租约时，另一线程同时关闭句柄不会互相等死
+    [Fact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void ResidentHandle_NestedLeaseDuringReleaseDoesNotDeadlock()
+    {
+        var root = CreateTempDir("rawlab-win-nested-lease");
+        var editsDir = Path.Combine(root, "Edits");
+        try
+        {
+            var photo = WriteSyntheticPng(Path.Combine(root, "Photos", "n.png"), 90, 130, 170, seed: 79);
+            using var store = new EditStore(editsDir);
+            store.Save(photo, MakeExposure(0.3).Capture(), null);
+
+            var outerHeld = new ManualResetEventSlim(false);
+            var releaseStarted = new ManualResetEventSlim(false);
+            Exception? holderError = null;
+            Exception? releaserError = null;
+
+            var holder = new Thread(() =>
+            {
+                try
+                {
+                    using var outer = store.AcquireHandleLeaseForTests();
+                    outerHeld.Set();
+                    Assert.True(releaseStarted.Wait(TimeSpan.FromSeconds(2)));
+                    // 给关闭线程一点时间进入 closing = true 并等待 activeLeases 归零
+                    Thread.Sleep(120);
+                    using var inner = store.AcquireHandleLeaseForTests();
+                    Assert.NotNull(inner);
+                }
+                catch (Exception ex) { holderError = ex; }
+            });
+
+            var releaser = new Thread(() =>
+            {
+                try
+                {
+                    Assert.True(outerHeld.Wait(TimeSpan.FromSeconds(2)));
+                    releaseStarted.Set();
+                    EditStore.ReleaseNativeStore(editsDir);
+                }
+                catch (Exception ex) { releaserError = ex; }
+            });
+
+            holder.Start();
+            releaser.Start();
+
+            Assert.True(holder.Join(TimeSpan.FromSeconds(2)), "持租约线程嵌套再拿租约时发生死锁超时");
+            Assert.True(releaser.Join(TimeSpan.FromSeconds(2)), "释放句柄线程等待租约归还超时");
+            Assert.Null(holderError);
+            Assert.Null(releaserError);
+
+            // 释放后再次读取仍可正常重开并读回之前保存的记录
+            var reloaded = store.ReadState(photo, allowCloudDownload: true);
+            Assert.NotNull(reloaded.Edit);
+            Assert.Equal(0.3, reloaded.Edit!.Settings.Restore()[Parameter.Exposure], 3);
+        }
+        finally
+        {
+            CleanupDir(root, editsDir);
+        }
+    }
+
     // 测试 10：速度基准（3000 条等大小编辑认新图 <= 30ms；2000 张不在候选里的照片 ReadStates <= 1s）
     [Fact]
     [Trait("Category", "WpfModel")]
