@@ -360,6 +360,7 @@ extension EditorModel {
         activeManagedEngineSource = work.source
         guard work.pass == .exact,
               !work.editingGeometry,
+              work.isolatedMaskLayerID == nil,
               !work.settings.activeAIDenoise,
               let neutral, let result,
               neutral.histogram.count == 3,

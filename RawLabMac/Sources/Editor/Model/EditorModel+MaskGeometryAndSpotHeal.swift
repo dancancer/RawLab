@@ -123,7 +123,10 @@ extension EditorModel {
 
         activeMaskBrushEntrySelection = entrySelection
         activeMaskBrushOtherPointsCount = stackPoints
-        activeMaskBrushLayerHasAdjustments = layer.enabled && layer.amount > 0 && layer.adjustments.isActive
+        let isolatedID = activeIsolatedMaskLayerID
+        let visibleInPreview = isolatedID == nil || isolatedID == layer.id
+        let effectiveEnabled = layer.enabled || isolatedID == layer.id
+        activeMaskBrushLayerHasAdjustments = visibleInPreview && effectiveEnabled && layer.amount > 0 && layer.adjustments.isActive
         activeMaskBrushLastInteractiveRenderTime = 0
         activeBrushPreview.stroke = .init(
             layerID: target.layerID,
@@ -165,6 +168,9 @@ extension EditorModel {
         guard let stack = live.committed(to: previewSettings.localMaskSettings,
                                          usedPoints: activeMaskBrushOtherPointsCount) else { return }
         previewSettings.localMaskSettings = stack
+        if let isolatedID = activeIsolatedMaskLayerID {
+            previewSettings = previewSettings.isolatingMaskLayer(id: isolatedID)
+        }
 
         activeMaskBrushLastInteractiveRenderTime = now
         // 与滑块交互保持同分辨率（renderPreviewLongEdge），避免发布端因边长不等丢弃交互预览帧。

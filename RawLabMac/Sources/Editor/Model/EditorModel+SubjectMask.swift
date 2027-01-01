@@ -36,13 +36,27 @@ extension EditorModel {
     /// 正在拖动滑块或裁剪时先不写入，否则会和那次调整合成一步撤销。
     var canWriteDetectedMask: Bool { canAddDetectedMask && !scheduler.interacting }
 
+    enum SubjectMaskTarget: Equatable, Sendable {
+        case subject
+        case background
+    }
+
     /// 把识别出来的蒙版加成一层，单独占一步撤销。额度不够时返回 false。
-    func writeDetectedMask(_ raster: LocalMaskRaster, name: String) -> Bool {
+    func writeDetectedMask(_ raster: LocalMaskRaster, name: String, inverted: Bool = false) -> Bool {
         _ = saveEditsAsync()
-        return settings.localMaskSettings.hasRasterBudget(for: raster) && appendMaskLayer(payload: .raster(raster), name: name) != nil
+        return settings.localMaskSettings.hasRasterBudget(for: raster)
+            && appendMaskLayer(payload: .raster(raster), name: name, inverted: inverted) != nil
     }
 
     func selectSubject() {
+        startSubjectMaskDetection(target: .subject)
+    }
+
+    func selectBackground() {
+        startSubjectMaskDetection(target: .background)
+    }
+
+    private func startSubjectMaskDetection(target: SubjectMaskTarget) {
         guard canSelectSubject, ParameterValueField.commitPendingInputs(), let file else { return }
         let request = SubjectMaskRequest()
         let snapshot = settings
@@ -60,7 +74,7 @@ extension EditorModel {
             Self.subjectMaskQueue.async { [weak self] in
                 let result = Result { try detect(image.get(), request) }
                 DispatchQueue.main.async { [weak self] in
-                    self?.finishSubjectMask(request, result: result, detectedWith: snapshot)
+                    self?.finishSubjectMask(request, result: result, detectedWith: snapshot, target: target)
                 }
             }
         }
@@ -88,7 +102,8 @@ extension EditorModel {
         SubjectMaskLensMark(settings.lensSettings, correctionAvailable: canUseLensCorrection)
     }
 
-    private func finishSubjectMask(_ request: SubjectMaskRequest, result: Result<LocalMaskRaster, Error>, detectedWith snapshot: Adjustments) {
+    private func finishSubjectMask(_ request: SubjectMaskRequest, result: Result<LocalMaskRaster, Error>,
+                                   detectedWith snapshot: Adjustments, target: SubjectMaskTarget) {
         // 取消、换照片都会先清掉当前请求，迟到的结果在这里丢弃。
         guard case .running(let current) = subjectMaskState, current === request else { return }
         guard !settings.isHDREditing else { return subjectMaskState = .idle }
@@ -102,11 +117,12 @@ extension EditorModel {
         }
         guard canWriteDetectedMask else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                self?.finishSubjectMask(request, result: result, detectedWith: snapshot)
+                self?.finishSubjectMask(request, result: result, detectedWith: snapshot, target: target)
             }
             return
         }
-        subjectMaskState = writeDetectedMask(raster, name: L10n.text("主体")) ? .idle : .failed(.stackFull)
+        let name = target == .background ? L10n.text("背景") : L10n.text("主体")
+        subjectMaskState = writeDetectedMask(raster, name: name, inverted: target == .background) ? .idle : .failed(.stackFull)
     }
 }
 

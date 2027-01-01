@@ -13,7 +13,85 @@ enum MacLocalEditMode: Equatable, Sendable {
 extension EditorModel {
     var localEditMode: MacLocalEditMode {
         get { toolState.localEditMode }
-        set { toolState.localEditMode = newValue }
+        set {
+            let wasLocalMasks = toolState.localEditMode == .localMasks
+            toolState.localEditMode = newValue
+            if wasLocalMasks && newValue != .localMasks {
+                exitMaskLayerIsolation()
+            }
+        }
+    }
+
+    var isolatedMaskLayerID: String? {
+        toolState.isolatedMaskLayerID
+    }
+
+    /// 只有在局部蒙版面板内、非 HDR、非几何草稿、非助手接管且图层存在时，“只看这一层”才生效。
+    var activeIsolatedMaskLayerID: String? {
+        guard let id = toolState.isolatedMaskLayerID,
+              localEditMode == .localMasks,
+              !settings.isHDREditing,
+              geometryDraft == nil,
+              !isAgentTakeoverLocked,
+              settings.localMaskSettings.layers.contains(where: { $0.id == id }) else {
+            return nil
+        }
+        return id
+    }
+
+    var isolatedMaskLayer: LocalMaskLayer? {
+        guard let id = activeIsolatedMaskLayerID else { return nil }
+        return settings.localMaskSettings.layers.first { $0.id == id }
+    }
+
+    /// 供 renewEditRevision 判断“只看这一层”开启期间，编辑停用图层或移除被看图层是否改变了当前画布画面。
+    func isolatedMaskPreviewUnchanged(from old: Adjustments) -> Bool {
+        guard let id = toolState.isolatedMaskLayerID,
+              localEditMode == .localMasks,
+              !settings.isHDREditing,
+              geometryDraft == nil,
+              !isAgentTakeoverLocked else {
+            return true
+        }
+        guard settings.localMaskSettings.layers.contains(where: { $0.id == id }) else {
+            return false
+        }
+        return settings.isolatingMaskLayer(id: id).rendersSamePixels(as: old.isolatingMaskLayer(id: id))
+    }
+
+    func toggleIsolateMaskLayer(id: String) {
+        guard !settings.isHDREditing,
+              localEditMode == .localMasks,
+              geometryDraft == nil,
+              !exporting,
+              !isAgentTakeoverLocked,
+              adjustmentSheet == nil else {
+            return
+        }
+        if toolState.isolatedMaskLayerID == id {
+            exitMaskLayerIsolation()
+            return
+        }
+        guard settings.localMaskSettings.layers.contains(where: { $0.id == id }) else { return }
+        closeObjectSelect()
+        toolState.isolatedMaskLayerID = id
+        maskIsolationRevision = UUID()
+        exactPreviewCache.useScope(nil)
+        clearDetailTiles(evictCache: true)
+        if file != nil {
+            schedule(forceExact: true, immediate: true)
+        }
+    }
+
+    func exitMaskLayerIsolation(reschedule: Bool = true) {
+        guard toolState.isolatedMaskLayerID != nil else { return }
+        toolState.isolatedMaskLayerID = nil
+        maskIsolationRevision = UUID()
+        exactPreviewCache.useScope(nil)
+        clearDetailTiles(evictCache: true)
+        if reschedule, file != nil {
+            schedule(forceExact: true, immediate: true)
+        }
     }
 
     var selectedMaskLayerID: String? {
@@ -316,6 +394,7 @@ extension EditorModel {
     func resetLocalEditsForNewSource() {
         selectedMaskLayerID = nil
         selectedMaskComponentID = nil
+        exitMaskLayerIsolation(reschedule: false)
         selectedSpotHealID = nil
         // 换照片后重新显示蒙版区域，否则在上一张里关掉的显示会让人以为这张没有蒙版。
         toolState.maskOverlayEnabled = true
@@ -341,6 +420,10 @@ extension EditorModel {
 
     func reconcileLocalEditSelections() {
         let layers = settings.localMaskSettings.layers
+        if let isolatedID = toolState.isolatedMaskLayerID,
+           !layers.contains(where: { $0.id == isolatedID }) {
+            exitMaskLayerIsolation(reschedule: true)
+        }
         if layers.isEmpty {
             selectedMaskLayerID = nil
             selectedMaskComponentID = nil

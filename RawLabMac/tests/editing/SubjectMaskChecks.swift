@@ -25,7 +25,7 @@ enum SubjectMaskChecks {
         let directory = root.appendingPathComponent("subject-mask")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let photo = directory.appendingPathComponent("photo.png"), other = directory.appendingPathComponent("other.png")
-        try writePhoto(photo); try writePhoto(other)
+        try writePhoto(photo); try writePhoto(other, background: 42)
         func makeModel() -> EditorModel {
             EditorModel(lookDirectory: directory.appendingPathComponent("looks"),
                         editDirectory: directory.appendingPathComponent("Edits"),
@@ -47,6 +47,7 @@ enum SubjectMaskChecks {
         try failureChecks(model)
         try lensChangeChecks(model, raw: raw, other: other)
         try sharedMaskChecks(model, reopened: makeModel(), raw: raw)
+        try selectBackgroundAndLayerOpsChecks(model, photo: photo, other: other, raw: raw)
         try objectChecks(makeModel(), photo: photo, other: other, raw: raw)
         let devices = MLComputeDevice.allComputeDevices
         let processors = devices.filter { if case .cpu = $0 { return true } else { return false } }
@@ -450,8 +451,8 @@ enum SubjectMaskChecks {
         return CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
     }
 
-    private static func writePhoto(_ url: URL) throws {
-        var pixels = [UInt8](repeating: 40, count: photoSize.width * photoSize.height * 3)
+    private static func writePhoto(_ url: URL, background: UInt8 = 40) throws {
+        var pixels = [UInt8](repeating: background, count: photoSize.width * photoSize.height * 3)
         for y in Int(subject.minY)..<Int(subject.maxY) {
             for x in Int(subject.minX)..<Int(subject.maxX) {
                 for channel in 0..<3 { pixels[(y * photoSize.width + x) * 3 + channel] = 200 }
@@ -465,5 +466,338 @@ enum SubjectMaskChecks {
         let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)!
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { throw NSError(domain: "fixture", code: 1) }
+    }
+
+    // MARK: 选择背景、复制图层、只看这一层
+
+    private static func selectBackgroundAndLayerOpsChecks(_ model: EditorModel, photo: URL, other: URL, raw: URL) throws {
+        model.open(photo); try rendered(model)
+        model.resetAllLocalMasks(); model.settings.contrast = 1.0; model.settings.exposure = 0
+        try check(model.saveEdits(), "layer-ops fixture resets"); try rendered(model)
+        model.selectLocalEditMode(.localMasks)
+        model.detectSubjectOperation = { image, _ in try threshold(image) }
+
+        try selectBackgroundChecks(model, raw: raw)
+        try duplicateLayerChecks(model, photo: photo)
+        try isolateLayerChecks(model, photo: photo, other: other)
+    }
+
+    private static func selectBackgroundChecks(_ model: EditorModel, raw: URL) throws {
+        let base = try grayPixels(model.result!.image)
+        let subjectRaster = try selectSubject(model)
+        let countBefore = model.adjustmentSession!.transactions.count
+        model.selectBackground()
+        try check(model.isSelectingSubject, "selectBackground shares subject detection state")
+        try wait("background selection") { !model.isSelectingSubject && !model.dirty }
+        try check(model.settings.localMaskSettings.layers.count == 2, "selectBackground adds one layer")
+        let bgLayer = model.settings.localMaskSettings.layers[1]
+        guard case .raster(let bgRaster)? = bgLayer.components.first?.payload else {
+            throw NSError(domain: "background raster missing", code: 1)
+        }
+        try check(bgLayer.name == L10n.text("背景") && bgLayer.inverted && bgRaster == subjectRaster,
+                  "selectBackground creates inverted layer named Background with identical raster data")
+        try check(model.adjustmentSession!.transactions.count == countBefore + 1, "selectBackground is one undo step")
+
+        // 核对主体层与背景层权重互补：只开主体层只改主体；只开背景层只改背景。
+        model.settings.localMaskSettings.layers[0].adjustments.exposureEv = -4
+        model.settings.localMaskSettings.layers[1].adjustments.exposureEv = -4
+        model.settings.localMaskSettings.layers[1].enabled = false
+        try check(model.saveEdits(), "subject-only saves"); try rendered(model)
+        let subjOnly = try grayPixels(model.result!.image)
+
+        model.settings.localMaskSettings.layers[0].enabled = false
+        model.settings.localMaskSettings.layers[1].enabled = true
+        try check(model.saveEdits(), "background-only saves"); try rendered(model)
+        let bgOnly = try grayPixels(model.result!.image)
+
+        var subjChangedInSubj = 0, bgChangedInSubj = 0, subjChangedInBg = 0, bgChangedInBg = 0
+        for y in 0..<photoSize.height {
+            for x in 0..<photoSize.width {
+                let idx = y * photoSize.width + x
+                let pt = CGPoint(x: Double(x) + 0.5, y: Double(y) + 0.5)
+                let inSubj = subject.contains(pt), farFromEdge = !subject.insetBy(dx: -2, dy: -2).contains(pt)
+                let ds = abs(Int(subjOnly.pixels[idx]) - Int(base.pixels[idx])) > 8
+                let db = abs(Int(bgOnly.pixels[idx]) - Int(base.pixels[idx])) > 8
+                if inSubj { if ds { subjChangedInSubj += 1 }; if db { subjChangedInBg += 1 } }
+                if farFromEdge { if ds { bgChangedInSubj += 1 }; if db { bgChangedInBg += 1 } }
+            }
+        }
+        try check(subjChangedInSubj > 2000 && bgChangedInSubj == 0 && subjChangedInBg == 0 && bgChangedInBg > 20000,
+                  "subject and background layers cover complementary regions")
+
+        // 反转图层的洋红叠加与羽化也应正常。
+        model.selectMaskLayer(id: bgLayer.id)
+        model.maskOverlayEnabled = true
+        try wait("inverted background overlay") { !model.maskOverlayLoading && model.maskOverlayImage != nil }
+        try check(model.maskOverlayImage != nil, "magenta overlay renders for inverted background layer")
+        model.setImageMaskFeather(layerID: bgLayer.id, componentID: bgLayer.components[0].id, feather: 60)
+        try rendered(model)
+        let featheredInsideEdge = (x: 31, y: 40)
+        let bgFeathered = try grayPixels(model.result!.image)
+        try check(abs(Int(bgFeathered.pixels[featheredInsideEdge.y * photoSize.width + featheredInsideEdge.x])
+            - Int(base.pixels[featheredInsideEdge.y * photoSize.width + featheredInsideEdge.x])) > 3,
+            "feather softens inverted background boundary")
+
+        // 一步撤销去掉背景层，并核对镜头畸变变化后同样提示“已过时”。
+        model.open(raw); try rendered(model)
+        model.resetAllLocalMasks(); model.settings.lensCorrection = nil
+        try check(model.saveEdits(), "raw background fixture resets"); try rendered(model)
+        model.selectLocalEditMode(.localMasks)
+        model.detectSubjectOperation = { image, _ in try threshold(image) }
+        model.selectBackground()
+        try wait("raw background selection") { !model.isSelectingSubject && !model.dirty }
+        try check(model.subjectMaskFailure == nil, "fresh background mask has no lens notice")
+        model.settings.lensCorrection = LensCorrectionSettings(distortion: true)
+        try check(model.saveEdits() && model.subjectMaskFailure == .outdated,
+                  "lens distortion change triggers outdated notice for inverted background mask")
+        model.undoAdjustment(); try rendered(model)
+        model.undoAdjustment(); try rendered(model)
+        try check(model.settings.localMaskSettings.isEmpty, "one undo removes selectBackground layer")
+    }
+
+    private static func duplicateLayerChecks(_ model: EditorModel, photo: URL) throws {
+        model.open(photo); try rendered(model)
+        model.resetAllLocalMasks(); model.settings.contrast = 1.0
+        try check(model.saveEdits(), "duplicate fixture resets"); try rendered(model)
+        model.selectLocalEditMode(.localMasks)
+        model.detectSubjectOperation = { image, _ in try threshold(image) }
+
+        _ = try selectSubject(model)
+        _ = model.createMaskLayer(kind: .radialGradient)
+        try wait("seed layers save") { !model.dirty }
+        let firstID = model.settings.localMaskSettings.layers[0].id
+        let secondID = model.settings.localMaskSettings.layers[1].id
+        model.setMaskLayerAmount(id: firstID, amount: 70)
+        model.updateMaskLayerAdjustments(layerID: firstID) { $0.exposureEv = -2.5; $0.saturation = 0.3 }
+        try check(model.saveEdits(), "first layer edits save"); try rendered(model)
+
+        // 普通复制：紧跟原图层后、选中新图层、新编号、保留调整/数量/反转、一步撤销。
+        let txBefore = model.adjustmentSession!.transactions.count
+        let firstBefore = model.settings.localMaskSettings.layers[0]
+        guard let copy = model.duplicateMaskLayer(id: firstID, invert: false) else {
+            throw NSError(domain: "duplicateLayer failed", code: 1)
+        }
+        try wait("duplicate save") { !model.dirty }
+        try check(model.settings.localMaskSettings.layers.map(\.id) == [firstID, copy.id, secondID],
+                  "duplicated layer is inserted right after original")
+        try check(model.selectedMaskLayerID == copy.id && model.selectedMaskComponentID == copy.components.first?.id,
+                  "duplicated layer becomes selected")
+        try check(copy.name == "\(firstBefore.name) \(L10n.text("副本"))"
+            && copy.id != firstBefore.id
+            && copy.components[0].id != firstBefore.components[0].id
+            && copy.amount == 70 && copy.inverted == firstBefore.inverted && copy.adjustments == firstBefore.adjustments,
+            "duplicate preserves adjustments, amount, invert and assigns new IDs")
+        try check(model.adjustmentSession!.transactions.count == txBefore + 1, "duplicate is one undo step")
+        try rendered(model)
+        model.undoAdjustment(); try rendered(model)
+        try check(model.settings.localMaskSettings.layers.map(\.id) == [firstID, secondID], "undo removes duplicated layer")
+        model.redoAdjustment(); try rendered(model)
+        try check(model.settings.localMaskSettings.layers.count == 3, "redo restores duplicated layer")
+        model.undoAdjustment(); try rendered(model)
+
+        // 复制并反转：反转取反、调整清零、数量 100%，画面逐像素不变。
+        let beforeDupInv = try grayPixels(model.result!.image).pixels
+        guard let invCopy = model.duplicateMaskLayer(id: firstID, invert: true) else {
+            throw NSError(domain: "duplicateAndInvert failed", code: 1)
+        }
+        try wait("duplicate-invert save") { !model.dirty }; try rendered(model)
+        let afterDupInv = try grayPixels(model.result!.image).pixels
+        try check(invCopy.inverted == !firstBefore.inverted && invCopy.adjustments == LocalMaskAdjustments()
+            && invCopy.amount == 100.0 && model.settings.localMaskSettings.layers[1].id == invCopy.id,
+            "duplicate and invert flips invert, clears adjustments and resets amount to 100%")
+        try check(afterDupInv == beforeDupInv, "duplicate and invert leaves rendered photo pixel-for-pixel identical")
+
+        // 图层数上限 16 时变灰且不写入；栅格或画笔超额时不写入且走 stackFull 说明。
+        model.resetAllLocalMasks(); try rendered(model)
+        for _ in 0..<LocalMaskLimits.maxLayers { _ = model.createMaskLayer(kind: .linearGradient) }
+        try check(!model.canDuplicateMaskLayer && model.duplicateMaskLayer(id: model.settings.localMaskSettings.layers[0].id, invert: false) == nil,
+                  "duplicate is disabled at 16-layer limit")
+
+        model.resetAllLocalMasks(); try rendered(model)
+        let empty = try SubjectMaskDetector.encode([UInt8](repeating: 0, count: 2048 * 2048), width: 2048, height: 2048)!
+        let bigRaster = LocalMaskRaster(width: 2048, height: 2048, data: empty)!
+        model.detectSubjectOperation = { _, _ in bigRaster }
+        for _ in 0..<2 { _ = try selectSubject(model) }
+        let beforeBudget = model.settings.localMaskSettings
+        try check(model.duplicateMaskLayer(id: beforeBudget.layers[0].id, invert: false) == nil
+            && model.subjectMaskFailure == .stackFull && model.settings.localMaskSettings == beforeBudget,
+            "raster budget overflow refuses duplicate and reports stackFull")
+        try rendered(model)
+
+        // 画笔点数超额同理。
+        model.resetAllLocalMasks(); try rendered(model)
+        let stroke = LocalMaskBrushStroke(points: Array(repeating: LocalMaskPoint(x: 0.5, y: 0.5), count: 512))
+        let heavyBrush = LocalMaskComponent(id: EditorModel.makeLocalID(), payload: .brush(LocalMaskBrush(strokes: Array(repeating: stroke, count: 33))))
+        let heavyLayer = LocalMaskLayer(id: EditorModel.makeLocalID(), name: "重画笔", components: [heavyBrush])
+        model.settings.localMaskSettings = LocalMaskStackSettings(layers: [heavyLayer])
+        try check(model.duplicateMaskLayer(id: heavyLayer.id, invert: true) == nil
+            && model.subjectMaskFailure == .stackFull && model.settings.localMaskSettings.layers.count == 1,
+            "brush point budget overflow refuses duplicate and reports stackFull")
+    }
+
+    private static func isolateLayerChecks(_ model: EditorModel, photo: URL, other: URL) throws {
+        model.open(photo); try rendered(model)
+        model.resetAllLocalMasks(); model.settings.contrast = 1.15
+        model.selectLocalEditMode(.localMasks)
+        model.detectSubjectOperation = { image, _ in try threshold(image) }
+        _ = try selectSubject(model)
+        model.selectBackground()
+        try wait("bg for isolate") { !model.isSelectingSubject && !model.dirty }
+        let subjID = model.settings.localMaskSettings.layers[0].id
+        let bgID = model.settings.localMaskSettings.layers[1].id
+        model.updateMaskLayerAdjustments(layerID: subjID) { $0.exposureEv = -3.0 }
+        model.updateMaskLayerAdjustments(layerID: bgID) { $0.exposureEv = 2.0 }
+        try check(model.saveEdits(), "isolate two-layer setup saves"); try rendered(model)
+
+        // 预先算出“仅主体层”、“仅背景层”和“完整两层”的基准画面。
+        let fullPixels = try grayPixels(model.result!.image).pixels
+        let fullSettings = model.settings
+        let engine = try RenderEngine(gpuMode: model.desiredEngineGPUMode)
+        let refSubj = try engine.render(photo, settings: fullSettings.isolatingMaskLayer(id: subjID), lut: nil,
+                                        edge: model.renderPreviewLongEdge, viewportPreview: true, includeClipping: false)!
+        let refBg = try engine.render(photo, settings: fullSettings.isolatingMaskLayer(id: bgID), lut: nil,
+                                      edge: model.renderPreviewLongEdge, viewportPreview: true, includeClipping: false)!
+        let refSubjPixels = try grayPixels(refSubj.image).pixels
+        let refBgPixels = try grayPixels(refBg.image).pixels
+        try check(refSubjPixels != fullPixels && refBgPixels != fullPixels && refSubjPixels != refBgPixels,
+                  "two layers produce distinct images from single-layer previews")
+
+        // 先在正常状态下导出与取助手统计作为对照。
+        let dir = photo.deletingLastPathComponent()
+        let normalExport = dir.appendingPathComponent("normal-export.png")
+        let isolatedExport = dir.appendingPathComponent("isolated-export.png")
+        model.export(to: normalExport, format: .png)
+        try wait("normal export") { !model.exporting }
+        let normalExportBytes = try Data(contentsOf: normalExport)
+        let normalScopes = try syncAwait { try await model.computeCurrentAgentScopes() }
+
+        // 打开“只看这一层”（主体层）：不改编辑、不进撤销、画布等于仅主体层、不影响外观小图/导出/助手/缩略图。
+        let txBefore = model.adjustmentSession!.transactions.count
+        let tileIDBefore = model.detailTileRenderID
+        model.toggleIsolateMaskLayer(id: subjID)
+        try rendered(model)
+        try check(model.activeIsolatedMaskLayerID == subjID && model.settings == fullSettings
+            && !model.dirty && model.adjustmentSession!.transactions.count == txBefore,
+            "isolating a layer does not mutate settings, dirty state, or undo history")
+        try check(model.detailTileRenderID != tileIDBefore, "isolating a layer invalidates detail tile render ID")
+        let isoSubjPixels = try grayPixels(model.result!.image).pixels
+        try check(isoSubjPixels == refSubjPixels,
+                  "isolated canvas matches rendering only that layer with global adjustments")
+        try check(model.completedEditPreview?.image !== model.result!.image,
+                  "isolated preview never leaks into thumbnail handoff")
+        try check(model.geometryPreviewSettings == fullSettings,
+                  "look previews and geometryPreviewSettings still see all layers")
+
+        // 只看一层期间导出：逐字节与平时相同。
+        model.export(to: isolatedExport, format: .png)
+        try wait("isolated export") { !model.exporting }
+        try check(try Data(contentsOf: isolatedExport) == normalExportBytes,
+                  "export while isolating a layer is byte-for-byte identical to normal export")
+
+        // 只看一层期间助手统计：仍按全部图层计算。
+        let isolatedScopes = try syncAwait { try await model.computeCurrentAgentScopes() }
+        try check(abs(isolatedScopes.lumaMean - normalScopes.lumaMean) < 0.01
+            && isolatedScopes.histogramBins == normalScopes.histogramBins,
+            "agent scopes during isolation still reflect all layers")
+
+        // 停用背景层再直接切到“只看背景层”：停用层在只看模式里当作启用，且修改它时画面及时更新。
+        model.toggleMaskLayerEnabled(id: bgID)
+        try check(model.saveEdits(), "disabled bg saves"); try rendered(model)
+        model.toggleIsolateMaskLayer(id: bgID)
+        try rendered(model)
+        let isolatedBgPixels = try grayPixels(model.result!.image).pixels
+        try check(model.activeIsolatedMaskLayerID == bgID && isolatedBgPixels == refBgPixels,
+                  "switching isolation to a disabled layer treats it as enabled")
+        model.updateMaskLayerAdjustments(layerID: bgID) { $0.exposureEv = 3.0 }
+        try wait("disabled isolated edit saves") { !model.dirty }; try rendered(model)
+        try check(try grayPixels(model.result!.image).pixels != refBgPixels,
+                  "editing a disabled layer while isolated updates preview instead of keeping old frame")
+        model.undoAdjustment(); try rendered(model)
+
+        // 再点一次退出只看：画面回到原完整状态（带回启用背景层后再测完整退出）。
+        model.toggleMaskLayerEnabled(id: bgID)
+        try check(model.saveEdits(), "re-enable bg saves"); try rendered(model)
+        model.toggleIsolateMaskLayer(id: bgID)
+        try rendered(model)
+        let restoredFullPixels = try grayPixels(model.result!.image).pixels
+        try check(model.activeIsolatedMaskLayerID == nil && restoredFullPixels == fullPixels,
+                  "exiting isolation restores original all-layer preview without stale cache")
+
+        // 逐一检查每一种自动退出条件。
+        // 1. 删掉这一层
+        model.toggleIsolateMaskLayer(id: bgID); try rendered(model)
+        model.deleteMaskLayer(id: bgID); try rendered(model)
+        let afterDeletePixels = try grayPixels(model.result!.image).pixels
+        try check(model.activeIsolatedMaskLayerID == nil && afterDeletePixels == refSubjPixels,
+                  "deleting the isolated layer exits isolation")
+        model.undoAdjustment(); try rendered(model)
+
+        // 2. 撤销使这一层消失
+        let temp = model.createMaskLayer(kind: .linearGradient)!
+        try wait("temp layer saves") { !model.dirty }
+        model.toggleIsolateMaskLayer(id: temp.id); try rendered(model)
+        model.undoAdjustment(); try rendered(model)
+        try check(model.activeIsolatedMaskLayerID == nil, "undo removing isolated layer exits isolation")
+
+        // 3. 清空全部蒙版
+        model.toggleIsolateMaskLayer(id: subjID); try rendered(model)
+        model.resetAllLocalMasks(); try rendered(model)
+        try check(model.activeIsolatedMaskLayerID == nil, "resetting all masks exits isolation")
+        model.undoAdjustment(); try rendered(model)
+
+        // 4. 离开局部蒙版面板
+        model.toggleIsolateMaskLayer(id: subjID); try rendered(model)
+        model.selectLocalEditMode(.spotHeal); try rendered(model)
+        try check(model.activeIsolatedMaskLayerID == nil, "leaving local masks panel exits isolation")
+        model.selectLocalEditMode(.localMasks)
+
+        // 5. 助手接管
+        model.toggleIsolateMaskLayer(id: subjID); try rendered(model)
+        model.agentController.beginOrContinueTakeover(sessionID: "iso-test", sourceKind: .agentAssistant, label: "test")
+        try rendered(model)
+        try check(model.activeIsolatedMaskLayerID == nil, "agent takeover exits isolation")
+        model.agentController.releaseTakeover(sessionID: "iso-test")
+
+        // 6. 切到 HDR
+        model.toggleIsolateMaskLayer(id: subjID); try rendered(model)
+        var hdr = HDRSettings(); hdr.mode = .hdr
+        model.settings.hdr = hdr
+        try check(model.activeIsolatedMaskLayerID == nil, "switching to HDR exits isolation")
+        model.settings.hdr = nil
+        try check(model.saveEdits(), "restore SDR saves"); try rendered(model)
+        model.selectLocalEditMode(.localMasks)
+
+        // 7. 退出编辑（窗口关闭 / 隐藏面板）
+        model.toggleIsolateMaskLayer(id: subjID); try rendered(model)
+        model.handleMainWindowDisappear()
+        try check(model.activeIsolatedMaskLayerID == nil, "exiting editor exits isolation")
+
+        // 8. 换照片
+        model.toggleIsolateMaskLayer(id: subjID); try rendered(model)
+        model.open(other); try rendered(model)
+        try check(model.activeIsolatedMaskLayerID == nil, "switching photos exits isolation")
+
+        // 清理 photo 上的测试蒙版，不影响后续 objectChecks。
+        model.open(photo); try rendered(model)
+        model.resetAllLocalMasks(); model.settings.contrast = 1.0; model.settings.exposure = 0
+        try check(model.saveEdits(), "isolate fixture resets"); try rendered(model)
+    }
+
+    private static func syncAwait<T>(_ body: @escaping () async throws -> T) throws -> T {
+        let box = ResultBox<T>()
+        let sem = DispatchSemaphore(value: 0)
+        Task { @MainActor in
+            do { box.result = .success(try await body()) }
+            catch { box.result = .failure(error) }
+            sem.signal()
+        }
+        while sem.wait(timeout: .now() + 0.01) == .timedOut {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        return try box.result!.get()
+    }
+
+    private final class ResultBox<T>: @unchecked Sendable {
+        var result: Result<T, Error>?
     }
 }

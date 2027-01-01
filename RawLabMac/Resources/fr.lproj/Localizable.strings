@@ -379,6 +379,7 @@
 "删除控制点" = "Supprimer le point";
 "删除预设？" = "Supprimer le préréglage ?";
 "前往下载 %@" = "Télécharger %@";
+"副本" = "copie";
 "加入选片集合" = "Ajouter à la sélection";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "Soleil californien mêlé à un film japonais, or urbain diffus et lueur chaude transparente";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Contient une balance des blancs réservée aux fichiers RAW (Température/Teinte), inapplicable aux images matricielles telles que JPEG, PNG ou TIFF.";
@@ -441,6 +442,8 @@
 "取色失败，请重试。" = "Impossible de prélever la couleur. Réessayez.";
 "受影响色域：%@" = "Plages affectées : %@";
 "另存" = "Enregistrer sous";
+"只显示“%@”这一层的效果" = "Affichage de « %@ » uniquement";
+"只看这一层" = "Afficher uniquement ce calque";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "Vous pouvez d’abord comparer visuellement. Vérifiez les conditions ci-dessous avant de calculer les écarts ; le résultat décrit seulement la proximité de cet aperçu avec la référence et ne certifie pas le rendu de l’auteur.";
 "可用内存不够。请关掉一些应用后再试。" = "La mémoire disponible est insuffisante. Fermez quelques applications et réessayez.";
 "可选颜色" = "Correction sélective";
@@ -499,6 +502,8 @@
 "处理版本" = "Version de traitement";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Version de traitement différente de la source ; la version de traitement de la photo actuelle est conservée";
 "处理结果为空" = "Le résultat du traitement est vide";
+"复制图层" = "Dupliquer le calque";
+"复制并反转" = "Dupliquer et inverser";
 "复制范围" = "Éléments à copier";
 "复制诊断码" = "Copier le code";
 "复制调整" = "Copier les réglages";
@@ -958,6 +963,7 @@
 "明暗" = "Tons";
 "显示 %@" = "Affichage de %@";
 "显示作用蒙版" = "Afficher le masque d'effet";
+"显示全部" = "Tout afficher";
 "显示图像" = "Image affichée";
 "显示对焦点" = "Afficher le point AF";
 "显示成片" = "Afficher la photo exportée";
@@ -997,6 +1003,7 @@
 "曝光联动强度" = "Couplage d'exposition";
 "曲线" = "Courbe";
 "曲线模式与控制点" = "Mode de courbe et points";
+"更多图层操作" = "Plus d’actions de calque";
 "更多编辑操作" = "Autres actions de modification";
 "更换镜头…" = "Changer d’objectif…";
 "更换预览照片" = "Changer la photo d’aperçu";
@@ -1408,6 +1415,7 @@
 "缺少拍摄时白平衡数据，无法保留配方效果。" = "Les données de balance des blancs à la prise de vue sont manquantes ; le rendu de la recette ne peut donc pas être préservé.";
 "羽化" = "Contour progressif";
 "肤色色相放大" = "Amplification teinte peau";
+"背景" = "Arrière-plan";
 "胶卷" = "Pellicule";
 "胶片" = "Film";
 "胶片、导入外观和大师配方共用" = "S’applique aux simulations de film, aux looks importés et aux recettes maîtres";
@@ -1630,6 +1638,7 @@
 "选择物体失败，请重试。" = "Impossible de sélectionner l’objet. Réessayez.";
 "选择物体的识别模型" = "Modèle pour « Sélectionner l’objet »";
 "选择相机 DCP 配置文件" = "Choisir un profil DCP caméra";
+"选择背景" = "Sélectionner l’arrière-plan";
 "选择胶片模拟" = "Choisir une simulation de film";
 "选择要编辑的照片" = "Choisir les photos à retoucher";
 "选择输出文件夹" = "Choisir le dossier de sortie";

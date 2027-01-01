@@ -105,6 +105,7 @@ public final class AgentSessionController {
     public var isAssistantPreviewActive: Bool = false
     public private(set) var previewOverrideRevision = UUID()
     @ObservationIgnored public var onPreviewOverrideChanged: ((_ isActive: Bool, _ forPhotoSwitch: Bool) -> Void)?
+    @ObservationIgnored public var onTakeoverChanged: ((_ isActive: Bool) -> Void)?
 
     private var approvedSessionIDs: Set<String> = []
     private var revokedSessionIDs: Set<String> = []
@@ -324,6 +325,7 @@ public final class AgentSessionController {
         if isNew {
             steps = []
         }
+        onTakeoverChanged?(true)
     }
 
     public func appendOrUpdateStep(_ step: AgentStepRecord) {
