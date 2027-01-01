@@ -50,6 +50,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         var captureSharpeningReport: CaptureSharpeningReport?; var openedCaptureSharpeningDefault: CaptureSharpeningSettings = .v4LegacyDefault
         var lensInfo: LensInfo?
         var masterRecipePreviews: [String: UIImage] = [:]
+        var filmPreviews: [String: UIImage] = [:]
     }
 
     @Observable
@@ -61,6 +62,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         var adjustmentRestoredSettings: RawSettings?
         var adjustmentHistoryResults: [IOSAdjustmentTransferOutcome] = []
         var adjustmentPreparing = false
+        var lookLivePreviewsEnabled = true
     }
 
     @Observable
@@ -292,16 +294,16 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
     var isBusy: Bool {
         get { statusState.isBusy }
         set {
-            let wasBusy = statusState.isBusy
-            statusState.isBusy = newValue
-            if wasBusy && !newValue && masterRecipePreviewPanelVisible {
-                pumpNextMasterRecipePreview()
-            }
+            let was = statusState.isBusy; statusState.isBusy = newValue
+            if newValue { bumpLookPreviewCancelEpoch() } else if was { pumpNextLookPreview() }
         }
     }
     var isExportingHDR: Bool {
         get { exportState.isExportingHDR }
-        set { exportState.isExportingHDR = newValue }
+        set {
+            let was = exportState.isExportingHDR; exportState.isExportingHDR = newValue
+            if newValue { bumpLookPreviewCancelEpoch() } else if was { pumpNextLookPreview() }
+        }
     }
     var hdrExportProgress: Double? {
         get { exportState.hdrExportProgress }
@@ -550,7 +552,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
             InspectionOverlayRenderer.shared.clear()
             clearSharpenMaskPreviewCache(); clearCaptureSharpeningMaskPreviewCache()
             clearLocalMaskOverlayCache()
-            clearMasterRecipePreviews()
+            clearAllLookPreviews()
             clearReferenceView(evictCache: true)
             editSnapshots = []
             quarantinedEditSnapshots = []
@@ -724,6 +726,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
     init(editPersistence: EditPersistence? = nil,
          presetStore: AdjustmentPresetStore? = nil,
          lookImportCoordinator: LookImportCoordinator = LookImportCoordinator(),
+         lookLivePreviewsDefaults: UserDefaults = .standard,
          exportQueue: DispatchQueue = .global(qos: .userInitiated),
          importQueue: DispatchQueue = .global(qos: .userInitiated),
          resultDelivery: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) }) {
@@ -740,6 +743,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
             resultDelivery: resultDelivery
         )
         self.viewportEngine.attach(self)
+        self.configureLookLivePreviewsDefaults(lookLivePreviewsDefaults)
         do {
             let store = try editPersistence ?? openEditPersistence()
             self.editPersistence = store
@@ -770,7 +774,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
             InspectionOverlayRenderer.shared.clear()
             self.clearSharpenMaskPreviewCache(); self.clearCaptureSharpeningMaskPreviewCache()
             self.clearLocalMaskOverlayCache()
-            self.clearMasterRecipePreviews()
+            self.clearAllLookPreviews()
             self.clearReferenceView(evictCache: true)
             self.renderQueue.async { [weak self] in
                 self?.processor.clearHDRSessionCache()
@@ -785,21 +789,10 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         }
         clearSharpenMaskPreviewCache(); clearCaptureSharpeningMaskPreviewCache()
         clearLocalMaskOverlayCache()
-        clearMasterRecipePreviews()
+        clearAllLookPreviews()
     }
 
-    var masterRecipePreviews: [String: UIImage] {
-        get { settingsState.masterRecipePreviews }
-        set { settingsState.masterRecipePreviews = newValue }
-    }
-    @ObservationIgnored var masterRecipePreviewCache = MasterRecipePreviewCache<UIImage>()
-    @ObservationIgnored var masterRecipePreviewPanelVisible = false
-    @ObservationIgnored var masterRecipePreviewDebounce: DispatchWorkItem?
-    @ObservationIgnored var masterRecipePreviewRunning = false
-    @ObservationIgnored var masterRecipePreviewQueue: [MasterRecipe] = []
-    @ObservationIgnored var masterRecipePreviewBatchKey: MasterRecipePreviewKey?
-    @ObservationIgnored var masterRecipePreviewBatchGeneration: UInt64 = 0
-    @ObservationIgnored var masterRecipePreviewBaseSettings = RawSettings.default
+    @ObservationIgnored let lookPreviewState = LookPreviewRuntimeState()
 
     func clearSharpenMaskPreviewCache() {
         sharpenMaskRequestEpoch &+= 1

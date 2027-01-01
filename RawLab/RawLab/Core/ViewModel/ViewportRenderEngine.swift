@@ -6,7 +6,7 @@ import UIKit
 final class ViewportRenderEngine {
     private let processor: Sony2FujiProcessor
     private let renderQueue: DispatchQueue
-    private let renderStateLock: NSLock
+    let renderStateLock: NSLock
     private let resultDelivery: (@escaping () -> Void) -> Void
     private weak var viewModel: RawEditorViewModel?
 
@@ -804,21 +804,18 @@ final class ViewportRenderEngine {
         }
         let token = UUID()
         detailRenderToken = token
-        detailWorkerActive = true
-        detailWorkerFrameID = expectedFrameID
-        inFlightDetailTileKey = nil
+        detailWorkerActive = true; detailWorkerFrameID = expectedFrameID; inFlightDetailTileKey = nil
         renderStateLock.unlock()
-
+        vm.bumpLookPreviewCancelEpoch()
         renderQueue.async { [weak self, weak vm] in
             guard let self, let vm else { return }
             defer {
                 self.renderStateLock.lock()
                 if self.detailRenderToken == token {
-                    self.detailWorkerActive = false
-                    self.detailWorkerFrameID = nil
-                    self.inFlightDetailTileKey = nil
+                    self.detailWorkerActive = false; self.detailWorkerFrameID = nil; self.inFlightDetailTileKey = nil
                 }
                 self.renderStateLock.unlock()
+                self.resultDelivery { [weak vm] in vm?.pumpNextLookPreview() }
             }
 
             let frameCancelled = { [weak self, weak vm] () -> Bool in
@@ -1408,8 +1405,8 @@ final class ViewportRenderEngine {
                   vm.acceptedPreviewFrameID == expectedFrameID else {
                 return
             }
-            self.renderQueue.async { [weak self, weak vm] in
-                guard let self, let vm else { return }
+            vm.bumpLookPreviewCancelEpoch(); self.renderQueue.async { [weak self, weak vm] in
+                guard let self, let vm else { return }; defer { self.resultDelivery { [weak vm] in vm?.pumpNextLookPreview() } }
                 let cancelled = { [weak self, weak vm] () -> Bool in
                     guard let self, let vm else { return true }
                     return !self.isLatestDetailToken(token) || !vm.isLatestRenderID(expectedFrameID)
@@ -1532,7 +1529,7 @@ final class ViewportRenderEngine {
                 }
             }
         }
-        detailDebounceWorkItem = workItem
+        detailDebounceWorkItem = workItem; vm.bumpLookPreviewCancelEpoch()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
     }
 }

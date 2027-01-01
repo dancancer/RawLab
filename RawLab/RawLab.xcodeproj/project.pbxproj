@@ -172,6 +172,7 @@
 		WE1000000000000000000001 /* Core/ViewModel/ViewportRenderEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = WE1000000000000000000002 /* Core/ViewModel/ViewportRenderEngine.swift */; };
 		D883E2F5F205AC0EFBF9C319 /* Core/ViewModel/RawEditorViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BBA826F203D41BCC1DF31C0 /* Core/ViewModel/RawEditorViewModel.swift */; };
 		F985B27612A241E0BF2D3B6E /* Core/ViewModel/RawEditorViewModel+LUT.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEE59480F18546D2BD9AEB9E /* Core/ViewModel/RawEditorViewModel+LUT.swift */; };
+		LP2230000000000000000001 /* Core/ViewModel/RawEditorViewModel+LookPreviews.swift in Sources */ = {isa = PBXBuildFile; fileRef = LP2230000000000000000002 /* Core/ViewModel/RawEditorViewModel+LookPreviews.swift */; };
 		8F3A1B2C3D4E5F6789012345 /* Core/RawProcessing/Sony2FujiProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F3A1B2C3D4E5F6789012346 /* Core/RawProcessing/Sony2FujiProcessor.swift */; };
 		8F3A1B2C3D4E5F678901234F /* Core/RawProcessing/Sony2FujiProcessor+Helpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F3A1B2C3D4E5F6789012350 /* Core/RawProcessing/Sony2FujiProcessor+Helpers.swift */; };
 		8F3A1B2C3D4E5F678901234B /* sony2fuji.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8F3A1B2C3D4E5F678901234A /* sony2fuji.xcframework */; };
@@ -510,6 +511,7 @@
 		D71C4D9C452E6C484F74EDAB /* Resources/Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		ED52E5E1D6C957F64808BB11 /* RawLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RawLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FEE59480F18546D2BD9AEB9E /* Core/ViewModel/RawEditorViewModel+LUT.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "RawEditorViewModel+LUT.swift"; sourceTree = "<group>"; };
+		LP2230000000000000000002 /* Core/ViewModel/RawEditorViewModel+LookPreviews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "RawEditorViewModel+LookPreviews.swift"; sourceTree = "<group>"; };
 		8F3A1B2C3D4E5F6789012346 /* Core/RawProcessing/Sony2FujiProcessor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Sony2FujiProcessor.swift; sourceTree = "<group>"; };
 		8F3A1B2C3D4E5F6789012350 /* Core/RawProcessing/Sony2FujiProcessor+Helpers.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "Sony2FujiProcessor+Helpers.swift"; sourceTree = "<group>"; };
 		8F3A1B2C3D4E5F6789012348 /* Support/RawLab-Bridging-Header.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; path = "RawLab-Bridging-Header.h"; sourceTree = "<group>"; };
@@ -917,6 +919,7 @@
 				WE1000000000000000000002,
 				893AFB855B8D4C46BF182760,
 				FEE59480F18546D2BD9AEB9E,
+				LP2230000000000000000002,
 				D12100000000000000000011,
 				B758D0C14F064CEE5F00429C,
 			);
@@ -1621,6 +1624,7 @@
 				WE1000000000000000000001,
 				7A32C02543E94D8D8AD059DA,
 				F985B27612A241E0BF2D3B6E,
+				LP2230000000000000000001,
 				2A9B3E15E0704167ABE93960,
 				D00100000000000000000003,
 				D00100000000000000000004,

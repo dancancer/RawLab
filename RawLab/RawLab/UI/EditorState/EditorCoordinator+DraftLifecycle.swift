@@ -626,6 +626,7 @@ extension EditorCoordinator {
     }
 
     func handleScenePhaseChange(_ phase: ScenePhase) {
+        backend?.setLookPreviewAppActive(phase == .active)
         if phase == .background || phase == .inactive {
             preserveEditorDraft()
             cancelSliderInteraction()

@@ -73,6 +73,7 @@ extension RawEditorViewModel {
                     }
                     self.includeIndependentRecipeLook(self.currentPreviewSettings)
                     self.isLoadingLUTs = false
+                    self.pumpNextLookPreview()
                 }
             }
         }
@@ -98,6 +99,8 @@ extension RawEditorViewModel {
                 self.availableLUTs.append(contentsOf: custom.options)
                 self.lutMap.merge(custom.map) { _, custom in custom }
                 self.isImportingLooks = false
+                self.invalidateFilmPreviews(forLookIDs: Set(result.imported.map(\.record.id)))
+                self.pumpNextLookPreview()
                 completion(result)
             }
         }
@@ -128,9 +131,11 @@ extension RawEditorViewModel {
                                                   isCompatibility: look.record.isCompatibility) : option
                     }
                     self.lutMap[id] = LUTReference(id: id, name: look.record.name, sourceURL: look.url, isCustom: true)
+                    self.invalidateFilmPreviews(forLookIDs: [id])
                 case .failure(let error):
                     self.reportError(error, operation: .lookImport, stage: "saveLook", message: error.localizedDescription)
                 }
+                self.pumpNextLookPreview()
             }
         }
     }
@@ -147,6 +152,7 @@ extension RawEditorViewModel {
                 case .failure(let error):
                     self.reportError(error, operation: .lookImport, stage: "removeUnreadableLook", message: error.localizedDescription)
                 }
+                self.pumpNextLookPreview()
             }
         }
     }
@@ -163,6 +169,7 @@ extension RawEditorViewModel {
                     self.availableLUTs.removeAll { $0.id == id }
                     self.lutMap.removeValue(forKey: id)
                     self.pruneRecentLooks()
+                    self.invalidateFilmPreviews(forLookIDs: [id])
                     if self.hasImage,
                        !self.currentPreviewSettings.isHDREditing,
                        self.currentPreviewSettings.masterRecipeID == nil,
@@ -174,6 +181,7 @@ extension RawEditorViewModel {
                 case .failure(let error):
                     self.reportError(error, operation: .lookImport, stage: "removeLook", message: error.localizedDescription)
                 }
+                self.pumpNextLookPreview()
             }
         }
     }
@@ -253,158 +261,5 @@ extension RawEditorViewModel {
 
     func prettifyLUTName(_ name: String) -> String {
         FilmPresentation(fileName: name).name
-    }
-
-    func masterRecipePreviewKey(for settings: RawSettings) -> MasterRecipePreviewKey? {
-        guard hasImage else { return nil }
-        return MasterRecipePreviewPlan.makeKey(
-            sourceID: sourceRevision.uuidString,
-            settings: settings,
-            isRaw: sourceKind == .raw
-        )
-    }
-
-    func liveMasterRecipePreview(for recipeID: String, settings: RawSettings) -> UIImage? {
-        // Read `masterRecipePreviews` first so SwiftUI `@Observable` always subscribes to
-        // `\SettingsState.masterRecipePreviews` even on initial mount when `cache.key` is `nil`.
-        guard let live = masterRecipePreviews[recipeID],
-              masterRecipePreviewCache.key == masterRecipePreviewKey(for: settings) else {
-            return nil
-        }
-        return live
-    }
-
-    func setMasterRecipePreviewPanelVisible(_ visible: Bool, settings: RawSettings) {
-        masterRecipePreviewPanelVisible = visible
-        if visible {
-            scheduleMasterRecipePreviews(for: settings, immediate: true)
-        } else {
-            masterRecipePreviewDebounce?.cancel()
-            masterRecipePreviewDebounce = nil
-            masterRecipePreviewQueue.removeAll()
-            masterRecipePreviewCache.cancelInFlight()
-        }
-    }
-
-    func clearMasterRecipePreviews() {
-        masterRecipePreviewDebounce?.cancel()
-        masterRecipePreviewDebounce = nil
-        masterRecipePreviewQueue.removeAll()
-        masterRecipePreviewBatchKey = nil
-        masterRecipePreviewBatchGeneration = 0
-        masterRecipePreviewCache.clear()
-        if !settingsState.masterRecipePreviews.isEmpty {
-            settingsState.masterRecipePreviews = [:]
-        }
-    }
-
-    func scheduleMasterRecipePreviews(for settings: RawSettings, immediate: Bool = false) {
-        masterRecipePreviewDebounce?.cancel()
-        masterRecipePreviewDebounce = nil
-        guard let key = masterRecipePreviewKey(for: settings) else {
-            clearMasterRecipePreviews()
-            return
-        }
-        guard masterRecipePreviewPanelVisible else {
-            if masterRecipePreviewCache.key != key {
-                clearMasterRecipePreviews()
-            }
-            return
-        }
-        masterRecipePreviewBaseSettings = settings
-        guard let batch = masterRecipePreviewCache.prepare(for: key) else {
-            if settingsState.masterRecipePreviews.count != masterRecipePreviewCache.images.count {
-                settingsState.masterRecipePreviews = masterRecipePreviewCache.images
-            }
-            return
-        }
-        if settingsState.masterRecipePreviews.count != masterRecipePreviewCache.images.count {
-            settingsState.masterRecipePreviews = masterRecipePreviewCache.images
-        }
-        masterRecipePreviewBatchKey = key
-        masterRecipePreviewBatchGeneration = batch.generation
-        masterRecipePreviewQueue = batch.pending
-        if immediate {
-            pumpNextMasterRecipePreview()
-            return
-        }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.masterRecipePreviewDebounce = nil
-            self.pumpNextMasterRecipePreview()
-        }
-        masterRecipePreviewDebounce = work
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + .milliseconds(MasterRecipePreviewPlan.refreshDebounceMilliseconds),
-            execute: work
-        )
-    }
-
-    func pumpNextMasterRecipePreview() {
-        guard masterRecipePreviewPanelVisible,
-              !masterRecipePreviewRunning,
-              !previewRendering,
-              !isBusy,
-              hasImage,
-              let key = masterRecipePreviewBatchKey,
-              key == masterRecipePreviewKey(for: masterRecipePreviewBaseSettings),
-              masterRecipePreviewCache.generation == masterRecipePreviewBatchGeneration,
-              !masterRecipePreviewQueue.isEmpty else { return }
-        let recipe = masterRecipePreviewQueue.removeFirst()
-        let generation = masterRecipePreviewBatchGeneration
-        let sourceRevision = self.sourceRevision
-        let usesRaw = sourceKind == .raw
-        let sourceFile = self.sourceFile
-        let rasterBuffer = draftPreviewBuffer ?? draftBuffer
-        let existingOrientation = sourceOrientation
-        let previewSettings = MasterRecipePreviewPlan.previewSettings(from: masterRecipePreviewBaseSettings, recipe: recipe, isRaw: usesRaw)
-        let lutURL = self.lutURL(for: previewSettings)
-        let edge = CGFloat(MasterRecipePreviewPlan.thumbnailLongEdge)
-        masterRecipePreviewRunning = true
-        renderQueue.async { [weak self] in
-            guard let self else { return }
-            var rendered: UIImage?
-            if usesRaw, let sourceFile {
-                sourceFile.withReadAccess { url in
-                    if let output = try? self.processor.processRaw(
-                        url: url,
-                        settings: previewSettings,
-                        previewLongEdge: edge,
-                        lutURL: lutURL,
-                        interactive: true,
-                        viewportPreview: true
-                    ) {
-                        rendered = self.processor.makeUIImage(from: output.buffer, orientation: output.orientation ?? existingOrientation)
-                    }
-                }
-            } else {
-                var input = rasterBuffer
-                if input == nil, let sourceFile {
-                    input = sourceFile.withReadAccess { url in
-                        try? self.processor.loadRasterBuffer(url: url, previewLongEdge: Int(edge)).buffer
-                    }
-                }
-                if let input,
-                   let output = try? self.processor.processBuffer(
-                       buffer: input,
-                       settings: previewSettings,
-                       previewLongEdge: edge,
-                       lutURL: lutURL,
-                       interactive: true,
-                       viewportPreview: true
-                   ) {
-                    rendered = self.processor.makeUIImage(from: output, orientation: nil)
-                }
-            }
-            self.resultDelivery {
-                self.masterRecipePreviewRunning = false
-                guard self.sourceRevision == sourceRevision else { return }
-                if let rendered,
-                   self.masterRecipePreviewCache.accept(rendered, for: recipe.id, generation: generation, key: key) {
-                    self.settingsState.masterRecipePreviews = self.masterRecipePreviewCache.images
-                }
-                self.pumpNextMasterRecipePreview()
-            }
-        }
     }
 }

@@ -253,6 +253,7 @@ extension EditorCoordinator {
     func setSliderEditing(_ editing: Bool, reduceMotion: Bool = false) {
         guard !editorBusy else {
             isAdjustingSlider = false
+            backend?.setLookPreviewInteracting(false)
             cancelRulerFocus()
             return
         }
@@ -265,6 +266,7 @@ extension EditorCoordinator {
             }
         }
         isAdjustingSlider = editing
+        backend?.setLookPreviewInteracting(editing)
         updateRulerFocus(editing: editing, wasEditing: wasEditing, reduceMotion: reduceMotion)
         if !editing {
             workspaceDraft?.finishInteraction()
@@ -288,6 +290,7 @@ extension EditorCoordinator {
             backend?.updateCoordinatorPreview(settings: original, includeHistogram: true, quality: .final)
         }
         isAdjustingSlider = false
+        backend?.setLookPreviewInteracting(false)
         cancelRulerFocus()
     }
 
@@ -341,6 +344,7 @@ extension EditorCoordinator {
         rulerFocusTask = nil
         rulerFocusPhase = .idle
         isAdjustingSlider = false
+        backend?.setLookPreviewInteracting(false)
     }
 }
 
