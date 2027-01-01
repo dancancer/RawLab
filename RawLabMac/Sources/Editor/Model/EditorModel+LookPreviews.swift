@@ -4,6 +4,57 @@ import RawLabKit
 import RawLabNative
 
 extension EditorModel {
+    // MARK: - 实时小图开关（本机习惯，默认打开）
+
+    static let lookLivePreviewsPreferenceKey = "looks.livePreviews"
+
+    static func loadLookLivePreviewsEnabled(from defaults: UserDefaults) -> Bool {
+        guard let raw = defaults.object(forKey: lookLivePreviewsPreferenceKey) else {
+            return true
+        }
+        if let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return number.boolValue
+        }
+        return true
+    }
+
+    var lookLivePreviewsEnabled: Bool { toolState.lookLivePreviewsEnabled }
+
+    func configureLookLivePreviewsDefaults(_ defaults: UserDefaults) {
+        lookLivePreviewsDefaults = defaults
+        applyLookLivePreviewsEnabled(Self.loadLookLivePreviewsEnabled(from: defaults), persist: false)
+    }
+
+    func setLookLivePreviewsEnabled(_ enabled: Bool) {
+        applyLookLivePreviewsEnabled(enabled, persist: true)
+    }
+
+    private func applyLookLivePreviewsEnabled(_ enabled: Bool, persist: Bool) {
+        if persist {
+            lookLivePreviewsDefaults.set(enabled, forKey: Self.lookLivePreviewsPreferenceKey)
+        }
+        guard toolState.lookLivePreviewsEnabled != enabled else { return }
+        toolState.lookLivePreviewsEnabled = enabled
+        if enabled {
+            scheduleActiveLookPreviews(immediate: true)
+        } else {
+            clearAllLookPreviews()
+        }
+    }
+
+    /// 唯一门控点：把“开关关着”与“检查器不可见”合并，所有调度与重算沿用同一套停和清。
+    private var lookPreviewsVisiblyEnabled: Bool {
+        lookPreviewInspectorVisible && lookLivePreviewsEnabled
+    }
+
+    private var masterRecipePreviewsActive: Bool {
+        masterRecipePreviewPanelVisible && lookPreviewsVisiblyEnabled
+    }
+
+    private var filmPreviewsActive: Bool {
+        filmPreviewPanelVisible && lookPreviewsVisiblyEnabled
+    }
+
     // MARK: - 实时小图基线键与展示读取
 
     var currentMasterRecipePreviewKey: MasterRecipePreviewKey? {
@@ -74,7 +125,7 @@ extension EditorModel {
         guard changed else { return }
         if visible {
             lookPreviewCache.touchVisible([LookPreviewItemID(domain: .masterRecipe, itemID: recipeID)])
-            if masterRecipePreviewPanelVisible && lookPreviewInspectorVisible {
+            if masterRecipePreviewsActive {
                 scheduleMasterRecipePreviews(immediate: true)
             }
         }
@@ -103,7 +154,7 @@ extension EditorModel {
         orderedFilmPreviewIDs = orderedIDs
         let valid = Set(orderedIDs)
         visibleFilmPreviewIDs.formIntersection(valid)
-        if filmPreviewPanelVisible && lookPreviewInspectorVisible {
+        if filmPreviewsActive {
             scheduleFilmPreviews(immediate: true)
         }
     }
@@ -115,7 +166,7 @@ extension EditorModel {
         guard changed else { return }
         if visible {
             lookPreviewCache.touchVisible([LookPreviewItemID(domain: .film, itemID: itemID)])
-            if filmPreviewPanelVisible && lookPreviewInspectorVisible {
+            if filmPreviewsActive {
                 scheduleFilmPreviews(immediate: true)
             }
         }
@@ -195,18 +246,18 @@ extension EditorModel {
         }
         lookPreviewCache.invalidateFilmItems(ids)
         syncPublishedLookPreviews()
-        if filmPreviewPanelVisible && lookPreviewInspectorVisible {
+        if filmPreviewsActive {
             scheduleFilmPreviews(immediate: true)
         }
     }
 
     func clearStaleClosedLookPreviewsIfNeeded() {
-        if !(masterRecipePreviewPanelVisible && lookPreviewInspectorVisible),
+        if !masterRecipePreviewsActive,
            lookPreviewCache.masterRecipeKey != nil,
            lookPreviewCache.masterRecipeKey != currentMasterRecipePreviewKey {
             clearMasterRecipePreviews()
         }
-        if !(filmPreviewPanelVisible && lookPreviewInspectorVisible),
+        if !filmPreviewsActive,
            lookPreviewCache.filmKey != nil,
            lookPreviewCache.filmKey != currentFilmPreviewKey {
             clearFilmPreviews()
@@ -221,7 +272,7 @@ extension EditorModel {
             clearMasterRecipePreviews()
             return
         }
-        guard masterRecipePreviewPanelVisible && lookPreviewInspectorVisible else {
+        guard masterRecipePreviewsActive else {
             if lookPreviewCache.masterRecipeKey != key {
                 clearMasterRecipePreviews()
             }
@@ -243,7 +294,7 @@ extension EditorModel {
             clearFilmPreviews()
             return
         }
-        guard filmPreviewPanelVisible && lookPreviewInspectorVisible else {
+        guard filmPreviewsActive else {
             if lookPreviewCache.filmKey != key {
                 clearFilmPreviews()
             }
@@ -260,10 +311,10 @@ extension EditorModel {
     }
 
     func scheduleActiveLookPreviews(immediate: Bool = false) {
-        if masterRecipePreviewPanelVisible && lookPreviewInspectorVisible {
+        if masterRecipePreviewsActive {
             scheduleMasterRecipePreviews(immediate: immediate)
         }
-        if filmPreviewPanelVisible && lookPreviewInspectorVisible {
+        if filmPreviewsActive {
             scheduleFilmPreviews(immediate: immediate)
         }
     }
@@ -271,8 +322,8 @@ extension EditorModel {
     func pumpNextLookPreview() {
         guard canPumpLookPreview, let file else { return }
 
-        let masterActive = masterRecipePreviewPanelVisible && lookPreviewInspectorVisible
-        let filmActive = filmPreviewPanelVisible && lookPreviewInspectorVisible
+        let masterActive = masterRecipePreviewsActive
+        let filmActive = filmPreviewsActive
         guard masterActive || filmActive else { return }
 
         if masterActive {
@@ -415,7 +466,7 @@ extension EditorModel {
         guard file != nil,
               !lookPreviewRunning,
               lookPreviewAppActive,
-              lookPreviewInspectorVisible,
+              lookPreviewsVisiblyEnabled,
               !workerActive,
               !scheduler.isBusy,
               !scheduler.interacting,
@@ -449,12 +500,12 @@ extension EditorModel {
 
     private func currentProtectedVisibleLookItems() -> Set<LookPreviewItemID> {
         var protected = Set<LookPreviewItemID>()
-        if masterRecipePreviewPanelVisible && lookPreviewInspectorVisible {
+        if masterRecipePreviewsActive {
             for id in visibleMasterRecipePreviewIDs {
                 protected.insert(LookPreviewItemID(domain: .masterRecipe, itemID: id))
             }
         }
-        if filmPreviewPanelVisible && lookPreviewInspectorVisible {
+        if filmPreviewsActive {
             for id in visibleFilmPreviewIDs {
                 protected.insert(LookPreviewItemID(domain: .film, itemID: id))
             }
@@ -465,7 +516,7 @@ extension EditorModel {
     private func scheduleLookPreviewPump(immediate: Bool) {
         lookPreviewDebounce?.cancel()
         lookPreviewDebounce = nil
-        guard lookPreviewAppActive && lookPreviewInspectorVisible else { return }
+        guard lookPreviewAppActive && lookPreviewsVisiblyEnabled else { return }
         guard masterRecipePreviewPanelVisible || filmPreviewPanelVisible else { return }
         if immediate {
             pumpNextLookPreview()
@@ -484,7 +535,7 @@ extension EditorModel {
     }
 
     private func cancelLookPreviewDebounceIfIdle() {
-        let anyPanelVisible = lookPreviewInspectorVisible && (masterRecipePreviewPanelVisible || filmPreviewPanelVisible)
+        let anyPanelVisible = masterRecipePreviewsActive || filmPreviewsActive
         if !anyPanelVisible {
             lookPreviewDebounce?.cancel()
             lookPreviewDebounce = nil
@@ -520,6 +571,7 @@ extension EditorModel {
     ) {
         lookPreviewRunning = true
         lookPreviewRunningDomain = domain
+        lookPreviewRenderLaunchCount &+= 1
         queue.async { [weak self] in
             guard let self else { return }
             var rendered: NSImage?

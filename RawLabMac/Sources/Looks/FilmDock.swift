@@ -22,6 +22,7 @@ struct FilmDock: View {
                 Picker(L10n.text("外观分类"), selection: $model.lookBrowser.category) {
                     ForEach(LookBrowserCategory.allCases, id: \.self) { Text(L10n.text($0.titleKey)).tag($0) }
                 }.labelsHidden().frame(maxWidth: .infinity).accessibilityIdentifier("looks.category")
+                LookLivePreviewToggleButton(model: model, accessibilityIdentifier: "looks.livePreviews")
                 Button(action: model.importLUT) { Label(L10n.text("导入外观"), systemImage: "plus") }
                     .labelStyle(.iconOnly).help(L10n.text("导入外观"))
                     .disabled(model.lookLibraryBusy || model.exporting).accessibilityIdentifier("looks.import")
@@ -176,5 +177,33 @@ private struct FilmPackageImage: View {
         } else {
             Image(systemName: "shippingbox").font(.system(size: 28)).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// 胶片外观与大师配方共用的实时小图开关图标按钮（两处绑定同一份状态，导出期间也可切换）。
+struct LookLivePreviewToggleButton: View {
+    @Environment(\.locale) private var localizationLocale
+    @Bindable var model: EditorModel
+    let accessibilityIdentifier: String
+
+    var body: some View {
+        let _ = localizationLocale
+        let enabled = model.lookLivePreviewsEnabled
+        Toggle(isOn: Binding(
+            get: { model.lookLivePreviewsEnabled },
+            set: { model.setLookLivePreviewsEnabled($0) }
+        )) {
+            Label(L10n.text("实时预览"), systemImage: "photo")
+        }
+        .labelStyle(.iconOnly)
+        .toggleStyle(.button)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(.yellow)
+        .environment(\.isEnabled, true)
+        .help(L10n.text("用当前照片显示每种外观的效果"))
+        .accessibilityLabel(L10n.text("实时预览"))
+        .accessibilityValue(L10n.text(enabled ? "已开启" : "已关闭"))
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 }

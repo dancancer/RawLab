@@ -122,6 +122,7 @@ final class EditorModel {
         var spotHealToolFeather = 50.0
         var spotHealToolOpacity = 100.0
         var scopesPreferences = ScopeCardPreferences.load()
+        var lookLivePreviewsEnabled = EditorModel.loadLookLivePreviewsEnabled(from: .standard)
         var dismissProcessingSettingsToken: UInt64 = 0
     }
 
@@ -224,6 +225,7 @@ final class EditorModel {
     let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
     @ObservationIgnored let scopesCoordinator = ScopesComputeCoordinator()
     @ObservationIgnored var scopesPreferencesDefaults: UserDefaults = .standard
+    @ObservationIgnored var lookLivePreviewsDefaults: UserDefaults = .standard
     @ObservationIgnored var captureSharpeningDefaultsStore: UserDefaults = .standard {
         didSet {
             if captureSharpeningDefaultsStore !== oldValue {
@@ -543,6 +545,7 @@ final class EditorModel {
     @ObservationIgnored var lookPreviewDebounce: DispatchWorkItem?
     @ObservationIgnored var lookPreviewRunning = false
     @ObservationIgnored var lookPreviewRunningDomain: LookPreviewDomain?
+    @ObservationIgnored var lookPreviewRenderLaunchCount: Int = 0
     @ObservationIgnored let lookPreviewCancelLock = NSLock()
     @ObservationIgnored var lookPreviewCancelEpoch: UInt64 = 0
     @ObservationIgnored private var appLifecycleObservers: [NSObjectProtocol] = []
@@ -580,11 +583,14 @@ final class EditorModel {
          editedThumbnailCacheDirectory: URL = EditorModel.defaultEditedThumbnailCacheDirectory,
          aiModelManager: AIModelPackageManager = EditorModel.sharedAIModelManager,
          aiModelAccessTracker: AIModelAccessTracker = .shared,
+         lookLivePreviewsDefaults: UserDefaults = .standard,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
         RawLabNativeBootstrap.registerAll()
         RenderEngine.warmDefaultLensDatabase()
         self.aiModelManager = aiModelManager
         self.aiModelAccessTracker = aiModelAccessTracker
+        self.lookLivePreviewsDefaults = lookLivePreviewsDefaults
+        toolState.lookLivePreviewsEnabled = Self.loadLookLivePreviewsEnabled(from: lookLivePreviewsDefaults)
         recentLooksURL = editDirectory.appendingPathComponent("recent-looks.json")
         self.onUsage = onUsage
         self.editDirectory = editDirectory

@@ -2421,6 +2421,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             try runRasterWhiteBalanceChecks(root: wbRoot, bayerDNG: bayerDng)
             try runMasterRecipePreviewChecks(root: wbRoot, bayerDNG: bayerDng, lensDB: lensXml, analogAssetsDir: analogDir)
             try runLookPreviewChecks(root: wbRoot, rootDir: rootDir, bayerDNG: bayerDng, hdrHEIC: hdrHeic)
+            try runLookPreviewSwitchChecks(root: wbRoot, rootDir: rootDir, bayerDNG: bayerDng)
         }
     }
 }

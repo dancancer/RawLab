@@ -21,6 +21,7 @@ struct MasterRecipeDock: View {
                 .help(L10n.text("把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方"))
                 .accessibilityIdentifier("recipe.applyFromOriginal")
                 Spacer(minLength: 0)
+                LookLivePreviewToggleButton(model: model, accessibilityIdentifier: "recipe.livePreviews")
             }
             LazyVGrid(
                 columns: Array(
