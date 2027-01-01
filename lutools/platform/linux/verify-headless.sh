@@ -113,12 +113,12 @@ fi
 cmake "${CMAKE_ARGS[@]}"
 cmake --build "$BUILD_DIR/core" -j "$JOBS"
 
-ctest --test-dir "$BUILD_DIR/core" \
+RAWLAB_ALLOW_SOFTWARE_GLES=1 ctest --test-dir "$BUILD_DIR/core" \
     -R '^(gles_shader|analog_engine_gles_parity|photo_spatial_gpu|spot_heal_gpu|local_masks_gpu|gpu_gles_hdr|gpu_gles_binding_order_.*|gpu_gles_lut_.*|perf_invariants|mobile_memory_budget|gui_store|x3f_.*)$' \
     --no-tests=error \
     --output-on-failure
 
-ctest --test-dir "$BUILD_DIR/core" \
+RAWLAB_ALLOW_SOFTWARE_GLES=1 ctest --test-dir "$BUILD_DIR/core" \
     -LE '^(external_raw|large_photo|ai_model|directml)$' \
     -j "$JOBS" \
     --no-tests=error \
