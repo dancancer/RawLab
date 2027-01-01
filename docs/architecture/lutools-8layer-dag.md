@@ -598,6 +598,8 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/store/diagnostics.cpp` | `lutools/src/domain/store/diagnostics.cpp` | Layer 4 (`domain`) | Sanitized diagnostic bundle writer |
 | `lutools/src/domain/store/diagnostics.h` | `lutools/src/domain/store/diagnostics.h` | Layer 4 (`domain`) | Sanitized diagnostic bundle writer |
 | `lutools/src/domain/store/edit_store_android_props.cpp` | `lutools/src/domain/store/edit_store_android_props.cpp` | Layer 4 (`domain`) | SQLite edit store Android property adapter |
+| `lutools/src/domain/store/edit_store_backup.cpp` | `lutools/src/domain/store/edit_store_backup.cpp` | Layer 4 (`domain`) | Daily online SQLite store backup & corrupt recovery |
+| `lutools/src/domain/store/edit_store_backup.h` | `lutools/src/domain/store/edit_store_backup.h` | Layer 4 (`domain`) | Daily online SQLite store backup & corrupt recovery |
 | `lutools/src/domain/store/edit_store_gui_bridge.cpp` | `lutools/src/domain/store/edit_store_gui_bridge.cpp` | Layer 4 (`domain`) | SQLite WAL <-> JSON compatibility bridge |
 | `lutools/src/domain/store/edit_store_internal.h` | `lutools/src/domain/store/edit_store_internal.h` | Layer 4 (`domain`) | SQLite edit store internal helpers |
 | `lutools/src/domain/store/edit_store_legacy_canon.cpp` | `lutools/src/domain/store/edit_store_legacy_canon.cpp` | Layer 4 (`domain`) | Legacy JSON edit migration canonicalizer |

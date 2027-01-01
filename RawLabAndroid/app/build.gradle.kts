@@ -249,6 +249,7 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/domain/store/edit_store_legacy_canon.cpp"),
         File(repoRoot, "lutools/src/domain/store/edit_store_strict_json.cpp"),
         File(repoRoot, "lutools/src/domain/store/edit_store_sqlite.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_backup.cpp"),
         File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_migrate.cpp"),
         File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_snapshots.cpp"),
         File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_presets.cpp"),

@@ -19,15 +19,16 @@ public final class MacEditPersistence: @unchecked Sendable {
         public var pathsToInvalidate: Set<String> { matchedPaths.union(corruptPaths) }
     }
     struct PreparedRecordsChange { let changes: [String: MacPhotoEditRecord]; let editedRevisions: [String: String]; let fileIdentities: [String: (UInt64, Date, UInt64)] }
-    let directory: URL; let core: EditRegistryStore<MacEditSchema>; private let diagnostics: ErrorDiagnostics?; private let onDiagnostic: ((String) -> Void)?
+    let directory: URL; let core: EditRegistryStore<MacEditSchema>; let diagnostics: ErrorDiagnostics?; let onDiagnostic: ((String) -> Void)?
     let sqlStore: CoreEditStoreInstance?
+    let backupCoordinator = EditStoreBackupCoordinator()
     let customWriteHook: ((Data, URL) throws -> Void)?
     let writeFingerprintLock = NSLock()
     var _lastCoreWriteNotifySequence: UInt64?
     var _lastCoreWriteFingerprint: FileStatFingerprint?
     var autoSnapshotSessionBaselines: [String: String] = [:]
     internal static var onQuarantine: ((URL, Error) -> Void)?
-    private static let logger = Logger(subsystem: "com.rawlab.mac", category: "MacEditPersistence")
+    static let logger = Logger(subsystem: "com.rawlab.mac", category: "MacEditPersistence")
     public var lastWriteFingerprint: FileStatFingerprint? {
         if sqlStore != nil {
             writeFingerprintLock.lock()

@@ -2176,13 +2176,22 @@ void testSnapshotSchemaV1ToV2MigrationIdempotent() {
             auto s = EditStoreSqlite::open(badData, StorePlatform::MacOS);
             (void)s;
         }
+        const auto badDbPath = badData / "Edits" / "edits.db";
         sqlite3* db = nullptr;
-        assert(sqlite3_open_v2(pathToUtf8(badData / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        assert(sqlite3_open_v2(pathToUtf8(badDbPath).c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
         assert(sqlite3_exec(db, "UPDATE store_meta SET value='99' WHERE key='schema_version';", nullptr, nullptr, nullptr) == SQLITE_OK);
         sqlite3_close(db);
-        auto recovered = EditStoreSqlite::open(badData, StorePlatform::MacOS);
-        const auto sum = recovered->migrateLegacy();
-        assert(!sum.quarantinedEditsPath.empty());
+        const std::string bytesBefore = readRaw(badDbPath);
+        bool rejected = false;
+        try {
+            (void)EditStoreSqlite::open(badData, StorePlatform::MacOS);
+        } catch (const StoreError& err) {
+            rejected = std::string(err.what()).find("99") != std::string::npos;
+        }
+        assert(rejected && readRaw(badDbPath) == bytesBefore);
+        for (const auto& entry : std::filesystem::directory_iterator(badData / "Edits")) {
+            assert(pathToUtf8(entry.path().filename()).find(".corrupt-") == std::string::npos);
+        }
     }
 }
 

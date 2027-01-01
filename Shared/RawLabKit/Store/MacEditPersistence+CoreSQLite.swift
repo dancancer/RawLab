@@ -16,9 +16,14 @@ extension MacEditPersistence {
         let notifyFP = FileStatFingerprint(resolvedPath: resolvedNotify)
         let editsFP = FileStatFingerprint(resolvedPath: directory.appendingPathComponent("edits.json").resolvingSymlinksInPath().standardizedFileURL.path)
         writeFingerprintLock.lock()
+        let prevSeq = _lastCoreWriteNotifySequence
         _lastCoreWriteNotifySequence = seq
         _lastCoreWriteFingerprint = notifyFP ?? editsFP
         writeFingerprintLock.unlock()
+        if let prevSeq, let seq, seq > prevSeq + 1 {
+            notifyPossibleRecovery()
+        }
+        notifySuccessfulSaveForDailyBackup(sqlStore)
     }
 
     func rawCoreSnapshot(identity: OriginalFileIdentity, sqlStore: CoreEditStoreInstance) throws -> MacPhotoEditRecord {

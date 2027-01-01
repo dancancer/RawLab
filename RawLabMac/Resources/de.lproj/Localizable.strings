@@ -1182,6 +1182,7 @@
 "没有可映射的调整参数。" = "Keine übertragbaren Anpassungsparameter.";
 "没有批量任务" = "Kein Stapel-Export";
 "没有找到明显的主体。" = "Es wurde kein eindeutiges Motiv gefunden.";
+"没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "Die Bearbeitungsbibliothek wurde nicht gefunden und aus dem Backup vom %@ wiederhergestellt. Danach vorgenommene Anpassungen könnten verloren sein.";
 "没有被忽略或不支持的项。" = "Keine übersprungenen oder nicht unterstützten Elemente.";
 "油润复古 · 城市胶片" = "Sattes Vintage · urbaner Filmlook";
 "洋红" = "Magenta";
@@ -1386,6 +1387,9 @@
 "绿边数量" = "Grüner Farbsaum";
 "绿边色相" = "Farbton Grünsaum";
 "编辑" = "Bearbeiten";
+"编辑库已恢复" = "Bearbeitungsbibliothek wiederhergestellt";
+"编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。" = "Die Bearbeitungsbibliothek war beschädigt und es wurde kein verwendbares Backup gefunden, daher wurde eine neue leere Bibliothek erstellt; die beschädigte Datei wurde im selben Ordner behalten.";
+"编辑库损坏，已用 %@ 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。" = "Die Bearbeitungsbibliothek war beschädigt und wurde aus dem Backup vom %@ wiederhergestellt. Danach vorgenommene Anpassungen könnten verloren sein; die beschädigte Datei wurde im selben Ordner behalten.";
 "缩小" = "Verkleinern";
 "缩放" = "Zoomen";
 "缩放与显示" = "Zoom und Anzeige";
