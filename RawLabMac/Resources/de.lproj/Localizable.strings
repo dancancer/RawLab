@@ -169,6 +169,8 @@
 "下载的模型文件大小与校验信息不符，已清除临时文件，请重试。" = "Die Größe der heruntergeladenen Modelldatei stimmt nicht überein. Temporäre Dateien wurden entfernt; bitte erneut versuchen.";
 "下载的模型文件校验失败，已清除临时文件，请重试。" = "Die Überprüfung der heruntergeladenen Modelldatei ist fehlgeschlagen. Temporäre Dateien wurden entfernt; bitte erneut versuchen.";
 "下载超时，请检查网络后重试。" = "Zeitüberschreitung beim Download. Prüfe deine Verbindung und versuche es erneut.";
+"不保存并关闭" = "Ohne Speichern schließen";
+"不保存并继续" = "Ohne Speichern fortfahren";
 "不再提醒" = "Nicht mehr anzeigen";
 "不可读外观" = "Nicht lesbare Looks";
 "不支持此 HDR 格式或颜色描述。" = "Dieses HDR-Format oder diese Farbbeschreibung wird nicht unterstützt.";
@@ -1232,6 +1234,7 @@
 "焦距" = "Brennweite";
 "照片" = "Foto";
 "照片信息" = "Fotoinformationen";
+"照片可能被移走、删除，或所在的硬盘已断开。" = "Das Foto wurde möglicherweise verschoben oder gelöscht, oder das Laufwerk wurde getrennt.";
 "照片四周留白" = "Abstand um das Foto";
 "照片处理设置" = "Fotoverarbeitung";
 "照片库为空，请先在主窗口添加照片目录。" = "Die Fotobibliothek ist leer. Fügen Sie zuerst im Hauptfenster einen Fotoordner hinzu.";
@@ -1529,6 +1532,7 @@
 "调整栏" = "Anpassungsbereich";
 "调整栏宽度" = "Breite der Anpassungsleiste";
 "调整栏高度" = "Höhe des Anpassungsbereichs";
+"调整没有保存" = "Anpassungen nicht gespeichert";
 "调整照片" = "Fotoanpassung";
 "调整范围" = "Anpassungsumfang";
 "调整裁切边角" = "Zuschnittecke anpassen";
