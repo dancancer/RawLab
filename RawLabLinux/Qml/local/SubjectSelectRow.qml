@@ -21,14 +21,10 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
 
-    AiActionButton {
-        objectName: "selectSubjectButton"
+    MaskAutoSelectButtons {
         Layout.fillWidth: true
-        implicitHeight: 28
         visible: root.subject.idle
-        enabled: root.subject.canSelect
-        text: root.controller.trKey("选择主体")
-        onClicked: root.subject.select()
+        controller: root.controller
     }
 
     Note {

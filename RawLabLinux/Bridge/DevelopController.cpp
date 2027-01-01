@@ -146,6 +146,7 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     lookPreviews_->setDataDir(editStore_.dataDir());
     photoIdentity_ = std::make_unique<PhotoIdentityController>(this);
     autoAdjust_ = std::make_unique<AutoAdjustController>(this);
+    localTools_->connectOwnerSignals();
     // 推迟到事件循环第一轮再激活默认数据目录，避免测试在 setDataDir 之前提前建库或触碰真实用户目录。
     QTimer::singleShot(0, this, [this] {
         if (photoIdentity_ && !photoIdentity_->hasEverActivated()) {

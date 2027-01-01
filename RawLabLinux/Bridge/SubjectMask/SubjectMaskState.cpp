@@ -50,9 +50,12 @@ bool SubjectMaskState::canSelect() const {
     return phase_ == SubjectMaskPhase::Idle && !unsupported_ && host_.canSelect();
 }
 
-void SubjectMaskState::select() {
+void SubjectMaskState::select(SubjectMaskTarget target) {
     if (!canSelect()) return;
-    if (const auto photo = host_.photo()) startDetect(*photo, SubjectMaskLevel::Fine);
+    if (const auto photo = host_.photo()) {
+        target_ = target;
+        startDetect(*photo, SubjectMaskLevel::Fine);
+    }
 }
 
 void SubjectMaskState::startDetect(const SubjectMaskPhoto& photo, SubjectMaskLevel limit) {
@@ -74,6 +77,17 @@ void SubjectMaskState::download() {
 void SubjectMaskState::cancel() {
     stop();
     end(SubjectMaskPhase::Idle, SubjectMaskNotice::None);
+}
+
+void SubjectMaskState::showStackFullNotice() {
+    if (phase_ != SubjectMaskPhase::Idle || unsupported_) return;
+    end(SubjectMaskPhase::Idle, SubjectMaskNotice::StackFull);
+}
+
+void SubjectMaskState::clearStackFullNotice() {
+    if (phase_ == SubjectMaskPhase::Idle && notice_ == SubjectMaskNotice::StackFull) {
+        end(SubjectMaskPhase::Idle, SubjectMaskNotice::None);
+    }
 }
 
 void SubjectMaskState::sync(const LocalMaskStackState& masks) {
@@ -113,10 +127,11 @@ void SubjectMaskState::finishDetect(const SubjectMaskCancel& request, const Subj
 void SubjectMaskState::tryWrite() {
     if (!found_ || !stillShows() || !host_.canWrite()) return;
     const auto raster = withSubjectLensMark(*found_, requestPhoto_->lensMark);
+    const SubjectMaskTarget target = target_;
     // 加图层会通知编辑内容变了，那时这次识别必须已经结束。
     stop();
     phase_ = SubjectMaskPhase::Idle;
-    const bool added = host_.addLayer(raster);
+    const bool added = host_.addLayer(raster, target);
     end(SubjectMaskPhase::Idle, added ? SubjectMaskNotice::None : SubjectMaskNotice::StackFull);
 }
 

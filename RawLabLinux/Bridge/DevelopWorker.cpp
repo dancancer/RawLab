@@ -612,6 +612,7 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
             dmabufFrame->isProgressiveStage1 = isStage1Pass;
             dmabufFrame->isNeutralCompare = job.isNeutralCompare;
             dmabufFrame->isUncroppedFramingPreview = job.isUncroppedFramingPreview;
+            dmabufFrame->isIsolatedMaskPreview = job.isIsolatedMaskPreview;
             populateSessionMetadataOnFrame(*dmabufFrame, job.params, isStage1Pass);
             if (isStage1Pass) progressiveStage1Count_.fetch_add(1u, std::memory_order_release);
             else completedCount_.fetch_add(1u, std::memory_order_release);
@@ -654,6 +655,7 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
         frame->isProgressiveStage1 = isStage1Pass;
         frame->isNeutralCompare = job.isNeutralCompare;
         frame->isUncroppedFramingPreview = job.isUncroppedFramingPreview;
+        frame->isIsolatedMaskPreview = job.isIsolatedMaskPreview;
         populateSessionMetadataOnFrame(*frame, job.params, isStage1Pass);
 
         if (isStage1Pass) {

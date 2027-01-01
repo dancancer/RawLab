@@ -46,7 +46,8 @@ bool LocalToolsController::subjectHandsFree() const {
 bool LocalToolsController::addSubjectLayer(
     const std::shared_ptr<const RasterMaskParams>& raster,
     const QString& layerNameKey,
-    const QString& undoLabelKey
+    const QString& undoLabelKey,
+    bool inverted
 ) {
     if (maskStack().layers.size() >= kLocalMaskMaxLayers) return false;
     MaskComponentState component = makeDefaultComponent(MaskComponentKind::Raster, MaskBooleanOp::Add);
@@ -54,10 +55,14 @@ bool LocalToolsController::addSubjectLayer(
     LocalMaskLayerState layer{};
     layer.id = generateLocalEditId("mask");
     layer.name = sanitizeLocalEditUtf8(owner_->trKey(layerNameKey).toStdString(), kLocalMaskMaxNameBytes);
+    layer.inverted = inverted;
+    layer.amount = 100.0f;
+    layer.enabled = true;
     layer.components.push_back(std::move(component));
     LocalMaskStackState next = maskStack();
     next.layers.push_back(std::move(layer));
-    if (!next.rastersFitBudget()) return false;
+    if (!next.fitsBudget()) return false;
+    if (owner_->dirtySave_) (void)owner_->flushPendingSave();
     owner_->recordHistoryBefore(undoLabelKey, {}, false);
     mutableMaskStack() = std::move(next);
     selectedLayerIndex_ = layerCount() - 1;

@@ -25,8 +25,15 @@ SubjectMaskController::SubjectMaskController(LocalToolsController* tools, Develo
           [this](SubjectMaskLevel limit, const SubjectMaskCancel& cancel) { startDetect(limit, cancel); },
           [this](SubjectMaskLevel level, const SubjectMaskCancel& cancel) { startDownload(level, cancel); },
           [this](SubjectMaskLevel level) { return models()->downloadBytes(level); },
-          [this](const std::shared_ptr<const RasterMaskParams>& raster) {
-              if (!tools_->addSubjectLayer(raster)) return false;
+          [this](const std::shared_ptr<const RasterMaskParams>& raster, SubjectMaskTarget target) {
+              const bool background = (target == SubjectMaskTarget::Background);
+              if (!tools_->addSubjectLayer(
+                      raster,
+                      background ? QStringLiteral("背景") : QStringLiteral("主体"),
+                      background ? QStringLiteral("选择背景") : QStringLiteral("选择主体"),
+                      background)) {
+                  return false;
+              }
               // 按过 Esc 或看过分屏对比后，面板还开着，蒙版工具却关了，选好也看不到、画不了。
               if (panelOpen_) tools_->setActiveTool(LocalToolsController::ToolLocalMasks);
               return true;

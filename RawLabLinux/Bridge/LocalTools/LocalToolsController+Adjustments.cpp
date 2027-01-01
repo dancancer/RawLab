@@ -1,5 +1,6 @@
 #include "LocalToolsController.h"
 #include "../DevelopController.h"
+#include "../SubjectMask/SubjectMaskController.h"
 
 #include <algorithm>
 #include <cmath>
@@ -265,6 +266,7 @@ void LocalToolsController::resetLayerAdjustments(int layerIndex) {
 
 void LocalToolsController::clearAllLocalMasks() {
     if (maskStack().isDefault()) return;
+    if (subject_) subject_->clearStackFullNotice();
     owner_->recordHistoryBefore(QStringLiteral("清空全部蒙版"), {}, false);
     mutableMaskStack().layers.clear();
     commitMaskMutation(false, true);

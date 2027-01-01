@@ -205,7 +205,7 @@ QVariantMap DevelopController::estimateJpegSize(int quality, int colorSpace, int
     sony2fuji_buffer previewBuf{};
     const sony2fuji_buffer* previewPtr = nullptr;
     QImage rgba;
-    if (latestEditedFrame_) {
+    if (latestEditedFrame_ && !latestEditedFrame_->isIsolatedMaskPreview) {
         rgba = latestEditedFrame_->resolveCpuImage();
     }
     if (!rgba.isNull()) {
@@ -541,7 +541,7 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     job.photoEpoch = photoEpoch_;
     job.paramEpoch = paramEpoch_;
     job.photoPath = currentPath_.toStdString();
-    DarkroomState renderState = state_;
+    DarkroomState renderState = localTools_ ? localTools_->canvasPreviewState(state_) : state_;
     renderState.params.x3fInput = isX3fPhoto_;
     renderState.params.rasterInput = isRasterPhoto_;
     renderState.params.exportColorSpace = colorCfg.lutoolsExportColorSpace;
@@ -550,6 +550,7 @@ void DevelopController::scheduleRender(bool interactive, bool allowProgressiveSt
     }
     job.params = renderState.params;
     job.isUncroppedFramingPreview = cropToolActive_;
+    job.isIsolatedMaskPreview = (localTools_ && localTools_->isIsolatingLayer());
     if (renderState.requiresJsonCommit()) {
         job.editStateJson = buildSessionEditStateJson(renderState, catalog_, isRasterPhoto_, currentPath_, nullptr);
     }
@@ -645,7 +646,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
     }
 
     latestEditedFrame_ = frame;
-    if (!frame->interactive && !frame->isUncroppedFramingPreview &&
+    if (!frame->interactive && !frame->isUncroppedFramingPreview && !frame->isIsolatedMaskPreview &&
         state_.isNeutral(openBaselineCaptureSharpening_) && frame->paramEpoch == paramEpoch_) {
         neutralFrame_ = frame;
     }
