@@ -519,6 +519,7 @@ private:
     bool probeRawNativeSize(
         const RenderParams& params, const std::string& baseSourceKey, int& knownW, int& knownH);
     struct MaskOverlaySource;
+    struct ScopedIsolatedRawDecode;
     bool useSessionRawForMaskOverlay(const RenderParams& local, MaskOverlaySource& source) const;
     RenderStatus decodeRawForMaskOverlay(const RenderParams& local, X3fMode x3fMode, MaskOverlaySource& source);
     // allowReduced：可以返回上次解码后缩小的图，它的像素只够 maskOverlayWorkImage 用。

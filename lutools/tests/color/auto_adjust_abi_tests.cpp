@@ -552,6 +552,97 @@ void testFixturesMatchCppAndDirtyRawState(const std::string& fixturesDir) {
     }
 }
 
+// 验证“打开照片 → 按自动 → 再改曝光”不冲掉预览 RAW 缓存：
+// 1) v5 默认捕获锐化 v2 预览下，隔离解码后预览缓存仍在，改曝光直接命中缓存（总解码 <= 打开 + 1）；
+// 2) 已命中相同键的预览缓存下，自动调整和改曝光全程不再额外解码（总解码 == 打开次数）。
+void testRawPreviewCachePreservedAcrossAutoAdjust(const std::string& fixturesDir) {
+    const std::string dngPath = fixturesDir + "/bayer-demosaic.dng";
+    const auto coldBaselineJson = startingRecipeJson(5, false);
+    auto autoOpts = makeBaseOptions();
+    autoOpts.input_path = dngPath.c_str();
+    autoOpts.input_type = SONY2FUJI_INPUT_RAW;
+
+    SessionGuard coldGuard;
+    auto coldRes = makeResult();
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               coldGuard.session, &autoOpts, coldBaselineJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &coldRes) ==
+           SONY2FUJI_STATUS_OK);
+
+    // 1. 模拟 Mac v5 默认打开 RAW（开启捕获锐化 v2）：打开 -> 自动 -> 改曝光，总解码 <= 打开 + 1。
+    {
+        SessionGuard sessionGuard;
+        const std::string openJson =
+            "{\"schema_version\":29,\"processing\":{\"family\":\"rawlab\",\"version\":5,\"quality\":\"standard\"},"
+            "\"input\":{\"type\":\"raw\"},\"edits\":{\"exposure\":{\"mode\":\"preview_display\"},"
+            "\"capture_sharpening\":{\"enabled\":true,\"radius_mode\":\"auto\",\"radius\":0.8}}}";
+        const std::string exposureEditedJson =
+            "{\"schema_version\":29,\"processing\":{\"family\":\"rawlab\",\"version\":5,\"quality\":\"standard\"},"
+            "\"input\":{\"type\":\"raw\"},\"edits\":{\"exposure\":{\"mode\":\"preview_display\",\"ev\":0.65},"
+            "\"capture_sharpening\":{\"enabled\":true,\"radius_mode\":\"auto\",\"radius\":0.8}}}";
+
+        auto previewOpts = makeBaseOptions();
+        previewOpts.input_path = dngPath.c_str();
+        previewOpts.input_type = SONY2FUJI_INPUT_RAW;
+        previewOpts.intent = SONY2FUJI_INTENT_PREVIEW;
+        previewOpts.preview_long_edge = 1200;
+
+        assert(sony2fuji_apply_params_json(sessionGuard.session, openJson.c_str()) == SONY2FUJI_STATUS_OK);
+        BufferGuard openBuf;
+        assert(sony2fuji_session_render_committed(sessionGuard.session, &previewOpts, &openBuf.buf, nullptr) ==
+               SONY2FUJI_STATUS_OK);
+        const uint64_t openDecodes = sony2fuji_session_get_raw_decode_count(sessionGuard.session);
+        assert(openDecodes == 1);
+
+        auto warmRes = makeResult();
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   sessionGuard.session, &autoOpts, openJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &warmRes) ==
+               SONY2FUJI_STATUS_OK);
+        assert(std::memcmp(&warmRes, &coldRes, sizeof(warmRes)) == 0);
+
+        assert(sony2fuji_apply_params_json(sessionGuard.session, exposureEditedJson.c_str()) == SONY2FUJI_STATUS_OK);
+        BufferGuard afterBuf;
+        assert(sony2fuji_session_render_committed(sessionGuard.session, &previewOpts, &afterBuf.buf, nullptr) ==
+               SONY2FUJI_STATUS_OK);
+        const uint64_t finalDecodes = sony2fuji_session_get_raw_decode_count(sessionGuard.session);
+        assert(finalDecodes <= openDecodes + 1);
+    }
+
+    // 2. 预览与自动调整键完全一致时，自动调整与后续改曝光全程零额外解码。
+    {
+        SessionGuard sessionGuard;
+        const std::string openJson = startingRecipeJson(5, false);
+        const std::string exposureEditedJson =
+            "{\"schema_version\":29,\"processing\":{\"family\":\"rawlab\",\"version\":5,\"quality\":\"standard\"},"
+            "\"input\":{\"type\":\"raw\"},\"edits\":{\"exposure\":{\"mode\":\"preview_display\",\"ev\":0.65}}}";
+
+        auto previewOpts = makeBaseOptions();
+        previewOpts.input_path = dngPath.c_str();
+        previewOpts.input_type = SONY2FUJI_INPUT_RAW;
+        previewOpts.intent = SONY2FUJI_INTENT_PREVIEW;
+        previewOpts.preview_long_edge = 1200;
+
+        assert(sony2fuji_apply_params_json(sessionGuard.session, openJson.c_str()) == SONY2FUJI_STATUS_OK);
+        BufferGuard openBuf;
+        assert(sony2fuji_session_render_committed(sessionGuard.session, &previewOpts, &openBuf.buf, nullptr) ==
+               SONY2FUJI_STATUS_OK);
+        const uint64_t openDecodes = sony2fuji_session_get_raw_decode_count(sessionGuard.session);
+        assert(openDecodes == 1);
+
+        auto warmRes = makeResult();
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   sessionGuard.session, &autoOpts, openJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &warmRes) ==
+               SONY2FUJI_STATUS_OK);
+        assert(std::memcmp(&warmRes, &coldRes, sizeof(warmRes)) == 0);
+        assert(sony2fuji_session_get_raw_decode_count(sessionGuard.session) == openDecodes);
+
+        assert(sony2fuji_apply_params_json(sessionGuard.session, exposureEditedJson.c_str()) == SONY2FUJI_STATUS_OK);
+        BufferGuard afterBuf;
+        assert(sony2fuji_session_render_committed(sessionGuard.session, &previewOpts, &afterBuf.buf, nullptr) ==
+               SONY2FUJI_STATUS_OK);
+        assert(sony2fuji_session_get_raw_decode_count(sessionGuard.session) == openDecodes);
+    }
+}
+
 // 单独的 AI 降噪开启回归用例：默认无 AI 构建时返回 77 显式标记 SKIP，不再静默跳过。
 int testAiDenoiseEnabledWithoutModel(const std::string& fixturesDir) {
     if (!sony2fuji_ai_available()) {
@@ -677,6 +768,7 @@ int main(int argc, char** argv) {
     testUnsupportedVersionsHdrLegacyX3fAndBlackFrame();
     testDisplayBufferMatchesCppDirtyStateAndSessionIsolation();
     testFixturesMatchCppAndDirtyRawState(SONY2FUJI_TEST_FIXTURES_DIR);
+    testRawPreviewCachePreservedAcrossAutoAdjust(SONY2FUJI_TEST_FIXTURES_DIR);
     std::puts("auto adjust abi tests passed");
     return 0;
 }

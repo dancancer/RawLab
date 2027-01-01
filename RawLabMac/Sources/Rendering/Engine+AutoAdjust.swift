@@ -63,7 +63,19 @@ extension RenderEngine {
         options.output_target = SONY2FUJI_TARGET_BUFFER
         options.output_format = SONY2FUJI_OUTPUT_RGBA8
         options.size_mode = SONY2FUJI_SIZE_NATIVE
-        options.intent = SONY2FUJI_INTENT_FINAL
+        // 栅格图已存在当前照片的预览缓存时，直接复用预览长边（自动调整内部只采 256 网格），
+        // 避免切到 FINAL 清掉 displayCache 与 thumbnailDisplayCache 导致下次拖滑杆重新解码。
+        if isRaster,
+           let key = try? RawWhiteBalanceCacheKey(url),
+           let cached = displayCache,
+           cached.key == key,
+           let cachedEdge = cached.edge,
+           cachedEdge > 0 {
+            options.intent = SONY2FUJI_INTENT_PREVIEW
+            options.preview_long_edge = UInt32(cachedEdge)
+        } else {
+            options.intent = SONY2FUJI_INTENT_FINAL
+        }
 
         var result = sony2fuji_auto_adjust_result_v1()
         result.version = SONY2FUJI_AUTO_ADJUST_RESULT_VERSION

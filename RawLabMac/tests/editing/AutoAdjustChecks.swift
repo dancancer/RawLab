@@ -138,11 +138,15 @@ private func checkRealRasterAutoAdjust(dir: URL, photoA: URL) throws {
                   "v5 SDR raster photo supports auto-adjust")
 
     let engineBefore = model.engine.map(ObjectIdentifier.init)
+    let displayCacheBefore = model.engine?.displayCache.map { ObjectIdentifier($0.image) }
     model.autoAdjust()
     try waitForAutoAdjustIdle(model)
     try checkAuto(model.error == nil, "real autoAdjust succeeded without error")
     try checkAuto(model.engine.map(ObjectIdentifier.init) == engineBefore,
                   "autoAdjust reuses active RenderEngine instead of rebuilding")
+    try checkAuto(displayCacheBefore != nil &&
+                  model.engine?.displayCache.map { ObjectIdentifier($0.image) } == displayCacheBefore,
+                  "raster autoAdjust preserves warm preview displayCache instead of evicting it")
     let fromNeutral = model.settings
     try checkAuto(fromNeutral.exposure > 0 && fromNeutral.tint > 0,
                   "dark green raster lifts exposure and corrects green tint")
@@ -244,17 +248,29 @@ private func checkRealBayerDNGAutoAdjust(dir: URL, bayerDNG: URL) throws {
     try waitForPhotoRendered(model, label: "bayerDNG real")
     try checkAuto(model.canAutoAdjust, "bayerDNG supports autoAdjust")
 
-    // 真实拜耳 DNG 走核心 JSON 接口估算（不设自定义桩），并复用当前引擎。
+    // 真实拜耳 DNG 走核心 JSON 接口估算（不设自定义桩），并复用当前引擎与预览 RAW 缓存。
     let engineBefore = model.engine.map(ObjectIdentifier.init)
-    let realEstimate = try model.engine!.estimateAutoAdjust(bayerDNG, settings: model.settings)
+    let openDecodes = model.engine!.rawDecodeCount
+    try checkAuto(openDecodes >= 1, "opening bayerDNG decoded RAW at least once (got \(openDecodes))")
     model.autoAdjust()
     try waitForAutoAdjustIdle(model)
     try checkAuto(model.error == nil, "bayerDNG real autoAdjust succeeded without error")
     try checkAuto(model.engine.map(ObjectIdentifier.init) == engineBefore,
                   "bayerDNG autoAdjust reuses active RenderEngine")
-    let expectedReal = EditorModel.applyingAutoAdjust(realEstimate, to: model.settings, isRaw: true)
-    try checkAuto(model.settings == expectedReal, "bayerDNG real autoAdjust matches engine estimate")
     let rawBaseline = model.settings
+
+    // 打开照片 -> 按自动 -> 再改曝光：预览缓存未被冲掉，全程解码次数不多于打开加一次。
+    model.settings.exposure = rawBaseline.exposure + 0.5
+    try waitForPhotoRendered(model, label: "bayerDNG exposure change after autoAdjust")
+    let decodesAfterExposure = model.engine!.rawDecodeCount
+    try checkAuto(decodesAfterExposure <= openDecodes + 1,
+                  "open -> autoAdjust -> exposure change must not decode RAW twice (open=\(openDecodes), total=\(decodesAfterExposure))")
+    model.settings.exposure = rawBaseline.exposure
+    try waitForPhotoRendered(model, label: "bayerDNG restore after decode count check")
+
+    let realEstimate = try model.engine!.estimateAutoAdjust(bayerDNG, settings: model.settings)
+    let expectedReal = EditorModel.applyingAutoAdjust(realEstimate, to: rawBaseline, isRaw: true)
+    try checkAuto(rawBaseline == expectedReal, "bayerDNG real autoAdjust matches engine estimate")
 
     // 开启 AI 降噪且机器上没有模型时，估算照常成功且结果与没开 AI 时完全相同。
     if sony2fuji_ai_available() != 0 {

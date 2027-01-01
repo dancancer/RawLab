@@ -1,5 +1,6 @@
 #include "pipeline/sdr/pipeline.h"
 
+#include "backends/gpu/common/compute_denoise.h"
 #include "base/hdr_sdr_bridge.h"
 #include "base/processing_cancellation.h"
 #include "codecs/raw/x3f_processor.h"
@@ -10,7 +11,9 @@
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
 #include "pipeline/sdr/pipeline_raw_cache.h"
+#include "pipeline/sdr/pipeline_runtime.h"
 #include "pipeline/sdr/pipeline_state.h"
+#include "pipeline/sdr/pipeline_viewport_cache.h"
 
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
 #include "backends/ai/ai_session.h"
@@ -100,6 +103,69 @@ struct ScopedAutoAdjustSourceState {
 
 }
 
+// 会话已有热预览 RAW 缓存但与自动调整起点键不同（如 v5 捕获锐化、镜头校正、自定义白平衡等）时，
+// 把自动调整的解码隔离到临时缓存，避免冲掉预览的 rawCache_、rawProcessor、派生 GPU/蒙版缓存和镜头报告。
+struct Pipeline::ScopedIsolatedRawDecode {
+    Pipeline* self = nullptr;
+    std::shared_ptr<PipelineRawCache> savedRawCache;
+    std::shared_ptr<PipelineViewportCache> savedViewportCache;
+    std::shared_ptr<PipelineFieldCaches> savedFieldCaches;
+    std::unique_ptr<PipelineRuntimeState> savedRuntime;
+    std::unique_ptr<ScopedFilterContext> outerFilterScope;
+    std::shared_ptr<PipelineRawCache> scratchRawCache;
+    bool active = false;
+
+    void activate(Pipeline& pipeline) {
+        self = &pipeline;
+        savedRawCache = std::move(pipeline.rawCache_);
+        savedViewportCache = std::move(pipeline.viewportCache_);
+        savedFieldCaches = std::move(pipeline.fieldCaches_);
+        savedRuntime = std::move(pipeline.runtime_);
+        if (pipeline.gpuConfig_.mode != GpuMode::Off && !ScopedFilterContext::current() && savedRuntime) {
+            if (!savedRuntime->filterContext) {
+                savedRuntime->filterContext = std::make_unique<FilterExecutionContext>();
+            }
+            outerFilterScope = std::make_unique<ScopedFilterContext>(savedRuntime->filterContext.get());
+        }
+
+        scratchRawCache = std::make_shared<PipelineRawCache>();
+        auto scratchViewport = std::make_shared<PipelineViewportCache>();
+        auto scratchFields = std::make_shared<PipelineFieldCaches>();
+        scratchFields->cancellation = savedFieldCaches->cancellation;
+
+        pipeline.rawCache_ = scratchRawCache;
+        pipeline.viewportCache_ = std::move(scratchViewport);
+        pipeline.fieldCaches_ = std::move(scratchFields);
+        pipeline.runtime_ = nullptr;
+        active = true;
+    }
+
+    ~ScopedIsolatedRawDecode() {
+        if (!active || !self) return;
+        outerFilterScope.reset();
+        savedRawCache->rawDecodeCount += scratchRawCache->rawDecodeCount;
+        savedRawCache->demosaicCount += scratchRawCache->demosaicCount;
+        savedRawCache->previewAnchorEstimateCount += scratchRawCache->previewAnchorEstimateCount;
+        if (!self->fieldCaches_->x3fError.empty()) {
+            savedFieldCaches->x3fError = std::move(self->fieldCaches_->x3fError);
+        }
+        if (self->fieldCaches_->unsupportedReason != UnsupportedReason::None) {
+            savedFieldCaches->unsupportedReason = self->fieldCaches_->unsupportedReason;
+        }
+        if (!self->fieldCaches_->processingErrorDetail.empty()) {
+            savedFieldCaches->processingErrorDetail = std::move(self->fieldCaches_->processingErrorDetail);
+        }
+        self->rawCache_ = std::move(savedRawCache);
+        self->viewportCache_ = std::move(savedViewportCache);
+        self->fieldCaches_ = std::move(savedFieldCaches);
+        self->runtime_ = std::move(savedRuntime);
+    }
+
+    ScopedIsolatedRawDecode() = default;
+    ScopedIsolatedRawDecode(const ScopedIsolatedRawDecode&) = delete;
+    ScopedIsolatedRawDecode& operator=(const ScopedIsolatedRawDecode&) = delete;
+};
+
 // 栅格白平衡吸管与自动调整共用：让该颜色变中性的、相对 6500 K 的色温与色调。
 void Pipeline::relativeTemperatureTint(const RGB& neutral, double& temperature, double& tint) {
     constexpr double eps = 1e-5;
@@ -157,17 +223,44 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
     auto local = params;
     local.outputTarget = RenderOutputTarget::Buffer;
     local.outputPath.clear();
-    local.intent = RenderIntent::Final;
+    // 用 Preview 配合强制全分辨率，既保持与 Final 完全一致的全图测光，又避免 >11.2MP 时释放 rawProcessor。
+    local.intent = RenderIntent::Preview;
     const auto valid = validateRenderParams(local, true);
     if (valid != RenderStatus::Ok) return valid;
     try {
         beginAiOperation("auto_adjust");
         ProcessingCancellationScope scope(fieldCaches_->cancellation);
+        ScopedIsolatedRawDecode isolatedRaw;
         ImageData image;
         AutoAdjustInput input;
         bool linear = false;
-        auto status = raw ? loadRawImage(local, image, &input.space, &linear, false, false)
-                          : loadBufferImage(local, image, &input.space, &linear);
+        RenderStatus status = RenderStatus::Ok;
+        if (raw) {
+            std::string baseSourceKey, fileKey, wbBaseKey, previewExposureKey;
+            const bool keysOk = buildRawCacheWbKeys(
+                local, baseSourceKey, fileKey, wbBaseKey, previewExposureKey, false);
+            std::string expectedExactKey;
+            if (keysOk) {
+                expectedExactKey = wbBaseKey + ":" + std::to_string(static_cast<int>(local.wbMode));
+                for (float multiplier : local.wbMul) {
+                    expectedExactKey += ":" + std::to_string(multiplier);
+                }
+                expectedExactKey += ":exact";
+            }
+            const bool exactCacheHit = keysOk && !rawCache_->rawCache.empty() &&
+                rawCache_->rawKey == expectedExactKey;
+            if (exactCacheHit) {
+                input.space = ColorSpace::AdobeRGB;
+                linear = true;
+            } else {
+                if (!rawCache_->rawCache.empty()) {
+                    isolatedRaw.activate(*this);
+                }
+                status = loadRawImage(local, image, &input.space, &linear, false, false, true);
+            }
+        } else {
+            status = loadBufferImage(local, image, &input.space, &linear);
+        }
         if (status == RenderStatus::Ok) status = ensureLinear(image, input.space, &linear);
         if (status != RenderStatus::Ok) return status;
         input.scene = scene;
