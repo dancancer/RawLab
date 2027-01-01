@@ -116,26 +116,33 @@ struct Pipeline::ScopedIsolatedRawDecode {
     bool active = false;
 
     void activate(Pipeline& pipeline) {
+        // 先完成全部可能抛异常的分配与回调拷贝，之后仅做 noexcept 指针交换，避免半途异常留下空指针。
+        auto nextRawCache = std::make_shared<PipelineRawCache>();
+        auto nextViewportCache = std::make_shared<PipelineViewportCache>();
+        auto nextFieldCaches = std::make_shared<PipelineFieldCaches>();
+        nextFieldCaches->cancellation = pipeline.fieldCaches_->cancellation;
+        std::unique_ptr<ScopedFilterContext> nextFilterScope;
+        if (pipeline.gpuConfig_.mode != GpuMode::Off && !ScopedFilterContext::current() && pipeline.runtime_) {
+            if (!pipeline.runtime_->filterContext) {
+                pipeline.runtime_->filterContext = std::make_unique<FilterExecutionContext>();
+            }
+            nextFilterScope = std::make_unique<ScopedFilterContext>(pipeline.runtime_->filterContext.get());
+        }
+
+        // 以下均为不会抛异常的移动与交换；rawCache_ 切换放在 stateMutex_ 内以同步只读快照路径。
         self = &pipeline;
-        savedRawCache = std::move(pipeline.rawCache_);
+        outerFilterScope = std::move(nextFilterScope);
+        scratchRawCache = nextRawCache;
+        {
+            std::lock_guard<std::mutex> lock(pipeline.stateMutex_);
+            savedRawCache = std::move(pipeline.rawCache_);
+            pipeline.rawCache_ = std::move(nextRawCache);
+        }
         savedViewportCache = std::move(pipeline.viewportCache_);
         savedFieldCaches = std::move(pipeline.fieldCaches_);
         savedRuntime = std::move(pipeline.runtime_);
-        if (pipeline.gpuConfig_.mode != GpuMode::Off && !ScopedFilterContext::current() && savedRuntime) {
-            if (!savedRuntime->filterContext) {
-                savedRuntime->filterContext = std::make_unique<FilterExecutionContext>();
-            }
-            outerFilterScope = std::make_unique<ScopedFilterContext>(savedRuntime->filterContext.get());
-        }
-
-        scratchRawCache = std::make_shared<PipelineRawCache>();
-        auto scratchViewport = std::make_shared<PipelineViewportCache>();
-        auto scratchFields = std::make_shared<PipelineFieldCaches>();
-        scratchFields->cancellation = savedFieldCaches->cancellation;
-
-        pipeline.rawCache_ = scratchRawCache;
-        pipeline.viewportCache_ = std::move(scratchViewport);
-        pipeline.fieldCaches_ = std::move(scratchFields);
+        pipeline.viewportCache_ = std::move(nextViewportCache);
+        pipeline.fieldCaches_ = std::move(nextFieldCaches);
         pipeline.runtime_ = nullptr;
         active = true;
     }
@@ -155,7 +162,13 @@ struct Pipeline::ScopedIsolatedRawDecode {
         if (!self->fieldCaches_->processingErrorDetail.empty()) {
             savedFieldCaches->processingErrorDetail = std::move(self->fieldCaches_->processingErrorDetail);
         }
-        self->rawCache_ = std::move(savedRawCache);
+        // 在锁外释放临时解码缓冲，避免持锁析构大图内存。
+        std::shared_ptr<PipelineRawCache> droppedScratch;
+        {
+            std::lock_guard<std::mutex> lock(self->stateMutex_);
+            droppedScratch = std::move(self->rawCache_);
+            self->rawCache_ = std::move(savedRawCache);
+        }
         self->viewportCache_ = std::move(savedViewportCache);
         self->fieldCaches_ = std::move(savedFieldCaches);
         self->runtime_ = std::move(savedRuntime);

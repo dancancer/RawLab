@@ -1,6 +1,7 @@
 #include "sony2fuji/auto_adjust.h"
 #include "sony2fuji/ffi/sony2fuji_auto_adjust.h"
 
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -756,6 +758,91 @@ int dumpJsonMode(const char* imagePath, const char* sceneName) {
 
 }  // namespace
 
+// 并发验证：一个线程在带热预览缓存的会话上反复触发隔离解码估算，
+// 另一线程反复通过 SessionReadSnapshot 调用 sony2fuji_session_project_focus_point，不得崩溃、数据竞争或出错。
+void testConcurrentAutoAdjustAndFocusPointProjection(const std::string& fixturesDir) {
+    const std::string dngPath = fixturesDir + "/bayer-demosaic.dng";
+    const std::string lensDbPath = fixturesDir + "/lenses.xml";
+    const std::string openJson =
+        "{\"schema_version\":29,\"processing\":{\"family\":\"rawlab\",\"version\":5,\"quality\":\"standard\"},"
+        "\"input\":{\"type\":\"raw\"},\"edits\":{\"exposure\":{\"mode\":\"preview_display\"},"
+        "\"capture_sharpening\":{\"enabled\":true,\"radius_mode\":\"auto\",\"radius\":0.8},"
+        "\"lens_correction\":{\"distortion\":true,\"tca\":false,\"vignetting\":false}}}";
+
+    SessionGuard guard;
+    assert(sony2fuji_session_set_lens_database(guard.session, lensDbPath.c_str()) == SONY2FUJI_STATUS_OK);
+    assert(sony2fuji_apply_params_json(guard.session, openJson.c_str()) == SONY2FUJI_STATUS_OK);
+
+    auto previewOpts = makeBaseOptions();
+    previewOpts.input_path = dngPath.c_str();
+    previewOpts.input_type = SONY2FUJI_INPUT_RAW;
+    previewOpts.intent = SONY2FUJI_INTENT_PREVIEW;
+    previewOpts.preview_long_edge = 1200;
+    BufferGuard warmBuf;
+    assert(sony2fuji_session_render_committed(guard.session, &previewOpts, &warmBuf.buf, nullptr) == SONY2FUJI_STATUS_OK);
+
+    auto autoOpts = makeBaseOptions();
+    autoOpts.input_path = dngPath.c_str();
+    autoOpts.input_type = SONY2FUJI_INPUT_RAW;
+    auto baselineAuto = makeResult();
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               guard.session, &autoOpts, openJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &baselineAuto) ==
+           SONY2FUJI_STATUS_OK);
+
+    sony2fuji_focus_point_info fpInfo{};
+    fpInfo.version = SONY2FUJI_FOCUS_POINT_INFO_VERSION;
+    fpInfo.struct_size = sizeof(fpInfo);
+    fpInfo.available = 1;
+    fpInfo.status = SONY2FUJI_FOCUS_POINT_AVAILABLE;
+    fpInfo.oriented_source_width = 640;
+    fpInfo.oriented_source_height = 480;
+    fpInfo.norm_x = 0.25;
+    fpInfo.norm_y = 0.30;
+
+    sony2fuji_focus_point_projection baseNoLens{};
+    baseNoLens.version = SONY2FUJI_FOCUS_POINT_PROJECTION_VERSION;
+    baseNoLens.struct_size = sizeof(baseNoLens);
+    assert(sony2fuji_project_focus_point(&fpInfo, nullptr, nullptr, &baseNoLens) == SONY2FUJI_STATUS_OK);
+    assert(baseNoLens.visible == 1);
+
+    sony2fuji_focus_point_projection baseWithLens{};
+    baseWithLens.version = SONY2FUJI_FOCUS_POINT_PROJECTION_VERSION;
+    baseWithLens.struct_size = sizeof(baseWithLens);
+    assert(sony2fuji_session_project_focus_point(
+               guard.session, dngPath.c_str(), &fpInfo, nullptr, nullptr, &baseWithLens) == SONY2FUJI_STATUS_OK);
+    assert(baseWithLens.visible == 1);
+
+    std::atomic<bool> done{false};
+    std::atomic<bool> readerOk{true};
+    std::thread reader([&]() {
+        const auto near = [](double a, double b) { return std::abs(a - b) <= 1e-12; };
+        while (!done.load(std::memory_order_acquire)) {
+            sony2fuji_focus_point_projection proj{};
+            proj.version = SONY2FUJI_FOCUS_POINT_PROJECTION_VERSION;
+            proj.struct_size = sizeof(proj);
+            const auto st = sony2fuji_session_project_focus_point(
+                guard.session, dngPath.c_str(), &fpInfo, nullptr, nullptr, &proj);
+            const bool matchesNoLens = near(proj.norm_x, baseNoLens.norm_x) && near(proj.norm_y, baseNoLens.norm_y);
+            const bool matchesLens = near(proj.norm_x, baseWithLens.norm_x) && near(proj.norm_y, baseWithLens.norm_y);
+            if (st != SONY2FUJI_STATUS_OK || proj.visible != 1 || (!matchesNoLens && !matchesLens)) {
+                readerOk.store(false, std::memory_order_relaxed);
+                break;
+            }
+        }
+    });
+
+    for (int i = 0; i < 20; ++i) {
+        auto res = makeResult();
+        assert(sony2fuji_session_estimate_auto_adjust_json(
+                   guard.session, &autoOpts, openJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
+               SONY2FUJI_STATUS_OK);
+        assert(std::memcmp(&res, &baselineAuto, sizeof(res)) == 0);
+    }
+    done.store(true, std::memory_order_release);
+    reader.join();
+    assert(readerOk.load(std::memory_order_relaxed));
+}
+
 int main(int argc, char** argv) {
     if (argc >= 3 && !std::strcmp(argv[1], "--dump-json")) {
         return dumpJsonMode(argv[2], argc >= 4 ? argv[3] : "auto");
@@ -769,6 +856,7 @@ int main(int argc, char** argv) {
     testDisplayBufferMatchesCppDirtyStateAndSessionIsolation();
     testFixturesMatchCppAndDirtyRawState(SONY2FUJI_TEST_FIXTURES_DIR);
     testRawPreviewCachePreservedAcrossAutoAdjust(SONY2FUJI_TEST_FIXTURES_DIR);
+    testConcurrentAutoAdjustAndFocusPointProjection(SONY2FUJI_TEST_FIXTURES_DIR);
     std::puts("auto adjust abi tests passed");
     return 0;
 }

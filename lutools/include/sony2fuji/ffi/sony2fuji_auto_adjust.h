@@ -74,6 +74,7 @@ typedef struct sony2fuji_auto_adjust_result_v1 {
 // - edit_state_json 可直接传当前编辑状态，无需先归零：曝光、白平衡、对比度等滑杆一律忽略；
 //   传 NULL 时沿用会话里已提交的状态。
 // - 不修改会话里的编辑参数。
+// - 当前会话已有别的设置下的解码缓存时，调用期间会临时多占一份全尺寸解码的内存，返回前释放。
 // - 仅支持 SDR 处理版本 v3 及以上；HDR、处理版本 v1/v2、旧版（伪红外）X3F 返回 SONY2FUJI_STATUS_UNSUPPORTED。
 // - 同一个 session 同一时间只能有一个调用（不可跨线程并发调用同一会话）。
 // - 支持会话的取消回调（sony2fuji_session_set_cancellation_callback），取消时返回 SONY2FUJI_STATUS_CANCELLED。
