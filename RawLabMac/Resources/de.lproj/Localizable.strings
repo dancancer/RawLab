@@ -938,7 +938,6 @@
 "日系清透" = "Luftiger Film";
 "日系青空" = "Japanisch Hell";
 "日系青空 · 高调日光" = "Japanischer blauer Himmel · High-Key-Tageslicht";
-"旧处理版本暂不支持自动调整，请先升级至处理 v3 及以上。" = "Automatische Anpassung erfordert Verarbeitung v3 oder neuer.";
 "旧版" = "Legacy";
 "旧版 FBDD" = "Älteres FBDD";
 "旧版处理流程（PV2003 / PV2010）参数不支持映射。" = "Parameter älterer Prozessversionen (PV2003 / PV2010) werden nicht unterstützt.";
@@ -1418,6 +1417,7 @@
 "自动裁切" = "Automatischer Zuschnitt";
 "自动裁边" = "Automatisch beschneiden";
 "自动调整" = "Automatisch anpassen";
+"自动调整仅支持处理版本 v3 及以上。" = "Automatische Anpassung erfordert Verarbeitungsversion v3 oder höher.";
 "自动调整曝光" = "Belichtung automatisch anpassen";
 "自动（按目标照片）" = "Automatisch (pro Zielfoto)";
 "自定义" = "Benutzerdefiniert";

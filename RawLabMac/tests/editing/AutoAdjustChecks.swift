@@ -301,11 +301,11 @@ func runAutoAdjustChecks(root: URL, bayerDNG: URL) throws {
 
         model.settings.processing = .c5
         try checkAuto(!model.canAutoAdjust &&
-                      model.autoAdjustDisabledReason == L10n.text("旧处理版本暂不支持自动调整，请先升级至处理 v3 及以上。"),
+                      model.autoAdjustDisabledReason == L10n.text("自动调整仅支持处理版本 v3 及以上。"),
                       "v2 processing disables autoAdjust with clear reason")
         model.settings.processing = .legacy
         try checkAuto(!model.canAutoAdjust &&
-                      model.autoAdjustDisabledReason == L10n.text("旧处理版本暂不支持自动调整，请先升级至处理 v3 及以上。"),
+                      model.autoAdjustDisabledReason == L10n.text("自动调整仅支持处理版本 v3 及以上。"),
                       "v1 processing disables autoAdjust with clear reason")
 
         model.settings.processing = .v5

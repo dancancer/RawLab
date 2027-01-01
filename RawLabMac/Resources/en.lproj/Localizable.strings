@@ -938,7 +938,6 @@
 "日系清透" = "Airy Film";
 "日系青空" = "Japanese Airy";
 "日系青空 · 高调日光" = "Japanese blue sky · high-key daylight";
-"旧处理版本暂不支持自动调整，请先升级至处理 v3 及以上。" = "Auto-adjust requires Processing v3 or later.";
 "旧版" = "Legacy";
 "旧版 FBDD" = "Legacy FBDD";
 "旧版处理流程（PV2003 / PV2010）参数不支持映射。" = "Legacy Process Version (PV2003 / PV2010) parameters are not supported.";
@@ -1418,6 +1417,7 @@
 "自动裁切" = "Automatic crop";
 "自动裁边" = "Auto Crop";
 "自动调整" = "Auto Adjust";
+"自动调整仅支持处理版本 v3 及以上。" = "Auto Adjust requires Processing v3 or later.";
 "自动调整曝光" = "Auto-adjust exposure";
 "自动（按目标照片）" = "Automatic (per target photo)";
 "自定义" = "Custom";

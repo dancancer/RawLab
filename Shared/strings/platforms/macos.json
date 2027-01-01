@@ -3963,10 +3963,6 @@
       "formats": [],
       "source": "日系青空 · 高调日光"
     },
-    "旧处理版本暂不支持自动调整，请先升级至处理 v3 及以上。": {
-      "formats": [],
-      "source": "旧处理版本暂不支持自动调整，请先升级至处理 v3 及以上。"
-    },
     "旧版": {
       "formats": [],
       "source": "旧版"
@@ -5940,6 +5936,10 @@
     "自动调整": {
       "formats": [],
       "source": "自动调整"
+    },
+    "自动调整仅支持处理版本 v3 及以上。": {
+      "formats": [],
+      "source": "自动调整仅支持处理版本 v3 及以上。"
     },
     "自动调整曝光": {
       "formats": [],
@@ -8722,14 +8722,6 @@
       "ja": "透明感フィルム",
       "zh-Hans": "日系清透"
     },
-    "旧处理版本暂不支持自动调整，请先升级至处理 v3 及以上。": {
-      "de": "Automatische Anpassung erfordert Verarbeitung v3 oder neuer.",
-      "en": "Auto-adjust requires Processing v3 or later.",
-      "es": "El ajuste automático requiere Procesamiento v3 o posterior.",
-      "fr": "Le réglage automatique nécessite le traitement v3 ou ultérieur.",
-      "ja": "自動調整は処理バージョン v3 以降でのみ利用できます。",
-      "zh-Hans": "旧处理版本暂不支持自动调整，请先升级至处理 v3 及以上。"
-    },
     "旧版色度降噪": {
       "de": "Ältere Chroma-Rauschreduzierung",
       "en": "Legacy Chroma Noise Reduction",
@@ -9321,6 +9313,14 @@
       "fr": "Réglage automatique",
       "ja": "自動調整",
       "zh-Hans": "自动调整"
+    },
+    "自动调整仅支持处理版本 v3 及以上。": {
+      "de": "Automatische Anpassung erfordert Verarbeitungsversion v3 oder höher.",
+      "en": "Auto Adjust requires Processing v3 or later.",
+      "es": "El ajuste automático requiere la versión de procesamiento v3 o superior.",
+      "fr": "Le réglage automatique nécessite la version de traitement v3 ou ultérieure.",
+      "ja": "自動調整には処理バージョン v3 以降が必要です。",
+      "zh-Hans": "自动调整仅支持处理版本 v3 及以上。"
     },
     "色相、饱和度和明度": {
       "de": "Farbton, Sättigung und Helligkeit",

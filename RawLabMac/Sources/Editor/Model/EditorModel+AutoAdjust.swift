@@ -10,7 +10,7 @@ extension EditorModel {
             return L10n.text("HDR 模式暂不支持自动调整。")
         }
         if settings.processing.version < 3 {
-            return L10n.text("旧处理版本暂不支持自动调整，请先升级至处理 v3 及以上。")
+            return L10n.text("自动调整仅支持处理版本 v3 及以上。")
         }
         if RenderEngine.isX3fInput(file) && settings.x3fMode == .legacy {
             return L10n.text("伪红外模式暂不支持自动调整。")
