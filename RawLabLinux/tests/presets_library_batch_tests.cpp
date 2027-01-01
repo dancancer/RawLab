@@ -690,6 +690,9 @@ private slots:
         QCOMPARE(exportedObj.value(QStringLiteral("payload_version")).toInt(), 1);
         QCOMPARE(exportedObj.value(QStringLiteral("scope_version")).toInt(), 1);
         QVERIFY(exportedObj.value(QStringLiteral("source")).isObject());
+        QCOMPARE(exportedObj.value(QStringLiteral("source")).toObject().value(QStringLiteral("identifier")).toString(),
+                 QStringLiteral("摄影样片_🌅.dng"));
+        QVERIFY(!readUtf8File(exportedPath).contains(photoDir.path()));
         QVERIFY(exportedObj.value(QStringLiteral("values")).isObject());
         QVERIFY(exportedObj.value(QStringLiteral("local_masks")).isObject());
         QVERIFY(exportedObj.value(QStringLiteral("spot_heal")).isObject());

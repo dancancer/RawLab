@@ -81,8 +81,9 @@ bool WorkflowController::exportTransferJsonToPath(const QString& filePath) {
 
     QJsonObject payload;
     QString err;
+    // 导出的文件会发给别人，来源只写照片文件名，不带本机目录和用户名。
     if (!AdjustmentTransferBridge::captureTransferPayload(
-            owner_->state_, owner_->catalog_, owner_->isRasterPhoto_, owner_->currentPath_,
+            owner_->state_, owner_->catalog_, owner_->isRasterPhoto_, QFileInfo(owner_->currentPath_).fileName(),
             TransferModuleScope::allSelected(), payload, &err)) {
         reportTransferNotice(owner_->trKey(err), true);
         return false;
