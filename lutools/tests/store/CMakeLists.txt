@@ -165,6 +165,14 @@ if(NOT IOS AND NOT ANDROID)
         LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME photo_identity_store
+        SOURCES tests/store/photo_identity_store_tests.cpp
+        INCLUDES src third_party
+        LIBRARIES sony2fuji_core Threads::Threads
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core cli ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME analog_hook
         SOURCES tests/analog_hook_tests.cpp
         INCLUDES src third_party

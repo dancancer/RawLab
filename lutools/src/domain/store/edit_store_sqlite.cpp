@@ -1,4 +1,5 @@
 #include "domain/store/edit_store_sqlite_internal.h"
+#include "domain/store/edit_store_identity_sql.h"
 
 #include <optional>
 #include <utility>
@@ -189,7 +190,11 @@ bool openAndValidateEditsDb(
                     }
                     hasProvenanceCols = hasKind && hasNote && hasTs;
                 }
-                outSchemaReady = (schemaVer == "2") && hasSnapshotsTable && hasProvenanceCols;
+                SqliteStmt stIdTbl(editsDb,
+                    "SELECT count(*) FROM sqlite_master WHERE type='table' "
+                    "AND name IN ('edit_fingerprints','displaced_edits');");
+                const bool hasIdTbls = stIdTbl.stepRow(editsDb) && stIdTbl.colInt(0) == 2;
+                outSchemaReady = (schemaVer == "2") && hasSnapshotsTable && hasProvenanceCols && hasIdTbls;
             }
         }
         bool alreadyWal = false;
@@ -292,6 +297,7 @@ void createEditsSchemaAndCheckColumns(
     if (getMetaValue(editsDb, "notify_seq").empty()) {
         setMetaValue(editsDb, "notify_seq", "0");
     }
+    createIdentityTablesSql(editsDb);
 }
 
 bool openAndValidatePresetsDb(
@@ -391,7 +397,7 @@ std::unique_ptr<EditStoreSqlite> EditStoreSqlite::openPresetsOnly(
 }
 
 EditStoreSqlite::EditStoreSqlite(std::filesystem::path dataDir, StorePlatform platform)
-    : dataDir_(std::move(dataDir)), platform_(platform) {
+    : dataDir_(std::move(dataDir)), platform_(platform), linuxLegacyTimeCompat_(defaultLinuxLegacyTimeCompat()) {
 #if defined(_WIN32)
     const char* editsLockName = "edits.json.lock";
     const char* presetsLockName = "presets.json.lock";

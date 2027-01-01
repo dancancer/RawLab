@@ -1,4 +1,5 @@
 #include "domain/store/edit_store_sqlite_internal.h"
+#include "domain/store/edit_store_identity_sql.h"
 
 #include "domain/effects/photo_local_masks.h"
 
@@ -247,6 +248,13 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
                 effectiveKey = findSt.colText(0);
             }
         }
+        int64_t savedUpdatedAtMs = updatedAtMs;
+        std::string resolvedFp;
+        if (isDesktopIdentityPlatform(platform_)) {
+            // 保存时不读照片内容：沿用大小时间未变的已有指纹或内存缓存，若原位置换了异物则先归档旧记录与旧快照。
+            resolvedFp = syncSingleRowFingerprintForSaveInTxLocked(
+                effectiveKey, lookupKey, idStr, savedUpdatedAtMs);
+        }
         SqliteStmt st(editsDb_,
             "INSERT INTO edit_records(photo_key, lookup_key, platform_kind, identity_json, "
             "canonical_state_json, unknown_slices_json, raw_unusable_blob, is_unusable, "
@@ -265,14 +273,32 @@ void EditStoreSqlite::upsertEdit(const std::string& photoKey, const std::string&
         st.bindText(4, idStr);
         st.bindText(5, stateStr);
         st.bindText(6, unkStr);
-        st.bindInt64(7, updatedAtMs);
+        st.bindInt64(7, savedUpdatedAtMs);
         st.bindText(8, prov.sourceKind);
         st.bindText(9, prov.sourceNote);
         st.bindInt64(10, prov.sourceTimestampMs);
         st.stepDone(editsDb_);
+        if (isDesktopIdentityPlatform(platform_)) {
+            const ParsedIdentityInfo parsedId = parseIdentityJsonString(idStr, effectiveKey);
+            upsertFingerprintRowInTxLocked(
+                editsDb_,
+                platform_ == StorePlatform::Windows,
+                FingerprintRow{
+                    effectiveKey,
+                    lookupKey,
+                    parsedId.fileName,
+                    parsedId.fileSize,
+                    parsedId.mtimeNs,
+                    resolvedFp,
+                    idStr,
+                    savedUpdatedAtMs,
+                });
+        }
         seq = bumpNotifySeqInTxLocked(editsDb_);
+        lastSyncedFingerprintNotifySeq_ = seq;
         tx.commit();
     });
+    clearBackfillSkipKey(photoKey);
     writeNotifyFileLocked(editsNotifyPath_, seq);
 }
 
@@ -333,10 +359,17 @@ bool EditStoreSqlite::deleteEdit(const std::string& photoKey, bool writeTombston
         existed = false;
         seq = 0;
         std::string effectiveKey = photoKey;
+        const bool winMode = (platform_ == StorePlatform::Windows);
         SqliteTx tx(editsDb_);
+        EditRecordEntry prevActiveRec;
+        const bool hadActiveRec = isDesktopIdentityPlatform(platform_) &&
+            selectActiveEditRecordLocked(editsDb_, lookupKey, winMode, prevActiveRec);
+        FingerprintRow prevFpRow;
+        const bool hadFpRow = isDesktopIdentityPlatform(platform_) &&
+            selectFingerprintRowLocked(editsDb_, lookupKey, winMode, prevFpRow);
         {
             SqliteStmt findSt(editsDb_,
-                platform_ == StorePlatform::Windows
+                winMode
                     ? "SELECT photo_key FROM edit_records WHERE lookup_key = ?1 LIMIT 1;"
                     : "SELECT photo_key FROM edit_records WHERE photo_key = ?1 LIMIT 1;");
             findSt.bindText(1, lookupKey);
@@ -376,7 +409,38 @@ bool EditStoreSqlite::deleteEdit(const std::string& photoKey, bool writeTombston
             migDel.bindText(1, lookupKey);
             migDel.stepDone(editsDb_);
         }
-        if (existed || writeTombstone || clearMigration) {
+        if (isDesktopIdentityPlatform(platform_) && !writeTombstone && (hadActiveRec || hadFpRow)) {
+            // 桌面重置删除 edit_records 时保留或补建 edit_fingerprints 行，标记该照片最后一次状态是没有编辑，防止旧编辑复活。
+            FingerprintRow resetRow;
+            bool dummyWrite = false;
+            if (computeSyncedFingerprintRow(
+                    hadActiveRec ? &prevActiveRec : nullptr,
+                    hadFpRow ? &prevFpRow : nullptr,
+                    winMode,
+                    linuxLegacyTimeCompat_,
+                    resetRow,
+                    dummyWrite)) {
+                if (resetRow.contentFingerprint.empty() && resetRow.fileSize > 0u) {
+                    const ParsedIdentityInfo pInfo = parseIdentityJsonString(resetRow.identityJson, resetRow.photoKey);
+                    if (const auto cached = platform::lookupCachedPhotoFingerprint(
+                            pInfo.path.empty() ? resetRow.photoKey : pInfo.path,
+                            resetRow.fileSize,
+                            resetRow.mtimeNs,
+                            pInfo.hasPosixFileNumber ? pInfo.posixFileNumber : 0u,
+                            pInfo.hasWinCreated ? pInfo.winCreatedTicks : 0,
+                            pInfo.hasWinFileId ? pInfo.winFileId : "",
+                            winMode);
+                        cached.has_value()) {
+                        resetRow.contentFingerprint = *cached;
+                    }
+                }
+                const int64_t maxFpTs = maxKnownUpdatedAtForFingerprintLocked(editsDb_, resetRow.contentFingerprint);
+                resetRow.updatedAtMs = std::max({platform::currentUnixMillis(), resetRow.updatedAtMs + 1, maxFpTs + 1});
+                upsertFingerprintRowInTxLocked(editsDb_, winMode, resetRow);
+                seq = bumpNotifySeqInTxLocked(editsDb_);
+            }
+        }
+        if (seq == 0 && (existed || writeTombstone || clearMigration)) {
             seq = bumpNotifySeqInTxLocked(editsDb_);
         }
         tx.commit();

@@ -602,6 +602,9 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/store/edit_store_internal.h` | `lutools/src/domain/store/edit_store_internal.h` | Layer 4 (`domain`) | SQLite edit store internal helpers |
 | `lutools/src/domain/store/edit_store_legacy_canon.cpp` | `lutools/src/domain/store/edit_store_legacy_canon.cpp` | Layer 4 (`domain`) | Legacy JSON edit migration canonicalizer |
 | `lutools/src/domain/store/edit_store_sqlite.cpp` | `lutools/src/domain/store/edit_store_sqlite.cpp` | Layer 4 (`domain`) | Unified SQLite WAL edit/preset store |
+| `lutools/src/domain/store/edit_store_identity_resolve.h` | `lutools/src/domain/store/edit_store_identity_resolve.h` | Layer 4 (`domain`) | Content-identity edit resolution and same-location relink transaction helpers |
+| `lutools/src/domain/store/edit_store_identity_sql.h` | `lutools/src/domain/store/edit_store_identity_sql.h` | Layer 4 (`domain`) | Content-fingerprint SQLite index, displacement archive, and snapshot relinking helpers |
+| `lutools/src/domain/store/edit_store_identity_types.h` | `lutools/src/domain/store/edit_store_identity_types.h` | Layer 4 (`domain`) | Cross-platform file identity JSON parsing, clue comparison, and slice rewriting |
 | `lutools/src/domain/store/edit_store_sqlite.h` | `lutools/src/domain/store/edit_store_sqlite.h` | Layer 4 (`domain`) | Unified SQLite WAL edit/preset store |
 | `lutools/src/domain/store/edit_store_sqlite_edits.cpp` | `lutools/src/domain/store/edit_store_sqlite_edits.cpp` | Layer 4 (`domain`) | M2c split: per-photo edit CRUD & sidecar queries |
 | `lutools/src/domain/store/edit_store_sqlite_internal.h` | `lutools/src/domain/store/edit_store_sqlite_internal.h` | Layer 4 (`domain`) | M2c split: SQLite WAL store internal helpers |

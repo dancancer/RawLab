@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -165,6 +166,8 @@ struct EditSnapshotCreateRequest {
     std::optional<int64_t> createdAtMs;
 };
 
+struct ParsedIdentityInfo;
+
 class EditStoreSqlite {
 public:
     static std::unique_ptr<EditStoreSqlite> open(
@@ -192,6 +195,24 @@ public:
     bool deleteEdit(const std::string& photoKey, bool writeTombstone, bool clearMigration);
     std::string listEditsJson();
     std::string exportEditsSnapshotJson();
+
+    std::string resolveEditJson(
+        const std::string& photoKey,
+        const std::string& currentIdentityJson = "",
+        bool allowCloudDownload = true,
+        const PresetCallbacks& callbacks = {});
+    std::string resolveEditDecisionJson(
+        const std::string& photoKey,
+        const std::string& currentIdentityJson,
+        const std::string& currentFingerprintHex,
+        bool adoptPrevious);
+    std::string listEditsIndexJson();
+    std::string backfillFingerprintsStepJson(
+        uint32_t maxItems = 16,
+        const std::function<bool()>& isCancelled = {});
+    void setLinuxLegacyTimeToleranceForTesting(bool enabled) noexcept {
+        linuxLegacyTimeCompat_ = enabled;
+    }
 
     void upsertProcessingMigration(const std::string& photoKey, const std::string& migrationJson);
     bool getProcessingMigration(const std::string& photoKey, std::string& outMigrationJson);
@@ -275,6 +296,59 @@ private:
     sqlite3* presetsDb_ = nullptr;
     bool noCkptOnClose_ = false;
     StoreMigrationSummary lastSummary_{};
+    uint64_t lastSyncedFingerprintNotifySeq_ = UINT64_MAX;
+    bool linuxLegacyTimeCompat_ = false;
+    std::mutex backfillSkipMutex_;
+    std::unordered_set<std::string> sessionSkippedBackfillKeys_;
+    std::unordered_set<std::string> sessionMissingDirPrefixes_;
+
+    void ensureFingerprintTableSyncedInTxLocked();
+    void recordSnapshotFingerprintRowInTxLocked(
+        const std::string& photoKey,
+        const std::string& lookupKey,
+        int64_t updatedAtMs);
+    void clearBackfillSkipKey(const std::string& photoKey);
+    std::string syncSingleRowFingerprintForSaveInTxLocked(
+        const std::string& effectiveKey,
+        const std::string& lookupKey,
+        const std::string& identityJsonStr,
+        int64_t& inOutUpdatedAtMs,
+        bool moveSnapshotsOnDisplace = true);
+    void commitSavedRowFingerprintInTxLocked(
+        bool isWindows,
+        const std::string& effectiveKey,
+        const std::string& lookupKey,
+        const std::string& identityJsonStr,
+        const std::string& resolvedFp,
+        int64_t savedUpdatedAtMs);
+    std::string resolveFastPathOrCollectCandidates(
+        const std::string& photoKey,
+        const std::string& lookupKey,
+        const Json& curIdObj,
+        const std::string& curIdStr,
+        const ParsedIdentityInfo& curInfo,
+        std::optional<std::string>& outMovedBackPhotoKey,
+        std::string& outMovedBackLookupKey,
+        std::vector<uint8_t>& outHasCandidatesFlag,
+        std::vector<std::tuple<std::string, std::string, uint64_t, int64_t>>& outUnfingerprintedPeers);
+    std::string finishMovedBackResolve(
+        const std::string& photoKey,
+        const std::string& lookupKey,
+        const std::string& newerPhotoKey,
+        const std::string& newerLookupKey,
+        const Json& curIdObj,
+        const std::string& curIdStr,
+        const ParsedIdentityInfo& curInfo,
+        const PresetCallbacks& callbacks);
+    std::string finishCandidateMatchResolve(
+        const std::string& photoKey,
+        const std::string& lookupKey,
+        const Json& curIdObj,
+        const std::string& curIdStr,
+        const ParsedIdentityInfo& curInfo,
+        const std::string& fpCur,
+        const std::unordered_set<std::string>& confirmedMissingOriginKeys,
+        const PresetCallbacks& callbacks);
 
     void ensureEditsOpenLocked(bool allowMigrate = true);
     void ensurePresetsOpenLocked(bool allowMigrate = true);
