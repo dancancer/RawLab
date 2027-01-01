@@ -162,7 +162,7 @@ public partial class App : Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
-        Exit+=(_,_)=>HDRSourceCache.Clear();
+        Exit+=(_,_)=>{HDRSourceCache.Clear();EditStore.ReleaseAllNativeStores();};
         Loc.Initialize(null, appPaths.LanguagePreferencePath);
         void ApplyLanguage() { foreach (var pair in Loc.Strings) Resources[pair.Key] = pair.Value; }
         ApplyLanguage();

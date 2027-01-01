@@ -855,7 +855,7 @@ public partial class MainWindow
         ClearSharpenMaskPreview(); ClearCaptureSharpeningMaskPreview();
         if (!ResolveTransformDraft() || !SaveEditsOrConfirmClose()) { e.Cancel = true; return; }
         if (Application.Current is App app) app.SetSystemPhotoAdmission(false);
-        documentController.Closing = true;
+        CancelPendingCloudOpen(); documentController.Closing = true;
         documentController.Dispose();
         photoFolderRefresh.Stop();
         workspaceController.Dispose();
@@ -905,8 +905,7 @@ public partial class MainWindow
             await previews.DisposeAsync();
             workspaceController.PhotoPreviewsInstance = null;
         }
-        documentController.CloseFinished = true;
-        DisposeLookPreviews();
+        documentController.CloseFinished = true; ShutdownPhotoIdentityForClose(); DisposeLookPreviews();
         previewController.Dispose();
         Closing -= WindowClosing;
         Close();

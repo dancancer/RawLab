@@ -102,13 +102,20 @@ public partial class MainWindow
         if (picker.ShowDialog(this) == true) await ShowAdjustmentPreflight(payload, picker.FileNames);
     }
 
-    internal Task<PreparedAdjustmentTransfer?> PrepareAdjustmentTargets(
+    internal async Task<PreparedAdjustmentTransfer?> PrepareAdjustmentTargets(
         AdjustmentPayload payload,
         IEnumerable<string> paths,
         AdjustmentHistoryAction action = AdjustmentHistoryAction.Paste,
         OriginalIdentity? frozenSource = null,
-        IReadOnlyDictionary<string, CollectionPhoto>? collectionTargets = null) =>
-        inspectorController.PrepareAdjustmentTargets(payload, paths, TransferHost, action, frozenSource, collectionTargets);
+        IReadOnlyDictionary<string, CollectionPhoto>? collectionTargets = null)
+    {
+        var pathList = paths as IReadOnlyList<string> ?? paths.ToArray();
+        var promptOwner = action == AdjustmentHistoryAction.Synchronize
+            ? workspaceController.CollectionWindow ?? (Window)this
+            : this;
+        await ResolveBatchContentChangedIfNeededAsync(pathList, promptOwner);
+        return await inspectorController.PrepareAdjustmentTargets(payload, pathList, TransferHost, action, frozenSource, collectionTargets);
+    }
 
     private async Task ShowAdjustmentPreflight(
         AdjustmentPayload payload,

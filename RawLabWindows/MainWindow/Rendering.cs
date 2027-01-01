@@ -123,25 +123,48 @@ public partial class MainWindow
     internal void OpenFile(string path, BitmapSource? placeholder = null)
     {
         if (documentController.Exporting || documentController.Closing || IsAgentTakeoverLocked) return;
-        CloseQuickPresets();
-        CancelParameterInputs();
-        var sourceChanged = false;
         try
         {
             path = workspaceController.Collection.CanonicalPath(Path.GetFullPath(path));
-            if (!LibraryEntry.IsImage(path)) throw new InvalidOperationException(Loc.Text("请选择支持的照片文件。"));
-            HDRSourceInfo? openedHDR = null;
-            if (PhotoInput.IsHDRContainer(path)) PhotoInput.ProbeHDR(path, out openedHDR);
-            else if (PhotoInput.IsRaw(path)) PhotoInput.ProbeCameraRaw(path, out openedHDR);
-            CancelViewingInput();
-            if (!ResolveTransformDraft() || !SaveEditsOrConfirmSwitchPhoto()) return;
+        }
+        catch (Exception ex)
+        {
+            Report(ex);
+            return;
+        }
+        if (TryBeginCloudOnlyOpen(path, placeholder)) return;
+        CloseQuickPresets();
+        CancelParameterInputs();
+        CompleteOpenFile(path, placeholder, preProbedHdr: null, preResolved: null, preResolvedError: null, alreadyPreparedForSwitch: false);
+    }
+
+    private void CompleteOpenFile(
+        string path,
+        BitmapSource? placeholder,
+        HDRSourceInfo? preProbedHdr,
+        PhotoIdentityResolution? preResolved,
+        Exception? preResolvedError,
+        bool alreadyPreparedForSwitch)
+    {
+        var sourceChanged = false;
+        try
+        {
+            HDRSourceInfo? openedHDR = preProbedHdr;
+            if (!alreadyPreparedForSwitch)
+            {
+                if (!LibraryEntry.IsImage(path)) throw new InvalidOperationException(Loc.Text("请选择支持的照片文件。"));
+                if (PhotoInput.IsHDRContainer(path)) PhotoInput.ProbeHDR(path, out openedHDR);
+                else if (PhotoInput.IsRaw(path)) PhotoInput.ProbeCameraRaw(path, out openedHDR);
+                CancelViewingInput();
+                if (!ResolveTransformDraft() || !SaveEditsOrConfirmSwitchPhoto()) return;
+            }
             ClearTransferNoticesOnSourceChange();
             ClearExternalReloadOnSourceChange();
             ClearSingleExportSizeEstimateCache();
             ResetAITask();
             CancelProcessingMigration();
             CancelCanvasProbeInputs();
-            RestoreEdits(path);
+            RestoreEdits(path, preResolved, preResolvedError);
             previewController.HdrSource = openedHDR;
             CancelViewingInput();
             previewController.ResetForNewSource(placeholder);

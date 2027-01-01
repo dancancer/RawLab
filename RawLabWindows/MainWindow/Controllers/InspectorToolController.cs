@@ -716,7 +716,7 @@ internal sealed class InspectorToolController
                         HDRSourceInfo? cameraHDR = null;
                         if (raw && PhotoInput.ProbeCameraRaw(path, out var probed) == HDRProbeState.Supported)
                             cameraHDR = probed;
-                        var record = editStore!.ReadState(path);
+                        var record = editStore!.ReadState(path, allowCloudDownload: true);
                         if (!record.Identity.SameFile(identity)) throw new PhotoChangedException();
                         var defaults = record.Edit?.Settings.Restore() ?? PhotoInput.PrepareDefaultSettings(path);
                         defaults.RepairLegacyNormalX3f(path);

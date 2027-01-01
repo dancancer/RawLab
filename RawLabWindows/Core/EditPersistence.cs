@@ -18,7 +18,6 @@ public sealed partial class EditStore : IDisposable
     private sealed record CachedRegistry(PathStatStamp Stamp, long Epoch, OriginalIdentity Identity, Registry Registry);
 
     private static readonly ConcurrentDictionary<string, long> PathEpochs = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, object> NativeProcessGates = new(StringComparer.OrdinalIgnoreCase);
     public static string DefaultDirectory => AppPaths.Default.EditsDirectory;
     private readonly string directory;
     private readonly string path;
@@ -29,6 +28,7 @@ public sealed partial class EditStore : IDisposable
     private readonly Func<string, OriginalIdentity>? customReadIdentity;
     private readonly Func<string, PathStatStamp> captureStamp;
     private readonly string? nativeDataDir;
+    private readonly SharedNativeStore? sharedNativeStore;
     private readonly object? nativeProcessGate;
     private readonly string? notifyPath;
     private readonly object cacheGate = new();
@@ -38,9 +38,9 @@ public sealed partial class EditStore : IDisposable
     private CachedRegistry? cachedRegistry;
     private CachedNativeIndex? cachedNativeIndex;
     private long diskReadCount;
-    private long nativeStoreOpenCount;
+    private int disposed;
     internal long DiskReadCount => Interlocked.Read(ref diskReadCount);
-    internal long NativeStoreOpenCount => Interlocked.Read(ref nativeStoreOpenCount);
+    internal long NativeStoreOpenCount => sharedNativeStore?.OpenCount ?? 0;
     internal PathStatStamp? LastWriteStamp { get { lock (writeStampGate) return lastWriteStamp; } }
     internal ulong LastNotifySequence { get { lock (writeStampGate) return lastNotifySequence; } }
     internal bool IsNativeSqliteBacked => nativeDataDir != null;
@@ -73,16 +73,15 @@ public sealed partial class EditStore : IDisposable
         this.captureStamp = captureStamp ?? (canonical => PathStatStamp.Capture(canonical, customReadIdentity));
         if (ShouldUseNativeStore(directory, readRegistryIdentity, captureStamp))
         {
-            var fullDir = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var fullDir = NormalizeDirectoryKey(directory);
             nativeDataDir = Path.GetDirectoryName(fullDir)
                 ?? throw new IOException($"Cannot resolve parent store directory for '{fullDir}'.");
-            nativeProcessGate = NativeProcessGates.GetOrAdd(fullDir, static _ => new object());
+            sharedNativeStore = GetOrCreateSharedNativeStore(fullDir, nativeDataDir);
+            nativeProcessGate = sharedNativeStore.ProcessGate;
             notifyPath = Path.Combine(directory, ".edits.notify");
-            lock (nativeProcessGate)
-            {
-                using var initialHandle = OpenNativeStoreWithRecovery(directory);
-                UpdateWriteMarkersFromNative(initialHandle);
-            }
+            sharedNativeStore.AttachInstance(this);
+            using var initialLease = AcquireNativeLease();
+            UpdateWriteMarkersFromNative(initialLease.Handle);
         }
         else
         {
@@ -90,7 +89,12 @@ public sealed partial class EditStore : IDisposable
         }
     }
 
-    public void Dispose() { }
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        dailyBackupCoordinator?.StopAndWait();
+        sharedNativeStore?.DetachInstance(this);
+    }
 
     private OriginalIdentity? TryReadRegistryIdentity(string canonical)
     {
@@ -367,22 +371,23 @@ public sealed partial class EditStore : IDisposable
         }
     }
 
-    public SavedEdit? Find(string input)
+    public SavedEdit? Find(string input, bool allowCloudDownload = false)
     {
-        return ReadState(input).Edit;
+        return ReadState(input, allowCloudDownload).Edit;
     }
 
-    public PhotoEditState ReadState(string input) => ReadState(OriginalIdentity.Read(input));
+    public PhotoEditState ReadState(string input, bool allowCloudDownload = false) =>
+        ReadState(OriginalIdentity.Read(input), allowCloudDownload);
 
-    public PhotoEditState ReadState(OriginalIdentity identity)
+    public PhotoEditState ReadState(OriginalIdentity identity, bool allowCloudDownload = false)
     {
         ArgumentNullException.ThrowIfNull(identity);
         if (nativeDataDir != null)
-            return ReadNativeStateCached(identity);
+            return ReadNativeStateCached(identity, allowCloudDownload);
         return ReadRecord(ReadRegistry(), identity);
     }
 
-    public IReadOnlyList<PhotoEditState> ReadStates(IEnumerable<string> inputs)
+    public IReadOnlyList<PhotoEditState> ReadStates(IEnumerable<string> inputs, bool allowCloudDownload = false)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         var paths = inputs as IReadOnlyList<string> ?? inputs.ToArray();
@@ -393,8 +398,9 @@ public sealed partial class EditStore : IDisposable
         if (nativeDataDir != null)
         {
             var nativeStates = new PhotoEditState[identities.Length];
+            var sharedIndex = GetOrLoadNativeIndex();
             for (var i = 0; i < identities.Length; i++)
-                nativeStates[i] = ReadNativeStateCached(identities[i]);
+                nativeStates[i] = ResolveNativeStateCached(identities[i], allowCloudDownload, sharedIndex).State;
             return nativeStates;
         }
         var registry = ReadRegistry();
@@ -533,7 +539,8 @@ public sealed partial class EditStore : IDisposable
             bool changedNative;
             lock (nativeProcessGate!)
             {
-                using var storeHandle = OpenNativeHandle();
+                using var lease = AcquireNativeLease();
+                var storeHandle = lease.Handle;
                 identity.RequireCurrent();
                 var current = ReadNativeState(storeHandle, identity);
                 var hasMig = ReadProcessingMigrationNative(storeHandle, identity.Path) != null;
@@ -543,9 +550,7 @@ public sealed partial class EditStore : IDisposable
                     InvokeCustomWriteHook(identity.Path);
                     var st = Native.sony2fuji_edits_delete(storeHandle.DangerousGetHandle(), identity.Path, 0, 1);
                     if (st != 0) throw new IOException(NativeStoreError(storeHandle));
-                    InvalidateNativeCache();
-                    BumpPathEpoch(canonicalPath);
-                    UpdateWriteMarkersFromNative(storeHandle);
+                    RecordNativeWriteCommitted(storeHandle, triggerMaintenance: true);
                 }
                 clearedNative = new(identity, null);
             }
@@ -579,8 +584,8 @@ public sealed partial class EditStore : IDisposable
         {
             lock (nativeProcessGate!)
             {
-                using var handle = OpenNativeHandle();
-                return ReadProcessingMigrationNative(handle, identity);
+                using var lease = AcquireNativeLease();
+                return ReadProcessingMigrationNative(lease.Handle, identity);
             }
         }
         var registry = ReadRegistry();
@@ -606,7 +611,8 @@ public sealed partial class EditStore : IDisposable
             PhotoEditState savedNative;
             lock (nativeProcessGate!)
             {
-                using var storeHandle = OpenNativeHandle();
+                using var lease = AcquireNativeLease();
+                var storeHandle = lease.Handle;
                 expectedIdentity.RequireCurrent();
                 var current = ReadNativeState(storeHandle, expectedIdentity);
                 if (!current.SameAs(new PhotoEditState(expectedIdentity, expectedBefore)))
@@ -621,9 +627,7 @@ public sealed partial class EditStore : IDisposable
                 if (upEdit != 0) throw new IOException(NativeStoreError(storeHandle));
                 var upMig = Native.sony2fuji_edits_upsert_migration(handle, expectedIdentity.Path, JsonSerializer.Serialize(receipt));
                 if (upMig != 0) throw new IOException(NativeStoreError(storeHandle));
-                InvalidateNativeCache();
-                BumpPathEpoch(canonicalPath);
-                UpdateWriteMarkersFromNative(storeHandle);
+                RecordNativeWriteCommitted(storeHandle, triggerMaintenance: true);
                 savedNative = new(expectedIdentity, candidate.Copy());
             }
             NotifyChanged(savedNative);
@@ -663,7 +667,8 @@ public sealed partial class EditStore : IDisposable
             PhotoEditState savedNative;
             lock (nativeProcessGate!)
             {
-                using var storeHandle = OpenNativeHandle();
+                using var lease = AcquireNativeLease();
+                var storeHandle = lease.Handle;
                 identity.RequireCurrent();
                 var receipt = ReadProcessingMigrationNative(storeHandle, identity);
                 if (receipt is not { Status: ProcessingMigrationReceipt.Migrated })
@@ -677,9 +682,7 @@ public sealed partial class EditStore : IDisposable
                 if (upEdit != 0) throw new IOException(NativeStoreError(storeHandle));
                 var upMig = Native.sony2fuji_edits_upsert_migration(handle, identity.Path, JsonSerializer.Serialize(rolled));
                 if (upMig != 0) throw new IOException(NativeStoreError(storeHandle));
-                InvalidateNativeCache();
-                BumpPathEpoch(canonicalPath);
-                UpdateWriteMarkersFromNative(storeHandle);
+                RecordNativeWriteCommitted(storeHandle, triggerMaintenance: true);
                 savedNative = new(identity, receipt.Before.Copy());
             }
             NotifyChanged(savedNative);
@@ -732,7 +735,8 @@ public sealed partial class EditStore : IDisposable
         {
             lock (nativeProcessGate!)
             {
-                using var storeHandle = OpenNativeHandle();
+                using var lease = AcquireNativeLease();
+                var storeHandle = lease.Handle;
                 var handle = storeHandle.DangerousGetHandle();
                 var pending = new List<(OriginalIdentity Identity, SavedEdit Edit)>();
                 foreach (var input in inputs)
@@ -752,9 +756,7 @@ public sealed partial class EditStore : IDisposable
                         if (st != 0) throw new IOException(NativeStoreError(storeHandle));
                         changed.Add(new(identity, edit));
                     }
-                    InvalidateNativeCache();
-                    BumpPathEpoch(canonicalPath);
-                    UpdateWriteMarkersFromNative(storeHandle);
+                    RecordNativeWriteCommitted(storeHandle, triggerMaintenance: true);
                 }
             }
             foreach (var state in changed) NotifyChanged(state);

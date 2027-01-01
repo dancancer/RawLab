@@ -34,6 +34,7 @@ public partial class BatchExportWindow : Window
     internal CancellationTokenSource Cancellation => cancellation;
     internal bool CloseRequested => closeRequested;
     internal Action? BeforeInspectRenderForTests { get; set; }
+    internal Func<IReadOnlyList<string>, Window, CancellationToken, Task>? BeforeStartContentCheckAsync { get; set; }
     public bool Running { get; private set; }
     public bool Busy => Running || preflighting || activeInspections > 0;
     public bool UpdateJournalFailed { get; private set; }
@@ -610,6 +611,16 @@ public partial class BatchExportWindow : Window
         var runFailed = new HashSet<Guid>();
         try
         {
+            if (BeforeStartContentCheckAsync != null &&
+                (BatchHDRPreparation.Required(work) || work.Items.Any(item => item.AwaitingTargetSettings)))
+            {
+                var targetPaths = work.Items
+                    .Where(item => item.Selected && item.CanSelect && (!failuresOnly || item.Status == BatchStatus.Failed))
+                    .Select(item => item.Input)
+                    .ToArray();
+                if (targetPaths.Length > 0)
+                    await BeforeStartContentCheckAsync(targetPaths, this, cancellation.Token);
+            }
             await Task.Run(() => {
                 if (BatchHDRPreparation.Required(work) || work.Items.Any(item => item.AwaitingTargetSettings)) {
                     work=RequireHDRPreparation().Freeze(work,journal,cancellation.Token);

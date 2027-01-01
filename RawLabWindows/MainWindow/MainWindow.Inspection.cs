@@ -14,7 +14,7 @@ public partial class MainWindow
     {
         bool PointAllowed(PhotoCanvas canvas, Point point) => new FrameworkElement[]
         {
-            NeutralLabel, FilmLabel, InfoOverlay, ExternalReloadBanner, HslTargetBanner, InspectionOverlayChip, FocusPointUnavailableChip, InspectionHud
+            NeutralLabel, FilmLabel, InfoOverlay, StoreRecoveryBanner, ExternalReloadBanner, HslTargetBanner, InspectionOverlayChip, FocusPointUnavailableChip, InspectionHud
         }.All(element => !element.IsVisible || !new Rect(element.TranslatePoint(new Point(), canvas), element.RenderSize).Contains(point));
 
         NeutralCanvas.IsNeutralOrReferencePane = true;
