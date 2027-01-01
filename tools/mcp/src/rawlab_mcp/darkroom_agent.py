@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .adapter import load_agent_spec_v25
+from .adapter import load_agent_spec_v25, load_takeover_agent_spec_v25
 from .darkroom_skill import build_darkroom_system_prompt, enrich_telemetry_with_skill, is_reasoning_openai_model, is_text_only_image_rejection, normalize_openai_chat_url, resolve_diff_numeric_target, settle_image_masks, strip_thinking_blocks, without_raster_data, wrap_quarter_turns
 from .errors import AdapterError
 from .ipc_client import IpcClientError, IpcTakeoverClient
@@ -341,7 +341,7 @@ def pack_darkroom_telemetry(
         else:
             raise AdapterError("Region anchor must be a RegionAnchor or dict", "invalid_argument")
 
-    spec = spec_v25 if spec_v25 is not None else load_agent_spec_v25()
+    spec = spec_v25 if spec_v25 is not None else load_takeover_agent_spec_v25()
     ui_descriptors = {
         fid: {
             "group": desc.get("group"),
@@ -428,7 +428,7 @@ def sanitize_and_clamp_changes(
     if not isinstance(changes, dict):
         raise AdapterError("changes must be a JSON object", "invalid_argument")
 
-    spec = spec_v25 if spec_v25 is not None else load_agent_spec_v25()
+    spec = spec_v25 if spec_v25 is not None else load_takeover_agent_spec_v25()
     params = spec["parameters"]
     next_state = dict(current_ui_state)
     sanitized: dict[str, Any] = {}
@@ -688,7 +688,7 @@ class DarkroomAgentOrchestrator:
             raise AdapterError(f"max_convergence_steps must be in 0..{MAX_AUTO_CONVERGENCE_STEPS}", "invalid_argument")
         self.vlm_client = vlm_client
         self.backend = backend
-        self.spec_v25 = spec_v25 if spec_v25 is not None else load_agent_spec_v25()
+        self.spec_v25 = spec_v25 if spec_v25 is not None else load_takeover_agent_spec_v25()
         self.max_plan_steps = max_plan_steps
         self.max_convergence_steps = max_convergence_steps
         self.confirm_callback = confirm_callback
