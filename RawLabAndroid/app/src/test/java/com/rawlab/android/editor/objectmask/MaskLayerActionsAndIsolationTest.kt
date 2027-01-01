@@ -344,9 +344,9 @@ class MaskLayerActionsAndIsolationTest {
         assertEquals("l1", scene.state.activeIsolatedMaskLayerId)
         assertEquals(listOf(l1), scene.previewWorks.single().edits.localMasks.layers)
 
-        // 100% 清晰小块使用 canvasPreviewEdits；退出 solo 后在途 solo 小块必须被丢弃且缓存清空。
-        val gate = CountDownLatch(1)
-        scene.holdDetail = gate
+        // 100% 清晰小块使用 canvasPreviewEdits：先对与完整画面不同的隔离层 l2 验证能成功加载小块。
+        scene.harness.onMain { scene.model.toggleIsolateMaskLayer("l2") }
+        scene.harness.awaitState(scene.model) { it.draftReady }
         val roi = ViewportRoiRequest(
             visibleRect = NormalizedRect(0.05f, 0.05f, 0.20f, 0.25f),
             overscanRect = NormalizedRect(0.03f, 0.03f, 0.22f, 0.27f),
@@ -355,7 +355,16 @@ class MaskLayerActionsAndIsolationTest {
             maxOutputLongEdge = 2048,
         )
         scene.harness.onMain { scene.model.updateDetailRequest(roi) }
-        scene.await("detail request submitted") { scene.detailWorks.isNotEmpty() }
+        scene.await("isolated l2 detail tile accepted") { scene.state.detailTiles.isNotEmpty() }
+        assertEquals("l2", scene.detailWorks.last().isolatedMaskLayerId)
+        assertEquals(listOf(scene.layers.last().copy(enabled = true)), scene.detailWorks.last().edits.localMasks.layers)
+
+        // 再切到 l1 并卡住在途 solo 小块：退出 solo 后在途小块必须被丢弃且缓存清空，随后重算完整小块。
+        val gate = CountDownLatch(1)
+        scene.holdDetail = gate
+        scene.detailWorks.clear()
+        scene.harness.onMain { scene.model.toggleIsolateMaskLayer("l1") }
+        scene.await("l1 detail request submitted") { scene.detailWorks.isNotEmpty() }
         assertEquals("l1", scene.detailWorks.first().isolatedMaskLayerId)
         assertEquals(listOf(l1), scene.detailWorks.first().edits.localMasks.layers)
 
