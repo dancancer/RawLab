@@ -429,6 +429,13 @@ target_compile_definitions(looks_panel_grid_tests PRIVATE
 )
 target_link_libraries(looks_panel_grid_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME looks_panel_grid_tests COMMAND looks_panel_grid_tests)
+add_executable(style_align_tests tests/ui/style_align_tests.cpp)
+target_link_libraries(style_align_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+target_compile_definitions(style_align_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+add_test(NAME style_align_tests COMMAND style_align_tests)
 
 qt_add_executable(workspace_hotreload_tests tests/workspace_hotreload_tests.cpp)
 target_compile_options(workspace_hotreload_tests PRIVATE -Wall -Wextra)

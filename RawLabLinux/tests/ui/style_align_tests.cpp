@@ -1,0 +1,219 @@
+#include "Bridge/DevelopController.h"
+#include "Bridge/LocalTools/LocalToolsController.h"
+
+#include <QColor>
+#include <QDir>
+#include <QFile>
+#include <QImage>
+#include <QLocale>
+#include <QQmlApplicationEngine>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <cmath>
+
+Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
+
+namespace {
+
+QQuickItem* findItem(QObject* root, const QString& objectName) {
+    return root ? root->findChild<QQuickItem*>(objectName) : nullptr;
+}
+
+QString createFixtureImage(const QDir& dir, const QString& name) {
+    QImage img(160, 120, QImage::Format_RGB888);
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            img.setPixelColor(x, y, QColor((x * 255) / 160, (y * 255) / 120, 128));
+        }
+    }
+    const QString path = dir.filePath(name);
+    return img.save(path) ? path : QString();
+}
+
+}  // namespace
+
+class StyleAlignTests final : public QObject {
+    Q_OBJECT
+
+private slots:
+    void testChromeTabsLocalMutualExclusionAndParameterRow() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString photoDir = tempDir.filePath(QStringLiteral("sample-folder"));
+        QVERIFY(QDir().mkpath(photoDir));
+        const QString photoPath = createFixtureImage(QDir(photoDir), QStringLiteral("shot01.png"));
+        QVERIFY(!photoPath.isEmpty());
+
+        QLocale::setDefault(QLocale(QStringLiteral("zh_CN")));
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+        QQmlApplicationEngine engine;
+        engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        window->resize(1440, 920);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window, 5000));
+
+        auto* ctrl = window->property("controller").value<rawlab::DevelopController*>();
+        auto* dock = window->property("inspectorDock").value<QQuickItem*>();
+        QVERIFY(ctrl != nullptr && dock != nullptr);
+        ctrl->setDataDir(tempDir.filePath(QStringLiteral("data")));
+        ctrl->setGpuMode(SONY2FUJI_GPU_OFF);
+        ctrl->setPreviewLongEdge(320);
+        ctrl->setAutoSaveTimerEnabled(false);
+        ctrl->openFile(photoPath);
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl->settledEpoch() >= 1u, 15000);
+
+        // 1. 7 Mac-ordered tabs (effects before detail, local replacing masks+heal, geometry)
+        const QStringList expectedTabs = {
+            QStringLiteral("inspectorTab_looks"),
+            QStringLiteral("inspectorTab_light"),
+            QStringLiteral("inspectorTab_color"),
+            QStringLiteral("inspectorTab_effects"),
+            QStringLiteral("inspectorTab_detail"),
+            QStringLiteral("inspectorTab_local"),
+            QStringLiteral("inspectorTab_geometry"),
+        };
+        for (const QString& tabName : expectedTabs) {
+            QVERIFY2(findItem(dock, tabName) != nullptr, qPrintable(tabName));
+        }
+        QVERIFY(findItem(dock, QStringLiteral("inspectorTab_masks")) == nullptr);
+        QVERIFY(findItem(dock, QStringLiteral("inspectorTab_heal")) == nullptr);
+
+        // 2. Local tab mutual exclusion + activeGroup compatibility ("masks" / "heal")
+        dock->setProperty("activeGroup", QStringLiteral("masks"));
+        QTRY_COMPARE(ctrl->localTools()->activeTool(), static_cast<int>(rawlab::LocalToolsController::ToolLocalMasks));
+        auto* masksPanel = findItem(dock, QStringLiteral("localMasksPanel"));
+        auto* healPanel = findItem(dock, QStringLiteral("spotHealPanel"));
+        QVERIFY(masksPanel != nullptr && healPanel != nullptr);
+        QVERIFY(masksPanel->isVisible());
+        QVERIFY(!healPanel->isVisible());
+
+        // Clicking spotHealSectionHeader switches to heal and collapses masks
+        auto* healHeader = findItem(dock, QStringLiteral("spotHealSectionHeader"));
+        QVERIFY(healHeader != nullptr);
+        QMetaObject::invokeMethod(healHeader, "click");
+        QTRY_COMPARE(dock->property("activeGroup").toString(), QStringLiteral("heal"));
+        QCOMPARE(ctrl->localTools()->activeTool(), static_cast<int>(rawlab::LocalToolsController::ToolSpotHeal));
+        QVERIFY(!masksPanel->isVisible());
+        QVERIFY(healPanel->isVisible());
+
+        // Clicking spotHealSectionHeader again collapses both and deactivates tool
+        QMetaObject::invokeMethod(healHeader, "click");
+        QTRY_COMPARE(dock->property("activeGroup").toString(), QStringLiteral("local"));
+        QCOMPARE(ctrl->localTools()->activeTool(), static_cast<int>(rawlab::LocalToolsController::ToolNone));
+        QVERIFY(!masksPanel->isVisible());
+        QVERIFY(!healPanel->isVisible());
+
+        // 3. Light panel sections (曝光 / 明暗 with 白场&黑场 / 曲线 containing 色调曲线)
+        dock->setProperty("activeGroup", QStringLiteral("light"));
+        QTest::qWait(80);
+        QVERIFY(findItem(dock, QStringLiteral("lightExposureSectionHeader")) != nullptr);
+        QVERIFY(findItem(dock, QStringLiteral("lightTonesSectionHeader")) != nullptr);
+        QVERIFY(findItem(dock, QStringLiteral("lightCurveSectionHeader")) != nullptr);
+        auto* whiteRow = findItem(dock, QStringLiteral("whitePointSliderRow"));
+        auto* blackRow = findItem(dock, QStringLiteral("blackPointSliderRow"));
+        QVERIFY(whiteRow != nullptr && blackRow != nullptr);
+        QCOMPARE(whiteRow->property("label").toString(), ctrl->trKey(QStringLiteral("白场")));
+        QCOMPARE(blackRow->property("label").toString(), ctrl->trKey(QStringLiteral("黑场")));
+
+        // 4. ParameterRow contract: white label even when modified, yellow value, external gray unit, origin dot
+        auto* expRow = findItem(dock, QStringLiteral("exposureSliderRow"));
+        QVERIFY(expRow != nullptr);
+        auto* labelItem = findItem(expRow, QStringLiteral("parameterRowLabel"));
+        auto* valueItem = findItem(expRow, QStringLiteral("parameterRowValueText"));
+        auto* unitItem = findItem(expRow, QStringLiteral("parameterRowUnitText"));
+        auto* originDot = findItem(expRow, QStringLiteral("parameterRowOriginDot"));
+        QVERIFY(labelItem != nullptr && valueItem != nullptr && unitItem != nullptr && originDot != nullptr);
+        QCOMPARE(unitItem->property("text").toString(), QStringLiteral("EV"));
+        QVERIFY(!valueItem->property("text").toString().contains(QStringLiteral("EV")));
+
+        ctrl->setExposureEv(0.75, false);
+        QTRY_VERIFY(std::abs(ctrl->exposureEv() - 0.75) < 1e-4);
+        QCOMPARE(labelItem->property("color").value<QColor>(), QColor(QStringLiteral("#eeeef2")));
+        QCOMPARE(valueItem->property("color").value<QColor>(), QColor(QStringLiteral("#f2ce48")));
+
+        // 5. Histogram header & clipping summary + icon-only footer button
+        QVERIFY(findItem(dock, QStringLiteral("clippingWarningToggle")) != nullptr);
+        QVERIFY(findItem(dock, QStringLiteral("histogramClippingSummary")) != nullptr);
+        auto* procBtn = findItem(dock, QStringLiteral("processingSettingsButton"));
+        QVERIFY(procBtn != nullptr);
+        QVERIFY(procBtn->width() <= 36.0);
+
+        // 6. LibraryDock folder basename & photo count + StatusBar preview summary
+        auto* folderLbl = findItem(window, QStringLiteral("libraryFolderNameLabel"));
+        auto* countLbl = findItem(window, QStringLiteral("libraryPhotoCountLabel"));
+        auto* statusPreview = findItem(window, QStringLiteral("statusPreviewSummary"));
+        QVERIFY(folderLbl != nullptr && countLbl != nullptr && statusPreview != nullptr);
+        QCOMPARE(folderLbl->property("text").toString(), QStringLiteral("sample-folder"));
+        QVERIFY(countLbl->property("text").toString().contains(QStringLiteral("1")));
+        QVERIFY(statusPreview->property("text").toString().contains(QStringLiteral("shot01.png")));
+    }
+
+    void testNarrow280pxLayoutAcrossLocales_data() {
+        QTest::addColumn<QString>("locale");
+        QTest::newRow("zh-Hans") << QStringLiteral("zh_CN");
+        QTest::newRow("en") << QStringLiteral("en_US");
+        QTest::newRow("de") << QStringLiteral("de_DE");
+    }
+
+    void testNarrow280pxLayoutAcrossLocales() {
+        QFETCH(QString, locale);
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString photoPath = createFixtureImage(QDir(tempDir.path()), QStringLiteral("shot.png"));
+        QVERIFY(!photoPath.isEmpty());
+
+        QLocale::setDefault(QLocale(locale));
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+        QQmlApplicationEngine engine;
+        engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        QVERIFY(window != nullptr);
+        window->resize(1280, 860);
+        window->setProperty("inspectorWidth", 280);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window, 5000));
+
+        auto* ctrl = window->property("controller").value<rawlab::DevelopController*>();
+        auto* dock = window->property("inspectorDock").value<QQuickItem*>();
+        QVERIFY(ctrl != nullptr && dock != nullptr);
+        ctrl->setDataDir(tempDir.filePath(QStringLiteral("data")));
+        ctrl->setGpuMode(SONY2FUJI_GPU_OFF);
+        ctrl->setPreviewLongEdge(320);
+        ctrl->openFile(photoPath);
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl->settledEpoch() >= 1u, 15000);
+        QTest::qWait(80);
+
+        const QStringList tabs = {
+            QStringLiteral("inspectorTab_looks"), QStringLiteral("inspectorTab_light"),
+            QStringLiteral("inspectorTab_color"), QStringLiteral("inspectorTab_effects"),
+            QStringLiteral("inspectorTab_detail"), QStringLiteral("inspectorTab_local"),
+            QStringLiteral("inspectorTab_geometry"),
+        };
+        QVector<QRectF> tabRects;
+        for (const QString& t : tabs) {
+            auto* btn = findItem(dock, t);
+            QVERIFY(btn != nullptr);
+            const QPointF p = btn->mapToItem(dock, QPointF(0, 0));
+            const QRectF r(p.x(), p.y(), btn->width(), btn->height());
+            QVERIFY2(r.width() > 24.0 && r.right() <= dock->width() + 1.0,
+                     qPrintable(QStringLiteral("%1 overflow in %2: right=%3 dockW=%4").arg(t, locale).arg(r.right()).arg(dock->width())));
+            for (const QRectF& prev : tabRects) {
+                QVERIFY2(!r.intersects(prev.adjusted(1, 1, -1, -1)),
+                         qPrintable(QStringLiteral("Tab overlap in %1").arg(locale)));
+            }
+            tabRects.push_back(r);
+        }
+    }
+};
+
+QTEST_MAIN(StyleAlignTests)
+#include "style_align_tests.moc"
