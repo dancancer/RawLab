@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.R
 import com.rawlab.android.analytics.UsageFilmKind
@@ -167,8 +168,12 @@ private fun FilmLookCard(
 ) {
     val look = item.look
     val builtIn = bundledFilms.firstOrNull { it.id == look.id }
-    val staticArtwork = if (builtIn?.file != null) assetBitmap("artwork/${builtIn.artworkName}.png", 80.dp) else null
-    val additional = builtIn != null && Film.all.none { it.id == builtIn.id }
+    val activeLive = livePreview?.takeUnless { it.isRecycled }
+    val staticArtwork = if (activeLive == null && builtIn?.file != null) {
+        assetBitmap("artwork/${builtIn.artworkName}.png", 80.dp)
+    } else {
+        null
+    }
     val isSelected = edits.film == look.id
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (item.startsGroup) {
@@ -179,7 +184,7 @@ private fun FilmLookCard(
                     .testTag("film-group-divider-${look.id}"),
             )
         }
-        Box(Modifier.width(LookPreviewCardSpec.filmCardWidth(additional))) {
+        Box(Modifier.width(LookPreviewCardSpec.CARD_WIDTH)) {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -202,7 +207,7 @@ private fun FilmLookCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 LookPreviewFrame(
-                    livePreview = livePreview,
+                    livePreview = activeLive,
                     staticArtwork = staticArtwork,
                     fallbackArtworkSize = LookPreviewCardSpec.FALLBACK_FILM_ARTWORK_SIZE,
                     fallbackIcon = AppIcons.Outlined.Image,
@@ -231,8 +236,12 @@ private fun FilmLookCard(
                             else -> if (look.appearanceUnverified) " · " + stringResource(R.string.lut_appearance_unverified) else ""
                         }
                     },
-                    Modifier.heightIn(min = 42.dp).padding(top = 4.dp),
+                    Modifier
+                        .heightIn(min = LookPreviewCardSpec.FILM_LABEL_MIN_HEIGHT)
+                        .padding(top = LookPreviewCardSpec.FILM_LABEL_TOP_PADDING),
                     style = MaterialTheme.typography.labelSmall,
+                    maxLines = LookPreviewCardSpec.FILM_LABEL_MAX_LINES,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             if (look.managed) {

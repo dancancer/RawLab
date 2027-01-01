@@ -120,7 +120,7 @@ internal fun MasterRecipePicker(
             items(listOf<MasterRecipe?>(null) + recipes, key = { it?.id ?: "neutral" }) { recipe ->
                 val isSelected = selected == recipe?.id
                 Column(
-                    Modifier.width(LookPreviewCardSpec.MASTER_RECIPE_CARD_WIDTH).selectable(
+                    Modifier.width(LookPreviewCardSpec.CARD_WIDTH).selectable(
                         isSelected,
                         enabled = enabled,
                         role = Role.RadioButton,
@@ -128,9 +128,14 @@ internal fun MasterRecipePicker(
                     ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    val staticArtwork = recipe?.let { assetBitmap("MasterRecipeIcons/${it.id}.png", 64.dp) }
+                    val activeLive = recipe?.id?.let(previews::get)?.takeUnless { it.isRecycled }
+                    val staticArtwork = if (activeLive == null) {
+                        recipe?.let { assetBitmap("MasterRecipeIcons/${it.id}.png", 64.dp) }
+                    } else {
+                        null
+                    }
                     LookPreviewFrame(
-                        livePreview = recipe?.id?.let(previews::get),
+                        livePreview = activeLive,
                         staticArtwork = staticArtwork,
                         fallbackArtworkSize = LookPreviewCardSpec.FALLBACK_RECIPE_ARTWORK_SIZE,
                         fallbackIcon = AppIcons.Outlined.Layers,

@@ -251,24 +251,20 @@ class LookPreviewFilmIntegrationTest {
     }
 
     @Test
-    fun cardSpecDefinesSingleSourceFourByThreeDimensionsWithStableFallbackFit() {
-        assertEquals(112.dp, LookPreviewCardSpec.MASTER_RECIPE_CARD_WIDTH)
-        assertEquals(96.dp, LookPreviewCardSpec.FILM_CARD_WIDTH)
-        assertEquals(132.dp, LookPreviewCardSpec.BUNDLED_FILM_CARD_WIDTH)
-        assertEquals(96.dp, LookPreviewCardSpec.filmCardWidth(isBundledAdditional = false))
-        assertEquals(132.dp, LookPreviewCardSpec.filmCardWidth(isBundledAdditional = true))
+    fun cardSpecUnifiesWidthAndFourByThreeHeightAcrossFilmsRecipesAndFallbackStates() {
+        assertEquals(112.dp, LookPreviewCardSpec.CARD_WIDTH)
         assertEquals(4f / 3f, LookPreviewCardSpec.PREVIEW_ASPECT_RATIO, 0.0001f)
+        assertEquals(84.dp.value, LookPreviewCardSpec.PREVIEW_HEIGHT.value, 0.01f)
+        assertEquals(2, LookPreviewCardSpec.FILM_LABEL_MAX_LINES)
 
-        val recipeHeight = LookPreviewCardSpec.previewHeightForWidth(LookPreviewCardSpec.MASTER_RECIPE_CARD_WIDTH)
-        val filmHeight = LookPreviewCardSpec.previewHeightForWidth(LookPreviewCardSpec.FILM_CARD_WIDTH)
-        val bundledHeight = LookPreviewCardSpec.previewHeightForWidth(LookPreviewCardSpec.BUNDLED_FILM_CARD_WIDTH)
-        assertEquals(84.dp.value, recipeHeight.value, 0.01f)
-        assertEquals(72.dp.value, filmHeight.value, 0.01f)
-        assertEquals(99.dp.value, bundledHeight.value, 0.01f)
+        // 胶片与配方、内置与自定义、有小图与无小图共用同一个 112x84 框高，分组竖线按框高与标签区算出
+        val expectedDividerHeight = LookPreviewCardSpec.PREVIEW_HEIGHT + LookPreviewCardSpec.FILM_LABEL_MIN_HEIGHT
+        assertEquals(expectedDividerHeight.value, LookPreviewCardSpec.FILM_GROUP_DIVIDER_HEIGHT.value, 0.01f)
+        assertEquals(126.dp.value, LookPreviewCardSpec.FILM_GROUP_DIVIDER_HEIGHT.value, 0.01f)
 
-        // 占位图与图标均小于等于 4:3 框高，居中放在同一个框内保证出图前后零跳动
-        assertTrue(LookPreviewCardSpec.FALLBACK_RECIPE_ARTWORK_SIZE <= recipeHeight)
-        assertTrue(LookPreviewCardSpec.FALLBACK_FILM_ARTWORK_SIZE <= filmHeight)
-        assertTrue(LookPreviewCardSpec.FALLBACK_ICON_SIZE <= filmHeight)
+        // 占位图与图标均小于等于统一的 4:3 框高，居中放在同一个框内保证出图前后零跳动
+        assertTrue(LookPreviewCardSpec.FALLBACK_RECIPE_ARTWORK_SIZE <= LookPreviewCardSpec.PREVIEW_HEIGHT)
+        assertTrue(LookPreviewCardSpec.FALLBACK_FILM_ARTWORK_SIZE <= LookPreviewCardSpec.PREVIEW_HEIGHT)
+        assertTrue(LookPreviewCardSpec.FALLBACK_ICON_SIZE <= LookPreviewCardSpec.PREVIEW_HEIGHT)
     }
 }

@@ -44,23 +44,20 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** 大师配方与胶片外观卡片的共用尺寸规范：集中定义卡片宽度、4:3 小图框、圆角与占位图标尺寸。 */
+/** 大师配方与胶片外观卡片的共用尺寸规范：统一卡片宽度、4:3 小图框、圆角、标签与占位尺寸。 */
 internal object LookPreviewCardSpec {
-    val MASTER_RECIPE_CARD_WIDTH: Dp = 112.dp
-    val FILM_CARD_WIDTH: Dp = 96.dp
-    val BUNDLED_FILM_CARD_WIDTH: Dp = 132.dp
+    val CARD_WIDTH: Dp = 112.dp
     const val PREVIEW_ASPECT_RATIO: Float = 4f / 3f
+    val PREVIEW_HEIGHT: Dp = CARD_WIDTH / PREVIEW_ASPECT_RATIO
     val PREVIEW_CORNER_RADIUS: Dp = 0.dp
     val PREVIEW_SHAPE: Shape = RoundedCornerShape(PREVIEW_CORNER_RADIUS)
     val FALLBACK_RECIPE_ARTWORK_SIZE: Dp = 64.dp
     val FALLBACK_FILM_ARTWORK_SIZE: Dp = 58.dp
     val FALLBACK_ICON_SIZE: Dp = 32.dp
-    val FILM_GROUP_DIVIDER_HEIGHT: Dp = 106.dp
-
-    fun filmCardWidth(isBundledAdditional: Boolean): Dp =
-        if (isBundledAdditional) BUNDLED_FILM_CARD_WIDTH else FILM_CARD_WIDTH
-
-    fun previewHeightForWidth(width: Dp): Dp = width / PREVIEW_ASPECT_RATIO
+    val FILM_LABEL_TOP_PADDING: Dp = 4.dp
+    val FILM_LABEL_MIN_HEIGHT: Dp = 42.dp
+    const val FILM_LABEL_MAX_LINES: Int = 2
+    val FILM_GROUP_DIVIDER_HEIGHT: Dp = PREVIEW_HEIGHT + FILM_LABEL_MIN_HEIGHT
 }
 
 /** 打包传给编辑页与调节栏的实时小图状态和可见性回调。 */
