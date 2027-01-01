@@ -21,6 +21,7 @@
 #include <QQmlExtensionPlugin>
 #include <QScopeGuard>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
 
 #include <atomic>
@@ -179,12 +180,13 @@ private slots:
         const QString dir = tempDir.filePath(QStringLiteral("photos"));
         QVERIFY(QDir().mkpath(dir));
 
-        // 写入 48 个 256 KiB 文件的未补算编辑记录，让单步 backfill_step 有足够时间在途中收到 cancel_cb。
+        // 写入 240 个 256 KiB 文件的未补算编辑记录，让单步 backfill_step 持续数十毫秒，
+        // 在中途高频短暂停顿并立刻解除，确保命中 SONY2FUJI_STATUS_CANCELLED 且回到锁内时 pauseTokens_ 已空。
         QStringList paths;
         {
             const auto store = rawlab::SharedEditStore::acquire(dataDir);
             QVERIFY(store && store->isOpen());
-            for (int i = 0; i < 48; ++i) {
+            for (int i = 0; i < 240; ++i) {
                 const QString p = createFixedSizeFile(
                     QDir(dir).filePath(QStringLiteral("pulse_%1.arw").arg(i, 3, 10, QLatin1Char('0'))),
                     static_cast<uint32_t>(500 + i),
@@ -212,25 +214,28 @@ private slots:
         ctrl.setPreviewLongEdge(128);
         ctrl.setAutoSaveTimerEnabled(false);
 
+        std::atomic<bool> finished{false};
         rawlab::BackfillOptions opts{};
-        opts.initialDelayMs = 5;
-        opts.stepIntervalMs = 5;
+        opts.initialDelayMs = 1;
+        opts.stepIntervalMs = 2;
         opts.writeDebounceMs = 30;
-        opts.maxItemsPerStep = 48u;
+        opts.maxItemsPerStep = 240u;
+        opts.onFinished = [&](bool) { finished.store(true, std::memory_order_release); };
         ctrl.photoIdentity()->configureBackfillForTesting(opts);
         ctrl.setDataDir(dataDir);
 
-        // 在一步进行中反复短暂暂停后立刻解除，触发 SONY2FUJI_STATUS_CANCELLED 且 pauseTokens_ 已空。
-        for (int pulse = 0; pulse < 8; ++pulse) {
-            QTest::qWait(4);
+        // 在一步进行中高频短暂暂停后立刻解除，稳定触发 SONY2FUJI_STATUS_CANCELLED 且 pauseTokens_ 已空。
+        for (int pulse = 0; pulse < 40 && !finished.load(std::memory_order_acquire); ++pulse) {
+            QTest::qWait(1);
             ctrl.photoIdentity()->setSingleExportPaused(true);
-            QTest::qWait(2);
+            QThread::usleep(200);
             ctrl.photoIdentity()->setSingleExportPaused(false);
         }
 
         // 等待补齐全部跑完并自动停下。
-        QTRY_VERIFY_WITH_TIMEOUT(!ctrl.photoIdentity()->isBackfillActive(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!ctrl.photoIdentity()->isBackfillActive(), 15000);
         QVERIFY(ctrl.photoIdentity()->waitForBackfillIdle(5000));
+        QVERIFY(finished.load(std::memory_order_acquire));
 
         // 验证最后一张也真的补上了指纹（改名后立刻能认出来，没有因为中途被取消而停在半路）。
         const QString lastMoved = QDir(dir).filePath(QStringLiteral("pulse_last_renamed.arw"));
