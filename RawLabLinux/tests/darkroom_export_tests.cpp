@@ -333,32 +333,56 @@ private slots:
         }
         QVERIFY(reloadController.worker().waitForIdle(5000));
 
-        // Verify edits.json retained ALL unknown/orthogonal fields intact!
-        QFile afterFile(editsJsonPath);
-        QVERIFY(afterFile.open(QIODevice::ReadOnly));
-        const QJsonObject afterRoot = QJsonDocument::fromJson(afterFile.readAll()).object();
-        QCOMPARE(afterRoot.value(QStringLiteral("customRootMeta")).toObject().value(QStringLiteral("versionTag")).toString(),
-                 QStringLiteral("future-99"));
-        const QJsonObject afterRecords = afterRoot.value(QStringLiteral("records")).toObject();
-        QVERIFY(afterRecords.contains(QStringLiteral("/tmp/untouched-sibling.arw")));
-        const QJsonObject afterTarget = afterRecords.value(canonicalKey).toObject();
-        QCOMPARE(afterTarget.value(QStringLiteral("wrapperExtra")).toString(), QStringLiteral("keep-wrapper"));
-        const QJsonObject afterState = afterTarget.value(QStringLiteral("state")).toObject();
-        QCOMPARE(afterState.value(QStringLiteral("futureStateTag")).toInt(), 42);
-        const QJsonObject afterSettings = afterState.value(QStringLiteral("settings")).toObject();
-        QCOMPARE(afterSettings.value(QStringLiteral("futureSplineV99")).toArray().size(), 3);
-        QVERIFY(afterSettings.value(QStringLiteral("cameraCalibration")).isObject());
-        QVERIFY(std::abs(afterSettings.value(QStringLiteral("exposure")).toDouble() - 0.85) < 1e-4);
+        // Verify edits.db retained ALL unknown/orthogonal fields intact (Linux no longer mirrors edits.json)!
+        {
+            sony2fuji_store* nativeStore = nullptr;
+            QCOMPARE(sony2fuji_store_open(dataDir.toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &nativeStore), SONY2FUJI_STATUS_OK);
+            sony2fuji_blob snapBlob{};
+            QCOMPARE(sony2fuji_edits_export_snapshot(nativeStore, &snapBlob), SONY2FUJI_STATUS_OK);
+            const QJsonObject snapObj = QJsonDocument::fromJson(
+                QByteArray(static_cast<const char*>(snapBlob.data), static_cast<qsizetype>(snapBlob.size_bytes))
+            ).object();
+            sony2fuji_release_blob(&snapBlob);
+            sony2fuji_store_close(nativeStore);
+
+            QCOMPARE(snapObj.value(QStringLiteral("root_unknown")).toObject()
+                         .value(QStringLiteral("customRootMeta")).toObject()
+                         .value(QStringLiteral("versionTag")).toString(),
+                     QStringLiteral("future-99"));
+            const QJsonObject afterRecords = snapObj.value(QStringLiteral("records")).toObject();
+            QVERIFY(afterRecords.contains(QStringLiteral("/tmp/untouched-sibling.arw")));
+            const QJsonObject afterTarget = afterRecords.value(canonicalKey).toObject();
+            const QJsonObject afterUnk = afterTarget.value(QStringLiteral("unknown_slices")).toObject();
+            QCOMPARE(afterUnk.value(QStringLiteral("record_wrapperExtra")).toString(), QStringLiteral("keep-wrapper"));
+            QCOMPARE(afterUnk.value(QStringLiteral("record")).toObject().value(QStringLiteral("futureStateTag")).toInt(), 42);
+            QCOMPARE(afterUnk.value(QStringLiteral("settings")).toObject().value(QStringLiteral("futureSplineV99")).toArray().size(), 3);
+            const QJsonObject afterSettings = afterTarget.value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject();
+            QVERIFY(afterSettings.value(QStringLiteral("cameraCalibration")).isObject());
+            QVERIFY(std::abs(afterSettings.value(QStringLiteral("exposure")).toDouble() - 0.85) < 1e-4);
+        }
 
         // Resetting P1-F adjustments must NOT delete the record when orthogonal/unknown fields exist.
         reloadController.resetAdjustments();
         QVERIFY(reloadController.worker().waitForIdle(5000));
-        QFile afterResetFile(editsJsonPath);
-        QVERIFY(afterResetFile.open(QIODevice::ReadOnly));
-        const QJsonObject resetRec = QJsonDocument::fromJson(afterResetFile.readAll()).object()
-            .value(QStringLiteral("records")).toObject().value(canonicalKey).toObject();
-        QCOMPARE(resetRec.value(QStringLiteral("wrapperExtra")).toString(), QStringLiteral("keep-wrapper"));
-        QVERIFY(resetRec.value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject().contains(QStringLiteral("futureSplineV99")));
+        {
+            sony2fuji_store* nativeStore = nullptr;
+            QCOMPARE(sony2fuji_store_open(dataDir.toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &nativeStore), SONY2FUJI_STATUS_OK);
+            int32_t found = 0;
+            sony2fuji_blob blob{};
+            QCOMPARE(sony2fuji_edits_get(nativeStore, canonicalKey.toUtf8().constData(), 0, &found, &blob), SONY2FUJI_STATUS_OK);
+            QCOMPARE(found, 1);
+            const QJsonObject resetRec = QJsonDocument::fromJson(
+                QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
+            ).object();
+            sony2fuji_release_blob(&blob);
+            sony2fuji_store_close(nativeStore);
+            QCOMPARE(resetRec.value(QStringLiteral("unknown_slices")).toObject()
+                         .value(QStringLiteral("record_wrapperExtra")).toString(),
+                     QStringLiteral("keep-wrapper"));
+            QVERIFY(resetRec.value(QStringLiteral("unknown_slices")).toObject()
+                        .value(QStringLiteral("settings")).toObject()
+                        .contains(QStringLiteral("futureSplineV99")));
+        }
     }
 
     // exFAT/FAT 存储卡重新插上后文件号会变，照片没换，编辑不能丢；修改时间变了才算换过。
@@ -927,6 +951,24 @@ private slots:
             f.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
         }
 
+        auto readDbRec = [&](const QString& key) -> QJsonObject {
+            sony2fuji_store* nativeStore = nullptr;
+            const sony2fuji_status openSt = sony2fuji_store_open(
+                dataDir.toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &nativeStore);
+            if (openSt != SONY2FUJI_STATUS_OK || nativeStore == nullptr) {
+                return {};
+            }
+            int32_t found = 0;
+            sony2fuji_blob blob{};
+            QJsonObject out;
+            if (sony2fuji_edits_get(nativeStore, key.toUtf8().constData(), 0, &found, &blob) == SONY2FUJI_STATUS_OK && found != 0 && blob.data != nullptr) {
+                out = QJsonDocument::fromJson(QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))).object();
+            }
+            sony2fuji_release_blob(&blob);
+            sony2fuji_store_close(nativeStore);
+            return out;
+        };
+
         // Open A -> edit -> flush -> switch to B -> switch back to A (same session, loads from edits.db!) -> edit -> reset.
         rawlab::DevelopController controller;
         controller.setDataDir(dataDir);
@@ -934,21 +976,31 @@ private slots:
         controller.openFile(photoA);
         controller.setExposureEv(0.45, false);
         QVERIFY(controller.flushPendingSave());
+        {
+            const QJsonObject firstRec = readDbRec(keyA);
+            QVERIFY(!firstRec.isEmpty());
+            const double sharpAfterFirst = firstRec.value(QStringLiteral("state")).toObject()
+                .value(QStringLiteral("settings")).toObject().value(QStringLiteral("sharpening")).toDouble();
+            qInfo() << "[sharpening-check] after_first_save=" << sharpAfterFirst;
+            QVERIFY2(
+                std::abs(sharpAfterFirst - 0.65) < 1e-3,
+                qPrintable(QStringLiteral("sharpening decayed after first save to %1").arg(sharpAfterFirst))
+            );
+        }
         controller.openFile(photoB);
-        controller.openFile(photoA);  // Reloads from edits.db since diskSha == lastWrittenJsonSha256_
+        controller.openFile(photoA);  // Reloads from edits.db
         controller.setExposureEv(0.65, false);
         QVERIFY(controller.flushPendingSave());
 
-        // Before reset: managed sharpening reloaded from edits.db must stay at 65.0 (NOT decayed 100x to 0.65!).
+        // Before reset: managed sharpening reloaded from edits.db must stay at canonical 0.65 (65% UI, NOT decayed 100x to 0.0065!).
         {
-            QFile mid(jsonPath);
-            QVERIFY(mid.open(QIODevice::ReadOnly));
-            const QJsonObject midRec = QJsonDocument::fromJson(mid.readAll()).object()
-                .value(QStringLiteral("records")).toObject().value(keyA).toObject();
+            const QJsonObject midRec = readDbRec(keyA);
+            QVERIFY(!midRec.isEmpty());
             const double sharpBeforeReset = midRec.value(QStringLiteral("state")).toObject()
                 .value(QStringLiteral("settings")).toObject().value(QStringLiteral("sharpening")).toDouble();
+            qInfo() << "[sharpening-check] after_second_save=" << sharpBeforeReset;
             QVERIFY2(
-                std::abs(sharpBeforeReset - 65.0) < 1e-3,
+                std::abs(sharpBeforeReset - 0.65) < 1e-3,
                 qPrintable(QStringLiteral("sharpening decayed before reset to %1").arg(sharpBeforeReset))
             );
         }
@@ -957,14 +1009,13 @@ private slots:
         controller.resetAdjustments();
         QVERIFY(controller.worker().waitForIdle(5000));
 
-        QFile after(jsonPath);
-        QVERIFY(after.open(QIODevice::ReadOnly));
-        const QJsonObject afterRec = QJsonDocument::fromJson(after.readAll()).object()
-            .value(QStringLiteral("records")).toObject().value(keyA).toObject();
-        QCOMPARE(afterRec.value(QStringLiteral("wrapperExtra")).toString(), QStringLiteral("keep-wrap"));
-        const QJsonObject afterState = afterRec.value(QStringLiteral("state")).toObject();
-        QCOMPARE(afterState.value(QStringLiteral("futureStateKey")).toString(), QStringLiteral("keep-state"));
-        const double sharpAfter = afterState.value(QStringLiteral("settings")).toObject().value(QStringLiteral("sharpening")).toDouble();
+        const QJsonObject afterRec = readDbRec(keyA);
+        QVERIFY(!afterRec.isEmpty());
+        const QJsonObject afterUnk = afterRec.value(QStringLiteral("unknown_slices")).toObject();
+        QCOMPARE(afterUnk.value(QStringLiteral("record_wrapperExtra")).toString(), QStringLiteral("keep-wrap"));
+        QCOMPARE(afterUnk.value(QStringLiteral("record")).toObject().value(QStringLiteral("futureStateKey")).toString(), QStringLiteral("keep-state"));
+        const double sharpAfter = afterRec.value(QStringLiteral("state")).toObject()
+            .value(QStringLiteral("settings")).toObject().value(QStringLiteral("sharpening")).toDouble();
         QVERIFY2(std::abs(sharpAfter - 0.0) < 1e-3, qPrintable(QStringLiteral("expected reset sharpening 0, got %1").arg(sharpAfter)));
     }
 
@@ -1000,7 +1051,7 @@ private slots:
             QVERIFY(c2.worker().waitForIdle(5000));
         }
 
-        // 2. Malformed edits.json must refuse overwrite instead of silently clobbering disk data.
+        // 2. Malformed edits.json: saving into edits.db succeeds and leaves the malformed edits.json untouched byte-for-byte.
         const QString jsonPath = QDir(editsDir).filePath(QStringLiteral("edits.json"));
         const QByteArray corrupted = "{ \"version\": 1, \"records\": BROKEN_JSON";
         {
@@ -1013,7 +1064,7 @@ private slots:
         c3.setPreviewLongEdge(128);
         c3.openFile(photo);
         c3.setExposureEv(1.1, false);
-        QVERIFY(!c3.flushPendingSave());
+        QVERIFY(c3.flushPendingSave());
         QFile afterCorrupt(jsonPath);
         QVERIFY(afterCorrupt.open(QIODevice::ReadOnly));
         QCOMPARE(afterCorrupt.readAll(), corrupted);
