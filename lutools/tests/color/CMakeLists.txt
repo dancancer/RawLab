@@ -156,6 +156,12 @@ if(NOT IOS AND NOT ANDROID)
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME auto_adjust_abi_ai
+        COMMAND auto_adjust_abi_tests --ai-no-model
+        SKIP_RETURN_CODE 77
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME display_v5_exposure_wb
         SOURCES tests/color/display_v5_exposure_wb_tests.cpp
         INCLUDES src third_party

@@ -281,6 +281,8 @@ private func checkRealBayerDNGAutoAdjust(dir: URL, bayerDNG: URL) throws {
         let aiEstimate = try aiEngine.estimateAutoAdjust(bayerDNG, settings: aiSettings)
         try checkAuto(aiEstimate == realEstimate,
                       "autoAdjust succeeds with AI denoise enabled and no model, matching non-AI estimate")
+    } else {
+        print("SKIP: auto-adjust with AI denoise enabled and no model (built without SONY2FUJI_ENABLE_AI_DENOISE)")
     }
 
     // 故意改乱白平衡与滑杆后再走真实估算，结果应与原片起点一致（且能覆盖 RAW 写回逻辑）。

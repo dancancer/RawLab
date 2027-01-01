@@ -524,7 +524,7 @@ void testFixturesMatchCppAndDirtyRawState(const std::string& fixturesDir) {
         }
     }
 
-    // 3. 开启 AI 降噪且机器上没有模型时，自动调整照常成功，且结果与没开 AI 时逐位一致。
+    // 3. 编辑 JSON 带 AI 降噪字段时，自动调整照常忽略 AI 降噪并与干净起点逐位一致。
     {
         const std::string dngPath = fixturesDir + "/bayer-demosaic.dng";
         const auto cleanJson = startingRecipeJson(5, false);
@@ -543,35 +543,67 @@ void testFixturesMatchCppAndDirtyRawState(const std::string& fixturesDir) {
                    baselineGuard.session, &opts, cleanJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &baselineRes) ==
                SONY2FUJI_STATUS_OK);
 
-        SessionGuard aiGuard;
-        const auto emptyRoot = std::filesystem::temp_directory_path() / "rawlab_auto_adjust_no_ai_model";
-        const auto modelDir = emptyRoot / "models";
-        const auto cacheDir = emptyRoot / "cache";
-        std::error_code ec;
-        std::filesystem::remove_all(emptyRoot, ec);
-        std::filesystem::create_directories(modelDir, ec);
-        std::filesystem::create_directories(cacheDir, ec);
-        const std::string modelDirUtf8 = modelDir.u8string();
-        const std::string cacheDirUtf8 = cacheDir.u8string();
-
-        if (sony2fuji_ai_available()) {
-            sony2fuji_ai_denoise_config aiCfg{};
-            aiCfg.version = SONY2FUJI_AI_DENOISE_CONFIG_VERSION;
-            aiCfg.struct_size = sizeof(aiCfg);
-            aiCfg.enabled = 1;
-            aiCfg.backend = SONY2FUJI_AI_AUTO;
-            aiCfg.model_directory = modelDirUtf8.c_str();
-            aiCfg.cache_directory = cacheDirUtf8.c_str();
-            assert(sony2fuji_session_set_ai_denoise(aiGuard.session, &aiCfg) == SONY2FUJI_STATUS_OK);
-        }
-
+        SessionGuard aiJsonGuard;
         auto aiRes = makeResult();
         assert(sony2fuji_session_estimate_auto_adjust_json(
-                   aiGuard.session, &opts, aiEditJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &aiRes) ==
+                   aiJsonGuard.session, &opts, aiEditJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &aiRes) ==
                SONY2FUJI_STATUS_OK);
         assert(std::memcmp(&aiRes, &baselineRes, sizeof(aiRes)) == 0);
-        std::filesystem::remove_all(emptyRoot, ec);
     }
+}
+
+// 单独的 AI 降噪开启回归用例：默认无 AI 构建时返回 77 显式标记 SKIP，不再静默跳过。
+int testAiDenoiseEnabledWithoutModel(const std::string& fixturesDir) {
+    if (!sony2fuji_ai_available()) {
+        std::puts("SKIP auto_adjust_abi_ai: built without SONY2FUJI_ENABLE_AI_DENOISE");
+        return 77;
+    }
+
+    const std::string dngPath = fixturesDir + "/bayer-demosaic.dng";
+    const auto cleanJson = startingRecipeJson(5, false);
+    const std::string aiEditJson =
+        "{\"schema_version\":29,\"processing\":{\"family\":\"rawlab\",\"version\":5,\"quality\":\"standard\"},"
+        "\"input\":{\"type\":\"raw\"},\"ai_denoise_blend\":0.75,\"ai_denoise_mode\":\"quality\","
+        "\"edits\":{\"exposure\":{\"mode\":\"preview_display\"},\"denoise\":{\"raw_level\":0,\"chroma_mode\":0}}}";
+
+    auto opts = makeBaseOptions();
+    opts.input_path = dngPath.c_str();
+    opts.input_type = SONY2FUJI_INPUT_RAW;
+
+    SessionGuard baselineGuard;
+    auto baselineRes = makeResult();
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               baselineGuard.session, &opts, cleanJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &baselineRes) ==
+           SONY2FUJI_STATUS_OK);
+
+    SessionGuard aiGuard;
+    const auto emptyRoot = std::filesystem::temp_directory_path() / "rawlab_auto_adjust_no_ai_model";
+    const auto modelDir = emptyRoot / "models";
+    const auto cacheDir = emptyRoot / "cache";
+    std::error_code ec;
+    std::filesystem::remove_all(emptyRoot, ec);
+    std::filesystem::create_directories(modelDir, ec);
+    std::filesystem::create_directories(cacheDir, ec);
+    const std::string modelDirUtf8 = modelDir.u8string();
+    const std::string cacheDirUtf8 = cacheDir.u8string();
+
+    sony2fuji_ai_denoise_config aiCfg{};
+    aiCfg.version = SONY2FUJI_AI_DENOISE_CONFIG_VERSION;
+    aiCfg.struct_size = sizeof(aiCfg);
+    aiCfg.enabled = 1;
+    aiCfg.backend = SONY2FUJI_AI_AUTO;
+    aiCfg.model_directory = modelDirUtf8.c_str();
+    aiCfg.cache_directory = cacheDirUtf8.c_str();
+    assert(sony2fuji_session_set_ai_denoise(aiGuard.session, &aiCfg) == SONY2FUJI_STATUS_OK);
+
+    auto aiRes = makeResult();
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               aiGuard.session, &opts, aiEditJson.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &aiRes) ==
+           SONY2FUJI_STATUS_OK);
+    assert(std::memcmp(&aiRes, &baselineRes, sizeof(aiRes)) == 0);
+    std::filesystem::remove_all(emptyRoot, ec);
+    std::puts("auto adjust abi AI-denoise-enabled tests passed");
+    return 0;
 }
 
 int dumpJsonMode(const char* imagePath, const char* sceneName) {
@@ -636,6 +668,9 @@ int dumpJsonMode(const char* imagePath, const char* sceneName) {
 int main(int argc, char** argv) {
     if (argc >= 3 && !std::strcmp(argv[1], "--dump-json")) {
         return dumpJsonMode(argv[2], argc >= 4 ? argv[3] : "auto");
+    }
+    if (argc >= 2 && !std::strcmp(argv[1], "--ai-no-model")) {
+        return testAiDenoiseEnabledWithoutModel(SONY2FUJI_TEST_FIXTURES_DIR);
     }
 
     testInvalidArguments();
