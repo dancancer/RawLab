@@ -109,7 +109,7 @@ Popup {
             Text {
                 objectName: "photoContentChangedTitle"
                 Layout.fillWidth: true
-                text: (root.photoId && root.photoId.decisionDialogBatch)
+                text: (root.photoId && root.photoId.decisionDialogBatch && root.photoId.decisionBatchCount > 1)
                     ? root.controller.trKey("有 {0} 张照片的内容变了").replace("{0}", String(root.photoId.decisionBatchCount))
                     : root.controller.trKey("沿用之前的调整？")
                 color: "#f3f4f8"
