@@ -48,7 +48,7 @@ public partial class MainWindow
         Deactivated += (_, _) =>
         {
             if (inspectorController.QuickPreset.Phase == QuickPresetPhase.Preparing) CancelQuickPreset();
-            if (workspaceController.PreservingUpdateNavigation) return;
+            if (workspaceController.PreservingUpdateNavigation || unsavedDeparturePromptActive || documentController.Closing) return;
             if (!OwnedWindows.OfType<AdjustmentPresetLibraryDialog>().Any(window => window.IsVisible)) CancelParameterInputs();
             CancelEditGesture();
             EnqueueSaveEdits();
@@ -272,6 +272,7 @@ public partial class MainWindow
 
     private void SetSaveNotice(string key, string detail, bool failed)
     {
+        lastSaveFailureDetail = failed ? detail : null;
         documentController.SaveNoticeKey = key;
         SaveState.Text = Loc.Text(key);
         SaveState.ToolTip = detail;

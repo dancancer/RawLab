@@ -822,6 +822,7 @@ struct EditorView: View {
     }
 
     private func cleanupAndSaveBeforeBackgroundOrTermination() {
+        if model.unsavedDeparturePromptActive { return }
         if model.quickPresetState.isPreparing { model.cancelQuickPreset() }
         model.cancelHSLTarget()
         model.cancelCurveTarget()
