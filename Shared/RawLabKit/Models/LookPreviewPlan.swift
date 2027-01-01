@@ -211,10 +211,6 @@ public struct LookPreviewCache<Image> {
         entries[item] != nil
     }
 
-    public func isStale(_ item: LookPreviewItemID) -> Bool {
-        entries[item]?.stale == true
-    }
-
     public func hasFailed(_ item: LookPreviewItemID) -> Bool {
         switch item.domain {
         case .masterRecipe: return failedMasterRecipeIDs.contains(item.itemID)

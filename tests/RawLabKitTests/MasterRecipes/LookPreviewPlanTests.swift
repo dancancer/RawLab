@@ -273,11 +273,9 @@ final class LookPreviewPlanTests: XCTestCase {
         XCTAssertTrue(cache.syncMasterRecipeKey(recipeKey2))
         for id in visibleFilms {
             XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .film, itemID: id)), "old-\(id)")
-            XCTAssertTrue(cache.isStale(LookPreviewItemID(domain: .film, itemID: id)))
         }
         for id in visibleRecipes {
             XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .masterRecipe, itemID: id)), "old-\(id)")
-            XCTAssertTrue(cache.isStale(LookPreviewItemID(domain: .masterRecipe, itemID: id)))
         }
 
         let pendingFilms = cache.pendingIDs(
@@ -302,7 +300,16 @@ final class LookPreviewPlanTests: XCTestCase {
         // 算好一张替换一张，其余仍保留旧图
         XCTAssertTrue(cache.acceptFilm("new-film-1", for: "film-1", generation: cache.filmGeneration, key: filmKey2))
         XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .film, itemID: "film-1")), "new-film-1")
-        XCTAssertFalse(cache.isStale(LookPreviewItemID(domain: .film, itemID: "film-1")))
+        XCTAssertFalse(
+            cache.pendingIDs(
+                for: .film,
+                masterPanelVisible: false,
+                filmPanelVisible: true,
+                orderedFilmIDs: orderedFilms,
+                visibleFilmIDs: visibleFilms,
+                filmNeighborPadding: 0
+            ).contains("film-1")
+        )
         XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .film, itemID: "film-2")), "old-film-2")
 
         XCTAssertTrue(cache.acceptMasterRecipe(
@@ -323,7 +330,6 @@ final class LookPreviewPlanTests: XCTestCase {
         // 被取消的渲染不算失败：cancelInFlight 后旧图仍在且继续排在待算队列中
         cache.cancelInFlight()
         XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .film, itemID: "film-2")), "old-film-2")
-        XCTAssertTrue(cache.isStale(LookPreviewItemID(domain: .film, itemID: "film-2")))
         let pendingAfterCancel = cache.pendingIDs(
             for: .film,
             masterPanelVisible: false,
