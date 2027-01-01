@@ -336,6 +336,7 @@ void DevelopController::startExport(
 
     ++pendingExports_;
     exporting_ = true;
+    if (lookPreviews_) lookPreviews_->onBusyWorkStarted();
     if (agent_) agent_->clearStatusNotice();
     exportStatusMessage_ = trKey(QStringLiteral("正在导出…"));
     emit exportStateChanged();
@@ -364,6 +365,7 @@ void DevelopController::handleExportFinished(
     }
     emit exportStateChanged();
     emit exportFinished(success, outputPath, exportStatusMessage_);
+    if (!exporting_ && lookPreviews_) lookPreviews_->onEditorIdle();
 }
 
 void DevelopController::toggleFitActual() {
@@ -522,12 +524,11 @@ void DevelopController::attachViewport(RawViewportItem* viewport) {
 }
 
 void DevelopController::scheduleRender(bool interactive, bool allowProgressiveStage1) {
-    if (!hasPhoto_ || !worker_) {
-        return;
-    }
+    if (!hasPhoto_ || !worker_) return;
     viewportNeedsCroppedRender_ = false;
     prefetchTimer_.stop();
     clearDetailRoiOverlay();
+    if (lookPreviews_) lookPreviews_->onMainRenderScheduled(interactive);
     ++paramEpoch_;
     setErrorMessage({});
     if (!ai_->syncForRender()) {
@@ -712,14 +713,13 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
             localTools_->maskOverlayRequestedPhotoEpoch() != photoEpoch_) {
             localTools_->requestMaskOverlayRefresh(false);
         }
+        if (lookPreviews_) lookPreviews_->onMainFrameSettled();
         scheduleAdjacentPrefetch();
     }
 }
 
 void DevelopController::handleWorkerError(uint64_t photoEpoch, uint64_t paramEpoch, const QString& message) {
-    if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) {
-        return;
-    }
+    if (photoEpoch != photoEpoch_ || paramEpoch < paramEpoch_) return;
     settlingEpoch_ = 0u;
     neutralComparePending_ = false;
     setBusy(false);

@@ -81,6 +81,13 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/CatalogModels.cpp
     Bridge/Recipes/MasterRecipeHelpers.h
     Bridge/Recipes/MasterRecipeHelpers.cpp
+    Bridge/Recipes/LookPreviewCache.h
+    Bridge/Recipes/LookPreviewCache.cpp
+    Bridge/Recipes/LookPreviewController.h
+    Bridge/Recipes/LookPreviewController.cpp
+    Bridge/Recipes/LookPreviewImageItem.h
+    Bridge/Recipes/LookPreviewImageItem.cpp
+    Bridge/Recipes/DevelopWorker+LookPreviews.cpp
     Bridge/CanonicalRecipeBuilder.cpp
     Bridge/EditHistoryLedger.h
     Bridge/EditHistoryLedger.cpp
@@ -334,6 +341,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Camera"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/ObjectMask"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Recipes"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/SubjectMask"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Updates"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"

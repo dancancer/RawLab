@@ -7,6 +7,7 @@
 #include "EditStoreBridge.h"
 #include "LocalTools/LocalToolsController.h"
 #include "Loupe/LoupeController.h"
+#include "Recipes/LookPreviewController.h"
 #include "Workflow/WorkflowController.h"
 #include "../Agent/AgentController.h"
 #include "../Viewport/HistogramItem.h"
@@ -222,6 +223,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(rawlab::LoupeController* loupe READ loupe CONSTANT)
     Q_PROPERTY(rawlab::AgentController* agent READ agent CONSTANT)
     Q_PROPERTY(rawlab::AiDenoiseController* ai READ ai CONSTANT)
+    Q_PROPERTY(rawlab::LookPreviewController* lookPreviews READ lookPreviews CONSTANT)
     Q_PROPERTY(double zoomScale READ zoomScale WRITE setZoomScale NOTIFY viewChanged)
     Q_PROPERTY(bool fitMode READ fitMode NOTIFY viewChanged)
     Q_PROPERTY(double panX READ panX NOTIFY viewChanged)
@@ -299,11 +301,9 @@ public:
     bool effectsGroupModified() const noexcept; bool geometryGroupModified() const noexcept;
     bool localMasksModified() const noexcept { return !state_.params.localMasks.isDefault(); }
     bool spotHealModified() const noexcept { return !state_.params.spotHeal.isDefault(); }
-    LocalToolsController* localTools() const noexcept { return localTools_.get(); }
-    WorkflowController* workflow() const noexcept { return workflow_.get(); }
-    LoupeController* loupe() const noexcept { return loupe_.get(); }
-    AgentController* agent() const noexcept { return agent_.get(); }
-    AiDenoiseController* ai() const noexcept { return ai_.get(); }
+    LocalToolsController* localTools() const noexcept { return localTools_.get(); } WorkflowController* workflow() const noexcept { return workflow_.get(); }
+    LoupeController* loupe() const noexcept { return loupe_.get(); } AgentController* agent() const noexcept { return agent_.get(); }
+    AiDenoiseController* ai() const noexcept { return ai_.get(); } LookPreviewController* lookPreviews() const noexcept { return lookPreviews_.get(); }
     bool geometryModified() const noexcept; bool cropModified() const noexcept;
     bool perspectiveModified() const noexcept; bool lensCorrectionModified() const noexcept;
     bool defringeModified() const noexcept; bool supportsLensProfileCorrection() const noexcept;
@@ -652,7 +652,7 @@ signals:
 
 private:
     friend class LocalToolsController; friend class LoupeController; friend class WorkflowController;
-    friend class AgentController; friend class AiDenoiseController;
+    friend class AgentController; friend class AiDenoiseController; friend class LookPreviewController;
     static QString backendToString(int backend);
     void scheduleRender(bool interactive, bool allowProgressiveStage1 = false);
     void scheduleNeutralCompareRender();
@@ -695,12 +695,10 @@ private:
     void commitGeometryChange(bool interactive, bool cropBoxOnly);
     void exitCropToolInternal(bool renderCroppedIfNeeded);
 
-    std::unique_ptr<DevelopWorker> worker_;
-    std::unique_ptr<LocalToolsController> localTools_;
-    std::unique_ptr<WorkflowController> workflow_;
-    std::unique_ptr<LoupeController> loupe_;
-    std::unique_ptr<AgentController> agent_;
-    std::unique_ptr<AiDenoiseController> ai_;
+    std::unique_ptr<DevelopWorker> worker_; std::unique_ptr<LocalToolsController> localTools_;
+    std::unique_ptr<WorkflowController> workflow_; std::unique_ptr<LoupeController> loupe_;
+    std::unique_ptr<AgentController> agent_; std::unique_ptr<AiDenoiseController> ai_;
+    std::unique_ptr<LookPreviewController> lookPreviews_;
     QPointer<RawViewportItem> viewport_;
     QMetaObject::Connection vpDmabufCapConn_;
     QMetaObject::Connection vpDmabufFailConn_;

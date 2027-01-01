@@ -55,6 +55,9 @@ Window {
     onClosing: function(close) { close.accepted = cameraLayer.allowClose() }
 
     onActiveChanged: {
+        if (developController.lookPreviews) {
+            developController.lookPreviews.setWindowActive(active)
+        }
         if (active && developController.agent) {
             developController.agent.markWindowActive()
         } else if (!active) {

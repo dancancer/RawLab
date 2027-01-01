@@ -1,0 +1,122 @@
+#pragma once
+
+#include "LookPreviewCache.h"
+#include "../DevelopWorker.h"
+
+#include <QImage>
+#include <QObject>
+#include <QSet>
+#include <QString>
+#include <QStringList>
+#include <QTimer>
+#include <QtQml/qqmlregistration.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <unordered_set>
+
+namespace rawlab {
+
+class DevelopController;
+
+// 外观与大师配方实时小图控制器：负责可视项优先级、单槽串行调度、主画面让路、
+// 失焦/收起/换照暂停与有界 LRU 缓存。
+class LookPreviewController : public QObject {
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Owned by DevelopController")
+
+    Q_PROPERTY(bool panelVisible READ panelVisible WRITE setPanelVisible NOTIFY stateChanged)
+    Q_PROPERTY(bool recipesExpanded READ recipesExpanded WRITE setRecipesExpanded NOTIFY stateChanged)
+    Q_PROPERTY(bool bundledExpanded READ bundledExpanded WRITE setBundledExpanded NOTIFY stateChanged)
+    Q_PROPERTY(bool windowActive READ windowActive WRITE setWindowActive NOTIFY stateChanged)
+
+public:
+    explicit LookPreviewController(DevelopController* owner);
+    ~LookPreviewController() override;
+
+    bool panelVisible() const noexcept { return panelVisible_; }
+    bool recipesExpanded() const noexcept { return recipesExpanded_; }
+    bool bundledExpanded() const noexcept { return bundledExpanded_; }
+    bool windowActive() const noexcept { return windowActive_; }
+
+    Q_INVOKABLE void setPanelVisible(bool visible);
+    Q_INVOKABLE void setRecipesExpanded(bool expanded);
+    Q_INVOKABLE void setBundledExpanded(bool expanded);
+    Q_INVOKABLE void setWindowActive(bool active);
+    Q_INVOKABLE void setVisibleMasterRecipeIds(const QStringList& ids);
+    Q_INVOKABLE void setVisibleBundledLookIds(const QStringList& ids);
+    Q_INVOKABLE void clearForMemoryPressure();
+    Q_INVOKABLE void invalidateBundledLook(const QString& lookId);
+    Q_INVOKABLE void invalidateMasterRecipe(const QString& recipeId);
+
+    QImage liveImage(LookPreviewDomain domain, const QString& itemId) const;
+    bool hasLiveImage(LookPreviewDomain domain, const QString& itemId) const;
+
+    // 供 DevelopController 在生命周期与渲染事件中联动。
+    void onPhotoClearedOrSwitched();
+    void onMainRenderScheduled(bool interactive);
+    void onMainFrameSettled();
+    void onBusyWorkStarted();
+    void onEditorIdle();
+    void onCatalogChanged();
+    void onDisplayColorChanged();
+    void handleWorkerResult(const LookPreviewResult& result);
+
+    // 供测试与性能基准直接检查队列、上限与缓存状态。
+    bool isRunning() const noexcept { return activeRequestId_ != 0u; }
+    size_t cachedCount() const noexcept { return cache_.totalCount(); }
+    size_t cachedCount(LookPreviewDomain domain) const noexcept { return cache_.domainCount(domain); }
+    size_t maxCachedEntries() const noexcept { return cache_.maxEntries(); }
+    void setMaxCachedEntries(size_t maxEntries);
+    void setRefreshDebounceMs(int ms);
+    void setNeighborPadding(int padding);
+    QStringList pendingMasterRecipeIds() const;
+    QStringList pendingBundledLookIds() const;
+    void scheduleActivePreviews(bool immediate);
+    void pumpNext();
+
+signals:
+    void stateChanged();
+    void previewUpdated(int domain, const QString& itemId);
+    void previewsReset();
+
+private:
+    QString currentSourceId() const;
+    std::optional<std::pair<double, double>> currentAsShotWb() const;
+    DisplayColorPipelineConfig currentColorPipeline() const;
+    std::optional<LookPreviewBaselineKey> currentKey(LookPreviewDomain domain) const;
+    QStringList orderedMasterRecipeIds() const;
+    QStringList orderedBundledLookIds() const;
+    std::unordered_set<LookPreviewItemId, LookPreviewItemIdHash> protectedVisibleItems() const;
+
+    bool isDomainPanelActive(LookPreviewDomain domain) const noexcept;
+    bool canPump() const;
+    void cancelInFlightWork();
+    void syncDomainKeys(bool onlyActive);
+    void schedulePump(bool immediate);
+
+    DevelopController* owner_ = nullptr;
+    LookPreviewCache cache_;
+    QTimer debounceTimer_;
+    int debounceMs_ = LookPreviewPlan::kRefreshDebounceMs;
+    int neighborPadding_ = LookPreviewPlan::kDefaultNeighborPadding;
+
+    bool panelVisible_ = false;
+    bool recipesExpanded_ = true;
+    bool bundledExpanded_ = true;
+    bool windowActive_ = true;
+
+    QSet<QString> visibleMasterRecipeIds_;
+    QSet<QString> visibleBundledLookIds_;
+
+    uint64_t nextRequestId_ = 0u;
+    uint64_t activeRequestId_ = 0u;
+    uint64_t cancelEpoch_ = 0u;
+    bool activeHasMaster_ = false;
+    std::optional<LookPreviewBaselineKey> activeJobKey_;
+    uint64_t activeJobGeneration_ = 0u;
+};
+
+}  // namespace rawlab
