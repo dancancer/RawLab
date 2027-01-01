@@ -558,6 +558,11 @@ final class EditorModel {
         try $0.prepare(payload: $1, targets: $2, action: .preset)
     }
     @ObservationIgnored var confirmUnusableRecordReset: ((URL, String) -> Bool)?
+    @ObservationIgnored var confirmContentChangedDecision: ((URL) -> PhotoContentChangedDecision?)?
+    @ObservationIgnored var confirmBatchContentChangedDecision: ((Int, [URL]) -> Bool?)?
+    @ObservationIgnored var isCloudOnlyPhoto: (URL) -> Bool = EditorModel.defaultIsCloudOnlyPhoto
+    @ObservationIgnored var materializeCloudOnlyPhoto: (URL) throws -> Void = EditorModel.defaultMaterializeCloudOnlyPhoto
+    @ObservationIgnored var collectionExportCancelFlag: BatchContentCheckCancelFlag?
     // 保存失败时关闭窗口、退出程序或切换照片的确认框钩子（供测试拦截）
     @ObservationIgnored var confirmDiscardUnsavedChanges: ((_ confirmTitle: String, _ reason: String?) -> Bool)?
     @ObservationIgnored var unsavedDeparturePromptActive = false
@@ -740,9 +745,12 @@ final class EditorModel {
         }
         consumeEditStoreRecoveryNotice()
         store.startDailyBackup()
+        store.setPhotoIdentityBackfillPaused(exporting)
+        store.startPhotoIdentityBackfill()
     }
 
     deinit {
+        editStore?.stopPhotoIdentityBackfill()
         aiModelStateCancellable?.cancel()
         aiModelAccessCancellable?.cancel()
         memoryPressureSource?.cancel()

@@ -194,6 +194,8 @@ extension EditorModel {
     }
 
     func cancelCollectionExportPreparation() {
+        collectionExportCancelFlag?.cancel()
+        collectionExportCancelFlag = nil
         collectionExportGeneration = UUID()
         collectionExportPreparing = false; collectionExportReview = nil; collectionExportError = nil
     }
@@ -219,51 +221,61 @@ extension EditorModel {
             let generation = collectionExportGeneration, source = sourceRevision, revision = editRevision
             let prepare = prepareCollectionExportOperation
             let session = try requireAdjustmentSession(), journal = batchJournal
+            let cancelFlag = BatchContentCheckCancelFlag()
+            collectionExportCancelFlag = cancelFlag
+            let targetURLs = input.selection.compactMap { id -> URL? in
+                guard !skipping.contains(id), let photo = input.photos[id], photo.url != input.activeFile else { return nil }
+                return photo.url
+            }
             collectionExportPreparing = true
-            collectionExportQueue.async { [weak self] in
-                let result: Result<(MacCollectionExportReview, MacFrozenCollectionExport?), Error> = Result { try prepare(input) }.flatMap { review in
-                    guard review.ready else { return .success((review, nil)) }
-                    return Result { try MacCollectionExportFreeze(session: session, drafts: input.drafts,
-                        activeFile: input.activeFile, activeRevision: input.activeRevision, journal: journal,
-                        observeStage: observeFreezeStage).freeze(review) }.map { (review, Optional($0)) }
-                }
-                DispatchQueue.main.async {
-                    guard let self, self.collectionExportGeneration == generation else {
-                        Self.releaseFrozenLooks(result)
-                        return
+            resolveBatchContentChangedIfNeeded(urls: targetURLs, on: collectionExportQueue, isCancelled: { cancelFlag.isCancelled }) { [weak self] in
+                guard let self, self.collectionExportGeneration == generation, !cancelFlag.isCancelled else { return }
+                self.collectionExportQueue.async { [weak self] in
+                    let result: Result<(MacCollectionExportReview, MacFrozenCollectionExport?), Error> = Result { try prepare(input) }.flatMap { review in
+                        guard review.ready else { return .success((review, nil)) }
+                        return Result { try MacCollectionExportFreeze(session: session, drafts: input.drafts,
+                            activeFile: input.activeFile, activeRevision: input.activeRevision, journal: journal,
+                            observeStage: observeFreezeStage).freeze(review) }.map { (review, Optional($0)) }
                     }
-                    self.collectionExportPreparing = false
-                    _ = self.editStore?.flushPendingCommits()
-                    guard self.sourceRevision == source, self.editRevision == revision,
-                          self.batchSelection.targets() == input.selection else {
-                        Self.releaseFrozenLooks(result)
-                        self.collectionExportReview = nil
-                        self.collectionExportError = self.adjustmentErrorMessage(AdjustmentCommitError.expired)
-                        return
-                    }
-                    switch result {
-                    case .failure(let error):
-                        self.collectionExportReview = nil
-                        self.collectionExportError = self.adjustmentErrorMessage(error)
-                    case .success((let review, nil)):
-                        self.collectionExportReview = review
-                    case .success((let review, let frozen?)):
-                        self.collectionExportReview = review
-                        do {
-                            guard review.snapshots.allSatisfy({ !self.collectionHasDraft($0.photo.id)
-                                    && session.editGeneration(for: $0.photo.url) == $0.editGeneration }) else { throw AdjustmentCommitError.expired }
-                            guard !self.collectionExportBlockedByTask else {
-                                throw RenderError.failed(L10n.text("请先完成或关闭现有批量任务。"))
-                            }
-                            let job = try self.attachFrozenCollectionExport(frozen, snapshots: review.snapshots)
+                    DispatchQueue.main.async {
+                        guard let self, self.collectionExportGeneration == generation else {
+                            Self.releaseFrozenLooks(result)
+                            return
+                        }
+                        self.collectionExportCancelFlag = nil
+                        self.collectionExportPreparing = false
+                        _ = self.editStore?.flushPendingCommits()
+                        guard self.sourceRevision == source, self.editRevision == revision,
+                              self.batchSelection.targets() == input.selection else {
+                            Self.releaseFrozenLooks(result)
                             self.collectionExportReview = nil
-                            self.collectionExportError = nil
-                            _ = self.batch?.start()
-                            completed(job.id)
-                        } catch {
-                            Self.releaseFrozenLooks(.success((review, frozen)))
+                            self.collectionExportError = self.adjustmentErrorMessage(AdjustmentCommitError.expired)
+                            return
+                        }
+                        switch result {
+                        case .failure(let error):
                             self.collectionExportReview = nil
                             self.collectionExportError = self.adjustmentErrorMessage(error)
+                        case .success((let review, nil)):
+                            self.collectionExportReview = review
+                        case .success((let review, let frozen?)):
+                            self.collectionExportReview = review
+                            do {
+                                guard review.snapshots.allSatisfy({ !self.collectionHasDraft($0.photo.id)
+                                        && session.editGeneration(for: $0.photo.url) == $0.editGeneration }) else { throw AdjustmentCommitError.expired }
+                                guard !self.collectionExportBlockedByTask else {
+                                    throw RenderError.failed(L10n.text("请先完成或关闭现有批量任务。"))
+                                }
+                                let job = try self.attachFrozenCollectionExport(frozen, snapshots: review.snapshots)
+                                self.collectionExportReview = nil
+                                self.collectionExportError = nil
+                                _ = self.batch?.start()
+                                completed(job.id)
+                            } catch {
+                                Self.releaseFrozenLooks(.success((review, frozen)))
+                                self.collectionExportReview = nil
+                                self.collectionExportError = self.adjustmentErrorMessage(error)
+                            }
                         }
                     }
                 }
