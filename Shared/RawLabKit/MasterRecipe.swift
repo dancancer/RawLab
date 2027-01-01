@@ -117,6 +117,10 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
 
     public var title: String { L10n.text(name) }
     public var isRetired: Bool { retired == true }
+    /// 是否依赖 RawLab Analog 扩展（物理柔光镜或胶片乳剂）；未安装扩展时跳过实时小图渲染。
+    public var requiresAnalog: Bool {
+        opticalDiffusion?.enabled == true || filmEmulsion?.enabled == true
+    }
     public var overlay: MasterRecipeOverlay { MasterRecipeOverlay(recipe: self) }
 
     public var migrationDefaults: LegacyDefaults {
