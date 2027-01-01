@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import RawLabLinux
 
-Rectangle {
+ColumnLayout {
     id: root
     objectName: "maskComponentEditor"
     required property var controller
@@ -13,68 +13,47 @@ Rectangle {
     readonly property var comp: lt ? lt.selectedComponent : ({})
     readonly property int kind: comp && comp.kind !== undefined ? comp.kind : -1
 
-    implicitHeight: col.implicitHeight + 20
-    radius: 6
-    color: "#22242a"
-    border.width: 1
-    border.color: "#383a42"
+    spacing: 8
 
-    ColumnLayout {
-        id: col
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: 10
-        spacing: 8
+    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
-        RowLayout {
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 6
+
+        Text {
             Layout.fillWidth: true
-            spacing: 6
+            Layout.preferredWidth: 0
+            text: root.controller.trKey("组件参数")
+            color: Theme.foreground
+            font.pixelSize: Theme.bodySize
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+        }
 
-            Text {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 0
-                text: root.controller.trKey("组件参数")
-                color: "#eeeef2"
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-            }
-
-            Row {
-                spacing: 3
-                Repeater {
-                    model: [
-                        { op: 0, sym: "+" },
-                        { op: 1, sym: "−" },
-                        { op: 2, sym: "∩" }
-                    ]
-                    delegate: Button {
-                        required property var modelData
-                        implicitWidth: 24
-                        implicitHeight: 20
-                        focusPolicy: Qt.NoFocus
-                        readonly property bool active: root.comp && root.comp.op === modelData.op
-                        onClicked: root.lt.setComponentOp(root.layerIdx, root.compIdx, modelData.op)
-                        contentItem: Text {
-                            text: modelData.sym
-                            color: parent.active ? "#252110" : "#d0d0dc"
-                            font.family: "monospace"
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        background: Rectangle {
-                            radius: 3
-                            color: parent.active ? "#f2ce48" : "#1c1e24"
-                            border.width: 1
-                            border.color: parent.active ? "#f2ce48" : "#3a3c45"
-                        }
-                    }
+        Row {
+            spacing: 3
+            Repeater {
+                model: [
+                    { op: 0, sym: "+" },
+                    { op: 1, sym: "−" },
+                    { op: 2, sym: "∩" }
+                ]
+                delegate: FlatButton {
+                    required property var modelData
+                    implicitWidth: 26
+                    implicitHeight: 22
+                    leftPadding: 0
+                    rightPadding: 0
+                    compact: true
+                    monospace: true
+                    selected: root.comp && root.comp.op === modelData.op
+                    text: modelData.sym
+                    onClicked: root.lt.setComponentOp(root.layerIdx, root.compIdx, modelData.op)
                 }
             }
         }
+    }
 
         ParameterRow {
             Layout.fillWidth: true
@@ -195,50 +174,24 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 4
 
-                Button {
+                FlatButton {
                     objectName: "brushPaintModeButton"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
-                    implicitHeight: 24
-                    focusPolicy: Qt.NoFocus
-                    readonly property bool selected: root.lt && !root.lt.brushErase
+                    compact: true
+                    selected: root.lt && !root.lt.brushErase
+                    text: root.controller.trKey("绘制")
                     onClicked: root.lt.setBrushErase(false)
-                    contentItem: Text {
-                        text: root.controller.trKey("绘制")
-                        color: parent.selected ? "#252110" : "#d8d8e2"
-                        font.pixelSize: 11
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.selected ? "#f2ce48" : "#1c1e24"
-                        border.width: 1
-                        border.color: parent.selected ? "#f2ce48" : "#3c3e47"
-                    }
                 }
 
-                Button {
+                FlatButton {
                     objectName: "brushEraseModeButton"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
-                    implicitHeight: 24
-                    focusPolicy: Qt.NoFocus
-                    readonly property bool selected: root.lt && root.lt.brushErase
+                    compact: true
+                    selected: root.lt && root.lt.brushErase
+                    text: root.controller.trKey("擦除")
                     onClicked: root.lt.setBrushErase(true)
-                    contentItem: Text {
-                        text: root.controller.trKey("擦除")
-                        color: parent.selected ? "#252110" : "#d8d8e2"
-                        font.pixelSize: 11
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.selected ? "#f2ce48" : "#1c1e24"
-                        border.width: 1
-                        border.color: parent.selected ? "#f2ce48" : "#3c3e47"
-                    }
                 }
             }
 
@@ -329,31 +282,14 @@ Rectangle {
             spacing: 6
             readonly property var lr: (root.comp && root.comp.luminanceRange) ? root.comp.luminanceRange : ({ low: 0.55, high: 1.0, lowFeather: 0.12, highFeather: 0.05 })
 
-            Button {
+            FlatButton {
                 objectName: "lumaEyedropperButton"
                 Layout.fillWidth: true
-                implicitHeight: 26
-                focusPolicy: Qt.NoFocus
-                readonly property bool active: root.lt && root.lt.rangeEyedropperActive
+                compact: true
+                selected: root.lt && root.lt.rangeEyedropperActive
+                iconKind: "Eyedropper"
+                text: root.controller.trKey("画布吸管采样")
                 onClicked: root.lt.setRangeEyedropperActive(!root.lt.rangeEyedropperActive)
-                contentItem: RowLayout {
-                    spacing: 5
-                    EditorIcon { Layout.preferredWidth: 13; Layout.preferredHeight: 13; kind: "Eyedropper"; color: parent.parent.active ? "#252110" : "#d8d8e2" }
-                    Text {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 0
-                        text: root.controller.trKey("画布吸管采样")
-                        color: parent.parent.active ? "#252110" : "#eeeef2"
-                        font.pixelSize: 11
-                        elide: Text.ElideRight
-                    }
-                }
-                background: Rectangle {
-                    radius: 4
-                    color: parent.active ? "#f2ce48" : (parent.hovered ? "#343740" : "#1c1e24")
-                    border.width: 1
-                    border.color: parent.active ? "#f2ce48" : "#3c3e47"
-                }
             }
 
             ParameterRow {
@@ -447,32 +383,15 @@ Rectangle {
                     border.color: "#eeeef2"
                 }
 
-                Button {
+                FlatButton {
                     objectName: "colorEyedropperButton"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
-                    implicitHeight: 26
-                    focusPolicy: Qt.NoFocus
-                    readonly property bool active: root.lt && root.lt.rangeEyedropperActive
+                    compact: true
+                    selected: root.lt && root.lt.rangeEyedropperActive
+                    iconKind: "Eyedropper"
+                    text: root.controller.trKey("画布吸管采样")
                     onClicked: root.lt.setRangeEyedropperActive(!root.lt.rangeEyedropperActive)
-                    contentItem: RowLayout {
-                        spacing: 5
-                        EditorIcon { Layout.preferredWidth: 13; Layout.preferredHeight: 13; kind: "Eyedropper"; color: parent.parent.active ? "#252110" : "#d8d8e2" }
-                        Text {
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 0
-                            text: root.controller.trKey("画布吸管采样")
-                            color: parent.parent.active ? "#252110" : "#eeeef2"
-                            font.pixelSize: 11
-                            elide: Text.ElideRight
-                        }
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.active ? "#f2ce48" : (parent.hovered ? "#343740" : "#1c1e24")
-                        border.width: 1
-                        border.color: parent.active ? "#f2ce48" : "#3c3e47"
-                    }
                 }
             }
 
@@ -596,5 +515,4 @@ Rectangle {
                 }
             }
         }
-    }
 }
