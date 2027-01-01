@@ -538,7 +538,6 @@ final class EditorModel {
     @ObservationIgnored var filmPreviewPanelVisible = false
     @ObservationIgnored var orderedFilmPreviewIDs: [String] = []
     @ObservationIgnored var visibleFilmPreviewIDs: Set<String> = []
-    @ObservationIgnored var filmPreviewNeighborPadding: Int = LookPreviewPlan.defaultFilmNeighborPadding
     @ObservationIgnored var lookPreviewInspectorVisible = true
     @ObservationIgnored var lookPreviewAppActive = true
     @ObservationIgnored var lookPreviewDebounce: DispatchWorkItem?

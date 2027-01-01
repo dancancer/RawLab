@@ -20,14 +20,34 @@ private func waitForEditorIdle(_ model: EditorModel, _ label: String, timeout: T
                 "\(label): busy=\(model.busy) error=\(String(describing: model.error)) result=\(model.result != nil)")
 }
 
+private func pendingFilmPreviewIDs(_ model: EditorModel) -> [String] {
+    model.lookPreviewCache.pendingIDs(
+        for: .film,
+        masterPanelVisible: false,
+        filmPanelVisible: model.filmPreviewPanelVisible && model.lookPreviewInspectorVisible,
+        orderedFilmIDs: model.orderedFilmPreviewIDs,
+        visibleFilmIDs: model.visibleFilmPreviewIDs,
+        isFilmEligible: { model.isFilmPreviewEligible($0) }
+    )
+}
+
+private func pendingMasterRecipePreviewIDs(_ model: EditorModel) -> [String] {
+    model.lookPreviewCache.pendingIDs(
+        for: .masterRecipe,
+        masterPanelVisible: model.masterRecipePreviewPanelVisible && model.lookPreviewInspectorVisible,
+        visibleMasterRecipeIDs: model.visibleMasterRecipePreviewIDs,
+        filmPanelVisible: false
+    )
+}
+
 private func waitForLookPreviewsToSettle(_ model: EditorModel, timeout: TimeInterval = 30) {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         if !model.lookPreviewRunning &&
            model.lookPreviewDebounce == nil &&
-           model.filmPreviewQueueIDs.isEmpty &&
-           model.masterRecipePreviewQueue.isEmpty &&
+           pendingFilmPreviewIDs(model).isEmpty &&
+           pendingMasterRecipePreviewIDs(model).isEmpty &&
            !model.busy {
             break
         }
@@ -157,7 +177,7 @@ private func loadTestFilms(rootDir: URL) -> [Film] {
     return list
 }
 
-private func checkLifecyclePriorityCapAndAnalog(dir: URL, bayerDNG: URL, testFilms: [Film]) throws {
+private func checkLifecyclePriorityCapAndErrors(dir: URL, bayerDNG: URL, testFilms: [Film]) throws {
     let photoA = dir.appendingPathComponent("lifecycle-a.dng")
     let photoB = dir.appendingPathComponent("lifecycle-b.dng")
     try FileManager.default.copyItem(at: bayerDNG, to: photoA)
@@ -169,27 +189,20 @@ private func checkLifecyclePriorityCapAndAnalog(dir: URL, bayerDNG: URL, testFil
         batchDirectory: dir.appendingPathComponent("life-batch", isDirectory: true)
     )
     model.updatePreviewLongEdge(800)
-    // 构造足够多的外观：包含 1 个需要 Analog 的外观 + 1 个损坏不可读外观
+    // 包含 1 个损坏不可读外观，验证静默退回占位且不死循环
     let missingURL = dir.appendingPathComponent("nonexistent.cube")
-    let analogFilm = Film(
-        name: "Analog Only Film",
-        url: testFilms[0].url,
-        managedID: "analog-only-test",
-        requiresAnalog: true
-    )
     let brokenFilm = Film(
         name: "Broken Film",
         url: missingURL,
         managedID: "broken-film-test"
     )
-    model.films = [analogFilm, brokenFilm] + testFilms
+    model.films = [brokenFilm] + testFilms
     let orderedIDs = [LookPreviewPlan.neutralFilmItemID] + model.films.map(\.id)
     try checkLP(orderedIDs.count >= 20, "expected >= 20 film items for window/cap test, got \(orderedIDs.count)")
 
     model.open(photoA)
     try waitForEditorIdle(model, "open photoA")
     model.setFilmPreviewCatalog(orderedIDs)
-    model.filmPreviewNeighborPadding = 3
 
     // 1. 看不见的不算：没有可见卡片时，即使面板打开也不渲染
     model.setFilmPreviewPanelVisible(true)
@@ -197,7 +210,7 @@ private func checkLifecyclePriorityCapAndAnalog(dir: URL, bayerDNG: URL, testFil
     try checkLP(model.filmPreviews.isEmpty, "when no film card is visible, 0 previews should render (got \(model.filmPreviews.count))")
 
     // 2. 应用进后台 / 拖滑杆 / 放大查看（detailLoading）时都不抢渲染
-    let visibleIDs = Array(orderedIDs.prefix(6)) // ["", analogFilm, brokenFilm, testFilms[0], testFilms[1], testFilms[2]]
+    let visibleIDs = Array(orderedIDs.prefix(6)) // ["", brokenFilm, testFilms[0], testFilms[1], testFilms[2], testFilms[3]]
     model.setLookPreviewAppActive(false)
     for id in visibleIDs { model.setFilmPreviewItemVisible(id, visible: true) }
     RunLoop.main.run(until: Date().addingTimeInterval(0.08))
@@ -219,9 +232,7 @@ private func checkLifecyclePriorityCapAndAnalog(dir: URL, bayerDNG: URL, testFil
                 "zoom detailLoading must block film previews")
     model.detailLoading = false
 
-    // 3. Analog 未安装时跳过 requiresAnalog 胶片；不可读胶片不报错、不死循环
-    EditorModel.analogAvailabilityOverride = false
-    defer { EditorModel.analogAvailabilityOverride = nil }
+    // 3. 不可读胶片不报错、不死循环；其余可见项正常出图且不重复解码 RAW
     let decodesBefore = model.queue.sync { model.engine?.rawDecodeCount ?? 0 }
     model.scheduleFilmPreviews(immediate: true)
     waitForLookPreviewsToSettle(model)
@@ -233,13 +244,12 @@ private func checkLifecyclePriorityCapAndAnalog(dir: URL, bayerDNG: URL, testFil
                 "visible neutral film preview must render")
     try checkLP(model.liveFilmPreview(for: testFilms[0].id) != nil && model.liveFilmPreview(for: testFilms[1].id) != nil,
                 "visible regular film previews must render")
-    try checkLP(model.liveFilmPreview(for: analogFilm.id) == nil,
-                "Analog-requiring film must be skipped when Analog is unavailable")
     try checkLP(model.liveFilmPreview(for: brokenFilm.id) == nil && model.error == nil,
                 "broken film must stay fallback without setting editor error")
 
-    // 可视区（0..5）+ 邻近（6..8）已算，远在可视区外的（>= 12）绝不算
-    for idx in 12..<orderedIDs.count {
+    // 可视区（0..5）+ 默认邻近（6..11）已算，远在可视区外的（>= 12）绝不算
+    let offscreenStart = visibleIDs.count + LookPreviewPlan.defaultFilmNeighborPadding
+    for idx in offscreenStart..<orderedIDs.count {
         try checkLP(model.filmPreviews[orderedIDs[idx]] == nil,
                     "offscreen film at index \(idx) must not be rendered")
     }
@@ -266,7 +276,6 @@ private func checkLifecyclePriorityCapAndAnalog(dir: URL, bayerDNG: URL, testFil
                 "film previews must re-render after user adjustment changes")
 
     // 6. 大师配方 + 胶片面板同时打开时共享同一缓存上限，不超出 maxEntries
-    EditorModel.analogAvailabilityOverride = true
     model.lookPreviewCache = LookPreviewCache<NSImage>(maxEntries: 14)
     model.setMasterRecipePreviewPanelVisible(true)
     for id in orderedIDs.prefix(12) { model.setFilmPreviewItemVisible(id, visible: true) }
@@ -293,7 +302,7 @@ private func checkLifecyclePriorityCapAndAnalog(dir: URL, bayerDNG: URL, testFil
     model.setMasterRecipePreviewPanelVisible(false)
     model.reclaimPreviewCaches(releaseEngine: true)
     model.queue.sync {}
-    print("PASS: LookPreviewChecks lifecycle/priority/window/cap/Analog/memory-pressure")
+    print("PASS: LookPreviewChecks lifecycle/priority/window/cap/errors/memory-pressure")
 }
 
 private func checkPixelFidelity(dir: URL, bayerDNG: URL, hdrHEIC: URL, testFilms: [Film]) throws {
@@ -638,8 +647,8 @@ private func checkStaleRetentionAndFallback(dir: URL, bayerDNG: URL, testFilms: 
         try checkLP(model.liveMasterRecipePreview(for: id) === oldRecipes[id],
                     "master recipe preview '\(id)' must keep showing old image after syncing updated baseline key")
     }
-    let pendingFilms = model.filmPreviewQueueIDs
-    let pendingRecipes = model.masterRecipePreviewQueue.map(\.id)
+    let pendingFilms = pendingFilmPreviewIDs(model)
+    let pendingRecipes = pendingMasterRecipePreviewIDs(model)
     try checkLP(Set(orderedIDs).isSubset(of: Set(pendingFilms)),
                 "pending film queue after parameter change must include all visible items")
     try checkLP(Set(visibleRecipes).isSubset(of: Set(pendingRecipes)),
@@ -671,8 +680,8 @@ private func checkStaleRetentionAndFallback(dir: URL, bayerDNG: URL, testFilms: 
     try checkLP(model.liveFilmPreview(for: neutralID) === beforeCancelNeutral &&
                 model.liveFilmPreview(for: testFilms[0].id) === beforeCancelFilm,
                 "cancelled re-render must keep showing old film previews instead of falling back to icon")
-    try checkLP(model.filmPreviewQueueIDs.contains(neutralID) &&
-                model.filmPreviewQueueIDs.contains(testFilms[0].id),
+    try checkLP(pendingFilmPreviewIDs(model).contains(neutralID) &&
+                pendingFilmPreviewIDs(model).contains(testFilms[0].id),
                 "cancelled re-render must remain pending for subsequent render")
     model.scheduleFilmPreviews(immediate: true)
     waitForLookPreviewsToSettle(model)
@@ -734,7 +743,7 @@ func runLookPreviewChecks(root: URL, rootDir: URL, bayerDNG: URL, hdrHEIC: URL) 
     let testFilms = loadTestFilms(rootDir: rootDir)
     try checkLP(testFilms.count >= 20, "expected >= 20 bundled/fixture LUTs, got \(testFilms.count)")
 
-    try checkLifecyclePriorityCapAndAnalog(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)
+    try checkLifecyclePriorityCapAndErrors(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)
     try checkStaleRetentionAndFallback(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)
     try checkPixelFidelity(dir: dir, bayerDNG: bayerDNG, hdrHEIC: hdrHEIC, testFilms: testFilms)
     try checkPerformance(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)

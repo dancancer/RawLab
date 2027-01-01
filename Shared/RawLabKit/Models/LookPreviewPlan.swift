@@ -383,7 +383,6 @@ public struct LookPreviewCache<Image> {
         orderedFilmIDs: [String] = [],
         visibleFilmIDs: Set<String> = [],
         filmNeighborPadding: Int = LookPreviewPlan.defaultFilmNeighborPadding,
-        analogAvailable: Bool = true,
         isFilmEligible: (String) -> Bool = { _ in true }
     ) -> LookPreviewItemID? {
         let masterPlan: (visible: [MasterRecipe], remaining: [MasterRecipe]) =
@@ -434,7 +433,6 @@ public struct LookPreviewCache<Image> {
         orderedFilmIDs: [String] = [],
         visibleFilmIDs: Set<String> = [],
         filmNeighborPadding: Int = LookPreviewPlan.defaultFilmNeighborPadding,
-        analogAvailable: Bool = true,
         isFilmEligible: (String) -> Bool = { _ in true }
     ) -> [String] {
         switch domain {

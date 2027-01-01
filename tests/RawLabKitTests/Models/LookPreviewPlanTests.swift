@@ -181,18 +181,17 @@ final class LookPreviewPlanTests: XCTestCase {
         XCTAssertNil(cache.masterRecipeKey)
     }
 
-    func testSharedSchedulerPrioritizesVisibleSkipsAnalogWhenUnavailableAndAvoidsFailureLoop() {
+    func testSharedSchedulerPrioritizesVisibleFiltersIneligibleAndAvoidsFailureLoop() {
         var cache = LookPreviewCache<String>(maxEntries: 24)
-        let filmKey = LookPreviewPlan.makeFilmKey(sourceID: "a.dng#1", settings: Adjustments(), isRaw: true, analogAvailable: false)!
+        let filmKey = LookPreviewPlan.makeFilmKey(sourceID: "a.dng#1", settings: Adjustments(), isRaw: true)!
         let recipeKey = MasterRecipePreviewPlan.makeKey(sourceID: "a.dng#1", settings: Adjustments(), isRaw: true)!
         cache.syncFilmKey(filmKey)
         cache.syncMasterRecipeKey(recipeKey)
 
-        let orderedFilms = ["", "film-1", "film-analog", "film-3", "film-4"]
-        let visibleFilms: Set<String> = ["film-1", "film-analog"]
+        let orderedFilms = ["", "film-1", "film-ineligible", "film-3", "film-4"]
+        let visibleFilms: Set<String> = ["film-1", "film-ineligible"]
         let visibleRecipes: Set<String> = [MasterRecipe.hamadaDaylightV2.id, MasterRecipe.iwonaFairyTale.id]
 
-        // 未装 Analog 时：film-analog 与 iwona_fairy_tale / billy_dinh_cinema 都会被跳过
         let first = cache.nextPendingItem(
             masterPanelVisible: true,
             visibleMasterRecipeIDs: visibleRecipes,
@@ -200,8 +199,7 @@ final class LookPreviewPlanTests: XCTestCase {
             orderedFilmIDs: orderedFilms,
             visibleFilmIDs: visibleFilms,
             filmNeighborPadding: 1,
-            analogAvailable: false,
-            isFilmEligible: { $0 != "film-analog" }
+            isFilmEligible: { $0 != "film-ineligible" }
         )
         XCTAssertEqual(first, LookPreviewItemID(domain: .film, itemID: "film-1"))
 
@@ -214,8 +212,7 @@ final class LookPreviewPlanTests: XCTestCase {
             orderedFilmIDs: orderedFilms,
             visibleFilmIDs: visibleFilms,
             filmNeighborPadding: 1,
-            analogAvailable: false,
-            isFilmEligible: { $0 != "film-analog" }
+            isFilmEligible: { $0 != "film-ineligible" }
         )
         XCTAssertEqual(second, LookPreviewItemID(domain: .masterRecipe, itemID: MasterRecipe.hamadaDaylightV2.id))
 
@@ -226,10 +223,9 @@ final class LookPreviewPlanTests: XCTestCase {
             orderedFilmIDs: orderedFilms,
             visibleFilmIDs: visibleFilms,
             filmNeighborPadding: 1,
-            analogAvailable: false,
-            isFilmEligible: { $0 != "film-analog" }
+            isFilmEligible: { $0 != "film-ineligible" }
         )
-        XCTAssertFalse(pendingFilms.contains("film-analog"), "需要 Analog 但未安装时必须跳过该胶片")
+        XCTAssertFalse(pendingFilms.contains("film-ineligible"), "不符合资格的胶片必须被过滤")
         XCTAssertFalse(pendingFilms.contains("film-1"), "已失败的胶片不再重入队列")
         XCTAssertTrue(pendingFilms.contains(""), "可见区附近的合格胶片继续排队")
 
@@ -237,8 +233,7 @@ final class LookPreviewPlanTests: XCTestCase {
             for: .masterRecipe,
             masterPanelVisible: true,
             visibleMasterRecipeIDs: visibleRecipes,
-            filmPanelVisible: false,
-            analogAvailable: false
+            filmPanelVisible: false
         )
         XCTAssertEqual(pendingRecipes.first, MasterRecipe.hamadaDaylightV2.id)
         XCTAssertEqual(pendingRecipes.count, MasterRecipe.selectableRecipes.count)

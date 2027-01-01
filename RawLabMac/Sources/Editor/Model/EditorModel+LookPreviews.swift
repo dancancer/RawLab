@@ -47,34 +47,6 @@ extension EditorModel {
         return live
     }
 
-    // MARK: - 兼容旧测试与状态观测属性
-
-    var masterRecipePreviewRunning: Bool { lookPreviewRunning }
-    var masterRecipePreviewDebounce: DispatchWorkItem? { lookPreviewDebounce }
-    var masterRecipePreviewQueue: [MasterRecipe] {
-        let ids = lookPreviewCache.pendingIDs(
-            for: .masterRecipe,
-            masterPanelVisible: masterRecipePreviewPanelVisible && lookPreviewInspectorVisible,
-            visibleMasterRecipeIDs: visibleMasterRecipePreviewIDs,
-            filmPanelVisible: false,
-            analogAvailable: adjustmentAnalogAvailable
-        )
-        return ids.compactMap(MasterRecipe.recipe(for:))
-    }
-
-    var filmPreviewQueueIDs: [String] {
-        lookPreviewCache.pendingIDs(
-            for: .film,
-            masterPanelVisible: false,
-            filmPanelVisible: filmPreviewPanelVisible && lookPreviewInspectorVisible,
-            orderedFilmIDs: orderedFilmPreviewIDs,
-            visibleFilmIDs: visibleFilmPreviewIDs,
-            filmNeighborPadding: filmPreviewNeighborPadding,
-            analogAvailable: adjustmentAnalogAvailable,
-            isFilmEligible: { self.isFilmPreviewEligible($0) }
-        )
-    }
-
     // MARK: - 面板可见性、视口项与应用前后台控制
 
     func setMasterRecipePreviewPanelVisible(_ visible: Bool) {
@@ -296,10 +268,6 @@ extension EditorModel {
         }
     }
 
-    func pumpNextMasterRecipePreview() {
-        pumpNextLookPreview()
-    }
-
     func pumpNextLookPreview() {
         guard canPumpLookPreview, let file else { return }
 
@@ -326,15 +294,12 @@ extension EditorModel {
             }
         }
 
-        let analogAvailable = adjustmentAnalogAvailable
         guard let nextItem = lookPreviewCache.nextPendingItem(
             masterPanelVisible: masterActive,
             visibleMasterRecipeIDs: visibleMasterRecipePreviewIDs,
             filmPanelVisible: filmActive,
             orderedFilmIDs: orderedFilmPreviewIDs,
             visibleFilmIDs: visibleFilmPreviewIDs,
-            filmNeighborPadding: filmPreviewNeighborPadding,
-            analogAvailable: analogAvailable,
             isFilmEligible: { self.isFilmPreviewEligible($0) }
         ) else {
             return
@@ -400,7 +365,6 @@ extension EditorModel {
                 resolvedLUT = nil
             } else {
                 guard let film = resolvedFilmForPreview(id: filmID),
-                      !film.requiresAnalog || analogAvailable,
                       FileManager.default.isReadableFile(atPath: film.url.path) else {
                     lookPreviewCache.markFilmFailed(
                         filmID,
@@ -480,9 +444,7 @@ extension EditorModel {
         if filmID == LookPreviewPlan.neutralFilmItemID {
             return true
         }
-        guard let film = resolvedFilmForPreview(id: filmID) else { return false }
-        if film.requiresAnalog && !adjustmentAnalogAvailable { return false }
-        return true
+        return resolvedFilmForPreview(id: filmID) != nil
     }
 
     private func currentProtectedVisibleLookItems() -> Set<LookPreviewItemID> {
