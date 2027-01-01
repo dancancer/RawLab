@@ -119,7 +119,10 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
             }
         }
         AutoAdjustEstimate estimate;
-        if (!sony2fuji::estimateAutoAdjust(input, estimate)) return RenderStatus::Unsupported;
+        if (!sony2fuji::estimateAutoAdjust(input, estimate)) {
+            fieldCaches_->processingErrorDetail = "Nothing to meter: the image is almost entirely black";
+            return RenderStatus::Unsupported;
+        }
         outReport = estimate.report;
         if (!input.estimateWhiteBalance) return RenderStatus::Ok;
         double temperature = 6500.0, tint = 0.0;

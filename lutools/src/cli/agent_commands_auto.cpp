@@ -103,7 +103,10 @@ sony2fuji_status estimate(const AgentCommandOptions& opts, const EditRecipe& rec
     OwnedFfiBuffer decoded;
     if (recipe.rasterInput) {
         status = sony2fuji_load_display_image(recipe.inputPath.c_str(), &decoded.value);
-        if (status != SONY2FUJI_STATUS_OK) return status;
+        if (status != SONY2FUJI_STATUS_OK) {
+            if (status == SONY2FUJI_STATUS_UNSUPPORTED) sourceError = kUnsupportedDisplayImageError;
+            return status;
+        }
         request.input_pixels = decoded.value.data;
         request.input_width = decoded.value.width;
         request.input_height = decoded.value.height;
@@ -112,7 +115,7 @@ sony2fuji_status estimate(const AgentCommandOptions& opts, const EditRecipe& rec
         request.input_is_linear = 0;
     }
     status = sessionEstimateAutoAdjust(worker.session, &request, scene, report);
-    if (status != SONY2FUJI_STATUS_OK) sourceError = sony2fuji_session_x3f_error(worker.session);
+    if (status != SONY2FUJI_STATUS_OK) sourceError = sessionErrorDetail(worker.session);
     return status;
 }
 
@@ -160,8 +163,6 @@ int handleAutoAdjustCommand(const AgentCommandOptions& opts, WorkerSessionState*
     std::string sourceError;
     const auto started = std::chrono::steady_clock::now();
     auto status = estimate(opts, recipe, scene, worker, report, sourceError);
-    if (status == SONY2FUJI_STATUS_UNSUPPORTED && sourceError.empty())
-        sourceError = "Nothing to meter: the image is almost entirely black, or its format is not supported";
     if (status != SONY2FUJI_STATUS_OK) return failRender(opts, status, sourceError);
     Json edits = editsFromReport(starting["edits"], report);
     if (edits.contains("denoise") && needsColorDenoise(neutral.inputPath, report.exposureEv)) {

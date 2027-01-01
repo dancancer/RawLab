@@ -166,6 +166,14 @@ struct AgentCommandOptions {
 
 const char* statusCode(sony2fuji_status status);
 const char* formatName(sony2fuji_output_format format);
+inline std::string sessionErrorDetail(const sony2fuji_session* session) {
+    if (!session) return {};
+    if (const char* x3f = sony2fuji_session_x3f_error(session); x3f && *x3f) return x3f;
+    if (const char* proc = sony2fuji_session_get_processing_error(session); proc && *proc) return proc;
+    return {};
+}
+inline constexpr const char* kUnsupportedDisplayImageError =
+    "Unsupported display image format (expected opaque 8-bit JPEG, PNG, TIFF, HEIF, or 16-bit RGB PNG/TIFF)";
 Json envelope(const std::string& command, const Json& result, const Json& error = nullptr);
 std::string machineJson(const Json& value);
 int failCommand(
