@@ -38,16 +38,10 @@
     "edits": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "exposure"
-      ],
       "properties": {
         "exposure": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "mode"
-          ],
           "properties": {
             "mode": {
               "enum": [
@@ -1021,8 +1015,16 @@
                     ]
                   }
                 }
+              },
+              "exposure": {
+                "required": [
+                  "mode"
+                ]
               }
-            }
+            },
+            "required": [
+              "exposure"
+            ]
           }
         }
       }

@@ -71,6 +71,7 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
 
         func windowShouldClose(_ sender: NSWindow) -> Bool {
             guard let model else { return previous?.windowShouldClose?(sender) ?? true }
+            guard !model.unsavedDeparturePromptActive else { return false }
             ParameterValueField.cancelPendingInputs()
             if model.geometryDraftHasChanges {
                 model.requestLeavingGeometryDraft { [weak self, weak sender] in
@@ -81,7 +82,7 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
                 }
                 return false
             }
-            guard model.saveEdits() else { return false }
+            guard model.saveEditsOrConfirmClose() else { return false }
             model.cancelGeometryDraft()
             let shouldClose = previous?.windowShouldClose?(sender) ?? true
             if shouldClose {
@@ -158,7 +159,7 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !updateQuitPending else { return .terminateCancel }
+        guard !updateQuitPending, model?.unsavedDeparturePromptActive != true else { return .terminateCancel }
         guard let updates else { return continueTermination(sender) }
         updateQuitPending = true
         DispatchQueue.main.async { [weak self, weak sender] in
@@ -183,6 +184,10 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
             guard !model.geometryDraftDeparturePending else { return .terminateCancel }
             model.requestLeavingGeometryDraft({ [weak self, weak sender] in
                 guard let self, let sender else { return }
+                guard let model = self.model, model.saveEditsOrConfirmClose() else {
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
                 let reply = self.finishTermination(sender)
                 if reply != .terminateLater {
                     sender.reply(toApplicationShouldTerminate: reply == .terminateNow)
@@ -192,7 +197,7 @@ struct MacGeometryWindowGuard: NSViewRepresentable {
             })
             return .terminateLater
         }
-        guard model.saveEdits() else { return .terminateCancel }
+        guard model.saveEditsOrConfirmClose() else { return .terminateCancel }
         return finishTermination(sender)
     }
 

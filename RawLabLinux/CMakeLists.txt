@@ -181,6 +181,7 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/Workflow/WorkflowController.h
     Bridge/Workflow/WorkflowController.cpp
     Bridge/Workflow/WorkflowController+BatchExport.cpp
+    Bridge/Workflow/WorkflowController+TransferJson.cpp
     Bridge/Loupe/ExifMetadataFormatter.h
     Bridge/Loupe/ExifMetadataFormatter.cpp
     Bridge/Loupe/LoupeController.h

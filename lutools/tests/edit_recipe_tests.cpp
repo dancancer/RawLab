@@ -99,6 +99,18 @@ void defaultsAndExposure() {
     check(parse(document(R"({"mode":"scene","ev":20})")).exposureEv == 20, "maximum C API EV");
     reject(document("{}"), "missing exposure mode", "edits.exposure.mode");
     reject(replaceOnce(document(), R"("exposure":{"mode":"scene"})", ""), "missing exposure object", "edits.exposure");
+    // RAW 省略 exposure / mode 时的报错要说明可选的曝光基准。
+    {
+        sony2fuji::EditRecipe guard;
+        std::string err;
+        check(!sony2fuji::parseEditRecipe(replaceOnce(document(), R"("exposure":{"mode":"scene"})", ""), guard, err) &&
+              err.find("edits.exposure") != std::string::npos && err.find("scene") != std::string::npos,
+              "RAW missing exposure error tells user what to write");
+        err.clear();
+        check(!sony2fuji::parseEditRecipe(document("{}"), guard, err) &&
+              err.find("edits.exposure.mode") != std::string::npos && err.find("scene") != std::string::npos,
+              "RAW missing exposure.mode error tells user valid modes");
+    }
 }
 
 void whiteBalanceAndLook() {

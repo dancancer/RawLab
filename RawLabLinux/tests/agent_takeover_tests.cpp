@@ -833,6 +833,12 @@ void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n(
     QVERIFY(scrollObj && !scrollObj->isEnabled() && lockOverlay && lockOverlay->isVisible());
     QVERIFY(stopBtn && stopBtn->isVisible() && stopBtn->isEnabled());
     QVERIFY(splitBtn && splitBtn->isEnabled() && clipBtn && clipBtn->isEnabled() && zoomBtn && zoomBtn->isEnabled());
+    auto* importJsonItem = win->findChild<QObject*>(QStringLiteral("importTransferJsonMenuItem"));
+    auto* exportJsonItem = win->findChild<QObject*>(QStringLiteral("exportTransferJsonMenuItem"));
+    QVERIFY(importJsonItem && !importJsonItem->property("enabled").toBool());
+    QVERIFY(exportJsonItem && !exportJsonItem->property("enabled").toBool());
+    QVERIFY(!ctrl->workflow()->exportTransferJsonToPath(tmp.filePath(QStringLiteral("blocked.json"))));
+    QVERIFY(!ctrl->workflow()->importTransferJsonFromPath(tmp.filePath(QStringLiteral("blocked.json"))));
 
     // Release via CLI
     const QJsonObject cliRel = runCliPumping({
@@ -841,6 +847,7 @@ void AgentTakeoverTests::testLiveSony2fujiCliTakeoverQmlLockingAndSixLocaleL10n(
     }, &cliRc);
     QCOMPARE(cliRc, 0);
     QVERIFY(cliRel.value(QStringLiteral("ok")).toBool() && !ctrl->agent()->takeoverLocked() && scrollObj->isEnabled());
+    QVERIFY(importJsonItem->property("enabled").toBool() && exportJsonItem->property("enabled").toBool());
 
     // Live rawlab_mcp.ipc_client.IpcTakeoverClient roundtrip via Python3
     {

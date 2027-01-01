@@ -43,6 +43,25 @@ QString fixturePath(const QString& rel) {
         .filePath(QStringLiteral("lutools/tests/fixtures/") + rel);
 }
 
+QString sharedFixturePath(const QString& rel) {
+    return QDir(QStringLiteral(RAWLAB_SOURCE_ROOT))
+        .filePath(QStringLiteral("Shared/fixtures/") + rel);
+}
+
+QJsonObject findSharedFixturePayload(const QString& fileRel, const QString& arrayKey, const QString& targetId) {
+    QFile f(sharedFixturePath(fileRel));
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    const QJsonArray items = doc.object().value(arrayKey).toArray();
+    for (const QJsonValue& item : items) {
+        const QJsonObject obj = item.toObject();
+        if (obj.value(QStringLiteral("id")).toString() == targetId) {
+            return obj.value(QStringLiteral("payload")).toObject();
+        }
+    }
+    return {};
+}
+
 QString createTestPng(const QString& path, const QColor& fill, int w = 160, int h = 120) {
     QImage img(w, h, QImage::Format_RGBA8888);
     img.fill(fill);
@@ -610,6 +629,238 @@ private slots:
         QLocale::setDefault(savedLocale);
     }
 
+    void testTransferJsonExportImportAndValidation() {
+        QTemporaryDir dataDir;
+        QTemporaryDir photoDir;
+        QTemporaryDir jsonDir;
+        QVERIFY(dataDir.isValid() && photoDir.isValid() && jsonDir.isValid());
+
+        const QString dngFixture = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        QVERIFY2(QFileInfo::exists(dngFixture), qPrintable(dngFixture));
+        // 文件名含中文与表情符号，覆盖路径与 file:// URL 往返。
+        const QString unicodePhoto = photoDir.filePath(QStringLiteral("摄影样片_🌅.dng"));
+        QVERIFY(QFile::copy(dngFixture, unicodePhoto));
+
+        rawlab::DevelopController ctrl;
+        ctrl.setDataDir(dataDir.path());
+        ctrl.setGpuMode(SONY2FUJI_GPU_OFF);
+        ctrl.setPreviewLongEdge(256);
+        ctrl.setAutoSaveTimerEnabled(false);
+
+        // 未打开照片时导出与导入都拒绝并给出提示。
+        QVERIFY(!ctrl.workflow()->exportTransferJsonToPath(jsonDir.filePath(QStringLiteral("empty.json"))));
+        QVERIFY(ctrl.saveError());
+        QVERIFY(!ctrl.workflow()->importTransferJsonFromPath(jsonDir.filePath(QStringLiteral("empty.json"))));
+        QVERIFY(ctrl.saveError());
+
+        ctrl.openFile(unicodePhoto);
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() >= 1u, 15000);
+        QCOMPARE(QFileInfo(ctrl.workflow()->defaultTransferJsonPath()).fileName(),
+                 QStringLiteral("摄影样片_🌅-transfer.json"));
+
+        // 调整多组参数（含几何、局部蒙版与污点修复），导出后再导入验证无损。
+        ctrl.setExposureEv(0.85, false);
+        ctrl.setContrast(0.25, false);
+        ctrl.setHighlights(-0.30, false);
+        ctrl.setShadows(0.20, false);
+        ctrl.setVibrance(0.18, false);
+        ctrl.setSaturation(-0.12, false);
+        ctrl.setWbTempKelvin(5800.0, false);
+        ctrl.setWbTint(14.0, false);
+        ctrl.setHslValue(0, 0, 15.0, false);
+        ctrl.setSharpening(0.60, false);
+        ctrl.setClarity(18.0, false);
+        ctrl.setVignetteAmount(-20.0, false);
+        ctrl.setCropRect(0.10, 0.10, 0.80, 0.80, false);
+        ctrl.rotateRight90();
+        ctrl.localTools()->addLayerWithComponent(1);
+        ctrl.localTools()->addSpotCircle(0.50, 0.50);
+
+        const QString exportedPath = jsonDir.filePath(QStringLiteral("摄影样片_🌅-transfer.json"));
+        QVERIFY2(ctrl.workflow()->exportTransferJsonToUrl(QUrl::fromLocalFile(exportedPath)),
+                 qPrintable(ctrl.workflow()->transferStatusMessage()));
+        QVERIFY(!ctrl.saveError());
+        QCOMPARE(ctrl.saveStatusText(), ctrl.trKey(QStringLiteral("调整已保存")));
+        QVERIFY(QFileInfo::exists(exportedPath));
+
+        // 核对导出的 JSON 符合三端共享协议，并通过核心 validateTransferPayload 校验。
+        const QJsonDocument exportedDoc = QJsonDocument::fromJson(readUtf8File(exportedPath).toUtf8());
+        QVERIFY(exportedDoc.isObject());
+        const QJsonObject exportedObj = exportedDoc.object();
+        QCOMPARE(exportedObj.value(QStringLiteral("payload_version")).toInt(), 1);
+        QCOMPARE(exportedObj.value(QStringLiteral("scope_version")).toInt(), 1);
+        QVERIFY(exportedObj.value(QStringLiteral("source")).isObject());
+        QCOMPARE(exportedObj.value(QStringLiteral("source")).toObject().value(QStringLiteral("identifier")).toString(),
+                 QStringLiteral("摄影样片_🌅.dng"));
+        QVERIFY(!readUtf8File(exportedPath).contains(photoDir.path()));
+        QVERIFY(exportedObj.value(QStringLiteral("values")).isObject());
+        QVERIFY(exportedObj.value(QStringLiteral("local_masks")).isObject());
+        QVERIFY(exportedObj.value(QStringLiteral("spot_heal")).isObject());
+        QString valErr;
+        QVERIFY2(rawlab::AdjustmentTransferBridge::validateTransferPayload(exportedObj, nullptr, &valErr),
+                 qPrintable(valErr));
+
+        // 直接把刚导出的文件导回当前照片，所有参数完全不变。
+        const int undoBeforeSelfImport = ctrl.undoCount();
+        QVERIFY2(ctrl.workflow()->importTransferJsonFromUrl(QUrl::fromLocalFile(exportedPath)),
+                 qPrintable(ctrl.workflow()->transferStatusMessage()));
+        QVERIFY(!ctrl.saveError());
+        QCOMPARE(ctrl.undoCount(), undoBeforeSelfImport);
+        QVERIFY(std::abs(ctrl.exposureEv() - 0.85) < 1e-4);
+        QVERIFY(std::abs(ctrl.contrast() - 0.25) < 1e-4);
+        QCOMPARE(ctrl.localTools()->layerCount(), 1);
+        QCOMPARE(ctrl.localTools()->spotCount(), 1);
+
+        // 重置后再导入自己导出的文件，所有参数完整恢复，且一次撤销回到重置状态。
+        ctrl.resetAdjustments();
+        QVERIFY(std::abs(ctrl.exposureEv()) < 1e-4);
+        QCOMPARE(ctrl.localTools()->layerCount(), 0);
+        QCOMPARE(ctrl.localTools()->spotCount(), 0);
+        QVERIFY(std::abs(ctrl.darkroomState().params.geometry.cropWidth - 1.0) < 1e-4);
+        QCOMPARE(ctrl.darkroomState().params.geometry.quarterTurns, 0);
+
+        QVERIFY2(ctrl.workflow()->importTransferJsonFromUrl(QUrl::fromLocalFile(exportedPath)),
+                 qPrintable(ctrl.workflow()->transferStatusMessage()));
+        QVERIFY(!ctrl.saveError());
+        QVERIFY(std::abs(ctrl.exposureEv() - 0.85) < 1e-4);
+        QVERIFY(std::abs(ctrl.contrast() - 0.25) < 1e-4);
+        QVERIFY(std::abs(ctrl.highlights() - (-0.30)) < 1e-4);
+        QVERIFY(std::abs(ctrl.shadows() - 0.20) < 1e-4);
+        QVERIFY(std::abs(ctrl.vibrance() - 0.18) < 1e-4);
+        QVERIFY(std::abs(ctrl.saturation() - (-0.12)) < 1e-4);
+        QCOMPARE(ctrl.wbMode(), static_cast<int>(SONY2FUJI_WB_TEMPERATURE));
+        QVERIFY(std::abs(ctrl.wbTempKelvin() - 5800.0) < 1.0);
+        QVERIFY(std::abs(ctrl.wbTint() - 14.0) < 0.05);
+        QVERIFY(std::abs(ctrl.hslValue(0, 0) - 15.0) < 0.05);
+        QVERIFY(std::abs(ctrl.sharpening() - 0.60) < 1e-4);
+        QVERIFY(std::abs(ctrl.clarity() - 18.0) < 0.05);
+        QVERIFY(std::abs(ctrl.vignetteAmount() - (-20.0)) < 0.05);
+        QVERIFY(std::abs(ctrl.darkroomState().params.geometry.cropWidth - 0.80) < 1e-4);
+        QCOMPARE(ctrl.darkroomState().params.geometry.quarterTurns, 1);
+        QCOMPARE(ctrl.localTools()->layerCount(), 1);
+        QCOMPARE(ctrl.localTools()->spotCount(), 1);
+        QVERIFY(ctrl.canUndo());
+        QVERIFY(ctrl.undoActionText().contains(ctrl.trKey(QStringLiteral("导入调整参数"))));
+
+        ctrl.undo();
+        QVERIFY(std::abs(ctrl.exposureEv()) < 1e-4);
+        QVERIFY(std::abs(ctrl.contrast()) < 1e-4);
+        QVERIFY(std::abs(ctrl.darkroomState().params.geometry.cropWidth - 1.0) < 1e-4);
+        QCOMPARE(ctrl.darkroomState().params.geometry.quarterTurns, 0);
+        QCOMPARE(ctrl.localTools()->layerCount(), 0);
+        QCOMPARE(ctrl.localTools()->spotCount(), 0);
+
+        // 读入仓库中三端共用的转移样例（Mac / Windows 同步校验的 Shared/fixtures）。
+        const QJsonObject plainScalars = findSharedFixturePayload(
+            QStringLiteral("adjustment-transfer-v1.json"), QStringLiteral("vectors"), QStringLiteral("plain-scalars")
+        );
+        QVERIFY(!plainScalars.isEmpty());
+        const QString plainScalarsPath = jsonDir.filePath(QStringLiteral("shared-plain-scalars.json"));
+        writeUtf8File(plainScalarsPath, QString::fromUtf8(QJsonDocument(plainScalars).toJson(QJsonDocument::Indented)));
+        QVERIFY2(ctrl.workflow()->importTransferJsonFromPath(plainScalarsPath),
+                 qPrintable(ctrl.workflow()->transferStatusMessage()));
+        QVERIFY(std::abs(ctrl.exposureEv() - 1.25) < 1e-4);
+        QVERIFY(std::abs(ctrl.contrast() - 0.20) < 1e-4);
+        QVERIFY(std::abs(ctrl.highlights() - 0.40) < 1e-4);
+        ctrl.undo();
+        QVERIFY(std::abs(ctrl.exposureEv()) < 1e-4);
+
+        const QJsonObject fullRecipeScenario = findSharedFixturePayload(
+            QStringLiteral("adjustment-transfer-scenarios-v1.json"),
+            QStringLiteral("scenarios"),
+            QStringLiteral("raster-full-recipe-preserves-identity-and-relative-tint-on-raw")
+        );
+        QVERIFY(!fullRecipeScenario.isEmpty());
+        const QString scenarioPath = jsonDir.filePath(QStringLiteral("shared-full-recipe.json"));
+        writeUtf8File(scenarioPath, QString::fromUtf8(QJsonDocument(fullRecipeScenario).toJson(QJsonDocument::Indented)));
+        QVERIFY2(ctrl.workflow()->importTransferJsonFromPath(scenarioPath),
+                 qPrintable(ctrl.workflow()->transferStatusMessage()));
+        QCOMPARE(ctrl.lookKind(), QStringLiteral("recipe"));
+        QCOMPARE(ctrl.lookId(), QStringLiteral("hamada_daylight_v2"));
+        QVERIFY(std::abs(ctrl.lookStrength() - 0.50) < 1e-4);
+        QVERIFY(std::abs(ctrl.exposureEv() - 0.40) < 1e-4);
+        QVERIFY(std::abs(ctrl.contrast() - (-0.05)) < 1e-4);
+        QVERIFY(std::abs(ctrl.shadows() - 0.20) < 1e-4);
+        QVERIFY(ctrl.toneCurveMasterCustom());
+        ctrl.undo();
+        QVERIFY(std::abs(ctrl.exposureEv()) < 1e-4);
+        QCOMPARE(ctrl.lookKind(), QStringLiteral("neutral"));
+
+        // 四种坏文件与未知字段：全部拒绝、给出可读提示，且不改变当前调整与撤销栈。
+        ctrl.setExposureEv(0.42, false);
+        ctrl.setContrast(-0.15, false);
+        const int undoBaseline = ctrl.undoCount();
+        auto verifyUnchanged = [&]() {
+            QVERIFY(std::abs(ctrl.exposureEv() - 0.42) < 1e-4);
+            QVERIFY(std::abs(ctrl.contrast() - (-0.15)) < 1e-4);
+            QCOMPARE(ctrl.undoCount(), undoBaseline);
+            QVERIFY(ctrl.saveError());
+        };
+
+        // 1) 非法 JSON
+        const QString badJsonPath = jsonDir.filePath(QStringLiteral("bad-syntax.json"));
+        writeUtf8File(badJsonPath, QStringLiteral("{ not valid json "));
+        QVERIFY(!ctrl.workflow()->importTransferJsonFromPath(badJsonPath));
+        QCOMPARE(ctrl.workflow()->transferStatusMessage(), ctrl.trKey(QStringLiteral("所选文件不是有效的 JSON 文件。")));
+        verifyUnchanged();
+
+        // 2) 合法 JSON 但不是调整参数
+        const QString notTransferPath = jsonDir.filePath(QStringLiteral("not-transfer.json"));
+        writeUtf8File(notTransferPath, QStringLiteral("{\"hello\":\"world\"}"));
+        QVERIFY(!ctrl.workflow()->importTransferJsonFromPath(notTransferPath));
+        QCOMPARE(ctrl.workflow()->transferStatusMessage(),
+                 ctrl.trKey(QStringLiteral("所选文件不是有效的调整参数 JSON，或包含不支持的字段。")));
+        verifyUnchanged();
+
+        // 2b) 未知字段按 validateTransferPayload 规则拒绝（取自共享样例）
+        const QJsonObject unknownField = findSharedFixturePayload(
+            QStringLiteral("adjustment-transfer-v1.json"), QStringLiteral("vectors"), QStringLiteral("unknown-selected-field")
+        );
+        QVERIFY(!unknownField.isEmpty());
+        const QString unknownFieldPath = jsonDir.filePath(QStringLiteral("unknown-field.json"));
+        writeUtf8File(unknownFieldPath, QString::fromUtf8(QJsonDocument(unknownField).toJson(QJsonDocument::Indented)));
+        QVERIFY(!ctrl.workflow()->importTransferJsonFromPath(unknownFieldPath));
+        QCOMPARE(ctrl.workflow()->transferStatusMessage(),
+                 ctrl.trKey(QStringLiteral("所选文件不是有效的调整参数 JSON，或包含不支持的字段。")));
+        verifyUnchanged();
+
+        // 3) 版本过新（取自共享样例 future-payload-version）
+        const QJsonObject futureVer = findSharedFixturePayload(
+            QStringLiteral("adjustment-transfer-v1.json"), QStringLiteral("vectors"), QStringLiteral("future-payload-version")
+        );
+        QVERIFY(!futureVer.isEmpty());
+        const QString futureVerPath = jsonDir.filePath(QStringLiteral("future-version.json"));
+        writeUtf8File(futureVerPath, QString::fromUtf8(QJsonDocument(futureVer).toJson(QJsonDocument::Indented)));
+        QVERIFY(!ctrl.workflow()->importTransferJsonFromPath(futureVerPath));
+        QCOMPARE(ctrl.workflow()->transferStatusMessage(),
+                 ctrl.trKey(QStringLiteral("此调整参数文件版本过新，当前 RawLab 版本暂不支持。")));
+        verifyUnchanged();
+
+        // 4) 超过 8 MB
+        const QString oversizedPath = jsonDir.filePath(QStringLiteral("oversized.json"));
+        {
+            QFile big(oversizedPath);
+            QVERIFY(big.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            const QByteArray chunk(1024 * 1024, ' ');
+            for (int i = 0; i < 8; ++i) {
+                QCOMPARE(big.write(chunk), chunk.size());
+            }
+            const QByteArray tail("{\"a\":1}\n");
+            QCOMPARE(big.write(tail), tail.size());
+        }
+        QVERIFY(!ctrl.workflow()->importTransferJsonFromPath(oversizedPath));
+        QCOMPARE(ctrl.workflow()->transferStatusMessage(),
+                 ctrl.trKey(QStringLiteral("调整参数 JSON 文件过大（上限 8 MB）。")));
+        verifyUnchanged();
+
+        // 导出路径不可写时失败且不留半个文件。
+        const QString unwritablePath = jsonDir.filePath(QStringLiteral("nonexistent_dir/partial.json"));
+        QVERIFY(!ctrl.workflow()->exportTransferJsonToPath(unwritablePath));
+        QCOMPARE(ctrl.workflow()->transferStatusMessage(),
+                 ctrl.trKey(QStringLiteral("无法读取或写入文件，请检查路径和访问权限。")));
+        QVERIFY(!QFileInfo::exists(unwritablePath));
+    }
+
     void testXmpSidecarRmmAndLibraryFiltering() {
         QTemporaryDir dataDir;
         QTemporaryDir photoDir;
@@ -923,9 +1174,23 @@ private slots:
         ctrl->setPreviewLongEdge(256);
         ctrl->setAutoSaveTimerEnabled(false);
 
+        // 核对编辑菜单中的导入/导出调整参数 JSON 菜单项：无照片时禁用、打开照片后启用且无快捷键。
+        auto* copyItem = window->findChild<QObject*>(QStringLiteral("copyAdjustmentsMenuItem"));
+        auto* importJsonItem = window->findChild<QObject*>(QStringLiteral("importTransferJsonMenuItem"));
+        auto* exportJsonItem = window->findChild<QObject*>(QStringLiteral("exportTransferJsonMenuItem"));
+        QVERIFY(copyItem != nullptr && importJsonItem != nullptr && exportJsonItem != nullptr);
+        QVERIFY(!importJsonItem->property("enabled").toBool());
+        QVERIFY(!exportJsonItem->property("enabled").toBool());
+        QCOMPARE(importJsonItem->property("shortcutHint").toString(), QString());
+        QCOMPARE(exportJsonItem->property("shortcutHint").toString(), QString());
+
         // P2-D P2 regression: clicking photo in Selection mode must NOT re-arm ToolLocalMasks
         ctrl->openDirectory(photoDir.path());
         QTRY_VERIFY_WITH_TIMEOUT(ctrl->settledEpoch() >= 1u, 15000);
+        QCOMPARE(importJsonItem->property("enabled").toBool(), copyItem->property("enabled").toBool());
+        QCOMPARE(exportJsonItem->property("enabled").toBool(), copyItem->property("enabled").toBool());
+        QVERIFY(importJsonItem->property("enabled").toBool());
+        QVERIFY(exportJsonItem->property("enabled").toBool());
         auto* inspector = window->property("inspectorDock").value<QObject*>();
         QVERIFY(inspector != nullptr);
         inspector->setProperty("activeGroup", QStringLiteral("masks"));
@@ -1045,6 +1310,11 @@ private slots:
             QStringLiteral("同名预设已存在"), QStringLiteral("未选择任何调整模块"),
             QStringLiteral("目标照片的拍摄白平衡不可用"), QStringLiteral("缺少对应的外观 LUT 资源"),
             QStringLiteral("部分参数与目标照片格式不兼容"), QStringLiteral("部分参数超出目标照片可表示范围"),
+            QStringLiteral("导入调整参数 JSON…"), QStringLiteral("导出调整参数 JSON…"),
+            QStringLiteral("导入调整参数"), QStringLiteral("调整参数 JSON 文件过大（上限 8 MB）。"),
+            QStringLiteral("所选文件不是有效的 JSON 文件。"),
+            QStringLiteral("所选文件不是有效的调整参数 JSON，或包含不支持的字段。"),
+            QStringLiteral("此调整参数文件版本过新，当前 RawLab 版本暂不支持。"),
         };
 
         const QLocale savedLocale;

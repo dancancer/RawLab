@@ -20,6 +20,8 @@ Rectangle {
     signal exportRequested()
     signal batchExportRequested()
     signal copyAdjustmentsRequested()
+    signal importTransferJsonRequested()
+    signal exportTransferJsonRequested()
     signal savePresetRequested()
     signal quitRequested()
     signal toggleLibraryRequested()
@@ -211,6 +213,7 @@ Rectangle {
 
     DarkMenu {
         id: editMenu
+        width: 288  // 德语的导入/导出调整参数 JSON 在默认宽度下放不下
         DarkMenuItem {
             objectName: "undoMenuItem"
             text: root.controller.localTools.object.undoStepText
@@ -242,6 +245,18 @@ Rectangle {
                 if (root.selectionMode) root.controller.workflow.pasteToSelectedPhotos()
                 else root.controller.workflow.pasteToCurrentPhoto()
             }
+        }
+        DarkMenuItem {
+            objectName: "importTransferJsonMenuItem"
+            text: root.controller.trKey("导入调整参数 JSON…")
+            enabled: root.controller.hasPhoto && !root.takeoverLocked
+            onTriggered: root.importTransferJsonRequested()
+        }
+        DarkMenuItem {
+            objectName: "exportTransferJsonMenuItem"
+            text: root.controller.trKey("导出调整参数 JSON…")
+            enabled: root.controller.hasPhoto && !root.takeoverLocked
+            onTriggered: root.exportTransferJsonRequested()
         }
         DarkMenuItem {
             objectName: "savePresetMenuItem"

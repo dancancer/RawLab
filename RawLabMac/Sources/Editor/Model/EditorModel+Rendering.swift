@@ -7,6 +7,7 @@ extension EditorModel {
     func setInteracting(_ value: Bool) {
         guard scheduler.interacting != value else { return }
         if value {
+            pauseLookPreviews()
             cancelAdjacentPrefetch()
             beginAdjustmentInteraction()
         }
@@ -66,12 +67,9 @@ extension EditorModel {
     }
     func schedule(forceExact: Bool, immediate: Bool = false) {
         guard let file else { return }
+        bumpLookPreviewCancelEpoch()
         cancelAdjacentPrefetch(unlessMatching: immediate ? referenceSource(file) : nil)
-        if !masterRecipePreviewPanelVisible,
-           masterRecipePreviewCache.key != nil,
-           masterRecipePreviewCache.key != currentMasterRecipePreviewKey {
-            clearMasterRecipePreviews()
-        }
+        clearStaleClosedLookPreviewsIfNeeded()
         synchronizeAI()
         if settings.activeAIDenoise && (aiState.isRunning || aiRequiresExplicitRetry) {
             clearOpeningPreview()
@@ -501,10 +499,8 @@ extension EditorModel {
         }
         refreshBusy()
         startProcessingMigrationIfNeeded()
-        if !workerActive && masterRecipePreviewPanelVisible {
-            pumpNextMasterRecipePreview()
-        }
         if !workerActive && !scheduler.isBusy {
+            pumpNextLookPreview()
             scheduleAdjacentPrefetchIfIdle()
         }
     }
@@ -526,136 +522,6 @@ extension EditorModel {
         resumeCurveTargetKeys()
     }
 
-    var currentMasterRecipePreviewKey: MasterRecipePreviewKey? {
-        guard let file else { return nil }
-        return MasterRecipePreviewPlan.makeKey(
-            sourceID: "\(file.standardizedFileURL.path)#\(sourceRevision.uuidString)",
-            settings: geometryPreviewSettings,
-            isRaw: !RenderEngine.isRasterInput(file)
-        )
-    }
-
-    func liveMasterRecipePreview(for recipeID: String) -> NSImage? {
-        // Read `masterRecipePreviews` first so SwiftUI `@Observable` always subscribes to
-        // `\SettingsState.masterRecipePreviews` even on initial mount when `cache.key` is `nil`.
-        guard let live = masterRecipePreviews[recipeID],
-              masterRecipePreviewCache.key == currentMasterRecipePreviewKey else {
-            return nil
-        }
-        return live
-    }
-
-    func setMasterRecipePreviewPanelVisible(_ visible: Bool) {
-        masterRecipePreviewPanelVisible = visible
-        if visible {
-            scheduleMasterRecipePreviews(immediate: true)
-        } else {
-            masterRecipePreviewDebounce?.cancel()
-            masterRecipePreviewDebounce = nil
-            masterRecipePreviewQueue.removeAll()
-            masterRecipePreviewCache.cancelInFlight()
-        }
-    }
-
-    func clearMasterRecipePreviews() {
-        masterRecipePreviewDebounce?.cancel()
-        masterRecipePreviewDebounce = nil
-        masterRecipePreviewQueue.removeAll()
-        masterRecipePreviewBatchKey = nil
-        masterRecipePreviewBatchGeneration = 0
-        masterRecipePreviewCache.clear()
-        if !settingsState.masterRecipePreviews.isEmpty {
-            settingsState.masterRecipePreviews = [:]
-        }
-    }
-
-    func scheduleMasterRecipePreviews(immediate: Bool = false) {
-        masterRecipePreviewDebounce?.cancel()
-        masterRecipePreviewDebounce = nil
-        guard let key = currentMasterRecipePreviewKey else {
-            clearMasterRecipePreviews()
-            return
-        }
-        guard masterRecipePreviewPanelVisible else {
-            if masterRecipePreviewCache.key != key {
-                clearMasterRecipePreviews()
-            }
-            return
-        }
-        guard let batch = masterRecipePreviewCache.prepare(for: key) else {
-            if settingsState.masterRecipePreviews.count != masterRecipePreviewCache.images.count {
-                settingsState.masterRecipePreviews = masterRecipePreviewCache.images
-            }
-            return
-        }
-        if settingsState.masterRecipePreviews.count != masterRecipePreviewCache.images.count {
-            settingsState.masterRecipePreviews = masterRecipePreviewCache.images
-        }
-        masterRecipePreviewBatchKey = key
-        masterRecipePreviewBatchGeneration = batch.generation
-        masterRecipePreviewQueue = batch.pending
-        if immediate {
-            pumpNextMasterRecipePreview()
-            return
-        }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.masterRecipePreviewDebounce = nil
-            self.pumpNextMasterRecipePreview()
-        }
-        masterRecipePreviewDebounce = work
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + .milliseconds(MasterRecipePreviewPlan.refreshDebounceMilliseconds),
-            execute: work
-        )
-    }
-
-    func pumpNextMasterRecipePreview() {
-        guard masterRecipePreviewPanelVisible,
-              !masterRecipePreviewRunning,
-              !workerActive,
-              !scheduler.isBusy,
-              !scheduler.interacting,
-              let file,
-              let key = masterRecipePreviewBatchKey,
-              key == currentMasterRecipePreviewKey,
-              masterRecipePreviewCache.generation == masterRecipePreviewBatchGeneration,
-              !masterRecipePreviewQueue.isEmpty else { return }
-        let recipe = masterRecipePreviewQueue.removeFirst()
-        let generation = masterRecipePreviewBatchGeneration
-        let preview = MasterRecipePreviewPlan.previewSettings(from: geometryPreviewSettings, recipe: recipe, isRaw: !RenderEngine.isRasterInput(file))
-        let lut = recipe.lutURL()
-        let edge = MasterRecipePreviewPlan.thumbnailLongEdge
-        masterRecipePreviewRunning = true
-        queue.async { [weak self] in
-            guard let self else { return }
-            var rendered: NSImage?
-            do {
-                let activeEngine = try self.ensureEngine(forceRecreate: false)
-                if let frame = try activeEngine.render(
-                    file, settings: preview, lut: lut, edge: edge, interactive: true,
-                    viewportPreview: true, includeStatistics: false, includeClipping: false) {
-                    rendered = NSImage(cgImage: frame.image, size: NSSize(width: frame.pixelWidth, height: frame.pixelHeight))
-                }
-            } catch {
-                if !Self.isCancellationError(error) {
-                    var failContext: [String: String] = ["recipe": recipe.id]
-                    if let ext = ErrorDiagnostics.fileNameExtension(file) { failContext["extension"] = ext }
-                    DiagnosticCenter.appErrorDiagnostics.record(
-                        error as NSError, operation: .preview, stage: "renderMasterRecipePreview", context: failContext)
-                }
-            }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.masterRecipePreviewRunning = false
-                if let rendered,
-                   self.masterRecipePreviewCache.accept(rendered, for: recipe.id, generation: generation, key: key) {
-                    self.settingsState.masterRecipePreviews = self.masterRecipePreviewCache.images
-                }
-                self.pumpNextMasterRecipePreview()
-            }
-        }
-    }
 }
 
 final class MacViewportTileEngine {
@@ -813,9 +679,13 @@ extension EditorModel {
         if evictCache || releaseEngine {
             viewportTileEngine.reset(forNewSource: releaseEngine)
         }
+        let wasLoading = detailLoading
         detailTiles = []
         detailLoading = false
         detailScale = 1
+        if wasLoading {
+            pumpNextLookPreview()
+        }
     }
 
     func updateDetailRequest(_ request: PhotoDetailRequest?) {
@@ -826,6 +696,7 @@ extension EditorModel {
             }
             return
         }
+        bumpLookPreviewCancelEpoch()
         scheduleDetailTilesIfNeeded(explicitRequest: request)
     }
 
@@ -888,9 +759,15 @@ extension EditorModel {
                   (self.fullResolution || self.activeDetailRequest != nil) else {
                 return
             }
+            let wasLoading = self.detailLoading
             self.detailTiles = overlays
             self.detailLoading = loading
             self.detailScale = effectiveRequest.zoomScale
+            if loading {
+                self.bumpLookPreviewCancelEpoch()
+            } else if wasLoading {
+                self.pumpNextLookPreview()
+            }
         }
     }
 }
