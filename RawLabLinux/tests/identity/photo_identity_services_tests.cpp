@@ -216,24 +216,45 @@ private slots:
         ctrl.setAutoSaveTimerEnabled(false);
 
         std::atomic<bool> finished{false};
+        std::atomic<bool> firstStepDone{false};
         rawlab::BackfillOptions opts{};
         opts.initialDelayMs = 1;
         opts.stepIntervalMs = 2;
         opts.writeDebounceMs = 30;
-        opts.maxItemsPerStep = 240u;
+        opts.maxItemsPerStep = 16u;
+        opts.onStep = [&](const rawlab::BackfillStepInfo&, void*) {
+            firstStepDone.store(true, std::memory_order_release);
+        };
         opts.onFinished = [&](bool) { finished.store(true, std::memory_order_release); };
         ctrl.photoIdentity()->configureBackfillForTesting(opts);
         ctrl.setDataDir(dataDir);
 
-        // 紧挨着 pause(true)->pause(false) 制造极短暂停窗口：一旦 cancel_cb 撞上 true，
-        // backfill_step 还没退出回到 workerLoop 锁内，pauseTokens_ 就已清空，精确命中取消恢复分支。
+        // 等第一步真实完成（说明启动备份锁已放开、workerLoop 正在稳定步进），再在后续步进里
+        // 发 2us 暂停 / 20us 恢复的极短脉冲：cancel_cb 一旦命中 true，2us 内 pauseTokens_ 即清空，
+        // 赶在 C++ 异常栈展开回到 workerLoop 锁内前恢复为空。
         std::atomic<bool> stopPulser{false};
         std::thread pulser([&] {
-            for (int pulse = 0; pulse < 400 && !stopPulser.load(std::memory_order_acquire) &&
-                                !finished.load(std::memory_order_acquire); ++pulse) {
+            while (!firstStepDone.load(std::memory_order_acquire) &&
+                   !stopPulser.load(std::memory_order_acquire) &&
+                   !finished.load(std::memory_order_acquire)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            // 等 stepIntervalMs(2ms) 后第 2 步进入 backfill_step 再发脉冲，避免一直推迟 wakeAt_。
+            std::this_thread::sleep_for(std::chrono::milliseconds(3));
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(80);
+            auto spinUs = [](int us) {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(us);
+                while (std::chrono::steady_clock::now() < until) {
+                    std::this_thread::yield();
+                }
+            };
+            while (!stopPulser.load(std::memory_order_acquire) &&
+                   !finished.load(std::memory_order_acquire) &&
+                   std::chrono::steady_clock::now() < deadline) {
                 ctrl.photoIdentity()->setSingleExportPaused(true);
+                spinUs(2);
                 ctrl.photoIdentity()->setSingleExportPaused(false);
-                std::this_thread::sleep_for(std::chrono::microseconds(50));
+                spinUs(20);
             }
         });
         QTRY_VERIFY_WITH_TIMEOUT(!ctrl.photoIdentity()->isBackfillActive(), 15000);
