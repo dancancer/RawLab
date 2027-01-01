@@ -7,6 +7,7 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/tests/editing/PreviewNoticeChecks.swift" \
     "$ROOT/RawLabMac/tests/editing/RasterWhiteBalanceChecks.swift" \
     "$ROOT/RawLabMac/tests/editing/MasterRecipePreviewChecks.swift" \
+    "$ROOT/RawLabMac/tests/rendering/AutoAdjustChecks.swift" \
     "$ROOT/RawLabMac/tests/editing/StoreBackupChecks.swift" \
     "$ROOT/RawLabMac/Sources/Library/PhotoLocationButton.swift" \
     "$ROOT/RawLabMac/Sources/Editor/View/AdjustmentTransferPresentation.swift" \

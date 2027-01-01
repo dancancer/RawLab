@@ -11415,14 +11415,6 @@
     "ja": "自動クロップ",
     "zh-Hans": "自动裁边"
   },
-  "自动调整曝光": {
-    "de": "Belichtung automatisch anpassen",
-    "en": "Auto-adjust exposure",
-    "es": "Ajustar exposición automáticamente",
-    "fr": "Ajuster automatiquement l’exposition",
-    "ja": "露出を自動調整",
-    "zh-Hans": "自动调整曝光"
-  },
   "自动（按目标照片）": {
     "de": "Automatisch (pro Zielfoto)",
     "en": "Automatic (per target photo)",
