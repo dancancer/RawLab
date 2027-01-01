@@ -1,7 +1,6 @@
 #include "sony2fuji/sony2fuji.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "agent_commands.h"
-#include "agent_commands_internal.h"
 #include "version.generated.h"
 #include <iostream>
 #include <string>
@@ -278,26 +277,16 @@ OutputFormat getOutputFormat(const std::string& filename) {
 
 bool isRasterPhotoByContent(const char* inputPath) {
     if (!inputPath || !*inputPath) return false;
-    const std::string path(inputPath);
-    bool rasterCandidate = false;
-    bool hdrCandidate = false;
-    cli_detail::sniffImageSignature(path, rasterCandidate, hdrCandidate);
-    if (!rasterCandidate) return false;
-
     // 传入中性文件名按内容识别：JPEG/PNG/HEIC 直接提示；TIFF 容器仅在扩展名为 .tif/.tiff 时提示。
     sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_UNKNOWN;
     sony2fuji_file_container container = SONY2FUJI_FILE_CONTAINER_UNKNOWN;
-    if (sony2fuji_detect_file_kind(inputPath, "probe.bin", nullptr, &kind, &container) != SONY2FUJI_STATUS_OK) {
+    if (sony2fuji_detect_file_kind(inputPath, "probe.bin", nullptr, &kind, &container) != SONY2FUJI_STATUS_OK)
         return false;
-    }
     if (kind == SONY2FUJI_FILE_KIND_RASTER) return true;
-    if (container == SONY2FUJI_FILE_CONTAINER_TIFF) {
-        auto ext = std::filesystem::u8path(path).extension().u8string();
-        std::transform(ext.begin(), ext.end(), ext.begin(),
-                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return ext == ".tif" || ext == ".tiff";
-    }
-    return false;
+    if (container != SONY2FUJI_FILE_CONTAINER_TIFF) return false;
+    auto ext = std::filesystem::u8path(inputPath).extension().u8string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return ext == ".tif" || ext == ".tiff";
 }
 
 int processRequest(
