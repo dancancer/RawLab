@@ -76,6 +76,9 @@ sony2fuji_auto_adjust_white_balance toFfiWhiteBalance(AutoAdjustWhiteBalance wb)
 
 }  // namespace sony2fuji
 
+static_assert(sizeof(sony2fuji_auto_adjust_result_v1) == 56u,
+              "sony2fuji_auto_adjust_result_v1 C ABI layout");
+
 extern "C" {
 
 sony2fuji_status sony2fuji_session_estimate_auto_adjust_json(
@@ -85,27 +88,32 @@ sony2fuji_status sony2fuji_session_estimate_auto_adjust_json(
     sony2fuji_auto_adjust_scene scene,
     sony2fuji_auto_adjust_result_v1* out_result
 ) {
-    SessionLease lease;
-    sony2fuji::Pipeline::RenderExecutionOptions execOpts;
-    if (!SessionLease::acquire(session, lease) ||
-        !sony2fuji::ffi_detail::toCoreRenderExecutionOptions(options, execOpts) ||
-        !out_result ||
+    if (!out_result ||
         out_result->version != SONY2FUJI_AUTO_ADJUST_RESULT_VERSION ||
-        out_result->struct_size < sizeof(sony2fuji_auto_adjust_result_v1)) {
-        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
-    }
-    sony2fuji::AutoAdjustScene coreScene = sony2fuji::AutoAdjustScene::Auto;
-    if (!sony2fuji::toCoreAutoAdjustScene(scene, coreScene)) {
+        out_result->struct_size < sizeof(*out_result)) {
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
 
+    // 版本和大小合法后先按 sizeof(*out_result) 清零，再检查其余参数，
+    // 确保任何失败路径都不留脏值，也不会按调用方传入的过大 struct_size 越界写入。
     const uint32_t version = out_result->version;
     const uint32_t structSize = out_result->struct_size;
-    std::memset(out_result, 0, structSize);
+    std::memset(out_result, 0, sizeof(*out_result));
     out_result->version = version;
     out_result->struct_size = structSize;
     out_result->white_balance = SONY2FUJI_AUTO_ADJUST_WB_UNAVAILABLE;
     out_result->temperature = 6500.0f;
+
+    sony2fuji::AutoAdjustScene coreScene = sony2fuji::AutoAdjustScene::Auto;
+    if (!sony2fuji::toCoreAutoAdjustScene(scene, coreScene)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    SessionLease lease;
+    sony2fuji::Pipeline::RenderExecutionOptions execOpts;
+    if (!SessionLease::acquire(session, lease) ||
+        !sony2fuji::ffi_detail::toCoreRenderExecutionOptions(options, execOpts)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
 
     try {
         lease.raw()->pipeline.clearX3fError();

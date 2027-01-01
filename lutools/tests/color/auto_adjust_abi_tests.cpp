@@ -170,14 +170,51 @@ void testInvalidArguments() {
     SessionGuard guard;
     auto opts = makeBaseOptions();
     const auto v5 = startingRecipeJson(5, true);
-    auto res = makeResult();
 
+    auto makeDirtyResult = []() {
+        auto res = makeResult();
+        res.exposure_ev = 2.5f;
+        res.white_balance = SONY2FUJI_AUTO_ADJUST_WB_TEMPERATURE;
+        res.temperature = 3200.0f;
+        res.tint = -25.0f;
+        res.contrast = 0.25f;
+        res.highlights = -0.6f;
+        res.shadows = 0.4f;
+        res.black_point = -0.2f;
+        res.white_point = 0.2f;
+        res.vibrance = 0.35f;
+        return res;
+    };
+    auto assertCleared = [](const sony2fuji_auto_adjust_result_v1& res, uint32_t expectedSize) {
+        assert(res.version == SONY2FUJI_AUTO_ADJUST_RESULT_VERSION);
+        assert(res.struct_size == expectedSize);
+        assert(res.exposure_ev == 0.0f);
+        assert(res.white_balance == SONY2FUJI_AUTO_ADJUST_WB_UNAVAILABLE);
+        assert(res.temperature == 6500.0f);
+        assert(res.tint == 0.0f);
+        assert(res.as_shot_temperature == 0.0f);
+        assert(res.as_shot_tint == 0.0f);
+        assert(res.contrast == 0.0f);
+        assert(res.highlights == 0.0f);
+        assert(res.shadows == 0.0f);
+        assert(res.black_point == 0.0f);
+        assert(res.white_point == 0.0f);
+        assert(res.vibrance == 0.0f);
+    };
+
+    // 每条参数校验失败路径在 out_result 版本和大小合法时都必须清零输出，不留旧值。
+    auto res = makeDirtyResult();
     assert(sony2fuji_session_estimate_auto_adjust_json(
                nullptr, &opts, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assertCleared(res, sizeof(res));
+
+    res = makeDirtyResult();
     assert(sony2fuji_session_estimate_auto_adjust_json(
                guard.session, nullptr, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assertCleared(res, sizeof(res));
+
     assert(sony2fuji_session_estimate_auto_adjust_json(
                guard.session, &opts, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, nullptr) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
@@ -195,11 +232,28 @@ void testInvalidArguments() {
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
 
     auto badScene = static_cast<sony2fuji_auto_adjust_scene>(99);
+    res = makeDirtyResult();
     assert(sony2fuji_session_estimate_auto_adjust_json(
                guard.session, &opts, v5.c_str(), badScene, &res) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assertCleared(res, sizeof(res));
 
-    // 空字符串或非法 JSON 必须返回 INVALID_ARGUMENT。
+    // struct_size 大于 sizeof(*out_result) 时只能清 sizeof(*out_result)，绝不越界写坏后续内存。
+    struct PaddedResult {
+        sony2fuji_auto_adjust_result_v1 res;
+        uint64_t canary;
+    };
+    PaddedResult padded{};
+    padded.res = makeDirtyResult();
+    padded.res.struct_size = sizeof(PaddedResult);
+    padded.canary = 0xDEADBEEFCAFEBABEULL;
+    assert(sony2fuji_session_estimate_auto_adjust_json(
+               nullptr, &opts, v5.c_str(), SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &padded.res) ==
+           SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assertCleared(padded.res, sizeof(PaddedResult));
+    assert(padded.canary == 0xDEADBEEFCAFEBABEULL);
+
+    // 空字符串或非法 JSON 必须返回 INVALID_ARGUMENT 且清零输出。
     constexpr uint32_t w = 32, h = 24;
     std::vector<uint8_t> pixels(size_t(w) * h * 3u, 64u);
     auto dispOpts = makeBaseOptions();
@@ -209,12 +263,16 @@ void testInvalidArguments() {
     dispOpts.input_height = h;
     dispOpts.input_pixel_format = SONY2FUJI_PIXEL_RGB8;
     dispOpts.input_color_space = SONY2FUJI_COLOR_SRGB;
+    res = makeDirtyResult();
     assert(sony2fuji_session_estimate_auto_adjust_json(
                guard.session, &dispOpts, "", SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assertCleared(res, sizeof(res));
+    res = makeDirtyResult();
     assert(sony2fuji_session_estimate_auto_adjust_json(
                guard.session, &dispOpts, "{not-valid-json", SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) ==
            SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    assertCleared(res, sizeof(res));
 }
 
 void testUnsupportedVersionsHdrLegacyX3fAndBlackFrame() {
