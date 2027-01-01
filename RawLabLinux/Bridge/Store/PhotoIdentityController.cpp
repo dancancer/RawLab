@@ -269,12 +269,12 @@ void PhotoIdentityController::scanWorkerLoop() {
             if (auto* app = QCoreApplication::instance()) {
                 QMetaObject::invokeMethod(
                     app,
-                    [self, gen, folder, photoPath, resolvedEdited, refreshMarks] {
+                    [self, folder, photoPath, resolvedEdited, refreshMarks] {
                         if (!self || self->owner_ == nullptr) {
                             return;
                         }
-                        if (self->scanGeneration_.load(std::memory_order_acquire) != gen ||
-                            self->owner_->workspaceModel_.selectedFolderPath() != folder) {
+                        // 同文件夹下已经完成的一条后台接回结果依然有效，不必因新代次扫描而丢弃。
+                        if (self->owner_->workspaceModel_.selectedFolderPath() != folder) {
                             return;
                         }
                         if (self->owner_->workspaceModel_.applyResolvedPhotoState(photoPath, resolvedEdited, refreshMarks)) {

@@ -415,7 +415,7 @@ void DevelopController::openFile(const QString& path) {
     emit viewChanged();
 
     syncParentFolderForFile(trimmed);
-    if (openResolution.marksCopied || !openResolution.matchedFromKey.isEmpty() ||
+    if (openResolution.found || openResolution.marksCopied || !openResolution.matchedFromKey.isEmpty() ||
         openResolution.resolution == PhotoIdentityResolutionKind::Relinked) {
         if (workspaceModel_.applyResolvedPhotoState(normalizedPath, openResolution.found, true)) {
             syncFolderViewFieldsFromWorkspace();

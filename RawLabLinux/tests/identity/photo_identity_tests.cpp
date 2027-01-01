@@ -218,7 +218,12 @@ private slots:
             QVERIFY2(std::abs(c2.exposureEv() - expectedEv) < 1e-3,
                      qPrintable(QStringLiteral("%1 ev=%2 expected=%3").arg(fileName).arg(c2.exposureEv()).arg(expectedEv)));
             QVERIFY(listSnapshotNames(dataDir, path).contains(QStringLiteral("KeepSnap")));
-            QCOMPARE(c2.workflow()->currentPhotoRating(), 4);
+            QVERIFY2(c2.workflow()->currentPhotoRating() == 4,
+                     qPrintable(QStringLiteral("%1 rating=%2 pick=%3 color=%4 expected=4")
+                                    .arg(fileName)
+                                    .arg(c2.workflow()->currentPhotoRating())
+                                    .arg(c2.workflow()->currentPhotoPickFlag())
+                                    .arg(c2.workflow()->currentPhotoColorLabel())));
             QCOMPARE(c2.workflow()->currentPhotoPickFlag(), 1);
             QCOMPARE(c2.workflow()->currentPhotoColorLabel(), QStringLiteral("green"));
         };
