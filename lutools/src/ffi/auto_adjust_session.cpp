@@ -1,7 +1,9 @@
 #include "ffi/sony2fuji_c_internal.h"
 #include "sony2fuji/auto_adjust.h"
+#include "sony2fuji/ffi/sony2fuji_auto_adjust.h"
 
 #include <array>
+#include <cstring>
 #include <utility>
 
 namespace sony2fuji {
@@ -42,4 +44,82 @@ sony2fuji_status sessionEstimateAutoAdjust(
     return toFfiStatus(lease.raw()->pipeline.estimateAutoAdjust(params, scene, report));
 }
 
+namespace {
+
+bool toCoreAutoAdjustScene(sony2fuji_auto_adjust_scene scene, AutoAdjustScene& out) noexcept {
+    switch (scene) {
+        case SONY2FUJI_AUTO_ADJUST_SCENE_AUTO: out = AutoAdjustScene::Auto; return true;
+        case SONY2FUJI_AUTO_ADJUST_SCENE_NIGHT: out = AutoAdjustScene::Night; return true;
+        case SONY2FUJI_AUTO_ADJUST_SCENE_SUNSET: out = AutoAdjustScene::Sunset; return true;
+        case SONY2FUJI_AUTO_ADJUST_SCENE_SILHOUETTE: out = AutoAdjustScene::Silhouette; return true;
+        case SONY2FUJI_AUTO_ADJUST_SCENE_SNOW: out = AutoAdjustScene::Snow; return true;
+        case SONY2FUJI_AUTO_ADJUST_SCENE_STAGE: out = AutoAdjustScene::Stage; return true;
+        case SONY2FUJI_AUTO_ADJUST_SCENE_HIGH_KEY: out = AutoAdjustScene::HighKey; return true;
+        case SONY2FUJI_AUTO_ADJUST_SCENE_LOW_KEY: out = AutoAdjustScene::LowKey; return true;
+        case SONY2FUJI_AUTO_ADJUST_SCENE_BACKLIT: out = AutoAdjustScene::Backlit; return true;
+        default: return false;
+    }
+}
+
+sony2fuji_auto_adjust_white_balance toFfiWhiteBalance(AutoAdjustWhiteBalance wb) noexcept {
+    switch (wb) {
+        case AutoAdjustWhiteBalance::Unavailable: return SONY2FUJI_AUTO_ADJUST_WB_UNAVAILABLE;
+        case AutoAdjustWhiteBalance::AsShot: return SONY2FUJI_AUTO_ADJUST_WB_AS_SHOT;
+        case AutoAdjustWhiteBalance::Temperature: return SONY2FUJI_AUTO_ADJUST_WB_TEMPERATURE;
+        case AutoAdjustWhiteBalance::Relative: return SONY2FUJI_AUTO_ADJUST_WB_RELATIVE;
+    }
+    return SONY2FUJI_AUTO_ADJUST_WB_UNAVAILABLE;
+}
+
+}  // namespace
+
 }  // namespace sony2fuji
+
+extern "C" {
+
+sony2fuji_status sony2fuji_session_estimate_auto_adjust(
+    sony2fuji_session* session,
+    const sony2fuji_request* request,
+    sony2fuji_auto_adjust_scene scene,
+    sony2fuji_auto_adjust_result_v1* out_result
+) {
+    if (!session || !request || !out_result ||
+        out_result->version != SONY2FUJI_AUTO_ADJUST_RESULT_VERSION ||
+        out_result->struct_size < sizeof(sony2fuji_auto_adjust_result_v1)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    sony2fuji::AutoAdjustScene coreScene = sony2fuji::AutoAdjustScene::Auto;
+    if (!sony2fuji::toCoreAutoAdjustScene(scene, coreScene)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+
+    const uint32_t version = out_result->version;
+    const uint32_t structSize = out_result->struct_size;
+    std::memset(out_result, 0, structSize);
+    out_result->version = version;
+    out_result->struct_size = structSize;
+    out_result->white_balance = SONY2FUJI_AUTO_ADJUST_WB_UNAVAILABLE;
+    out_result->temperature = 6500.0f;
+
+    sony2fuji::AutoAdjustReport report;
+    const sony2fuji_status status = sony2fuji::sessionEstimateAutoAdjust(session, request, coreScene, report);
+    if (status != SONY2FUJI_STATUS_OK) {
+        return status;
+    }
+
+    out_result->exposure_ev = report.exposureEv;
+    out_result->white_balance = sony2fuji::toFfiWhiteBalance(report.whiteBalance);
+    out_result->temperature = report.temperature;
+    out_result->tint = report.tint;
+    out_result->as_shot_temperature = report.asShotTemperature;
+    out_result->as_shot_tint = report.asShotTint;
+    out_result->contrast = report.contrast;
+    out_result->highlights = report.highlights;
+    out_result->shadows = report.shadows;
+    out_result->black_point = report.blackPoint;
+    out_result->white_point = report.whitePoint;
+    out_result->vibrance = report.vibrance;
+    return SONY2FUJI_STATUS_OK;
+}
+
+}  // extern "C"
