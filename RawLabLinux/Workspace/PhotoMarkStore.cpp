@@ -209,4 +209,68 @@ void PhotoMarkStore::updateFolder(
     saved.insert(changed);
 }
 
+bool PhotoMarkStore::copyMarksIfMissing(const QString& fromCanonicalPath, const QString& toPhotoPath) const {
+    if (dataDir_.isEmpty() || fromCanonicalPath.trimmed().isEmpty()) {
+        return false;
+    }
+    const PosixFileIdentity toIdentity = readPosixFileIdentity(toPhotoPath);
+    if (!toIdentity.valid) {
+        return false;
+    }
+    const QString fromKey = QDir::cleanPath(fromCanonicalPath);
+    if (fromKey == toIdentity.path) {
+        return false;
+    }
+
+    const QString fromFolder = QFileInfo(fromKey).path();
+    const QString toFolder = QFileInfo(toIdentity.path).path();
+    const bool sameFolder = (fromFolder == toFolder);
+
+    QJsonObject srcRecord;
+    if (!sameFolder) {
+        QJsonObject srcRoot;
+        if (!loadObject(folderFilePath(fromFolder), srcRoot)) {
+            return false;
+        }
+        srcRecord = srcRoot.value(kMarks).toObject().value(fromKey).toObject();
+        const PhotoCullMetadata srcCull = readCull(srcRecord);
+        if (srcRecord.isEmpty() || (srcCull.rating == 0 && srcCull.pickFlag == 0 && srcCull.colorLabel.isEmpty())) {
+            return false;
+        }
+    }
+
+    const QString dstPath = folderFilePath(toFolder);
+    QLockFile lock(dstPath + QStringLiteral(".lock"));
+    lock.setStaleLockTime(300000);
+    if (!QDir(dataDir_).mkpath(QStringLiteral("Marks")) || !lock.tryLock(10000)) {
+        return false;
+    }
+    QJsonObject dstRoot;
+    if (!loadObject(dstPath, dstRoot)) {
+        return false;
+    }
+
+    QJsonObject dstMarks = dstRoot.value(kMarks).toObject();
+    if (sameFolder) {
+        srcRecord = dstMarks.value(fromKey).toObject();
+        const PhotoCullMetadata srcCull = readCull(srcRecord);
+        if (srcRecord.isEmpty() || (srcCull.rating == 0 && srcCull.pickFlag == 0 && srcCull.colorLabel.isEmpty())) {
+            return false;
+        }
+    }
+
+    const QJsonObject existingDst = dstMarks.value(toIdentity.path).toObject();
+    if (recordMatches(existingDst, toIdentity)) {
+        return false;
+    }
+
+    QJsonObject copied = srcRecord;
+    copied.insert(kIdentity, identityToJson(toIdentity));
+    dstMarks.insert(toIdentity.path, copied);
+    if (!dstRoot.contains(QStringLiteral("version"))) dstRoot.insert(QStringLiteral("version"), 1);
+    dstRoot.insert(QStringLiteral("folder"), toFolder);
+    dstRoot.insert(kMarks, dstMarks);
+    return saveObject(dstPath, dstRoot);
+}
+
 }  // namespace rawlab

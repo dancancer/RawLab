@@ -8,12 +8,20 @@
 #include <QStringList>
 #include <QVariantList>
 
+#include <cstdint>
+#include <memory>
+#include <vector>
+
 namespace rawlab {
+
+class SharedEditStore;
 
 struct WorkspacePhotoEntry {
     QString path;
     QString canonicalPath;
     QString name;
+    uint64_t fileSize = 0u;
+    int64_t mtimeNs = 0;
     bool isEdited = false;
     bool hasSidecar = false;
     int editRevision = 0;
@@ -41,10 +49,26 @@ struct LibraryFilterSpec {
 
 class WorkspaceFolderModel {
 public:
+    struct EditIndexEntry {
+        uint64_t fileSize = 0u;
+        int64_t mtimeNs = 0;
+        bool hasEdit = false;
+        bool hasSnapshots = false;
+    };
+
+    struct EditIndexSnapshot {
+        QHash<QString, EditIndexEntry> byPath;
+        std::vector<uint64_t> candidateSizes;
+        QSet<QString> fallbackJsonKeys;
+        bool dbLoaded = false;
+    };
+
     WorkspaceFolderModel();
+    ~WorkspaceFolderModel();
 
     void setDataDir(const QString& dataDir);
     QString dataDir() const { return dataDir_; }
+    void releaseSharedStore();
 
     void loadWorkspace();
     bool saveWorkspace() const;
@@ -57,6 +81,8 @@ public:
 
     bool refreshEditedState();
     bool bumpPhotoRevision(const QString& photoPath);
+    bool applyResolvedPhotoState(const QString& photoPath, bool isEdited, bool refreshMarks);
+    bool hasPotentialNeedsDecision(const QStringList& photoPaths) const;
     // 返回是否有照片保存成功；errorOut 见 PhotoMarkStore::update。
     bool changePhotoMarks(const QStringList& photoPaths, const std::function<void(PhotoCullMetadata&)>& change, QString& errorOut);
     PhotoCullMetadata photoCullMetadata(const QString& photoPath) const;
@@ -71,6 +97,7 @@ public:
     QString selectedFolderName() const { return selectedFolderName_; }
     const QStringList& photoPaths() const { return photoPaths_; }
     const QStringList& photoNames() const { return photoNames_; }
+    const QStringList& pendingIdentityCandidates() const noexcept { return pendingIdentityCandidates_; }
     int totalPhotoCount() const noexcept { return entries_.size(); }
     QStringList filteredPhotoPaths() const;
     QVariantList folderTreeNodes() const { return treeNodes_; }
@@ -86,11 +113,15 @@ private:
     void appendTreeSubtree(const QString& dirPath, int depth, bool isRoot, QSet<QString>& visited);
     int countDirectPhotos(const QString& dirPath) const;
     QStringList listDirectSubdirs(const QString& dirPath) const;
-    QSet<QString> queryEditedCanonicalKeys() const;
+    std::shared_ptr<SharedEditStore> acquireSharedStore() const;
+    EditIndexSnapshot queryEditIndex() const;
+    static bool entryMatchesIndex(uint64_t fileSize, int64_t mtimeNs, const EditIndexEntry& idx) noexcept;
+    void rebuildEditedFromIndex(const EditIndexSnapshot& index, bool bumpRevisions, bool* outChanged = nullptr);
     static bool detectSidecarXmp(const QString& photoPath);
     bool matchesFilter(const WorkspacePhotoEntry& entry) const;
 
     QString dataDir_;
+    mutable std::shared_ptr<SharedEditStore> sharedStore_;
     PhotoMarkStore markStore_;
     QStringList rootFolders_;
     QSet<QString> expandedPaths_;
@@ -101,6 +132,7 @@ private:
     QVector<WorkspacePhotoEntry> entries_;
     QStringList photoPaths_;
     QStringList photoNames_;
+    QStringList pendingIdentityCandidates_;
     QSet<QString> editedKeys_;
     QHash<QString, int> revisions_;
     QVariantList treeNodes_;

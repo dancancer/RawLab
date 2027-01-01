@@ -59,7 +59,7 @@ void DevelopController::clearHistory() {
 }
 
 void DevelopController::undo() {
-    if (!hasPhoto_ || (agent_ && agent_->takeoverLocked())) {
+    if (!hasPhoto_ || (agent_ && agent_->takeoverLocked()) || editingBlockedByIdentityDecision()) {
         return;
     }
     const EditableSnapshot before = EditableSnapshot::fromState(state_);
@@ -104,7 +104,7 @@ void DevelopController::undo() {
 }
 
 void DevelopController::redo() {
-    if (!hasPhoto_ || (agent_ && agent_->takeoverLocked())) {
+    if (!hasPhoto_ || (agent_ && agent_->takeoverLocked()) || editingBlockedByIdentityDecision()) {
         return;
     }
     const EditableSnapshot before = EditableSnapshot::fromState(state_);
@@ -149,6 +149,7 @@ void DevelopController::redo() {
 }
 
 void DevelopController::setExposureEv(double value, bool interactive) {
+    if (editingBlockedByIdentityDecision()) return;
     const double clean = std::isfinite(value) ? value : 0.0;
     const float clamped = static_cast<float>(std::clamp(clean, exposureMinEv(), exposureMaxEv()));
     const QString gKey = QStringLiteral("light.exposure");
@@ -176,6 +177,7 @@ void DevelopController::applyUnitSlider(
     const QString& labelKey,
     const QString& gestureKey
 ) {
+    if (editingBlockedByIdentityDecision()) return;
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 0.0, -1.0, 1.0));
     if (std::abs(clamped - field) < 1e-6f) {
         if (!interactive) {
@@ -224,6 +226,7 @@ void DevelopController::setSaturation(double value, bool interactive) {
 }
 
 void DevelopController::setWbMode(int mode) {
+    if (editingBlockedByIdentityDecision()) return;
     const uint32_t nextMode = (mode == static_cast<int>(SONY2FUJI_WB_TEMPERATURE))
         ? static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE)
         : 0u;
@@ -260,6 +263,7 @@ void DevelopController::setWbMode(int mode) {
 }
 
 void DevelopController::setWbTempKelvin(double kelvin, bool interactive) {
+    if (editingBlockedByIdentityDecision()) return;
     const float clamped = static_cast<float>(std::clamp(std::isfinite(kelvin) ? kelvin : 6500.0, 2000.0, 50000.0));
     const bool switchingToCustom = (!isRasterPhoto_ && state_.params.wbMode == 0u);
     const QString gKey = QStringLiteral("color.wbTemp");
@@ -288,6 +292,7 @@ void DevelopController::setWbTempKelvin(double kelvin, bool interactive) {
 }
 
 void DevelopController::setWbTint(double tint, bool interactive) {
+    if (editingBlockedByIdentityDecision()) return;
     const float clamped = static_cast<float>(std::clamp(std::isfinite(tint) ? tint : 0.0, -150.0, 150.0));
     const bool switchingToCustom = (!isRasterPhoto_ && state_.params.wbMode == 0u);
     const QString gKey = QStringLiteral("color.wbTint");
@@ -367,6 +372,7 @@ void DevelopController::clearRecipeAdjustmentsIfNeeded() {
 }
 
 void DevelopController::setNeutralLook() {
+    if (editingBlockedByIdentityDecision()) return;
     if (state_.lookKind == QStringLiteral("neutral") && state_.lookId.isEmpty() && state_.params.lookPath.empty()) {
         return;
     }
@@ -385,6 +391,7 @@ void DevelopController::setNeutralLook() {
 }
 
 void DevelopController::applyBundledLook(const QString& lookId) {
+    if (editingBlockedByIdentityDecision()) return;
     const BundledLookInfo* look = catalog_.findBundledLook(lookId);
     if (look == nullptr || !look->available || look->lutPath.isEmpty()) {
         setErrorMessage(trKey(QStringLiteral("外观不可用")));
@@ -406,6 +413,7 @@ void DevelopController::applyBundledLook(const QString& lookId) {
 }
 
 void DevelopController::applyMasterRecipe(const QString& recipeId) {
+    if (editingBlockedByIdentityDecision()) return;
     const MasterRecipeInfo* recipe = catalog_.findMasterRecipe(recipeId);
     if (recipe == nullptr || recipe->retired || recipe->rawRecipe.isEmpty()) {
         setErrorMessage(trKey(QStringLiteral("外观不可用")));
@@ -454,6 +462,7 @@ void DevelopController::applyCurrentRecipeFromOriginal() {
 }
 
 void DevelopController::setLookStrength(double value, bool interactive) {
+    if (editingBlockedByIdentityDecision()) return;
     const float clamped = static_cast<float>(std::clamp(std::isfinite(value) ? value : 1.0, 0.0, 2.0));
     const QString gKey = QStringLiteral("looks.strength");
     if (std::abs(clamped - state_.params.lookStrength) < 1e-6f) {
@@ -568,7 +577,7 @@ void DevelopController::setX3fMode(int mode) {
 }
 
 void DevelopController::resetAdjustments() {
-    if (agent_ && agent_->takeoverLocked()) return;
+    if ((agent_ && agent_->takeoverLocked()) || editingBlockedByIdentityDecision()) return;
     ai_->resetPhotoTask();
     SdrDevelopParams reset{};
     reset.processingVersion = state_.params.processingVersion;

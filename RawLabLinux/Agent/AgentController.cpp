@@ -648,7 +648,7 @@ QJsonObject AgentController::applyToOpenPhoto(const ApplyEditsRequest& request) 
 
     if (stamp.valid && owner_->storeWatcher_) {
         owner_->storeWatcher_->recordSelfWriteStamp(
-            stamp.editsNotifySeq, stamp.editsJsonSha256, createdNewSnapshot ? 2u : 1u);
+            stamp.editsNotifySeq, createdNewSnapshot ? 2u : 1u);
     }
     owner_->lastCommittedState_ = owner_->state_;
     ++owner_->editGeneration_;

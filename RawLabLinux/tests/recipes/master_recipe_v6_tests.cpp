@@ -133,18 +133,27 @@ private slots:
         QVERIFY(std::abs(mr.value(QStringLiteral("exposure_delta_ev")).toDouble() - hamada->exposureDelta) < 1e-4);
         QVERIFY(std::abs(mr.value(QStringLiteral("highlights_delta")).toDouble() - (-hamada->highlightsDelta / 100.0)) < 1e-4);
 
-        // Persist and check edits.json structure.
+        // Persist and check edits.db structure.
         QVERIFY(ctrl.flushPendingSave());
-        QFile f(QDir(ctrl.dataDir()).filePath(QStringLiteral("Edits/edits.json")));
-        QVERIFY(f.open(QIODevice::ReadOnly));
-        const QJsonObject records = QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("records")).toObject();
-        QVERIFY(!records.isEmpty());
-        const QJsonObject savedSettings = records.constBegin().value().toObject()
-            .value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject();
-        QCOMPARE(savedSettings.value(QStringLiteral("masterRecipeSettingsVersion")).toInt(), 6);
-        QVERIFY(std::abs(savedSettings.value(QStringLiteral("exposure")).toDouble() - 0.65) < 1e-4);
-        QCOMPARE(savedSettings.value(QStringLiteral("recipeOverlay")).toObject().value(QStringLiteral("id")).toString(),
-                 QStringLiteral("hamada_daylight_v2"));
+        {
+            sony2fuji_store* nativeStore = nullptr;
+            QCOMPARE(sony2fuji_store_open(ctrl.dataDir().toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &nativeStore), SONY2FUJI_STATUS_OK);
+            int32_t found = 0;
+            sony2fuji_blob blob{};
+            const QString canonDng = QFileInfo(dng).canonicalFilePath();
+            QCOMPARE(sony2fuji_edits_get(nativeStore, canonDng.toUtf8().constData(), 0, &found, &blob), SONY2FUJI_STATUS_OK);
+            QCOMPARE(found, 1);
+            const QJsonObject rec = QJsonDocument::fromJson(
+                QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
+            ).object();
+            sony2fuji_release_blob(&blob);
+            sony2fuji_store_close(nativeStore);
+            const QJsonObject savedSettings = rec.value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject();
+            QCOMPARE(savedSettings.value(QStringLiteral("masterRecipeSettingsVersion")).toInt(), 6);
+            QVERIFY(std::abs(savedSettings.value(QStringLiteral("exposure")).toDouble() - 0.65) < 1e-4);
+            QCOMPARE(savedSettings.value(QStringLiteral("recipeOverlay")).toObject().value(QStringLiteral("id")).toString(),
+                     QStringLiteral("hamada_daylight_v2"));
+        }
 
         // Continuous switching does not accumulate base values.
         ctrl.applyMasterRecipe(QStringLiteral("takashi_yasui_zen"));
@@ -785,19 +794,29 @@ private slots:
         rawState.params.wbTint = 8.0f;
         QVERIFY(store.savePhotoEdit(dngPath, rawState, false));
 
-        QFile editsFile(QDir(store.dataDir()).filePath(QStringLiteral("Edits/edits.json")));
-        QVERIFY(editsFile.open(QIODevice::ReadOnly));
-        const QJsonObject records = QJsonDocument::fromJson(editsFile.readAll()).object().value(QStringLiteral("records")).toObject();
         const auto savedSettingsFor = [&](const QString& p) {
-            return records.value(QFileInfo(p).canonicalFilePath()).toObject()
-                .value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject();
+            sony2fuji_store* nativeStore = nullptr;
+            Q_ASSERT(sony2fuji_store_open(store.dataDir().toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &nativeStore) == SONY2FUJI_STATUS_OK);
+            int32_t found = 0;
+            sony2fuji_blob blob{};
+            const QString canon = QFileInfo(p).canonicalFilePath();
+            QJsonObject settings;
+            if (sony2fuji_edits_get(nativeStore, canon.toUtf8().constData(), 0, &found, &blob) == SONY2FUJI_STATUS_OK && found != 0 && blob.data != nullptr) {
+                const QJsonObject rec = QJsonDocument::fromJson(
+                    QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
+                ).object();
+                settings = rec.value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject();
+            }
+            sony2fuji_release_blob(&blob);
+            sony2fuji_store_close(nativeStore);
+            return settings;
         };
         const QJsonObject jpgSaved = savedSettingsFor(jpgPath);
-        QCOMPARE(jpgSaved.value(QStringLiteral("whiteBalanceMode")).toString(), QStringLiteral("拍摄时设置"));
+        QCOMPARE(jpgSaved.value(QStringLiteral("whiteBalanceMode")).toString(), QStringLiteral("camera"));
         QVERIFY(std::abs(jpgSaved.value(QStringLiteral("temperature")).toDouble() - expTemp) < 1e-4);
         QVERIFY(std::abs(jpgSaved.value(QStringLiteral("tint")).toDouble() - expTint) < 1e-4);
-        QCOMPARE(savedSettingsFor(plainJpgPath).value(QStringLiteral("whiteBalanceMode")).toString(), QStringLiteral("拍摄时设置"));
-        QCOMPARE(savedSettingsFor(dngPath).value(QStringLiteral("whiteBalanceMode")).toString(), QStringLiteral("自定义"));
+        QCOMPARE(savedSettingsFor(plainJpgPath).value(QStringLiteral("whiteBalanceMode")).toString(), QStringLiteral("camera"));
+        QCOMPARE(savedSettingsFor(dngPath).value(QStringLiteral("whiteBalanceMode")).toString(), QStringLiteral("custom"));
 
         // 2. Reading unified ("拍摄时设置"), canonical ("camera"), and legacy Linux ("自定义") records preserves 4400K/+24 identically
         const QList<QJsonObject> recordsToParse = {
