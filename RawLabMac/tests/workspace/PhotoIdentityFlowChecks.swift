@@ -107,6 +107,9 @@ enum PhotoIdentityFlowChecks {
             editor2.open(rejectPhoto)
             try check(prompts == 1, "reopening rejected photo must not ask again")
             try check(editor2.committedEdit?.state == nil, "rejected photo must stay unmodified")
+            let afterReject = try MacEditPersistence(directory: editsDir).inspectPhotoIdentity(for: rejectPhoto, allowCloudDownload: true)
+            try check(!afterReject.needsDecision && afterReject.record.state == nil,
+                      "rejecting previous edit must clear needsDecision permanently")
         }
 
         // 4. 勾选“其余照片也这样处理”：第一张问一次，第二张不再问且自动沿用，新建 MacEditPersistence 实例同样自动照办。
@@ -201,8 +204,10 @@ enum PhotoIdentityFlowChecks {
             try check(waitUntil(timeout: 10) { done }, "shared batch resolve timed out")
             try check(promptCalls == 1, "shared batch resolve must ask once")
             let st = try MacEditPersistence(directory: syncEdits)
-            try check(try st.readState(for: s1).state == nil && st.readState(for: s2).state == nil,
-                      "batch reject must clear both changed photos")
+            let r1 = try st.inspectPhotoIdentity(for: s1, allowCloudDownload: true)
+            let r2 = try st.inspectPhotoIdentity(for: s2, allowCloudDownload: true)
+            try check(!r1.needsDecision && r1.record.state == nil && !r2.needsDecision && r2.record.state == nil,
+                      "batch reject must clear needsDecision and old records on both changed photos")
         }
     }
 

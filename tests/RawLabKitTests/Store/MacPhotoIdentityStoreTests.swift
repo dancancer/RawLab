@@ -139,6 +139,18 @@ final class MacPhotoIdentityStoreTests: XCTestCase {
         // 大小不同视为不同
         let diffSize = OriginalFileIdentity(path: "/tmp/a.dng", size: 4097, modified: baseDate, fileNumber: 12345)
         XCTAssertFalse(a.matchesSameFile(as: diffSize))
+
+        // 极端/离谱时间值绝不能溢出崩溃
+        let distantPast = OriginalFileIdentity(path: "/tmp/a.dng", size: 4096, modified: .distantPast, fileNumber: 12345)
+        let distantFuture = OriginalFileIdentity(path: "/tmp/a.dng", size: 4096, modified: .distantFuture, fileNumber: 12345)
+        let hugeEpoch = OriginalFileIdentity(path: "/tmp/a.dng", size: 4096, modified: Date(timeIntervalSinceReferenceDate: 1e20), fileNumber: 12345)
+        let hugeNegEpoch = OriginalFileIdentity(path: "/tmp/a.dng", size: 4096, modified: Date(timeIntervalSinceReferenceDate: -1e20), fileNumber: 12345)
+        XCTAssertFalse(a.matchesSameFile(as: distantPast))
+        XCTAssertFalse(a.matchesSameFile(as: distantFuture))
+        XCTAssertFalse(a.matchesSameFile(as: hugeEpoch))
+        XCTAssertFalse(a.matchesSameFile(as: hugeNegEpoch))
+        XCTAssertTrue(distantPast.matchesSameFile(as: distantPast))
+        XCTAssertTrue(hugeEpoch.matchesSameFile(as: hugeEpoch))
     }
 
     func testBackfillUsesSingleHandlePausesOnExportStopsOnDoneAndError() throws {
@@ -222,7 +234,7 @@ final class MacPhotoIdentityStoreTests: XCTestCase {
         XCTAssertTrue(diagnostics.isEmpty, "pause cancellation must not record diagnostic errors")
         diagLock.unlock()
 
-        // 验证出错时记一次诊断就停、不重试。
+        // 验证出错时记一次诊断就停、不重试，且后续新保存也不再重启。
         let errorFinished = DispatchSemaphore(value: 0)
         var errorCalls = 0
         mockStore.backfillHandler = { _, _ in
@@ -232,6 +244,7 @@ final class MacPhotoIdentityStoreTests: XCTestCase {
         persistence.startPhotoIdentityBackfill(
             initialDelay: 0.01,
             stepInterval: 0.01,
+            writeDebounceDelay: 0.02,
             maxItemsPerStep: 16,
             onFinished: { err in
                 finishedWithError = err
@@ -239,13 +252,61 @@ final class MacPhotoIdentityStoreTests: XCTestCase {
             }
         )
         XCTAssertEqual(errorFinished.wait(timeout: .now() + 5), .success)
-        Thread.sleep(forTimeInterval: 0.05)
-        XCTAssertEqual(errorCalls, 1, "backfill must stop immediately on error without retrying")
+        let photoAfterErr = temporaryRoot.appendingPathComponent("after-err.png")
+        try Data("after-err".utf8).write(to: photoAfterErr)
+        var adjAfterErr = Adjustments(); adjAfterErr.exposure = 0.2
+        try persistence.save(photoAfterErr, state: MacPhotoEditState(settings: adjAfterErr, filmID: ""))
+        Thread.sleep(forTimeInterval: 0.08)
+        XCTAssertEqual(errorCalls, 1, "backfill must stop permanently on error and not restart after later saves")
         XCTAssertEqual(finishedWithError, true)
         XCTAssertFalse(persistence.isPhotoIdentityBackfillActive)
         diagLock.lock()
         XCTAssertEqual(diagnostics.count, 1)
         diagLock.unlock()
+    }
+
+    func testBackfillWakesUpAfterSaveWithDebounceUsingSameHandle() throws {
+        let prevFactory = RawLabCoreBackends.editStore
+        defer { RawLabCoreBackends.editStore = prevFactory }
+
+        let mockStore = MockPhotoIdentityCoreStore()
+        let factory = MockEditStoreFactory(mockStore)
+        RawLabCoreBackends.editStore = factory
+
+        let editsDir = temporaryRoot.appendingPathComponent("Edits", isDirectory: true)
+        try FileManager.default.createDirectory(at: editsDir, withIntermediateDirectories: true)
+        let photo = temporaryRoot.appendingPathComponent("debounce.png")
+        try Data("debounce-bytes".utf8).write(to: photo)
+
+        let persistence = try MacEditPersistence(directory: editsDir)
+        let passSem = DispatchSemaphore(value: 0)
+        mockStore.backfillHandler = { _, _ in
+            CoreEditBackfillStepResult(processed: 0, updated: 0, skippedMissing: 0, skippedCloudOnly: 0, remainingEstimate: 0, doneForSession: true)
+        }
+        persistence.startPhotoIdentityBackfill(
+            initialDelay: 0.01,
+            stepInterval: 0.01,
+            writeDebounceDelay: 0.05,
+            maxItemsPerStep: 16,
+            onFinished: { _ in passSem.signal() }
+        )
+        // 等启动后第一轮跑完进入空闲。
+        XCTAssertEqual(passSem.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(mockStore.backfillCallCount, 1)
+        XCTAssertFalse(persistence.isPhotoIdentityBackfillActive)
+
+        // 连续两次写库：防抖合并为 1 轮，复用同一个句柄。
+        var a1 = Adjustments(); a1.exposure = 0.3
+        try persistence.save(photo, state: MacPhotoEditState(settings: a1, filmID: ""))
+        Thread.sleep(forTimeInterval: 0.01)
+        var a2 = Adjustments(); a2.exposure = 0.6
+        try persistence.save(photo, state: MacPhotoEditState(settings: a2, filmID: ""))
+
+        XCTAssertEqual(passSem.wait(timeout: .now() + 5), .success)
+        Thread.sleep(forTimeInterval: 0.08)
+        XCTAssertEqual(mockStore.backfillCallCount, 2, "rapid consecutive saves should debounce into one backfill pass")
+        XCTAssertEqual(factory.openCount, 1, "write-triggered backfill must reuse the same handle")
+        XCTAssertFalse(mockStore.backfillCalledOnMain)
     }
 
     func testSessionContentChangedDecisionAppliesAcrossStoreInstancesAndRespectsAllowCloudDownload() throws {
