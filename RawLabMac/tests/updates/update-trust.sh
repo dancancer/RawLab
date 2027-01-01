@@ -59,6 +59,7 @@ else
     codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp=none "$APP/Contents/MacOS/sony2fuji"
     codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp=none "$APP"
 fi
+codesign --verify --strict -R "=certificate leaf = H\"$IDENTITY\"" "$APP/Contents/MacOS/sony2fuji"
 cat > "$STAGE/test.swift" <<'SWIFT'
 import Foundation
 @main struct Test {
