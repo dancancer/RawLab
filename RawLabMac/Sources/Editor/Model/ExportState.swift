@@ -69,7 +69,15 @@ extension EditorModel {
 extension EditorModel {
     var exporting: Bool {
         get { exportState.exporting }
-        set { exportState.exporting = newValue }
+        set {
+            guard exportState.exporting != newValue else { return }
+            exportState.exporting = newValue
+            if newValue {
+                pauseLookPreviews()
+            } else {
+                pumpNextLookPreview()
+            }
+        }
     }
     var batch: BatchExportModel? {
         get { exportState.batch }

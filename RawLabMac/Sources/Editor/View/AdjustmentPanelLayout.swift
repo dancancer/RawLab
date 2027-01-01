@@ -120,6 +120,8 @@ extension AdjustmentPanelLayout {
         static let rowSpacing: CGFloat = 7
         static let cardPadding: CGFloat = 4
         static let artworkSize: CGFloat = 46
+        static let previewAspectRatio: CGFloat = 4.0 / 3.0
+        static let previewCornerRadius: CGFloat = 3
         static let titleSize: CGFloat = 11
         static let subtitleSize: CGFloat = 10
 

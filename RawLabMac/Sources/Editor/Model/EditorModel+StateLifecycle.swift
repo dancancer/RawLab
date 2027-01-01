@@ -533,6 +533,10 @@ extension EditorModel {
         get { settingsState.masterRecipePreviews }
         set { settingsState.masterRecipePreviews = newValue }
     }
+    var filmPreviews: [String: NSImage] {
+        get { settingsState.filmPreviews }
+        set { settingsState.filmPreviews = newValue }
+    }
     var adjustmentOutcomes: [AdjustmentTransferOutcome] {
         get { documentState.adjustmentOutcomes }
         set { documentState.adjustmentOutcomes = newValue }

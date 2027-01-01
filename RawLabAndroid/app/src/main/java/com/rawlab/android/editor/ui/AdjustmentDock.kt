@@ -681,7 +681,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                                     selected = edits.processing.version == version,
                                     enabled = controlsAllowed,
                                     role = Role.RadioButton,
-                                    onClick = { onEdit(edits.selectProcessingVersion(version), false) },
+                                    onClick = { if (edits.processing.version != version) onEdit(edits.selectProcessingVersion(version), false) },
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {

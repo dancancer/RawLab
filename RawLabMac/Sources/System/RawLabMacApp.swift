@@ -202,12 +202,12 @@ struct RawLabMacApp: App {
 
     private func handleSystemOpen(_ urls: [URL], finished: @escaping (Bool) -> Void) {
         guard let model = runtime.model, !installationActive, !model.exporting, !model.importing,
-              !model.geometryDraftDeparturePending else { finished(false); return }
+              !model.geometryDraftDeparturePending, !model.unsavedDeparturePromptActive else { finished(false); return }
         let photos = DirectoryContents.photoURLs(from: urls)
         guard let first = photos.first else { model.error = L10n.text("不是支持的图像文件"); finished(true); return }
         openWindow(id: "editor")
         if photos.count == 1 { ParameterValueField.cancelPendingInputs() }
-        model.prepareCollectionSource(onStay: { finished(true) }, onFailure: { finished(false) }) {
+        model.prepareCollectionSource(allowUnsavedDiscard: photos.count == 1, onStay: { finished(true) }, onFailure: { finished(false) }) {
             if photos.count == 1 { model.open(first) }
             else {
                 model.addCollectionPhotos(photos, selectExisting: true)
