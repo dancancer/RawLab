@@ -114,7 +114,7 @@ public sealed class PhotoIdentityWpfTests
                 var p3 = WriteTestPng(Path.Combine(dir, "p3.png"), 40, 40, 200, seed: 3);
                 var p4 = WriteTestPng(Path.Combine(dir, "p4.png"), 200, 200, 40, seed: 4);
 
-                window = TestWindowState.CreateIsolatedWindow(profile, width: 1200, height: 760);
+                window = TestWindowState.CreateIsolatedWindow(profile, editDirectory: editsDir, width: 1200, height: 760);
                 window.GpuMode.SelectedIndex = 1;
                 var store = window.EditStoreInstance!;
 
@@ -215,7 +215,7 @@ public sealed class PhotoIdentityWpfTests
             {
                 CloseWindowQuietly(window);
                 EditStore.SetSessionContentChangedDecision(editsDir, null);
-                EditStore.ReleaseNativeStore(editsDir);
+                EditStore.ReleaseNativeStoresUnder(root);
                 if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             }
         });
@@ -241,7 +241,7 @@ public sealed class PhotoIdentityWpfTests
                 var cloudFail = WriteTestPng(Path.Combine(dir, "cloudFail.png"), 150, 150, 60, seed: 40);
 
                 var uiThreadId = Thread.CurrentThread.ManagedThreadId;
-                window = TestWindowState.CreateIsolatedWindow(profile, width: 1200, height: 760);
+                window = TestWindowState.CreateIsolatedWindow(profile, editDirectory: editsDir, width: 1200, height: 760);
                 window.GpuMode.SelectedIndex = 1;
                 window.Show();
                 WpfTestHost.ArrangeLayout(window, new Size(1200, 760));
@@ -328,7 +328,7 @@ public sealed class PhotoIdentityWpfTests
             finally
             {
                 CloseWindowQuietly(window);
-                EditStore.ReleaseNativeStore(editsDir);
+                EditStore.ReleaseNativeStoresUnder(root);
                 if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             }
         });
@@ -368,7 +368,7 @@ public sealed class PhotoIdentityWpfTests
                     if (File.Exists(f)) File.Delete(f);
                 File.WriteAllText(dbPath, "CORRUPT_HEADER_DATA");
 
-                window1 = TestWindowState.CreateIsolatedWindow(profile, width: 1200, height: 760);
+                window1 = TestWindowState.CreateIsolatedWindow(profile, editDirectory: editsDir, width: 1200, height: 760);
                 window1.GpuMode.SelectedIndex = 1;
                 PumpUntil(() => window1.StoreRecoveryBannerVisibleForTests, TimeSpan.FromSeconds(10));
                 Assert.True(window1.StoreRecoveryBannerVisibleForTests);
@@ -411,7 +411,7 @@ public sealed class PhotoIdentityWpfTests
                 window1 = null;
 
                 // 第二次启动新窗口：恢复提示已被消费，不再出现横幅
-                window2 = TestWindowState.CreateIsolatedWindow(profile, width: 1200, height: 760);
+                window2 = TestWindowState.CreateIsolatedWindow(profile, editDirectory: editsDir, width: 1200, height: 760);
                 PumpUntil(() => true, TimeSpan.FromMilliseconds(200));
                 Thread.Sleep(150);
                 PumpUntil(() => true, TimeSpan.FromMilliseconds(50));
@@ -421,7 +421,7 @@ public sealed class PhotoIdentityWpfTests
             {
                 CloseWindowQuietly(window1);
                 CloseWindowQuietly(window2);
-                EditStore.ReleaseNativeStore(editsDir);
+                EditStore.ReleaseNativeStoresUnder(root);
                 if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
             }
         });

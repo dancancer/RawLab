@@ -622,7 +622,9 @@ public sealed class PhotoIdentityPersistenceTests(ITestOutputHelper output)
             var res = store.ReadState(probePhoto2, allowCloudDownload: false);
             swResolve.Stop();
             Assert.Null(res.Edit);
-            output.WriteLine($"[Perf] 3000 same-size edits -> resolve new photo: {swResolve.Elapsed.TotalMilliseconds:F2} ms");
+            var resolveMsg = $"[Perf] 3000 same-size edits -> resolve new photo: {swResolve.Elapsed.TotalMilliseconds:F2} ms";
+            output.WriteLine(resolveMsg);
+            Console.WriteLine(resolveMsg);
             Assert.True(swResolve.Elapsed.TotalMilliseconds <= 30.0,
                 $"3000 条等大小编辑时认新照片耗时 {swResolve.Elapsed.TotalMilliseconds:F2} ms，超过 30 ms 上限");
 
@@ -645,7 +647,9 @@ public sealed class PhotoIdentityPersistenceTests(ITestOutputHelper output)
             swBatch.Stop();
             Assert.Equal(2000, states.Count);
             Assert.All(states, s => Assert.Null(s.Edit));
-            output.WriteLine($"[Perf] 2000 unedited non-candidate photos ReadStates: {swBatch.Elapsed.TotalMilliseconds:F2} ms");
+            var batchMsg = $"[Perf] 2000 unedited non-candidate photos ReadStates: {swBatch.Elapsed.TotalMilliseconds:F2} ms";
+            output.WriteLine(batchMsg);
+            Console.WriteLine(batchMsg);
             Assert.True(swBatch.Elapsed.TotalMilliseconds <= 1000.0,
                 $"2000 张未调且大小不在候选里的照片 ReadStates 耗时 {swBatch.Elapsed.TotalMilliseconds:F2} ms，超过 1000 ms 上限");
         }
