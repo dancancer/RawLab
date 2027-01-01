@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/store/edit_store_backup.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
 
@@ -186,6 +187,8 @@ public:
 
     StoreMigrationSummary migrateLegacy();
     uint64_t notifySequence(StoreDomain domain);
+    StoreBackupResult backupIfDue(const std::string& dateOverride = "") const noexcept;
+    StoreRecoveryNotice takeRecoveryNotice();
 
     void upsertEdit(const std::string& photoKey, const std::string& recordJson);
     bool getEdit(const std::string& photoKey, bool includeTombstone, EditRecordEntry& outEntry);
@@ -271,10 +274,12 @@ private:
 
     std::mutex editsMutex_;
     std::mutex presetsMutex_;
+    std::mutex recoveryNoticeMutex_;
     sqlite3* editsDb_ = nullptr;
     sqlite3* presetsDb_ = nullptr;
     bool noCkptOnClose_ = false;
     StoreMigrationSummary lastSummary_{};
+    StoreRecoveryNotice pendingRecoveryNotice_{};
 
     void ensureEditsOpenLocked(bool allowMigrate = true);
     void ensurePresetsOpenLocked(bool allowMigrate = true);
@@ -285,6 +290,12 @@ private:
     void quarantineDbFilesLocked(
         const std::filesystem::path& dbPath,
         sqlite3*& dbHandle,
+        std::string& outQuarantinedName);
+    bool recoverCorruptDbLocked(
+        const std::filesystem::path& dbPath,
+        const std::filesystem::path& notifyPath,
+        sqlite3*& dbHandle,
+        StoreDomain domain,
         std::string& outQuarantinedName);
 
     void migrateLegacyEditsInTxLocked();

@@ -155,6 +155,56 @@ extern "C" sony2fuji_status sony2fuji_store_notify_sequence(
     });
 }
 
+extern "C" sony2fuji_status sony2fuji_store_backup_if_due(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+) {
+    if (out_blob) sony2fuji_release_blob(out_blob);
+    if (!store || !store->impl) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    // 设计为可从后台线程并发调用：不修改 store->lastError，不抢占读写锁。
+    const auto res = store->impl->backupIfDue();
+    if (!out_blob) return SONY2FUJI_STATUS_OK;
+    try {
+        auto domainToJson = [](const sony2fuji::store::DomainBackupResult& d) {
+            return Json{
+                {"status", sony2fuji::store::backupStatusToString(d.status)},
+                {"date", d.date},
+                {"path", d.backupPath},
+                {"error", d.diagnostic},
+            };
+        };
+        const Json j = {
+            {"edits", domainToJson(res.edits)},
+            {"presets", domainToJson(res.presets)},
+        };
+        return assignBlob(dumpCompactJson(j), out_blob);
+    } catch (const std::bad_alloc&) {
+        return SONY2FUJI_STATUS_OUT_OF_MEMORY;
+    } catch (...) {
+        return SONY2FUJI_STATUS_PROCESSING_ERROR;
+    }
+}
+
+extern "C" sony2fuji_status sony2fuji_store_take_recovery_notice(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+) {
+    if (out_blob) sony2fuji_release_blob(out_blob);
+    if (!out_blob) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    return runStoreOp(store, [&](EditStoreSqlite& impl) -> sony2fuji_status {
+        const auto notice = impl.takeRecoveryNotice();
+        if (!notice.hasNotice) {
+            return SONY2FUJI_STATUS_OK;
+        }
+        const Json j = {
+            {"recovered_from_backup", notice.recoveredFromBackup},
+            {"backup_date", notice.backupDate},
+            {"quarantined_file", notice.quarantinedFile},
+        };
+        return assignBlob(dumpCompactJson(j), out_blob);
+    });
+}
+
 extern "C" sony2fuji_status sony2fuji_edits_upsert(
     sony2fuji_store* store,
     const char* photo_key,
