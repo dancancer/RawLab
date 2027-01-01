@@ -258,6 +258,60 @@ extension EditorModel {
         return true
     }
 
+    @discardableResult func saveEditsOrConfirmClose() -> Bool {
+        saveEditsOrConfirmDeparture(confirmTitleKey: "不保存并关闭")
+    }
+
+    @discardableResult func saveEditsOrConfirmSwitchPhoto() -> Bool {
+        saveEditsOrConfirmDeparture(confirmTitleKey: "不保存并继续")
+    }
+
+    private func saveEditsOrConfirmDeparture(confirmTitleKey: String) -> Bool {
+        if saveEdits() { return true }
+        guard !unsavedDeparturePromptActive else { return false }
+        unsavedDeparturePromptActive = true
+        defer { unsavedDeparturePromptActive = false }
+
+        let reason = saveError
+        let confirmTitle = L10n.text(confirmTitleKey)
+        let discard: Bool
+        if let prompt = confirmDiscardUnsavedChanges {
+            discard = prompt(confirmTitle, reason)
+        } else if let app = NSApp, app.windows.contains(where: \.isVisible) {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L10n.text("调整没有保存")
+            let hint = L10n.text("照片可能被移走、删除，或所在的硬盘已断开。")
+            if let reason, !reason.isEmpty {
+                alert.informativeText = "\(reason)\n\n\(hint)"
+            } else {
+                alert.informativeText = hint
+            }
+            // 默认选中“取消”，防止误丢未保存的调整
+            let cancelButton = alert.addButton(withTitle: L10n.text("取消"))
+            cancelButton.keyEquivalent = "\r"
+            let discardButton = alert.addButton(withTitle: confirmTitle)
+            discardButton.keyEquivalent = ""
+            if #available(macOS 11.0, *) { discardButton.hasDestructiveAction = true }
+            discard = alert.runModal() == .alertSecondButtonReturn
+        } else {
+            discard = false
+        }
+        guard discard else { return false }
+        discardUnsavedChangesForDeparture()
+        return true
+    }
+
+    func discardUnsavedChangesForDeparture() {
+        // 仅清理内存中的未保存标记，不写盘、不动编辑库里原有调整
+        saveWork?.cancel()
+        saveWork = nil
+        scheduler.setInteracting(false)
+        interactionEntry = nil
+        pendingAllResetRevision = nil
+        dirty = false
+    }
+
     func clearSaveStatusLater(after seconds: Double = 3) {
         let message = saveStatusKey
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
