@@ -328,7 +328,7 @@ public:
 
     bool aiEnabled() const noexcept;
     uint8_t aiDenoiseMode() const noexcept;
-    bool captureSharpeningActive() const noexcept;
+    bool captureSharpeningActive(bool allowAI = true) const noexcept;
     RenderStatus setAiDevice(const char* deviceId);
     std::string aiDiagnosticsJson() const;
     RenderStatus setAiDenoise(const AiDenoiseConfig& config);
@@ -512,7 +512,8 @@ private:
         std::string& outBaseSourceKey,
         std::string& outFileKey,
         std::string& outWbBaseKey,
-        std::string& outPreviewExposureKey
+        std::string& outPreviewExposureKey,
+        bool allowAI = true
     );
     // 只读文件头得到解码后的尺寸；有些格式要解码才知道，返回 false。
     bool probeRawNativeSize(

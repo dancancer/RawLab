@@ -166,7 +166,7 @@ RenderStatus Pipeline::estimateAutoAdjust(const RenderParams& params, AutoAdjust
         ImageData image;
         AutoAdjustInput input;
         bool linear = false;
-        auto status = raw ? loadRawImage(local, image, &input.space, &linear, false)
+        auto status = raw ? loadRawImage(local, image, &input.space, &linear, false, false)
                           : loadBufferImage(local, image, &input.space, &linear);
         if (status == RenderStatus::Ok) status = ensureLinear(image, input.space, &linear);
         if (status != RenderStatus::Ok) return status;
