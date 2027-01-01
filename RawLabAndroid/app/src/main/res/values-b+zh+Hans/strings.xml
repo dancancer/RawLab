@@ -23,7 +23,13 @@
     <string name="app_version">"版本 %1$s"</string>
     <string name="as_shot">"拍摄时设置"</string>
     <string name="author_xiaohongshu">"作者的小红书主页"</string>
-    <string name="auto_exposure">"自动"</string>
+    <string name="auto_adjust">"自动调整"</string>
+    <string name="auto_adjust_failed">"无法自动调整：%1$s"</string>
+    <string name="auto_adjust_nearly_black_or_unsupported">"画面几乎全黑或暂不支持自动调整。"</string>
+    <string name="auto_adjust_unsupported_hdr">"HDR 模式暂不支持自动调整。"</string>
+    <string name="auto_adjust_unsupported_legacy_x3f">"伪红外模式暂不支持自动调整。"</string>
+    <string name="auto_adjust_unsupported_processing_version">"自动调整仅支持处理版本 v3 及以上。"</string>
+    <string name="auto_adjusting">"正在自动调整…"</string>
     <string name="auto_update_check">"自动检查更新"</string>
     <string name="back">"返回"</string>
     <string name="batch_export">"批量导出"</string>

@@ -23,7 +23,13 @@
     <string name="app_version">"Versión %1$s"</string>
     <string name="as_shot">"Ajuste según la toma"</string>
     <string name="author_xiaohongshu">"El autor en Xiaohongshu (RED)"</string>
-    <string name="auto_exposure">"Automático"</string>
+    <string name="auto_adjust">"Ajuste automático"</string>
+    <string name="auto_adjust_failed">"No se puede realizar el ajuste automático: %1$s"</string>
+    <string name="auto_adjust_nearly_black_or_unsupported">"La imagen está casi completamente negra o no es compatible con el ajuste automático."</string>
+    <string name="auto_adjust_unsupported_hdr">"El ajuste automático aún no es compatible con el modo HDR."</string>
+    <string name="auto_adjust_unsupported_legacy_x3f">"El ajuste automático no es compatible con el modo X3F heredado."</string>
+    <string name="auto_adjust_unsupported_processing_version">"El ajuste automático requiere la versión de procesamiento v3 o superior."</string>
+    <string name="auto_adjusting">"Ajustando automáticamente…"</string>
     <string name="auto_update_check">"Buscar actualizaciones automáticamente"</string>
     <string name="back">"Volver"</string>
     <string name="batch_export">"Exportación por lotes"</string>

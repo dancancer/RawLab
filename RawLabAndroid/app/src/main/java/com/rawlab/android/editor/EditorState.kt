@@ -98,6 +98,7 @@ data class EditorState(
         else -> SingleExportStep.NONE
     },
     val rendering: Boolean = false,
+    val autoAdjusting: Boolean = false,
     val previewResizePending: Boolean = false,
     val exact: Boolean = false,
     val lookDegraded: Boolean = false,
@@ -136,8 +137,11 @@ data class EditorState(
     val hasBlockingError: Boolean get() = error != null && !lookDegraded
     /** 画面真的没画出来。[error] 也装着导出、外观库等失败，那时画面没有问题；还在显影时也不算。 */
     val previewOutdated: Boolean get() = photo != null && hasBlockingError && !exact && !rendering
-    val canBeginDraft: Boolean get() = photo != null && preview != null && exact && !rendering && !previewResizePending &&
+    val canBeginDraft: Boolean get() = photo != null && preview != null && exact && !rendering && !autoAdjusting && !previewResizePending &&
         operation == Operation.NONE && !committingAdjustments && draft == null && saveState != EditSaveState.FAILED
+    val autoAdjustDisabledReason: com.rawlab.android.engine.AutoAdjustDisabledReason?
+        get() = com.rawlab.android.engine.autoAdjustDisabledReason(photo, edits)
+    val canAutoAdjust: Boolean get() = canBeginDraft && autoAdjustDisabledReason == null
     val canExport: Boolean get() = canBeginDraft && !lookDegraded
     val controlsEnabled get() = photo != null && operation == Operation.NONE && !committingAdjustments
     val exportOptionsVisible: Boolean get() = operation == Operation.PICK_EXPORT && exportStep == SingleExportStep.OPTIONS
@@ -154,6 +158,7 @@ internal object EditorStateReducer {
         exportStep = SingleExportStep.NONE,
         exportProgress = null,
         rendering = false,
+        autoAdjusting = false,
     )
 
     fun lateExportCompleted(current: EditorState, done: String): EditorState = current.copy(message = done)

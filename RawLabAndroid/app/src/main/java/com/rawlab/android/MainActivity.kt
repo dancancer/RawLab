@@ -428,7 +428,7 @@ private fun RawLabApp(
                 }
             },
             onUndoAdjustment = { history(true) }, onRedoAdjustment = { history(false) },
-            onAutoExposure = model::autoExposure,
+            onAutoAdjust = model::autoAdjust,
             onFilmSelected = { usage.record(UsageEvent.FilmSelected(it)) },
             onExport = {
                 exportSizeKey = ExportSizeChoice.ORIGINAL.key

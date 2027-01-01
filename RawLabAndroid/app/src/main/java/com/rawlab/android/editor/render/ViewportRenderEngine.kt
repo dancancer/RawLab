@@ -124,6 +124,9 @@ internal class ViewportRenderEngine(
     )
 
     fun submitPreview(work: Work): Long {
+        if (work !is Work.AutoAdjust && session.mutable.value.autoAdjusting) {
+            session.mutable.value = session.mutable.value.copy(autoAdjusting = false)
+        }
         if (work !is Work.DetailPreview && work !is Work.HslProbe && work !is Work.WbProbe) {
             clearDetailState(keepRequest = work is Work.Preview && !work.importing)
         }
@@ -353,7 +356,7 @@ internal class ViewportRenderEngine(
         }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && !session.disposed) {
             val current = session.mutable.value
-            if (!current.rendering && current.operation == Operation.NONE && !current.committingAdjustments) {
+            if (!current.rendering && !current.autoAdjusting && current.operation == Operation.NONE && !current.committingAdjustments) {
                 queue.performAfterPending { session.dependencies.renderGateway.releaseDecodedRaster() }
             }
         }
@@ -464,6 +467,7 @@ internal class ViewportRenderEngine(
             current.controlsEnabled &&
             current.exact &&
             !current.rendering &&
+            !current.autoAdjusting &&
             !current.previewResizePending &&
             current.operation == Operation.NONE &&
             current.draft?.group != AdjustmentGroup.GEOMETRY &&
