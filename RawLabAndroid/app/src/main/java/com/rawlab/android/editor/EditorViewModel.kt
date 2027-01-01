@@ -114,14 +114,17 @@ class EditorViewModel internal constructor(
     private val maskColorEyedropperState = MutableStateFlow(false)
     val maskColorEyedropperEnabled: StateFlow<Boolean> = maskColorEyedropperState.asStateFlow()
 
-    private val masterRecipePreviewController = MasterRecipePreviewController(
+    private val lookPreviewController = LookPreviewController(
         scope = scope,
-        workerDispatcher = dependencies.masterRecipePreviewDispatcher,
-        debounceMs = dependencies.masterRecipePreviewDebounceMs,
+        workerDispatcher = dependencies.lookPreviewDispatcher,
+        debounceMs = dependencies.lookPreviewDebounceMs,
+        maxCachedEntries = dependencies.lookPreviewMaxCachedEntries,
+        filmNeighborPadding = dependencies.lookPreviewNeighborPadding,
         recipesProvider = dependencies.masterRecipesLoader,
-        renderRecipe = dependencies.renderGateway::renderRecipeThumbnail,
+        renderThumbnail = dependencies.renderGateway::renderLookThumbnail,
     )
-    val masterRecipePreviews: StateFlow<Map<String, Bitmap>> = masterRecipePreviewController.previews
+    val masterRecipePreviews: StateFlow<Map<String, Bitmap>> = lookPreviewController.masterRecipePreviews
+    val filmPreviews: StateFlow<Map<String, Bitmap>> = lookPreviewController.filmPreviews
 
     internal val session = EditorDocumentSession(
         dependencies = dependencies,
@@ -135,7 +138,7 @@ class EditorViewModel internal constructor(
             clearFocusPointCache()
             clearSharpenMaskPreviewCache()
             maskOverlayHolder.clear(releaseProcessor = true)
-            masterRecipePreviewController.onPhotoSwitch()
+            lookPreviewController.onPhotoSwitch()
             referenceHolder.clearReferenceView()
             snapshotHolder.onPhotoChanged()
             cameraInputProfileHolder.onPhotoSwitch()
@@ -159,8 +162,13 @@ class EditorViewModel internal constructor(
         onRenderSubmittedHook = { work ->
             if (work !is com.rawlab.android.editor.render.Work.HslProbe && hslHolder.isWaiting) hslHolder.clear()
             if (work !is com.rawlab.android.editor.render.Work.WbProbe && wbHolder.isWaiting) wbHolder.clear()
+            if (work is com.rawlab.android.editor.render.Work.Preview ||
+                work is com.rawlab.android.editor.render.Work.DetailPreview ||
+                work is com.rawlab.android.editor.render.Work.Export
+            ) lookPreviewController.cancelInFlight()
             hdrHolder.onRenderSubmitted(work)
         },
+        onDetailBusyChanged = { syncLookPreviewContext(state.value) },
     )
     private val queue = viewport.queue
 
@@ -270,19 +278,7 @@ class EditorViewModel internal constructor(
             state.map { it.rendering || it.operation != Operation.NONE || it.committingAdjustments }
                 .distinctUntilChanged().collect { previewCache.setForegroundBusy(photoPreviewOwner, it) }
         }
-        scope.launch {
-            state.collect { current ->
-                val readyPhoto = current.photo?.takeIf {
-                    current.preview != null && current.operation != Operation.IMPORT
-                }
-                masterRecipePreviewController.updateContext(
-                    photo = readyPhoto,
-                    edits = current.visibleEdits,
-                    gpuMode = session.gpuMode(),
-                    canRender = canRenderMasterRecipePreviews(current),
-                )
-            }
-        }
+        scope.launch { state.collect(::syncLookPreviewContext) }
         scope.launch {
             var lastPhotoKey: String? = null
             var lastIsHdr: Boolean? = null
@@ -430,42 +426,42 @@ class EditorViewModel internal constructor(
         onLateExportCompleted = exportHolder::onLateExportCompleted
         fadeSaveNotice = previewCoordinator::fadeSaveNotice
         setEditorActive = ::setEditorActive
+        invalidateFilmPreviews = lookPreviewController::invalidateFilmIds
     }
 
     fun setDetailNeedsBefore(needed: Boolean) = viewport.setCompareBefore(needed)
     fun updateDetailRequest(request: ViewportRoiRequest?) = viewport.updateViewport(request)
 
-    internal fun canRenderMasterRecipePreviews(current: EditorState): Boolean =
-        !current.rendering &&
-            !current.previewResizePending &&
-            current.operation == Operation.NONE &&
-            !current.committingAdjustments &&
-            current.draft?.interacting != true &&
-            (current.draft == null || current.draft.group == AdjustmentGroup.RECIPE)
+    internal fun canRenderLookPreviews(current: EditorState): Boolean =
+        LookPreviewPlanner.canRender(current, detailBusy = viewport.isDetailBusy)
 
-    fun setMasterRecipePickerVisible(visible: Boolean) {
-        if (visible) {
-            val current = state.value
-            val readyPhoto = current.photo?.takeIf {
-                current.preview != null && current.operation != Operation.IMPORT
-            }
-            masterRecipePreviewController.updateContext(
-                photo = readyPhoto,
-                edits = current.visibleEdits,
-                gpuMode = session.gpuMode(),
-                canRender = canRenderMasterRecipePreviews(current),
-            )
-        }
-        masterRecipePreviewController.setPickerVisible(visible)
+    private fun syncLookPreviewContext(current: EditorState) {
+        val readyPhoto = current.photo?.takeIf { current.preview != null && current.operation != Operation.IMPORT }
+        lookPreviewController.updateContext(
+            photo = readyPhoto, edits = current.visibleEdits, gpuMode = session.gpuMode(),
+            canRender = canRenderLookPreviews(current), looks = current.looks,
+            asShotTemperature = current.preview?.temperature, asShotTint = current.preview?.tint,
+            analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
+        )
     }
 
-    fun clearMasterRecipePreviewCache() = masterRecipePreviewController.clear()
+    fun setMasterRecipePickerVisible(visible: Boolean) {
+        if (visible) syncLookPreviewContext(state.value)
+        lookPreviewController.setMasterRecipePickerVisible(visible)
+    }
+    fun setVisibleMasterRecipeIds(visibleIds: Set<String>) = lookPreviewController.setVisibleMasterRecipeIds(visibleIds)
+    fun setFilmPickerVisible(visible: Boolean) {
+        if (visible) syncLookPreviewContext(state.value)
+        lookPreviewController.setFilmPickerVisible(visible)
+    }
+    fun setFilmWindow(orderedIds: List<String>, visibleIds: Set<String>) = lookPreviewController.setFilmWindow(orderedIds, visibleIds)
+    fun clearLookPreviewCache() = lookPreviewController.clear()
 
     fun clearTransientCaches() {
         clearFocusPointCache()
         clearSharpenMaskPreviewCache()
         maskOverlayHolder.clear(releaseProcessor = true)
-        clearMasterRecipePreviewCache()
+        clearLookPreviewCache()
         referenceHolder.releaseMemoryCaches()
     }
 
@@ -810,7 +806,7 @@ class EditorViewModel internal constructor(
     fun cancelHDRLookImport() = hdrHolder.cancelHDRLookImport()
     fun setHDRMode(enabled: Boolean) {
         if (enabled && state.value.photo?.isHDRSource == true && state.value.controlsEnabled && state.value.draft == null) {
-            clearMasterRecipePreviewCache()
+            clearLookPreviewCache()
         }
         hdrHolder.setHDRMode(enabled)
     }
@@ -898,7 +894,7 @@ class EditorViewModel internal constructor(
     fun setEditorActive(active: Boolean) {
         if (session.editorActive != active) session.activationRevision += 1
         session.editorActive = active
-        masterRecipePreviewController.setEditorActive(active)
+        lookPreviewController.setEditorActive(active)
         if (!active) {
             processingMigrationHolder.cancel(skipCurrentSource = true)
             objectMask.onBackground()
