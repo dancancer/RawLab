@@ -172,7 +172,6 @@ final class EditorModel {
     final class StatusState {
         var busy = false
         var showsRenderProgress = false
-        var autoExposing = false
         var autoAdjusting = false
         var interactionRevision: UInt64 = 0
         var previewThumbnailAIRunning = false

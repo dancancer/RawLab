@@ -38,7 +38,7 @@ extension EditorModel {
     var canAutoAdjust: Bool {
         _ = statusStateSlice.interactionRevision
         return file != nil && result != nil && autoAdjustDisabledReason == nil &&
-            !importing && !autoAdjusting && !autoExposing && !exporting &&
+            !importing && !autoAdjusting && !exporting &&
             !scheduler.interacting && interactionEntry == nil &&
             !aiState.isRunning && !isAgentTakeoverLocked &&
             geometryDraft == nil && adjustmentSheet == nil
@@ -163,7 +163,6 @@ extension EditorModel {
                       self.settings == snapshot,
                       !self.importing,
                       !self.exporting,
-                      !self.autoExposing,
                       !self.scheduler.interacting,
                       self.interactionEntry == nil,
                       !self.aiState.isRunning,

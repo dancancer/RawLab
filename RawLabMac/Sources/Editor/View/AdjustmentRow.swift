@@ -273,8 +273,6 @@ struct AdjustmentRow: View {
     var specOverride: AdjustmentSpec?
     var whiteBalanceMode: Binding<WhiteBalanceMode>?
     var onEditingChanged: (Bool) -> Void = { _ in }
-    var onAuto: (() -> Void)?
-    var autoBusy = false
     var compact = false
     var titleOverride: String?
     private var spec: AdjustmentSpec { specOverride ?? parameter.spec }
@@ -302,11 +300,6 @@ struct AdjustmentRow: View {
                          precision: precision, identifier: "value.\(parameter.rawValue)",
                          onEditingChanged: onEditingChanged,
                          sliderMapping: spec.reciprocalScale ? .reciprocalKelvin : .linear, compact: compact, showsTicks: showsTicks)
-            if let onAuto {
-                Button(action: onAuto) { Label(L10n.text("自动"), systemImage: "wand.and.stars") }
-                    .controlSize(.small).tint(.secondary).disabled(autoBusy)
-                    .accessibilityIdentifier("exposure.auto").help(L10n.text("自动调整曝光"))
-            }
         }
         .frame(maxWidth: 720)
     }

@@ -402,10 +402,6 @@ extension EditorModel {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
         }
     }
-    var autoExposing: Bool {
-        get { statusStateSlice.autoExposing }
-        set { statusStateSlice.autoExposing = newValue }
-    }
     var autoAdjusting: Bool {
         get { statusStateSlice.autoAdjusting }
         set { statusStateSlice.autoAdjusting = newValue }

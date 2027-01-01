@@ -1423,7 +1423,6 @@
 "自动裁边" = "Auto Crop";
 "自动调整" = "Auto Adjust";
 "自动调整仅支持处理版本 v3 及以上。" = "Auto Adjust requires Processing v3 or later.";
-"自动调整曝光" = "Auto-adjust exposure";
 "自动（按目标照片）" = "Automatic (per target photo)";
 "自定义" = "Custom";
 "自定义技能文件" = "Custom Skill File";

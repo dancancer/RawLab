@@ -384,7 +384,7 @@ private func checkConcurrencyCancellationAndExportDiscard(dir: URL, photoA: URL,
     model.setInteracting(false)
     try checkAuto(model.canAutoAdjust, "autoAdjust is re-enabled after slider interaction ends")
 
-    // 2. 估算进行时互斥自动曝光、导出与改设置；切图时触发取消信号并丢弃旧结果。
+    // 2. 估算进行时互斥重复自动调整、导出与改设置；切图时触发取消信号并丢弃旧结果。
     let entered = DispatchSemaphore(value: 0)
     let release = DispatchSemaphore(value: 0)
     var sawCancelOnSwitch = false
@@ -402,8 +402,8 @@ private func checkConcurrencyCancellationAndExportDiscard(dir: URL, photoA: URL,
 
     model.autoAdjust()
     try checkAuto(model.autoAdjusting, "autoAdjust sets in-progress state immediately on main thread")
-    try checkAuto(!model.canAutoExposure && !model.canExport && !model.canApplySettings,
-                  "auto-exposure, export, and setting changes are blocked while autoAdjusting")
+    try checkAuto(!model.canAutoAdjust && !model.canExport && !model.canApplySettings,
+                  "auto-adjust, export, and setting changes are blocked while autoAdjusting")
     try checkAuto(entered.wait(timeout: .now() + 5) == .success, "autoAdjust runs work on background queue")
 
     model.open(photoB)

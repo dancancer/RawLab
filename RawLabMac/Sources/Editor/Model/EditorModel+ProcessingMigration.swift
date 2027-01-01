@@ -25,7 +25,7 @@ extension EditorModel {
 
     func startProcessingMigrationIfNeeded() {
         _ = editStore?.deliverReadyCompletedCommits()
-        guard let file, result != nil, !busy, !importing, !dirty, !hasPendingEditCommits, !exporting, !autoExposing,
+        guard let file, result != nil, !busy, !importing, !dirty, !hasPendingEditCommits, !exporting, !autoAdjusting,
               !scheduler.interacting, !ParameterValueField.hasPendingInputs, !aiState.isRunning, geometryDraft == nil,
               !settings.isHDREditing, !settings.activeAIDenoise, settings.masterRecipeID == nil,
               settings.processing.version < 3, !sourceUsesSDRFallback,

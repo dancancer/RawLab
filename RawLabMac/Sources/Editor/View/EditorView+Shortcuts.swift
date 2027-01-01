@@ -52,8 +52,8 @@ extension EditorView {
                 model.redoAdjustment()
                 return true
             case "u":
-                guard !event.isARepeat, model.canAutoExposure else { return false }
-                model.autoExposure()
+                guard !event.isARepeat, model.canAutoAdjust else { return false }
+                model.autoAdjust()
                 return true
             case "0":
                 guard showsPhotoWorkspace, model.result != nil, model.geometryDraft == nil else { return false }

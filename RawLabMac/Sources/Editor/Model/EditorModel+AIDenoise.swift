@@ -76,7 +76,7 @@ extension EditorModel {
             && !busy
             && !exporting
             && !importing
-            && !autoExposing
+            && !autoAdjusting
             && !matchingProcessing
             && !wbProbeSampling
             && !maskRangeEyedropperSampling
