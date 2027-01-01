@@ -397,10 +397,13 @@ private slots:
 
         const qreal recipeRowHBefore = recipeRow->implicitHeight();
         const qreal bundledCardHBefore = bundledCard->implicitHeight();
-        QCOMPARE(qRound(recipeImg->width()), 60);
-        QCOMPARE(qRound(recipeImg->height()), 45);
-        QVERIFY(bundledImg->width() > 80.0);
+        QVERIFY(recipeImg->width() > 60.0);
+        QVERIFY(bundledImg->width() > 60.0);
+        QVERIFY(std::abs(recipeImg->width() - bundledImg->width()) < 1.5);
+        const double recipeRatio = recipeImg->width() / std::max(1.0, recipeImg->height());
         const double bundledRatio = bundledImg->width() / std::max(1.0, bundledImg->height());
+        QVERIFY2(std::abs(recipeRatio - (4.0 / 3.0)) < 0.04,
+                 qPrintable(QStringLiteral("unexpected recipe aspect ratio: %1").arg(recipeRatio)));
         QVERIFY2(std::abs(bundledRatio - (4.0 / 3.0)) < 0.04,
                  qPrintable(QStringLiteral("unexpected bundled aspect ratio: %1").arg(bundledRatio)));
 
