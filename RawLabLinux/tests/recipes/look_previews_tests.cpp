@@ -7,13 +7,17 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQmlExtensionPlugin>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 
@@ -555,6 +559,229 @@ private slots:
             ctrl.setExposureEv(0.15, false);
             ctrl.setLookStrength(0.60, false);
         }, false);
+    }
+
+    // 4. 实时预览开关：关掉清缓存且后续全链路 0 计算、算到一半关掉不回写、重开立出图、不产生撤销/修改、可无照切换。
+    void testLivePreviewSwitchBehavior() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString photoA = tmp.filePath(QStringLiteral("sw-a.dng"));
+        const QString photoB = tmp.filePath(QStringLiteral("sw-b.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photoA));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), photoB));
+
+        DevelopController ctrl;
+        ctrl.setDataDir(tmp.filePath(QStringLiteral("data")));
+        ctrl.setGpuMode(SONY2FUJI_GPU_OFF);
+        ctrl.setPreviewLongEdge(320);
+        ctrl.setAutoSaveTimerEnabled(false);
+        auto* lp = ctrl.lookPreviews();
+        QVERIFY(lp != nullptr);
+        lp->setRefreshDebounceMs(10);
+        lp->setNeighborPadding(1);
+
+        // 没打开照片时默认打开，也能直接切换。
+        QCOMPARE(lp->livePreviewsEnabled(), true);
+        lp->setLivePreviewsEnabled(false);
+        QCOMPARE(lp->livePreviewsEnabled(), false);
+        lp->setLivePreviewsEnabled(true);
+        QCOMPARE(lp->livePreviewsEnabled(), true);
+
+        const QString r0 = ctrl.masterRecipes().at(0).toMap().value(QStringLiteral("id")).toString();
+        const QString r1 = ctrl.masterRecipes().at(1).toMap().value(QStringLiteral("id")).toString();
+        const QString b0 = ctrl.bundledLooks().at(0).toMap().value(QStringLiteral("id")).toString();
+        const QString b1 = ctrl.bundledLooks().at(1).toMap().value(QStringLiteral("id")).toString();
+        const QString b2 = ctrl.bundledLooks().at(2).toMap().value(QStringLiteral("id")).toString();
+
+        ctrl.openFile(photoA);
+        QVERIFY(waitSettled(ctrl));
+        QCOMPARE(ctrl.hasModifiedAdjustments(), false);
+        QCOMPARE(ctrl.undoCount(), 0);
+
+        lp->setPanelVisible(true);
+        lp->setVisibleMasterRecipeIds({r0, r1});
+        lp->setVisibleBundledLookIds({b0, b1});
+        QVERIFY(waitLookPreviewsSettled(ctrl));
+        QVERIFY(lp->hasLiveImage(LookPreviewDomain::MasterRecipe, r0));
+        QVERIFY(lp->hasLiveImage(LookPreviewDomain::BundledLook, b0));
+
+        // 1) 关掉开关：两份列表缓存立清，不产生撤销与修改标记；后续改参、换照、滚动、失焦重焦、开关面板均 0 计算。
+        lp->setLivePreviewsEnabled(false);
+        QCOMPARE(lp->cachedCount(), size_t(0u));
+        QVERIFY(!lp->hasLiveImage(LookPreviewDomain::MasterRecipe, r0));
+        QVERIFY(!lp->hasLiveImage(LookPreviewDomain::BundledLook, b0));
+        QCOMPARE(lp->isDebounceActive(), false);
+        QCOMPARE(ctrl.undoCount(), 0);
+        QCOMPARE(ctrl.hasModifiedAdjustments(), false);
+
+        const uint64_t dispatchesAfterOff = lp->renderDispatchCount();
+        ctrl.setExposureEv(0.40, false);
+        QVERIFY(waitSettled(ctrl));
+        lp->setVisibleBundledLookIds({b1, b2});
+        lp->setWindowActive(false);
+        lp->setWindowActive(true);
+        lp->setPanelVisible(false);
+        lp->setPanelVisible(true);
+        ctrl.openFile(photoB);
+        QVERIFY(waitSettled(ctrl));
+        QTest::qWait(50);
+        QCOMPARE(lp->renderDispatchCount(), dispatchesAfterOff);
+        QCOMPARE(lp->cachedCount(), size_t(0u));
+        QCOMPARE(lp->isDebounceActive(), false);
+
+        // 2) 重新打开：不需要滚动或重开面板，当前可见项立刻出图，且仍不产生撤销或修改标记。
+        const int undoBeforeOn = ctrl.undoCount();
+        const bool modBeforeOn = ctrl.hasModifiedAdjustments();
+        lp->setLivePreviewsEnabled(true);
+        QVERIFY(waitLookPreviewsSettled(ctrl));
+        QVERIFY(lp->renderDispatchCount() > dispatchesAfterOff);
+        QVERIFY(lp->hasLiveImage(LookPreviewDomain::MasterRecipe, r0));
+        QVERIFY(lp->hasLiveImage(LookPreviewDomain::BundledLook, b1));
+        QCOMPARE(ctrl.undoCount(), undoBeforeOn);
+        QCOMPARE(ctrl.hasModifiedAdjustments(), modBeforeOn);
+
+        // 3) 正在算的时候关掉：那一张算完也不会再出现。
+        lp->clearForMemoryPressure();
+        lp->scheduleActivePreviews(true);
+        QVERIFY(lp->isRunning());
+        lp->setLivePreviewsEnabled(false);
+        QVERIFY(ctrl.worker().waitForIdle(10000));
+        QCoreApplication::processEvents();
+        QTest::qWait(30);
+        QCOMPARE(lp->cachedCount(), size_t(0u));
+        QVERIFY(!lp->hasLiveImage(LookPreviewDomain::MasterRecipe, r0));
+        QVERIFY(!lp->hasLiveImage(LookPreviewDomain::BundledLook, b1));
+    }
+
+    // 5. 开关持久化、损坏兜底、保留未知字段，以及 QML 两处同步按钮、版面不跳动与读屏文案。
+    void testLivePreviewSwitchPersistenceAndQmlSync() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString dataDir = tmp.filePath(QStringLiteral("pref-data"));
+        const QString settingsFile = QDir(dataDir).filePath(QStringLiteral("Looks/settings.json"));
+
+        // 空目录默认打开；写入未知字段后切换开关应保留未知字段并持久化。
+        {
+            DevelopController c1;
+            c1.setDataDir(dataDir);
+            QCOMPARE(c1.lookPreviews()->livePreviewsEnabled(), true);
+            QDir(dataDir).mkpath(QStringLiteral("Looks"));
+            QFile f(settingsFile);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(R"({"version":1,"future_pref":"keep-me"})");
+            f.close();
+
+            c1.lookPreviews()->setLivePreviewsEnabled(false);
+            QCOMPARE(c1.lookPreviews()->livePreviewsEnabled(), false);
+        }
+
+        // 重建控制器：记住上次的关闭状态，且保留未知字段。
+        {
+            QFile f(settingsFile);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QJsonObject saved = QJsonDocument::fromJson(f.readAll()).object();
+            QCOMPARE(saved.value(QStringLiteral("version")).toInt(), 1);
+            QCOMPARE(saved.value(QStringLiteral("live_previews")).toBool(true), false);
+            QCOMPARE(saved.value(QStringLiteral("future_pref")).toString(), QStringLiteral("keep-me"));
+
+            DevelopController c2;
+            c2.setDataDir(dataDir);
+            QCOMPARE(c2.lookPreviews()->livePreviewsEnabled(), false);
+        }
+
+        // 写坏或类型错误的设置文件：均当作打开。
+        for (const QByteArray& badPayload : {QByteArray("{not-json"), QByteArray(R"({"live_previews":"off"})")}) {
+            QFile f(settingsFile);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(badPayload);
+            f.close();
+            DevelopController cBad;
+            cBad.setDataDir(dataDir);
+            QCOMPARE(cBad.lookPreviews()->livePreviewsEnabled(), true);
+        }
+
+        // QML 两处按钮同步、卡片高度不变、读屏文案与提示完整。
+        DevelopController ctrl;
+        ctrl.setDataDir(tmp.filePath(QStringLiteral("qml-data")));
+        ctrl.setGpuMode(SONY2FUJI_GPU_OFF);
+        ctrl.setPreviewLongEdge(240);
+        ctrl.setAutoSaveTimerEnabled(false);
+        ctrl.lookPreviews()->setRefreshDebounceMs(10);
+        const QString dng = tmp.filePath(QStringLiteral("qml.dng"));
+        QVERIFY(QFile::copy(fixturePath(QStringLiteral("bayer-demosaic.dng")), dng));
+        ctrl.openFile(dng);
+        QVERIFY(waitSettled(ctrl));
+
+        QQmlEngine engine;
+        QQmlComponent comp(&engine);
+        comp.setData(
+            "import QtQuick\nimport RawLabLinux\nWindow {\n"
+            "  id: testWin\n"
+            "  width: 320; height: 900; visible: true\n"
+            "  required property var controller\n"
+            "  LooksPanel { x: 10; y: 10; width: 284; panelActive: true; controller: testWin.controller }\n"
+            "}\n",
+            QUrl(QStringLiteral("qrc:/test_looks_switch_sync.qml"))
+        );
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        std::unique_ptr<QObject> winObj(comp.createWithInitialProperties({
+            {QStringLiteral("controller"), QVariant::fromValue(&ctrl)}
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(winObj.get());
+        QVERIFY(window != nullptr);
+        QCoreApplication::processEvents();
+        QTest::qWait(30);
+
+        auto findItem = [](QQuickItem* rootItem, const QString& name) -> QQuickItem* {
+            std::function<QQuickItem*(QQuickItem*)> walk = [&](QQuickItem* item) -> QQuickItem* {
+                if (!item) return nullptr;
+                if (item->objectName() == name) return item;
+                for (QQuickItem* child : item->childItems()) {
+                    if (QQuickItem* found = walk(child)) return found;
+                }
+                return nullptr;
+            };
+            return walk(rootItem);
+        };
+        auto* rToggle = findItem(window->contentItem(), QStringLiteral("recipesLivePreviewToggle"));
+        auto* bToggle = findItem(window->contentItem(), QStringLiteral("bundledLivePreviewToggle"));
+        const QString r0 = ctrl.masterRecipes().at(0).toMap().value(QStringLiteral("id")).toString();
+        const QString b0 = ctrl.bundledLooks().at(0).toMap().value(QStringLiteral("id")).toString();
+        auto* recipeRow = findItem(window->contentItem(), QStringLiteral("masterRecipeRow_%1").arg(r0));
+        auto* bundledCard = findItem(window->contentItem(), QStringLiteral("bundledLookCard_%1").arg(b0));
+        QVERIFY(rToggle && bToggle && recipeRow && bundledCard);
+
+        QCOMPARE(rToggle->property("isOn").toBool(), true);
+        QCOMPARE(bToggle->property("isOn").toBool(), true);
+        QCOMPARE(QQmlProperty(rToggle, QStringLiteral("Accessible.name"), qmlContext(rToggle)).read().toString(),
+                 ctrl.trKey(QStringLiteral("实时预览")));
+        QCOMPARE(QQmlProperty(rToggle, QStringLiteral("Accessible.checked"), qmlContext(rToggle)).read().toBool(), true);
+        QCOMPARE(QQmlProperty(bToggle, QStringLiteral("ToolTip.text"), qmlContext(bToggle)).read().toString(),
+                 ctrl.trKey(QStringLiteral("用当前照片显示每种外观的效果")));
+
+        QVERIFY(waitLookPreviewsSettled(ctrl));
+        const qreal recipeHOn = recipeRow->implicitHeight();
+        const qreal bundledHOn = bundledCard->implicitHeight();
+
+        // 点大师配方标题行开关 -> 两处同步变关，卡片尺寸不跳动。
+        QVERIFY(QMetaObject::invokeMethod(rToggle, "click"));
+        QCoreApplication::processEvents();
+        QCOMPARE(ctrl.lookPreviews()->livePreviewsEnabled(), false);
+        QCOMPARE(rToggle->property("isOn").toBool(), false);
+        QCOMPARE(bToggle->property("isOn").toBool(), false);
+        QCOMPARE(QQmlProperty(bToggle, QStringLiteral("Accessible.checked"), qmlContext(bToggle)).read().toBool(), false);
+        QCOMPARE(recipeRow->implicitHeight(), recipeHOn);
+        QCOMPARE(bundledCard->implicitHeight(), bundledHOn);
+
+        // 点内置外观标题行开关 -> 两处同步变开，卡片自动重新出图。
+        QVERIFY(QMetaObject::invokeMethod(bToggle, "click"));
+        QCoreApplication::processEvents();
+        QCOMPARE(ctrl.lookPreviews()->livePreviewsEnabled(), true);
+        QCOMPARE(rToggle->property("isOn").toBool(), true);
+        QCOMPARE(bToggle->property("isOn").toBool(), true);
+        QVERIFY(waitLookPreviewsSettled(ctrl));
+        QVERIFY(ctrl.lookPreviews()->hasLiveImage(LookPreviewDomain::BundledLook, b0));
+        window->close();
     }
 };
 
