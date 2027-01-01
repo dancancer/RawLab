@@ -235,20 +235,6 @@ final class EditStoreBackfillCoordinator: @unchecked Sendable {
             }
             reg.onStep?(step, ranOnMain)
             if step.doneForSession {
-                lock.lock()
-                if var current = registration, current.id == sessionID, !current.stoppedByError, current.hasPendingWork {
-                    current.hasPendingWork = false
-                    registration = current
-                    if !pausedOwners.isEmpty {
-                        waitingForResume = true
-                    } else {
-                        isDebouncingWrite = true
-                        scheduleLocked(sessionID: sessionID, after: current.writeDebounceDelay)
-                    }
-                    lock.unlock()
-                    return
-                }
-                lock.unlock()
                 finishPass(sessionID: sessionID, stoppedByError: false, callback: reg.onFinished)
                 return
             }
@@ -290,13 +276,21 @@ final class EditStoreBackfillCoordinator: @unchecked Sendable {
             scheduledWork = nil
             isDebouncingWrite = false
             waitingForResume = false
-            reg.running = false
-            if stoppedByError {
-                reg.stoppedByError = true
-                reg.hasPendingWork = false
-            }
+            // 这一轮期间又有保存：在同一把锁里接着排下一轮，不留“刚收尾又写入”的空档。
+            let continues = reg.hasPendingWork && !stoppedByError
+            reg.hasPendingWork = false
+            reg.running = continues
+            reg.stoppedByError = reg.stoppedByError || stoppedByError
             registration = reg
-            didFinish = true
+            didFinish = !continues
+            if continues {
+                if pausedOwners.isEmpty {
+                    isDebouncingWrite = true
+                    scheduleLocked(sessionID: sessionID, after: reg.writeDebounceDelay)
+                } else {
+                    waitingForResume = true
+                }
+            }
         }
         lock.unlock()
         if didFinish {
