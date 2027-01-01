@@ -140,6 +140,7 @@ DevelopWorker::~DevelopWorker() {
         pendingOverlayJob_.reset();
         pendingLocalOverlayJob_.reset();
         pendingRangeSampleJob_.reset();
+        pendingLookPreviewJob_.reset();
         pendingPrefetch_.reset();
         while (!exportQueue_.empty()) {
             exportQueue_.pop();
@@ -169,6 +170,14 @@ int32_t DevelopWorker::cancelCallback(void* context) noexcept {
     }
     if (self->prefetchActive_.load(std::memory_order_acquire)) {
         return self->urgentPending_.load(std::memory_order_acquire) != 0u ? 1 : 0;
+    }
+    if (self->lookPreviewActive_.load(std::memory_order_acquire)) {
+        return (self->urgentPending_.load(std::memory_order_acquire) != 0u ||
+                self->activePhotoEpoch_.load(std::memory_order_relaxed) <
+                    self->latestPhotoEpoch_.load(std::memory_order_acquire) ||
+                self->activeLookPreviewCancelEpoch_.load(std::memory_order_relaxed) <
+                    self->latestLookPreviewCancelEpoch_.load(std::memory_order_acquire))
+            ? 1 : 0;
     }
     if (self->localOverlayActive_.load(std::memory_order_acquire)) {
         return (self->activePhotoEpoch_.load(std::memory_order_relaxed) <
@@ -235,6 +244,7 @@ void DevelopWorker::enqueueClear(uint64_t photoEpoch) {
         pendingOverlayJob_.reset();
         pendingLocalOverlayJob_.reset();
         pendingRangeSampleJob_.reset();
+        pendingLookPreviewJob_.reset();
         pendingPrefetch_.reset();
         urgentPending_.store(1u, std::memory_order_release);
         pendingJob_ = std::move(job);
@@ -312,7 +322,8 @@ bool DevelopWorker::waitForIdle(int timeoutMs) {
                    !pendingNeutralCompareJob_.has_value() && !pendingSplitCompareJob_.has_value() &&
                    !pendingAfterClippingJob_.has_value() && !pendingBeforeClippingJob_.has_value() &&
                    !pendingOverlayJob_.has_value() && !pendingLocalOverlayJob_.has_value() &&
-                   !pendingRangeSampleJob_.has_value() && !pendingPrefetch_.has_value() && exportQueue_.empty();
+                   !pendingRangeSampleJob_.has_value() && !pendingLookPreviewJob_.has_value() &&
+                   !pendingPrefetch_.has_value() && exportQueue_.empty();
         }
     );
 }
@@ -657,6 +668,7 @@ void DevelopWorker::workerLoop() {
         std::optional<DevelopJob> overlayJob;
         std::optional<DevelopJob> localOverlayJob;
         std::optional<DevelopJob> rangeSampleJob;
+        std::optional<LookPreviewJob> lookPreviewJob;
         std::optional<PrefetchJob> prefetchJob;
         {
             std::unique_lock<std::mutex> lock(queueMutex_);
@@ -671,6 +683,7 @@ void DevelopWorker::workerLoop() {
                        pendingOverlayJob_.has_value() ||
                        pendingLocalOverlayJob_.has_value() ||
                        pendingRangeSampleJob_.has_value() ||
+                       pendingLookPreviewJob_.has_value() ||
                        pendingPrefetch_.has_value();
             });
             if (shuttingDown_.load(std::memory_order_acquire)) {
@@ -703,6 +716,11 @@ void DevelopWorker::workerLoop() {
             } else if (pendingRangeSampleJob_.has_value()) {
                 rangeSampleJob = std::move(*pendingRangeSampleJob_);
                 pendingRangeSampleJob_.reset();
+            } else if (pendingLookPreviewJob_.has_value()) {
+                lookPreviewJob = std::move(*pendingLookPreviewJob_);
+                pendingLookPreviewJob_.reset();
+                urgentPending_.store(0u, std::memory_order_release);
+                lookPreviewActive_.store(true, std::memory_order_release);
             } else if (pendingPrefetch_.has_value()) {
                 prefetchJob = std::move(*pendingPrefetch_);
                 pendingPrefetch_.reset();
@@ -739,6 +757,9 @@ void DevelopWorker::workerLoop() {
             processLocalMaskOverlayJob(*localOverlayJob);
         } else if (rangeSampleJob.has_value()) {
             processRangeEyedropperSampleJob(*rangeSampleJob);
+        } else if (lookPreviewJob.has_value()) {
+            processLookPreviewJob(*lookPreviewJob);
+            lookPreviewActive_.store(false, std::memory_order_release);
         } else if (prefetchJob.has_value()) {
             processPrefetchJob(*prefetchJob);
             prefetchActive_.store(false, std::memory_order_release);

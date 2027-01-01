@@ -139,6 +139,20 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     agent_->setDataDir(editStore_.dataDir());
     ai_ = std::make_unique<AiDenoiseController>(this);
     ai_->setDataDir(editStore_.dataDir());
+    lookPreviews_ = std::make_unique<LookPreviewController>(this);
+    lookPreviews_->setDataDir(editStore_.dataDir());
+    connect(this, &DevelopController::catalogChanged, lookPreviews_.get(), &LookPreviewController::onCatalogChanged);
+    connect(loupe_.get(), &LoupeController::colorProfileChanged, lookPreviews_.get(), &LookPreviewController::onDisplayColorChanged);
+    connect(this, &DevelopController::geometryUiChanged, this, [this] {
+        if (!lookPreviews_) return;
+        if (cropToolActive_ || straightenInteracting_) lookPreviews_->onBusyWorkStarted();
+        else lookPreviews_->onEditorIdle();
+    });
+    connect(workflow_.get(), &WorkflowController::batchExportChanged, this, [this] {
+        if (lookPreviews_ && workflow_ && workflow_->batchExportRunning() && lookPreviews_->isRunning()) {
+            lookPreviews_->onBusyWorkStarted();
+        }
+    });
 
     worker_ = std::make_unique<DevelopWorker>(
         [this](std::shared_ptr<const RenderedFrame> frame) {
@@ -211,6 +225,15 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
             Qt::QueuedConnection
         );
     });
+    worker_->setLookPreviewCallback([this](LookPreviewResult result) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, result = std::move(result)] {
+                if (lookPreviews_) lookPreviews_->handleWorkerResult(result);
+            },
+            Qt::QueuedConnection
+        );
+    });
 }
 
 DevelopController::~DevelopController() {
@@ -224,10 +247,14 @@ DevelopController::~DevelopController() {
     if (agent_) {
         agent_.reset();
     }
+    if (lookPreviews_) {
+        lookPreviews_->onPhotoClearedOrSwitched();
+    }
     if (workflow_) {
         workflow_->shutdown();
     }
     worker_.reset();
+    lookPreviews_.reset();
     (void)flushPendingSaveInternal(false);
 }
 
@@ -254,6 +281,7 @@ void DevelopController::openFile(const QString& path) {
     detailRoiTimer_.stop();
     prefetchTimer_.stop();
     if (worker_) worker_->cancelPrefetch();
+    if (lookPreviews_) lookPreviews_->onPhotoClearedOrSwitched();
     clearMaskPreviews(false);
     clearDetailRoiOverlay();
     exitCropToolInternal(false);
@@ -411,6 +439,7 @@ void DevelopController::clearPhoto() {
     saveTimer_.stop();
     detailRoiTimer_.stop();
     prefetchTimer_.stop();
+    if (lookPreviews_) lookPreviews_->onPhotoClearedOrSwitched();
     clearMaskPreviews(false);
     clearDetailRoiOverlay();
     exitCropToolInternal(false);
