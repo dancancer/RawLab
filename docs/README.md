@@ -2,11 +2,11 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-Current release: [v0.19.2, build 43](releases/v0.19/v0.19.2.md). Published packages, checksums, and provenance live on [GitHub Releases](https://github.com/dancancer/RawLab/releases).
+Current release: [v0.20.0, build 44](releases/v0.20/v0.20.0.md). Published packages, checksums, and provenance live on [GitHub Releases](https://github.com/dancancer/RawLab/releases).
 
 ## Guides
 
-- [User manual (v0.19.0)](guides/user-manual.md) · [简体中文用户操作手册](guides/user-manual.zh-CN.md) · [0.18 Technical Deep Dive](https://raw-lab.io/blog/rawlab-0-18/) ([简体中文](https://raw-lab.io/zh/blog/rawlab-0-18/))
+- [User manual (v0.20.0)](guides/user-manual.md) · [简体中文用户操作手册](guides/user-manual.zh-CN.md) · [0.18 Technical Deep Dive](https://raw-lab.io/blog/rawlab-0-18/) ([简体中文](https://raw-lab.io/zh/blog/rawlab-0-18/))
 - [Installation and published packages](guides/installation.md)
 - [AI denoise model manual & mirror installation](guides/ai-model-installation.md) · [AI 模型手动下载与国内镜像一键安装指南](guides/ai-model-installation.zh-CN.md)
 - [iPhone installation](guides/ios-installation.md) · [简体中文安装指南](guides/ios-installation.zh-CN.md)
@@ -40,7 +40,7 @@ Current release: [v0.19.2, build 43](releases/v0.19/v0.19.2.md). Published packa
 
 | Line | Release Notes |
 | --- | --- |
-| 0.20 | [0.20.0 (draft)](releases/v0.20/v0.20.0.md) |
+| 0.20 | [0.20.0](releases/v0.20/v0.20.0.md) |
 | 0.19 | [0.19.2](releases/v0.19/v0.19.2.md) · [0.19.1](releases/v0.19/v0.19.1.md) · [0.19.0](releases/v0.19/v0.19.0.md) |
 | 0.18 | [0.18.5](releases/v0.18/v0.18.5.md) · [0.18.4](releases/v0.18/v0.18.4.md) · [0.18.3](releases/v0.18/v0.18.3.md) · [0.18.2](releases/v0.18/v0.18.2.md) · [0.18.1](releases/v0.18/v0.18.1.md) · [0.18.0](releases/v0.18/v0.18.0.md) |
 | 0.17 | [0.17.2](releases/v0.17/v0.17.2.md) · [0.17.1](releases/v0.17/v0.17.1.md) · [0.17.0](releases/v0.17/v0.17.0.md) |

@@ -1,17 +1,17 @@
 # Installation
 
-Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/releases/download/v0.19.2/SHA256SUMS.txt) from the [latest release](https://github.com/dancancer/RawLab/releases/latest). See [changelog](../../CHANGELOG.md) and [0.19.2 release notes](../releases/v0.19/v0.19.2.md).
+Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/releases/download/v0.20.0/SHA256SUMS.txt) from the [latest release](https://github.com/dancancer/RawLab/releases/latest). See [changelog](../../CHANGELOG.md) and [0.20.0 release notes](../releases/v0.20/v0.20.0.md).
 
 ## Packages
 
 | Platform | Package | Requirements |
 | --- | --- | --- |
-| Windows | [0.19.2 Setup](https://github.com/dancancer/RawLab/releases/download/v0.19.2/RawLab.Desktop-stable-Setup.exe), [portable ZIP](https://github.com/dancancer/RawLab/releases/download/v0.19.2/RawLab-Windows-0.19.2-x64.zip) | Windows 10/11 x64 |
-| macOS Apple Silicon | [0.19.2 arm64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.19.2/RawLab-Mac-0.19.2-arm64.zip) | macOS 14+ (HDR requires macOS 15+) |
-| macOS Intel | [0.19.2 x86_64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.19.2/RawLab-Mac-0.19.2-x86_64.zip) | macOS 14+ (HDR requires macOS 15+); no AI denoise |
-| Android | [0.19.2 signed APK](https://github.com/dancancer/RawLab/releases/download/v0.19.2/RawLab-Android-0.19.2.apk) | Android 8+, ARM64 or x86_64 |
-| iOS | [0.19.2 unsigned IPA](https://github.com/dancancer/RawLab/releases/download/v0.19.2/RawLab-iOS-0.19.2-unsigned.ipa) | iOS 18+; user signing/provisioning required |
-| Linux beta | [0.19.2 AppImage](https://github.com/dancancer/RawLab/releases/download/v0.19.2/RawLab-Linux-0.19.2-x86_64.AppImage) | x86_64, glibc 2.39+: Ubuntu 24.04, Debian 13, Fedora 43 or later; see [what is untested](#linux-beta) |
+| Windows | [0.20.0 Setup](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab.Desktop-stable-Setup.exe), [portable ZIP](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Windows-0.20.0-x64.zip) | Windows 10/11 x64 |
+| macOS Apple Silicon | [0.20.0 arm64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Mac-0.20.0-arm64.zip) | macOS 14+ (HDR requires macOS 15+) |
+| macOS Intel | [0.20.0 x86_64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Mac-0.20.0-x86_64.zip) | macOS 14+ (HDR requires macOS 15+); no AI denoise |
+| Android | [0.20.0 signed APK](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Android-0.20.0.apk) | Android 8+, ARM64 or x86_64 |
+| iOS | [0.20.0 unsigned IPA](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-iOS-0.20.0-unsigned.ipa) | iOS 18+; user signing/provisioning required |
+| Linux beta | [0.20.0 AppImage](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Linux-0.20.0-x86_64.AppImage) | x86_64, glibc 2.39+: Ubuntu 24.04, Debian 13, Fedora 43 or later; see [what is untested](#linux-beta) |
 
 ## Windows
 
@@ -24,7 +24,7 @@ Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/re
 
 - Extract and move `RawLab Mac.app` to a user-writable folder (e.g. `/Applications`).
 - Self-signed with Sparkle EdDSA update signatures (not notarized): first launch may require **System Settings → Privacy & Security → Open Anyway**.
-- Apple Silicon builds include Core ML AI denoise runtime with on-demand in-app weights (`~124 MB`, noncommercial use only; offline/mirror setup: [AI model installation guide](ai-model-installation.md) · [简体中文](ai-model-installation.zh-CN.md)). Intel builds omit AI denoise and lack physical Intel validation; see [release notes](../releases/v0.19/v0.19.0.md) and [macOS README](../../RawLabMac/README.md).
+- Apple Silicon builds include Core ML AI denoise runtime with on-demand in-app weights (`~124 MB`, noncommercial use only; offline/mirror setup: [AI model installation guide](ai-model-installation.md) · [简体中文](ai-model-installation.zh-CN.md)). Intel builds omit AI denoise and lack physical Intel validation; see [release notes](../releases/v0.20/v0.20.0.md) and [macOS README](../../RawLabMac/README.md).
 
 ## Android
 

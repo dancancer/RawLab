@@ -102,11 +102,10 @@ extension MacAnalogDarkroomControls {
                 let formatChoices = AnalogFilmFormat.uiCases.contains(film.format)
                     ? AnalogFilmFormat.uiCases
                     : AnalogFilmFormat.uiCases + [film.format]
-                HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.text("画幅"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .frame(width: 72, alignment: .leading)
                     Picker(L10n.text("画幅"), selection: Binding(
                         get: { film.format },
                         set: { fmt in
@@ -121,15 +120,15 @@ extension MacAnalogDarkroomControls {
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .controlSize(.small)
+                    .controlSize(formatChoices.count > AnalogFilmFormat.uiCases.count ? .mini : .small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("analog.film.format")
                 }
 
-                HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.text("输出模式"))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
-                        .frame(width: 72, alignment: .leading)
                     Picker(L10n.text("输出模式"), selection: Binding(
                         get: { film.outputMode },
                         set: { mode in
@@ -144,6 +143,7 @@ extension MacAnalogDarkroomControls {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .controlSize(.small)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("analog.film.outputMode")
                 }
 
