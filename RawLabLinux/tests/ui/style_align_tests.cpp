@@ -164,14 +164,23 @@ private slots:
         QVERIFY(procBtn != nullptr);
         QVERIFY(procBtn->width() <= 36.0);
 
-        // 6. LibraryDock folder basename & photo count + StatusBar preview summary
+        // 6. LibraryDock folder basename & photo count + StatusBar preview summary & zoom
         auto* folderLbl = findItem(window, QStringLiteral("libraryFolderNameLabel"));
         auto* countLbl = findItem(window, QStringLiteral("libraryPhotoCountLabel"));
         auto* statusPreview = findItem(window, QStringLiteral("statusPreviewSummary"));
-        QVERIFY(folderLbl != nullptr && countLbl != nullptr && statusPreview != nullptr);
+        auto* statusFileName = findItem(window, QStringLiteral("statusFileNameLabel"));
+        QVERIFY(folderLbl != nullptr && countLbl != nullptr && statusPreview != nullptr && statusFileName != nullptr);
         QCOMPARE(folderLbl->property("text").toString(), QStringLiteral("sample-folder"));
         QVERIFY(countLbl->property("text").toString().contains(QStringLiteral("1")));
-        QVERIFY(statusPreview->property("text").toString().contains(QStringLiteral("shot01.png")));
+        QVERIFY(statusFileName->property("text").toString().contains(QStringLiteral("shot01.png")));
+        QVERIFY(ctrl->fitMode());
+        QVERIFY(!statusPreview->property("text").toString().contains(QStringLiteral("100%")));
+        ctrl->setActualSize();
+        QTRY_VERIFY(!ctrl->fitMode());
+        QTRY_VERIFY(statusPreview->property("text").toString().contains(QStringLiteral("100%")));
+        ctrl->toggleFitActual();
+        QTRY_VERIFY(ctrl->fitMode());
+        QTRY_VERIFY(!statusPreview->property("text").toString().contains(QStringLiteral("100%")));
     }
 
     void testNarrow280pxLayoutAcrossLocales_data() {

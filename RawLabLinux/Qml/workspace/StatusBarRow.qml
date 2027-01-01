@@ -26,16 +26,19 @@ Rectangle {
         return 1
     }
 
-    function previewSummaryText() {
+    // 非“适合窗口”时在预览尺寸后拼接缩放比例；“适合窗口”时不显示（与 Mac 一致）。
+    readonly property string previewMetricsText: {
         if (!root.controller.hasPhoto) return root.controller.trKey("就绪")
-        const parts = []
-        if (root.controller.imageWidth > 0 && root.controller.imageHeight > 0) {
-            parts.push(root.controller.trKey("预览") + " " + root.controller.imageWidth + " × " + root.controller.imageHeight)
-        }
-        if (root.controller.fileName.length > 0) {
-            parts.push(root.controller.fileName)
-        }
-        return parts.length > 0 ? parts.join(" · ") : root.controller.trKey("就绪")
+        const sizeText = (root.controller.imageWidth > 0 && root.controller.imageHeight > 0)
+            ? (root.controller.trKey("预览") + " " + root.controller.imageWidth + " × " + root.controller.imageHeight)
+            : ""
+        const zoomText = !root.controller.fitMode
+            ? (Math.round(root.controller.zoomScale * 100) + "%")
+            : ""
+        if (sizeText.length > 0 && zoomText.length > 0) return sizeText + " · " + zoomText
+        if (sizeText.length > 0) return sizeText
+        if (zoomText.length > 0) return zoomText
+        return root.controller.fileName.length > 0 ? "" : root.controller.trKey("就绪")
     }
 
     Rectangle {
@@ -66,16 +69,38 @@ Rectangle {
             }
 
             Text {
+                id: statusPreviewSummary
                 objectName: "statusPreviewSummary"
-                Layout.fillWidth: true
-                Layout.preferredWidth: 0
+                visible: text.length > 0
                 text: root.controller.renderIndicatorVisible
                       ? root.controller.trKey("正在显影…")
-                      : root.previewSummaryText()
+                      : root.previewMetricsText
                 color: root.controller.renderIndicatorVisible ? Theme.accent : Theme.muted
+                font.pixelSize: Theme.captionSize
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            // 宽度不足时先省略文件名，保证尺寸与缩放比例始终完整可见。
+            Text {
+                id: statusFileNameLabel
+                objectName: "statusFileNameLabel"
+                visible: !root.controller.renderIndicatorVisible && root.controller.hasPhoto && root.controller.fileName.length > 0
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                Layout.minimumWidth: 0
+                text: (statusPreviewSummary.visible ? "· " : "") + root.controller.fileName
+                color: Theme.muted
                 font.pixelSize: Theme.captionSize
                 elide: Text.ElideMiddle
                 verticalAlignment: Text.AlignVCenter
+                HoverHandler { id: fileNameHover }
+                ToolTip.visible: fileNameHover.hovered && truncated
+                ToolTip.text: root.controller.fileName
+            }
+
+            Item {
+                Layout.fillWidth: true
+                visible: !statusFileNameLabel.visible
             }
         }
 
