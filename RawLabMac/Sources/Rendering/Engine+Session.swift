@@ -60,6 +60,17 @@ extension RenderEngine {
         return displayCache?.image
     }
 
+    func applyDisplayImage(_ image: DisplayImage, to options: inout sony2fuji_render_options_v1) {
+        let buffer = image.buffer
+        options.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER
+        options.input_pixels = buffer.data.map(UnsafeRawPointer.init)
+        options.input_width = buffer.width
+        options.input_height = buffer.height
+        options.input_pixel_format = buffer.pixel_format
+        options.input_color_space = SONY2FUJI_COLOR_SRGB
+        options.input_is_linear = 0
+    }
+
     func withInput(_ url: URL, options: inout sony2fuji_render_options_v1,
                    operation: (inout sony2fuji_render_options_v1) -> sony2fuji_status) throws -> sony2fuji_status {
         if Self.isRasterInput(url) {
@@ -81,14 +92,7 @@ extension RenderEngine {
                 resolvedImage = displayCache!.image
             }
             if resolvedImage.isHDR == false { hdrSources.clear() }
-            let image = resolvedImage.buffer
-            options.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER
-            options.input_pixels = image.data.map(UnsafeRawPointer.init)
-            options.input_width = image.width
-            options.input_height = image.height
-            options.input_pixel_format = image.pixel_format
-            options.input_color_space = SONY2FUJI_COLOR_SRGB
-            options.input_is_linear = 0
+            applyDisplayImage(resolvedImage, to: &options)
         } else {
             thumbnailDisplayCache = nil
             hdrSources.clear()

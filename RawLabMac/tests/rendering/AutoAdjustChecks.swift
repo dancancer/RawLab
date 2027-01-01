@@ -80,7 +80,7 @@ private func makeFineTexturedPNG(to url: URL) throws {
     }
 }
 
-private func checkRasterFullSizeIndependenceAndCachePreservation(dir: URL) throws {
+private func checkRasterFullSizeIndependenceAndCachePreservation(dir: URL, hdrHEIC: URL) throws {
     let textured = dir.appendingPathComponent("fine-textured.png")
     try makeFineTexturedPNG(to: textured)
     let settings = try RenderEngine.defaultSettings(for: textured, sourceIsHDR: false)
@@ -120,6 +120,37 @@ private func checkRasterFullSizeIndependenceAndCachePreservation(dir: URL) throw
     try checkAuto(engineB.displayCache.map { ObjectIdentifier($0.image) } == cacheB &&
                   engineB.displayCache?.edge == edgeB,
                   "raster estimateAutoAdjust must preserve edge B displayCache untouched")
+
+    // 4. HDR 照片按标准（SDR）方式编辑时也能估算，冷启动、预览缓存与已有全尺寸缓存结果完全一致，且不动预览缓存。
+    var hdrSdrSettings = try RenderEngine.defaultSettings(for: hdrHEIC, sourceIsHDR: false)
+    hdrSdrSettings.hdr = nil
+    let hdrCold = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+    let estHdrCold = try hdrCold.estimateAutoAdjust(hdrHEIC, settings: hdrSdrSettings)
+    try checkAuto(hdrCold.displayCache == nil && hdrCold.thumbnailDisplayCache == nil,
+                  "cold HDR-in-SDR estimateAutoAdjust must not populate display caches")
+
+    let hdrFull = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+    _ = try hdrFull.render(hdrHEIC, settings: hdrSdrSettings, lut: nil, edge: nil, output: nil, interactive: false, viewportPreview: false)
+    let hdrFullCache = hdrFull.displayCache.map { ObjectIdentifier($0.image) }
+    try checkAuto(hdrFullCache != nil && hdrFull.displayCache?.edge == nil,
+                  "full-size HDR-in-SDR displayCache warmed")
+    let estHdrFull = try hdrFull.estimateAutoAdjust(hdrHEIC, settings: hdrSdrSettings)
+    try checkAuto(estHdrCold == estHdrFull,
+                  "cold HDR-in-SDR estimateAutoAdjust must equal full-size cached estimate (cold=\(estHdrCold), full=\(estHdrFull))")
+    try checkAuto(hdrFull.displayCache.map { ObjectIdentifier($0.image) } == hdrFullCache,
+                  "full-size HDR-in-SDR estimateAutoAdjust must reuse existing displayCache")
+
+    let hdrPreview = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
+    _ = try hdrPreview.render(hdrHEIC, settings: hdrSdrSettings, lut: nil, edge: 380, output: nil, interactive: false, viewportPreview: true)
+    let hdrPreviewCache = hdrPreview.displayCache.map { ObjectIdentifier($0.image) }
+    try checkAuto(hdrPreviewCache != nil && hdrPreview.displayCache?.edge == 380,
+                  "preview-edge HDR-in-SDR displayCache warmed")
+    let estHdrPreview = try hdrPreview.estimateAutoAdjust(hdrHEIC, settings: hdrSdrSettings)
+    try checkAuto(estHdrPreview == estHdrFull,
+                  "preview-edge HDR-in-SDR estimateAutoAdjust must equal full-size estimate")
+    try checkAuto(hdrPreview.displayCache.map { ObjectIdentifier($0.image) } == hdrPreviewCache &&
+                  hdrPreview.displayCache?.edge == 380,
+                  "preview-edge HDR-in-SDR estimateAutoAdjust must preserve displayCache untouched")
 }
 
 private func waitForAutoAdjustIdle(_ model: EditorModel, timeout: TimeInterval = 30) throws {
@@ -638,7 +669,7 @@ private func checkFormatAndVersionGates(dir: URL, bayerDNG: URL) throws {
                   "legacy false-color X3F disables autoAdjust with clear reason")
 }
 
-func runAutoAdjustChecks(root: URL, bayerDNG: URL) throws {
+func runAutoAdjustChecks(root: URL, bayerDNG: URL, hdrHEIC: URL) throws {
     let dir = root.appendingPathComponent("auto-adjust-checks", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let photoA = dir.appendingPathComponent("dark-green-a.png")
@@ -647,7 +678,7 @@ func runAutoAdjustChecks(root: URL, bayerDNG: URL) throws {
     try makeDarkGreenPNG(to: photoB)
 
     try checkPureMappingAndTintRange()
-    try checkRasterFullSizeIndependenceAndCachePreservation(dir: dir)
+    try checkRasterFullSizeIndependenceAndCachePreservation(dir: dir, hdrHEIC: hdrHEIC)
     try checkRealRasterAutoAdjust(dir: dir, photoA: photoA)
     try checkRealBayerDNGAutoAdjust(dir: dir, bayerDNG: bayerDNG)
     try checkConcurrencyCancellationAndExportDiscard(dir: dir, photoA: photoA, photoB: photoB)

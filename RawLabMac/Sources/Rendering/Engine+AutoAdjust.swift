@@ -22,63 +22,12 @@ struct AutoAdjustEstimate: Equatable, Sendable {
 }
 
 extension RenderEngine {
-    /// 供自动调整使用的全尺寸栅格图读取：已有当前照片的全尺寸缓存直接复用，否则临时读取并用完即释放，
-    /// 绝不写进或清掉 displayCache、thumbnailDisplayCache、hdrSources。
-    private func withFullSizeRasterForAutoAdjust<T>(
-        _ url: URL,
-        options: inout sony2fuji_render_options_v1,
-        operation: (inout sony2fuji_render_options_v1) throws -> T
-    ) throws -> T {
-        let key = try RawWhiteBalanceCacheKey(url)
-        if let cached = displayCache, cached.key == key, cached.edge == nil {
-            let image = cached.image.buffer
-            options.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER
-            options.input_pixels = image.data.map(UnsafeRawPointer.init)
-            options.input_width = image.width
-            options.input_height = image.height
-            options.input_pixel_format = image.pixel_format
-            options.input_color_space = SONY2FUJI_COLOR_SRGB
-            options.input_is_linear = 0
-            return try url.path.withCString { path in
-                options.input_path = path
-                return try operation(&options)
-            }
+    /// 自动调整一律用全尺寸栅格图估算；不写、不清任何预览缓存。
+    private func fullSizeDisplayImage(_ url: URL) throws -> DisplayImage {
+        if let cached = displayCache, cached.key == (try RawWhiteBalanceCacheKey(url)), cached.edge == nil {
+            return cached.image
         }
-        if let info = try HDRSourceInfo.probe(url) {
-            let hdrImage = try HDRImage.decode(url, info: info, intent: SONY2FUJI_INTENT_FINAL)
-            guard let data = try HDRPresentation.makeSDRImage(hdrImage).dataProvider?.data,
-                  let ptr = CFDataGetBytePtr(data) else {
-                throw HDRDisplayFailure.invalidBuffer
-            }
-            options.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER
-            options.input_pixels = UnsafeRawPointer(ptr)
-            options.input_width = UInt32(hdrImage.width)
-            options.input_height = UInt32(hdrImage.height)
-            options.input_pixel_format = SONY2FUJI_PIXEL_RGBA8
-            options.input_color_space = SONY2FUJI_COLOR_SRGB
-            options.input_is_linear = 0
-            return try url.path.withCString { path in
-                options.input_path = path
-                return try operation(&options)
-            }
-        }
-        var buffer = sony2fuji_buffer()
-        defer { sony2fuji_release_buffer(&buffer) }
-        let loadStatus = url.path.withCString { sony2fuji_load_display_image($0, &buffer) }
-        guard loadStatus == SONY2FUJI_STATUS_OK else {
-            throw RenderError.displayImage(loadStatus)
-        }
-        options.input_type = SONY2FUJI_INPUT_DISPLAY_BUFFER
-        options.input_pixels = buffer.data.map(UnsafeRawPointer.init)
-        options.input_width = buffer.width
-        options.input_height = buffer.height
-        options.input_pixel_format = buffer.pixel_format
-        options.input_color_space = SONY2FUJI_COLOR_SRGB
-        options.input_is_linear = 0
-        return try url.path.withCString { path in
-            options.input_path = path
-            return try operation(&options)
-        }
+        return try DisplayImage(url, edge: nil, sources: HDRSourceCache())
     }
 
     /// 以原片为起点估算自动调整建议值，不渲染、不依赖当前滑杆或外观。
@@ -130,9 +79,14 @@ extension RenderEngine {
 
         let status: sony2fuji_status = try withCancellationCallback(shouldCancel) {
             if isRaster {
-                return try withFullSizeRasterForAutoAdjust(url, options: &options) { input in
-                    editStateJSON.withCString { json in
-                        sony2fuji_session_estimate_auto_adjust_json(session, &input, json, scene, &result)
+                let image = try fullSizeDisplayImage(url)
+                applyDisplayImage(image, to: &options)
+                return withExtendedLifetime(image) {
+                    url.path.withCString { path in
+                        options.input_path = path
+                        return editStateJSON.withCString { json in
+                            sony2fuji_session_estimate_auto_adjust_json(session, &options, json, scene, &result)
+                        }
                     }
                 }
             }
