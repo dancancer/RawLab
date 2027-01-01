@@ -242,7 +242,7 @@ private func checkSwitchOffInFlightReopenAndNoHistory(dir: URL, bayerDNG: URL, f
     }
 
     // 2. 正在算的时候关掉：那一张算完也不会再出现，也不会启动下一张
-    model.settings.exposure = -0.35
+    model.clearAllLookPreviews()
     model.scheduleFilmPreviews(immediate: true)
     try checkLPS(model.lookPreviewRunning, "expected an in-flight preview render before toggling off")
     let launchesAtInFlightOff = model.lookPreviewRenderLaunchCount
