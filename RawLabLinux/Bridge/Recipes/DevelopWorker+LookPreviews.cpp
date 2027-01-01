@@ -29,6 +29,7 @@ void DevelopWorker::cancelLookPreview(uint64_t newCancelEpoch) {
 
 bool DevelopWorker::hasUrgentOrOverlayWork() const noexcept {
     if (exportingActive_.load(std::memory_order_acquire) ||
+        autoAdjustActive_.load(std::memory_order_acquire) ||
         compareActive_.load(std::memory_order_acquire) ||
         overlayActive_.load(std::memory_order_acquire) ||
         localOverlayActive_.load(std::memory_order_acquire)) {
@@ -36,6 +37,7 @@ bool DevelopWorker::hasUrgentOrOverlayWork() const noexcept {
     }
     std::lock_guard<std::mutex> lock(queueMutex_);
     return pendingJob_.has_value() ||
+           pendingAutoAdjustJob_.has_value() ||
            pendingNeutralCompareJob_.has_value() ||
            pendingSplitCompareJob_.has_value() ||
            pendingAfterClippingJob_.has_value() ||

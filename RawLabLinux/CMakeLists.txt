@@ -140,6 +140,11 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/AiDenoise/AiDenoiseController.h
     Bridge/AiDenoise/AiDenoiseController.cpp
     Bridge/AiDenoise/AiDenoiseController+Photo.cpp
+    Bridge/AutoAdjust/AutoAdjustTypes.h
+    Bridge/AutoAdjust/AutoAdjustCore.cpp
+    Bridge/AutoAdjust/AutoAdjustController.h
+    Bridge/AutoAdjust/AutoAdjustController.cpp
+    Bridge/AutoAdjust/DevelopWorker+AutoAdjust.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
     Bridge/DevelopWorker+DmabufSurface.cpp
@@ -353,6 +358,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/Agent"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/AutoAdjust"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Camera"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/ObjectMask"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Recipes"
@@ -444,6 +450,17 @@ target_compile_definitions(style_align_tests PRIVATE
     RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
 )
 add_test(NAME style_align_tests COMMAND style_align_tests)
+
+foreach(test auto_adjust_tests auto_adjust_ui_tests)
+    qt_add_executable(${test} tests/auto_adjust/${test}.cpp)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${test} PRIVATE
+        RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+        RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+    )
+    target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
 
 qt_add_executable(workspace_hotreload_tests tests/workspace_hotreload_tests.cpp)
 target_compile_options(workspace_hotreload_tests PRIVATE -Wall -Wextra)

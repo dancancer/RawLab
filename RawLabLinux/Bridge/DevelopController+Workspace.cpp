@@ -330,6 +330,7 @@ void DevelopController::evaluateExternalEditsChange() {
 }
 
 void DevelopController::applyExternalStateToEditor(const DarkroomState& diskState, bool notifySynced) {
+    if (autoAdjust_) autoAdjust_->cancel();
     (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
     saveTimer_.stop();
     clearDetailRoiOverlay();

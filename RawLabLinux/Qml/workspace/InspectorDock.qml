@@ -147,6 +147,38 @@ Rectangle {
                 font.pixelSize: Theme.bodySize
                 font.weight: Font.DemiBold
                 verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+            }
+
+            // 外层始终启用以接收悬停事件，确保按钮变灰时仍能显示禁用原因提示。
+            Item {
+                id: autoAdjustSlot
+                objectName: "autoAdjustButtonSlot"
+                implicitWidth: 28
+                implicitHeight: 28
+
+                HoverHandler { id: autoAdjustHover }
+
+                ToolbarIconButton {
+                    id: autoAdjustButton
+                    objectName: "autoAdjustButton"
+                    anchors.fill: parent
+                    implicitWidth: 28
+                    implicitHeight: 28
+                    iconKind: "Auto"
+                    iconSize: 16
+                    busy: root.controller.autoAdjust.running
+                    enabled: root.controller.autoAdjust.canRun
+                    tooltipText: ""
+                    Accessible.role: Accessible.Button
+                    Accessible.name: root.controller.autoAdjust.accessibleName
+                    Accessible.description: root.controller.autoAdjust.accessibleDescription
+                    onClicked: root.controller.autoAdjust.trigger()
+                }
+
+                ToolTip.visible: autoAdjustHover.hovered && root.controller.autoAdjust.tooltipText.length > 0
+                ToolTip.delay: 450
+                ToolTip.text: root.controller.autoAdjust.tooltipText
             }
 
             ToolbarIconButton {
