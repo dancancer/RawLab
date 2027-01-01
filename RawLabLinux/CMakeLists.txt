@@ -252,6 +252,7 @@ qt_add_library(rawlab_linux_core STATIC
     Workspace/ExternalStoreWatcher.h
     Workspace/ExternalStoreWatcher.cpp
 )
+set_source_files_properties(Qml/controls/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(rawlab_linux_core
     URI RawLabLinux
     VERSION 1.0
@@ -269,6 +270,10 @@ qt_add_qml_module(rawlab_linux_core
         Qml/camera/CameraAccessDialog.qml
         Qml/camera/CameraHeldPhotoDialog.qml
         Qml/camera/CameraButton.qml
+        Qml/controls/Theme.qml
+        Qml/controls/CollapsibleSection.qml
+        Qml/controls/FlatButton.qml
+        Qml/controls/DarkComboBox.qml
         Qml/controls/EditorIcon.qml
         Qml/controls/ToolbarIconButton.qml
         Qml/controls/WorkspaceModeButton.qml

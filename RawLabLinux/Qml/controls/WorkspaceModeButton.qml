@@ -29,26 +29,25 @@ Button {
             height: 16
             anchors.verticalCenter: parent.verticalCenter
             kind: control.iconKind
-            color: control.active ? "#f2ce48" : (control.hovered ? "#eeeef2" : "#b1b1bc")
+            color: control.active ? Theme.accent : (control.hovered ? Theme.foreground : Theme.muted)
         }
 
         Text {
             text: control.text
             anchors.verticalCenter: parent.verticalCenter
-            font.pixelSize: 12
-            font.weight: control.active ? Font.DemiBold : Font.Medium
-            color: control.active ? "#f2ce48" : (control.hovered ? "#eeeef2" : "#b1b1bc")
+            font.pixelSize: Theme.bodySize
+            font.weight: control.active ? Font.DemiBold : Font.Normal
+            color: control.active ? Theme.accent : (control.hovered ? Theme.foreground : Theme.muted)
         }
     }
 
     background: Rectangle {
-        radius: 5
+        radius: Theme.radiusControl
+        // 对齐 Windows：选中时暗黄底加黄字，不加外框。
         color: control.down
-               ? "#515662"
+               ? Theme.pressedSurface
                : (control.active
-                  ? "#34332d"
-                  : (control.hovered ? "#41454d" : "transparent"))
-        border.width: control.active ? 1 : 0
-        border.color: control.active ? "#99f2ce48" : "transparent"
+                  ? Theme.selectedSurface
+                  : (control.hovered ? Theme.hoverSurface : "transparent"))
     }
 }
