@@ -14,10 +14,10 @@
       }
     },
     "edits": {
-      "type": "object", "additionalProperties": false, "required": ["exposure"],
+      "type": "object", "additionalProperties": false,
       "properties": {
         "exposure": {
-          "type": "object", "additionalProperties": false, "required": ["mode"],
+          "type": "object", "additionalProperties": false,
           "properties": {
             "mode": { "enum": ["scene", "preview", "sensor"] },
             "ev": { "type": "number", "minimum": -20, "maximum": 20, "default": 0 },
@@ -231,7 +231,11 @@
       "then": {
         "properties": {
           "edits": {
+            "required": ["exposure"],
             "properties": {
+              "exposure": {
+                "required": ["mode"]
+              },
               "white_balance": {
                 "properties": {
                   "mode": { "enum": ["camera", "auto", "temperature"] }
