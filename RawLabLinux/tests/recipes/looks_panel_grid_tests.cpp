@@ -214,21 +214,23 @@ private slots:
         QCOMPARE(ctrl.lookKind(), QStringLiteral("neutral"));
         QCOMPARE(noRecipeBg->property("border").value<QObject*>()->property("width").toInt(), 1);
 
-        // 4. 可视区过滤：在 420px 视口中顶部大师配方可见并出图，滚动视口外的最后一张胶片 bLast 不算。
-        QVERIFY(waitLookPreviewsSettled(ctrl));
-        QVERIFY(ctrl.lookPreviews()->hasLiveImage(LookPreviewDomain::MasterRecipe, r0));
-        QVERIFY(!ctrl.lookPreviews()->hasLiveImage(LookPreviewDomain::BundledLook, bLast));
-
-        // 滚到胶片区域顶部：中性格子与 b0 均出实时小图。
-        auto* flick = qobject_cast<QQuickItem*>(scroller->property("contentItem").value<QObject*>());
-        QVERIFY(flick != nullptr);
-        const QPointF neutralInContent = neutralBtn->mapToItem(flick, QPointF(0, 0));
-        flick->setProperty("contentY", std::max(0.0, neutralInContent.y() - 40.0));
-        QCoreApplication::processEvents();
-        QTest::qWait(50);
+        // 4. 按 Mac 顺序胶片排在大师配方之前；420px 视口顶部胶片（中性、b0）可见并出图，视口外末尾胶片 bLast 与下方大师配方 r0 不提前渲染。
+        QVERIFY(neutralBtn->mapToItem(rootItem, QPointF(0, 0)).y() < r0Btn->mapToItem(rootItem, QPointF(0, 0)).y());
         QVERIFY(waitLookPreviewsSettled(ctrl));
         QVERIFY(ctrl.lookPreviews()->hasLiveImage(LookPreviewDomain::BundledLook, LookPreviewPlan::kNeutralBundledLookId));
         QVERIFY(ctrl.lookPreviews()->hasLiveImage(LookPreviewDomain::BundledLook, b0));
+        QVERIFY(!ctrl.lookPreviews()->hasLiveImage(LookPreviewDomain::BundledLook, bLast));
+        QVERIFY(!ctrl.lookPreviews()->hasLiveImage(LookPreviewDomain::MasterRecipe, r0));
+
+        // 滚到大师配方区域顶部：r0 进入视口并出实时小图。
+        auto* flick = qobject_cast<QQuickItem*>(scroller->property("contentItem").value<QObject*>());
+        QVERIFY(flick != nullptr);
+        const QPointF r0InContent = r0Btn->mapToItem(flick, QPointF(0, 0));
+        flick->setProperty("contentY", std::max(0.0, r0InContent.y() - 40.0));
+        QCoreApplication::processEvents();
+        QTest::qWait(50);
+        QVERIFY(waitLookPreviewsSettled(ctrl));
+        QVERIFY(ctrl.lookPreviews()->hasLiveImage(LookPreviewDomain::MasterRecipe, r0));
         QVERIFY(!ctrl.lookPreviews()->hasLiveImage(LookPreviewDomain::BundledLook, bLast));
 
         // 关掉实时预览后，胶片盒静态小图居中且不拉满整个 4:3 框体。

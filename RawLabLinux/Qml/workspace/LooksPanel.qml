@@ -461,7 +461,7 @@ ColumnLayout {
         visible: root.controller.analogAvailable
         headerObjectName: "analogDarkroomSectionHeader"
         title: root.controller.trKey("光学暗房")
-        expanded: false
+        expanded: true
         modified: Boolean((root.controller.analogDiffusion && root.controller.analogDiffusion.enabled) ||
                           (root.controller.analogFilm && root.controller.analogFilm.enabled))
 

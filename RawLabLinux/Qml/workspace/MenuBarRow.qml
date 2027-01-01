@@ -153,8 +153,8 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         anchors.right: parent.right
         anchors.rightMargin: 8
-        visible: root.updates.availableVersion.length > 0
-        text: root.controller.trKey("RawLab {0} 已发布").replace("{0}", root.updates.availableVersion)
+        visible: root.updates !== null && root.updates.availableVersion.length > 0
+        text: root.updates ? root.controller.trKey("RawLab {0} 已发布").replace("{0}", root.updates.availableVersion) : ""
         ink: hovered ? "#eeeef2" : "#b1b1bc"
         onClicked: root.releasePageRequested()
         HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -162,7 +162,7 @@ Rectangle {
 
     DarkMenu {
         id: fileMenu
-        width: 392  // 德、法、西语的 .xmp 选项在默认宽度下放不下
+        width: 436  // 13px 字号下德、法、西语的 .xmp 选项需要更宽以免截断
         DarkMenuItem {
             text: root.controller.trKey("打开文件夹") + "…"
             shortcutHint: "Ctrl+Shift+O"
@@ -213,7 +213,7 @@ Rectangle {
 
     DarkMenu {
         id: editMenu
-        width: 288  // 德语的导入/导出调整参数 JSON 在默认宽度下放不下
+        width: 316  // 13px 字号下德语的导入/导出调整参数 JSON 需要更宽
         DarkMenuItem {
             objectName: "undoMenuItem"
             text: root.controller.localTools.object.undoStepText
@@ -275,7 +275,7 @@ Rectangle {
 
     DarkMenu {
         id: viewMenu
-        width: 324  // 西班牙语的“AI 降噪模型管理”在默认宽度下放不下
+        width: 356  // 13px 字号下西班牙语的“AI 降噪模型管理”需要更宽
         DarkMenuItem {
             text: root.controller.trKey("文件树")
             shortcutHint: "Ctrl+Alt+L"

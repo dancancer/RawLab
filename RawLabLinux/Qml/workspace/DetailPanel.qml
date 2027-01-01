@@ -20,7 +20,6 @@ ColumnLayout {
 
     // 2. 降噪（含 AI 降噪与传统小波/色度/RAW 降噪）
     CollapsibleSection {
-        objectName: "denoiseCard"
         Layout.fillWidth: true
         showTopDivider: root.controller.supportsCaptureSharpening
         headerObjectName: "detailDenoiseSectionHeader"
@@ -65,127 +64,133 @@ ColumnLayout {
             color: Theme.divider
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            visible: root.controller.waveletEnabled
-            enabled: !root.controller.ai.active
-            opacity: enabled ? 1.0 : 0.6
-            spacing: 4
-
-            Repeater {
-                model: [
-                    { id: "light", label: "轻微" },
-                    { id: "detail", label: "细节优先" },
-                    { id: "clean", label: "去噪优先" },
-                    { id: "custom", label: "自定义" }
-                ]
-                delegate: FlatButton {
-                    required property var modelData
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 0
-                    compact: true
-                    selected: root.controller.waveletPreset === modelData.id
-                    text: root.controller.trKey(modelData.label)
-                    onClicked: root.controller.applyWaveletPreset(modelData.id)
-                }
-            }
-        }
-
-        ParameterRow {
-            objectName: "waveletLumaSliderRow"
-            Layout.fillWidth: true
-            visible: root.controller.waveletEnabled
-            enabled: root.controller.hasPhoto && !root.controller.ai.active
-            label: root.controller.trKey("亮度降噪")
-            value: root.controller.waveletLuma
-            from: 0.0; to: 100.0; stepSize: 1.0; defaultValue: 0.0; decimals: 0; unit: ""
-            onValueEdited: function(newValue, interactive) { root.controller.setWaveletLuma(newValue, interactive) }
-        }
-
-        ParameterRow {
-            objectName: "waveletChromaSliderRow"
-            Layout.fillWidth: true
-            visible: root.controller.waveletEnabled
-            enabled: root.controller.hasPhoto && !root.controller.ai.active
-            label: root.controller.trKey("色彩降噪")
-            value: root.controller.waveletChroma
-            from: 0.0; to: 100.0; stepSize: 1.0; defaultValue: 46.0; decimals: 0; unit: ""
-            onValueEdited: function(newValue, interactive) { root.controller.setWaveletChroma(newValue, interactive) }
-        }
-
-        ParameterRow {
-            objectName: "waveletCoarseSliderRow"
-            Layout.fillWidth: true
-            visible: root.controller.waveletEnabled
-            enabled: root.controller.hasPhoto && !root.controller.ai.active
-            label: root.controller.trKey("粗色斑抑制")
-            value: root.controller.waveletCoarse
-            from: 0.0; to: 100.0; stepSize: 1.0; defaultValue: 50.0; decimals: 0; unit: ""
-            onValueEdited: function(newValue, interactive) { root.controller.setWaveletCoarse(newValue, interactive) }
-        }
-
-        // Chroma Denoise
         ColumnLayout {
+            objectName: "denoiseCard"
             Layout.fillWidth: true
-            enabled: !root.controller.ai.active
-            opacity: enabled ? 1.0 : 0.6
-            spacing: 4
-            Text {
-                text: root.controller.trKey("色度降噪")
-                color: Theme.muted
-                font.pixelSize: Theme.captionSize
-            }
+            spacing: 10
+
             RowLayout {
                 Layout.fillWidth: true
+                visible: root.controller.waveletEnabled
+                enabled: !root.controller.ai.active
+                opacity: enabled ? 1.0 : 0.6
                 spacing: 4
+
                 Repeater {
                     model: [
-                        { mode: 0, label: "停用" },
-                        { mode: 1, label: "细节优先" },
-                        { mode: 2, label: "去噪优先" }
+                        { id: "light", label: "轻微" },
+                        { id: "detail", label: "细节优先" },
+                        { id: "clean", label: "去噪优先" },
+                        { id: "custom", label: "自定义" }
                     ]
                     delegate: FlatButton {
                         required property var modelData
                         Layout.fillWidth: true
                         Layout.preferredWidth: 0
                         compact: true
-                        selected: root.controller.chromaDenoise === modelData.mode
+                        selected: root.controller.waveletPreset === modelData.id
                         text: root.controller.trKey(modelData.label)
-                        onClicked: root.controller.setChromaDenoise(modelData.mode)
+                        onClicked: root.controller.applyWaveletPreset(modelData.id)
                     }
                 }
             }
-        }
 
-        // RAW FBDD Noise Reduction (RAW only when supported)
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: root.controller.supportsRawNoiseReduction
-            enabled: !root.controller.ai.active
-            opacity: enabled ? 1.0 : 0.6
-            spacing: 4
-            Text {
-                text: root.controller.trKey("RAW 降噪")
-                color: Theme.muted
-                font.pixelSize: Theme.captionSize
-            }
-            RowLayout {
+            ParameterRow {
+                objectName: "waveletLumaSliderRow"
                 Layout.fillWidth: true
+                visible: root.controller.waveletEnabled
+                enabled: root.controller.hasPhoto && !root.controller.ai.active
+                label: root.controller.trKey("亮度降噪")
+                value: root.controller.waveletLuma
+                from: 0.0; to: 100.0; stepSize: 1.0; defaultValue: 0.0; decimals: 0; unit: ""
+                onValueEdited: function(newValue, interactive) { root.controller.setWaveletLuma(newValue, interactive) }
+            }
+
+            ParameterRow {
+                objectName: "waveletChromaSliderRow"
+                Layout.fillWidth: true
+                visible: root.controller.waveletEnabled
+                enabled: root.controller.hasPhoto && !root.controller.ai.active
+                label: root.controller.trKey("色彩降噪")
+                value: root.controller.waveletChroma
+                from: 0.0; to: 100.0; stepSize: 1.0; defaultValue: 46.0; decimals: 0; unit: ""
+                onValueEdited: function(newValue, interactive) { root.controller.setWaveletChroma(newValue, interactive) }
+            }
+
+            ParameterRow {
+                objectName: "waveletCoarseSliderRow"
+                Layout.fillWidth: true
+                visible: root.controller.waveletEnabled
+                enabled: root.controller.hasPhoto && !root.controller.ai.active
+                label: root.controller.trKey("粗色斑抑制")
+                value: root.controller.waveletCoarse
+                from: 0.0; to: 100.0; stepSize: 1.0; defaultValue: 50.0; decimals: 0; unit: ""
+                onValueEdited: function(newValue, interactive) { root.controller.setWaveletCoarse(newValue, interactive) }
+            }
+
+            // Chroma Denoise
+            ColumnLayout {
+                Layout.fillWidth: true
+                enabled: !root.controller.ai.active
+                opacity: enabled ? 1.0 : 0.6
                 spacing: 4
-                Repeater {
-                    model: [
-                        { level: 0, label: "停用" },
-                        { level: 1, label: "轻度" },
-                        { level: 2, label: "强度" }
-                    ]
-                    delegate: FlatButton {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 0
-                        compact: true
-                        selected: root.controller.rawNoiseReduction === modelData.level
-                        text: root.controller.trKey(modelData.label)
-                        onClicked: root.controller.setRawNoiseReduction(modelData.level)
+                Text {
+                    text: root.controller.trKey("色度降噪")
+                    color: Theme.muted
+                    font.pixelSize: Theme.captionSize
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Repeater {
+                        model: [
+                            { mode: 0, label: "停用" },
+                            { mode: 1, label: "细节优先" },
+                            { mode: 2, label: "去噪优先" }
+                        ]
+                        delegate: FlatButton {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 0
+                            compact: true
+                            selected: root.controller.chromaDenoise === modelData.mode
+                            text: root.controller.trKey(modelData.label)
+                            onClicked: root.controller.setChromaDenoise(modelData.mode)
+                        }
+                    }
+                }
+            }
+
+            // RAW FBDD Noise Reduction (RAW only when supported)
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: root.controller.supportsRawNoiseReduction
+                enabled: !root.controller.ai.active
+                opacity: enabled ? 1.0 : 0.6
+                spacing: 4
+                Text {
+                    text: root.controller.trKey("RAW 降噪")
+                    color: Theme.muted
+                    font.pixelSize: Theme.captionSize
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Repeater {
+                        model: [
+                            { level: 0, label: "停用" },
+                            { level: 1, label: "轻度" },
+                            { level: 2, label: "强度" }
+                        ]
+                        delegate: FlatButton {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 0
+                            compact: true
+                            selected: root.controller.rawNoiseReduction === modelData.level
+                            text: root.controller.trKey(modelData.label)
+                            onClicked: root.controller.setRawNoiseReduction(modelData.level)
+                        }
                     }
                 }
             }

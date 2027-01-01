@@ -20,8 +20,23 @@ Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
 
 namespace {
 
+QQuickItem* findQuickItem(QQuickItem* root, const QString& objectName) {
+    if (!root) return nullptr;
+    if (root->objectName() == objectName) return root;
+    for (QQuickItem* child : root->childItems()) {
+        if (QQuickItem* hit = findQuickItem(child, objectName)) return hit;
+    }
+    return nullptr;
+}
+
 QQuickItem* findItem(QObject* root, const QString& objectName) {
-    return root ? root->findChild<QQuickItem*>(objectName) : nullptr;
+    if (!root) return nullptr;
+    if (auto* item = qobject_cast<QQuickItem*>(root)) {
+        if (QQuickItem* hit = findQuickItem(item, objectName)) return hit;
+    } else if (auto* win = qobject_cast<QQuickWindow*>(root)) {
+        if (QQuickItem* hit = findQuickItem(win->contentItem(), objectName)) return hit;
+    }
+    return root->findChild<QQuickItem*>(objectName);
 }
 
 QString createFixtureImage(const QDir& dir, const QString& name) {
@@ -41,6 +56,10 @@ class StyleAlignTests final : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase() {
+        QQuickStyle::setStyle(QStringLiteral("Basic"));
+    }
+
     void testChromeTabsLocalMutualExclusionAndParameterRow() {
         QTemporaryDir tempDir;
         QVERIFY(tempDir.isValid());
@@ -50,7 +69,6 @@ private slots:
         QVERIFY(!photoPath.isEmpty());
 
         QLocale::setDefault(QLocale(QStringLiteral("zh_CN")));
-        QQuickStyle::setStyle(QStringLiteral("Basic"));
         QQmlApplicationEngine engine;
         engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -171,7 +189,6 @@ private slots:
         QVERIFY(!photoPath.isEmpty());
 
         QLocale::setDefault(QLocale(locale));
-        QQuickStyle::setStyle(QStringLiteral("Basic"));
         QQmlApplicationEngine engine;
         engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
         QVERIFY(!engine.rootObjects().isEmpty());

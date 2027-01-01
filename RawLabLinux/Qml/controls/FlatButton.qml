@@ -16,6 +16,7 @@ Button {
     property string tooltipText: ""
     property bool monospace: false
 
+    implicitWidth: Math.max(labelText.implicitWidth, iconKind.length > 0 ? iconSize : 0) + leftPadding + rightPadding
     implicitHeight: compact ? Theme.compactHeight : Theme.controlHeight
     leftPadding: compact ? 8 : 11
     rightPadding: compact ? 8 : 11
@@ -34,7 +35,8 @@ Button {
 
     readonly property color fgColor: {
         if (!enabled) {
-            return primary ? "#8e8868" : (selected ? "#9f8f4d" : Theme.disabledText)
+            // 禁用态仍保持足够对比度（与 AI/传统降噪面板可访问性检查一致），同时明显弱于可用态。
+            return primary ? "#d6c98f" : (selected ? "#d6c98f" : "#aeb0bc")
         }
         if (primary) return Theme.accentText
         if (destructive) return Theme.danger
@@ -60,34 +62,29 @@ Button {
         return quiet ? "transparent" : Theme.raisedSurface
     }
 
-    contentItem: RowLayout {
-        spacing: control.iconKind.length > 0 && control.text.length > 0 ? 5 : 0
-
-        Item { Layout.fillWidth: true; visible: control.iconKind.length > 0 }
+    contentItem: Text {
+        id: labelText
+        text: control.text
+        color: control.fgColor
+        font.family: control.monospace ? "monospace" : ""
+        font.pixelSize: control.compact ? Theme.captionSize : Theme.bodySize
+        font.weight: (control.primary || control.selected) ? Font.DemiBold : Font.Normal
+        horizontalAlignment: Text.AlignHCenter
+        verticalAlignment: Text.AlignVCenter
+        elide: Text.ElideRight
+        leftPadding: control.iconKind.length > 0 && control.text.length > 0 ? control.iconSize + 5 : 0
 
         EditorIcon {
             visible: control.iconKind.length > 0
-            Layout.preferredWidth: control.iconSize
-            Layout.preferredHeight: control.iconSize
+            width: control.iconSize
+            height: control.iconSize
+            anchors.verticalCenter: parent.verticalCenter
+            x: control.text.length > 0
+               ? Math.max(0, Math.round((parent.width - parent.contentWidth - control.iconSize - 5) / 2))
+               : Math.round((parent.width - width) / 2)
             kind: control.iconKind
             color: control.fgColor
         }
-
-        Text {
-            visible: control.text.length > 0
-            Layout.fillWidth: control.iconKind.length === 0
-            Layout.preferredWidth: control.iconKind.length === 0 ? 0 : implicitWidth
-            text: control.text
-            color: control.fgColor
-            font.family: control.monospace ? "monospace" : ""
-            font.pixelSize: control.compact ? Theme.captionSize : Theme.bodySize
-            font.weight: (control.primary || control.selected) ? Font.DemiBold : Font.Normal
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
-
-        Item { Layout.fillWidth: true; visible: control.iconKind.length > 0 }
     }
 
     background: Rectangle {
