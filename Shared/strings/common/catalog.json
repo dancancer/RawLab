@@ -1287,6 +1287,22 @@
     "ja": "ダウンロードがタイムアウトしました。接続を確認して再試行してください。",
     "zh-Hans": "下载超时，请检查网络后重试。"
   },
+  "不保存并关闭": {
+    "de": "Ohne Speichern schließen",
+    "en": "Close Without Saving",
+    "es": "Cerrar sin guardar",
+    "fr": "Fermer sans enregistrer",
+    "ja": "保存せずに閉じる",
+    "zh-Hans": "不保存并关闭"
+  },
+  "不保存并继续": {
+    "de": "Ohne Speichern fortfahren",
+    "en": "Continue Without Saving",
+    "es": "Continuar sin guardar",
+    "fr": "Continuer sans enregistrer",
+    "ja": "保存せずに続行",
+    "zh-Hans": "不保存并继续"
+  },
   "不再提醒": {
     "de": "Nicht mehr anzeigen",
     "en": "Don’t Show Again",
@@ -9759,6 +9775,14 @@
     "ja": "写真情報",
     "zh-Hans": "照片信息"
   },
+  "照片可能被移走、删除，或所在的硬盘已断开。": {
+    "de": "Das Foto wurde möglicherweise verschoben oder gelöscht, oder das Laufwerk wurde getrennt.",
+    "en": "The photo may have been moved or deleted, or the drive may have been disconnected.",
+    "es": "Es posible que la foto se haya movido o eliminado, o que el disco se haya desconectado.",
+    "fr": "La photo a peut-être été déplacée ou supprimée, ou le disque a été déconnecté.",
+    "ja": "写真が移動または削除されたか、ドライブの接続が解除された可能性があります。",
+    "zh-Hans": "照片可能被移走、删除，或所在的硬盘已断开。"
+  },
   "照片四周留白": {
     "de": "Abstand um das Foto",
     "en": "Space around photo",
@@ -12262,6 +12286,14 @@
     "fr": "Panneau de réglages",
     "ja": "調整パネル",
     "zh-Hans": "调整栏"
+  },
+  "调整没有保存": {
+    "de": "Anpassungen nicht gespeichert",
+    "en": "Adjustments Not Saved",
+    "es": "Ajustes no guardados",
+    "fr": "Réglages non enregistrés",
+    "ja": "調整は保存されていません",
+    "zh-Hans": "调整没有保存"
   },
   "调整照片": {
     "de": "Fotoanpassung",

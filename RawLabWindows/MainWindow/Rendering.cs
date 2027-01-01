@@ -134,7 +134,7 @@ public partial class MainWindow
             if (PhotoInput.IsHDRContainer(path)) PhotoInput.ProbeHDR(path, out openedHDR);
             else if (PhotoInput.IsRaw(path)) PhotoInput.ProbeCameraRaw(path, out openedHDR);
             CancelViewingInput();
-            if (!ResolveTransformDraft() || !SaveEdits()) return;
+            if (!ResolveTransformDraft() || !SaveEditsOrConfirmSwitchPhoto()) return;
             ClearTransferNoticesOnSourceChange();
             ClearExternalReloadOnSourceChange();
             ClearSingleExportSizeEstimateCache();
