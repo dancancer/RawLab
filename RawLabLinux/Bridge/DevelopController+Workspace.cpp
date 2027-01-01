@@ -114,6 +114,7 @@ void DevelopController::openDirectory(const QString& dirPath) {
         currentFolderIndex_ = -1;
         emit folderChanged();
     }
+    if (photoIdentity_) photoIdentity_->scheduleFolderCandidateScan();
 }
 
 void DevelopController::openDirectoryUrl(const QUrl& dirUrl) {
@@ -149,6 +150,7 @@ void DevelopController::addWorkspaceFolder(const QString& dirPath) {
         (void)workspaceModel_.selectFolder(trimmed);
     }
     syncFolderViewFieldsFromWorkspace();
+    if (wasEmpty && photoIdentity_) photoIdentity_->scheduleFolderCandidateScan();
     if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
     const QVariantList visiblePhotos = workspaceModel_.folderPhotos();
@@ -181,6 +183,7 @@ void DevelopController::selectWorkspaceFolder(const QString& dirPath) {
         return;
     }
     syncFolderViewFieldsFromWorkspace();
+    if (photoIdentity_) photoIdentity_->scheduleFolderCandidateScan();
     if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
     const QVariantList visiblePhotos = workspaceModel_.folderPhotos();
@@ -209,11 +212,16 @@ void DevelopController::syncParentFolderForFile(const QString& filePath) {
         }
         return;
     }
-    (void)workspaceModel_.ensureParentFolderTracked(filePath);
+    const bool folderSwitched = workspaceModel_.ensureParentFolderTracked(filePath);
     syncFolderViewFieldsFromWorkspace();
+    bool rescanned = false;
     if (currentFolderIndex_ < 0) {
         workspaceModel_.rescanActiveFolder();
         syncFolderViewFieldsFromWorkspace();
+        rescanned = true;
+    }
+    if ((folderSwitched || rescanned) && photoIdentity_) {
+        photoIdentity_->scheduleFolderCandidateScan();
     }
     if (workflow_) workflow_->onFolderChanged();
     emit folderChanged();
@@ -248,13 +256,21 @@ void DevelopController::evaluateExternalEditsChange() {
         if (workflow_) workflow_->onFolderChanged();
         emit folderChanged();
     }
+    if (photoIdentity_) photoIdentity_->scheduleFolderCandidateScan();
 
-    if (!hasPhoto_ || currentPath_.isEmpty()) {
+    if (!hasPhoto_ || currentPath_.isEmpty() || editingBlockedByIdentityDecision()) {
         return;
     }
 
     DarkroomState diskState{};
-    const bool loaded = editStore_.loadPhotoEdit(currentPath_, catalog_, diskState, nullptr, true);
+    PhotoIdentityResolutionInfo extResolution{};
+    const bool loaded = editStore_.loadPhotoEdit(
+        currentPath_, catalog_, diskState, nullptr, true, true, &extResolution
+    );
+    if (extResolution.needsDecision()) {
+        // 外部改动检查撞上同位置内容已变：保持当前打开照片的样子不动，不重置成中性。
+        return;
+    }
     if (!loaded) {
         diskState = DarkroomState{};
         diskState.params.x3fInput = isX3fPhoto_;
@@ -368,7 +384,7 @@ void DevelopController::acceptExternalReload() {
     }
     const DarkroomState next = pendingExternalState_;
     DarkroomState onDisk{};
-    const bool loaded = editStore_.loadPhotoEdit(currentPath_, catalog_, onDisk, nullptr, true);
+    const bool loaded = editStore_.loadPhotoEdit(currentPath_, catalog_, onDisk, nullptr, true, true);
     if (loaded) {
         onDisk.params.x3fInput = isX3fPhoto_;
         onDisk.params.dropAiForNormalX3f();

@@ -1,4 +1,5 @@
 #include "Bridge/DevelopController.h"
+#include "Bridge/Store/SharedEditStore.h"
 #include "Bridge/Updates/UpdateController.h"
 #include "Generated/AdjustmentFieldSpec.g.h"
 #include "Generated/AgentPolicy.g.h"
@@ -446,6 +447,7 @@ int main(int argc, char* argv[]) {
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [] {
         rawlab::ThumbnailCache::shared().clearAll();
         (void)rawlab::ThumbnailCache::shared().waitForIdle(2000);
+        rawlab::SharedEditStore::releaseAll();
     });
 
     StartupOptions opts;

@@ -24,6 +24,7 @@ Window {
     property alias displayColorPopup: displayColorPopup
     property alias shortcutsDialog: shortcutsDialog
     property alias agentConfirmDialog: agentConfirmDialog
+    property alias contentChangedDialog: contentChangedDialog
     property alias agentSettingsPopup: agentSettingsPopup
     property alias aiModelDialog: aiModelDialog
     property UpdateController updates: UpdateController {}
@@ -36,7 +37,7 @@ Window {
         if (exportDialog.opened) exportDialog.close(); if (batchExportDialog.opened) batchExportDialog.close()
         if (presetSaveDialog.opened) presetSaveDialog.close(); if (copyPasteScopeDialog.opened) copyPasteScopeDialog.close()
     }
-    readonly property bool dialogOpen: openFileDialog.visible || openFolderDialog.visible || addFolderDialog.visible || importTransferJsonDialog.visible || exportTransferJsonDialog.visible || aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || agentSettingsPopup.opened || aiModelDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
+    readonly property bool dialogOpen: openFileDialog.visible || openFolderDialog.visible || addFolderDialog.visible || importTransferJsonDialog.visible || exportTransferJsonDialog.visible || aboutPopup.opened || exportDialog.opened || presetSaveDialog.opened || copyPasteScopeDialog.opened || batchExportDialog.opened || displayColorPopup.opened || shortcutsDialog.opened || agentConfirmDialog.opened || contentChangedDialog.opened || agentSettingsPopup.opened || aiModelDialog.opened || inspectorDock.processingPopupOpen || inspectorDock.lensPickerOpen
     readonly property bool modalOpen: dialogOpen || cameraLayer.opened
     readonly property bool textInputFocused: root.activeFocusItem !== null && (root.activeFocusItem.echoMode !== undefined || root.activeFocusItem.selectByMouse !== undefined)
     // 快捷键的共同前提：没有弹窗，也没在输入框里打字；改照片的还要求没被 Agent 接管，看照片的要求照片在画面上。
@@ -730,6 +731,17 @@ Window {
                             controller: developController
                         }
 
+                        // Edit store recovery notice banner
+                        StoreRecoveryBanner {
+                            id: storeRecoveryBanner
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: (externalReloadBanner.visible ? (externalReloadBanner.height + 10) : 0) +
+                                                  (errorBanner.visible ? (errorBanner.height + 26) : 16)
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            z: 10
+                            controller: developController
+                        }
+
                         // CanvasErrorBanner
                         Rectangle {
                             id: errorBanner
@@ -920,6 +932,13 @@ Window {
 
     AgentTakeoverConfirmDialog {
         id: agentConfirmDialog
+        anchors.centerIn: Overlay.overlay
+        controller: developController
+        onClosed: keyScope.forceActiveFocus()
+    }
+
+    PhotoContentChangedDialog {
+        id: contentChangedDialog
         anchors.centerIn: Overlay.overlay
         controller: developController
         onClosed: keyScope.forceActiveFocus()

@@ -3,10 +3,14 @@
 #include "../../Workspace/ThumbnailCache.h"
 #include "sony2fuji_c.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QPointer>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 
 namespace rawlab {
 namespace {
@@ -68,6 +72,10 @@ WorkflowController::~WorkflowController() {
 }
 
 void WorkflowController::shutdown() {
+    if (owner_ != nullptr && owner_->photoIdentity_) {
+        owner_->photoIdentity_->cancelBatchPrecheck();
+        owner_->photoIdentity_->setBatchExportPaused(false);
+    }
     batchRunner_.cancel();
     (void)batchRunner_.waitForFinished(10000);
 }
@@ -307,7 +315,7 @@ int WorkflowController::applyTransferPayloadToPaths(
         bool isX3f = false;
         detectPhotoKind(path, isRaster, isX3f);
         DarkroomState curState{};
-        const bool existed = owner_->editStore_.loadPhotoEdit(path, owner_->catalog_, curState, nullptr, true);
+        const bool existed = owner_->editStore_.loadPhotoEdit(path, owner_->catalog_, curState, nullptr, true, true);
         if (!existed) {
             curState.params.rasterInput = isRaster;
             curState.params.x3fInput = isX3f;
@@ -347,7 +355,7 @@ int WorkflowController::applyTransferPayloadToPaths(
                 continue;
             }
             if (writeStamp.valid && owner_->storeWatcher_) {
-                owner_->storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq, writeStamp.editsJsonSha256);
+                owner_->storeWatcher_->recordSelfWriteStamp(writeStamp.editsNotifySeq);
             }
             ThumbnailCache::shared().invalidatePhoto(path);
             (void)owner_->workspaceModel_.bumpPhotoRevision(path);
@@ -392,6 +400,75 @@ bool WorkflowController::applyPresetToCurrent(const QString& id) {
     return ok;
 }
 
+int WorkflowController::runBatchTransferWithPrecheck(
+    const QJsonObject& payload,
+    const QStringList& targetPaths,
+    const QString& historyLabel,
+    bool isPreset
+) {
+    if (owner_->agent() && owner_->agent()->takeoverLocked()) return 0;
+    if (targetPaths.isEmpty()) return 0;
+    (void)owner_->flushPendingSave();
+
+    const QString activeCanon = owner_->hasPhoto() ? WorkspaceFolderModel::canonicalizePath(owner_->currentPath_) : QString();
+    QStringList nonActiveTargets;
+    for (const QString& p : targetPaths) {
+        if (activeCanon.isEmpty() || WorkspaceFolderModel::canonicalizePath(p) != activeCanon) {
+            nonActiveTargets.push_back(p);
+        }
+    }
+
+    const bool mayNeedDecision =
+        owner_->photoIdentity_ &&
+        !nonActiveTargets.isEmpty() &&
+        !owner_->editStore_.sessionContentChangedDecision().has_value() &&
+        owner_->workspaceModel_.hasPotentialNeedsDecision(nonActiveTargets);
+
+    if (!mayNeedDecision) {
+        QString status;
+        const int n = applyTransferPayloadToPaths(payload, targetPaths, historyLabel, &status);
+        if (isPreset) {
+            presetStatusMessage_ = status;
+            emit presetsChanged();
+        } else {
+            transferStatusMessage_ = status;
+            emit transferChanged();
+        }
+        return n;
+    }
+
+    QPointer<WorkflowController> self(this);
+    owner_->photoIdentity_->runBatchPrecheck(
+        nonActiveTargets,
+        [self, payload, targetPaths, historyLabel, isPreset] {
+            if (!self) return;
+            QString status;
+            (void)self->applyTransferPayloadToPaths(payload, targetPaths, historyLabel, &status);
+            if (isPreset) {
+                self->presetStatusMessage_ = status;
+                emit self->presetsChanged();
+            } else {
+                self->transferStatusMessage_ = status;
+                emit self->transferChanged();
+            }
+        }
+    );
+    return 0;
+}
+
+bool WorkflowController::waitForPendingBatchTransfer(int timeoutMs) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(1, timeoutMs));
+    while (owner_ != nullptr && owner_->photoIdentity_ && owner_->photoIdentity_->hasPendingBatchWork()) {
+        QCoreApplication::processEvents();
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    QCoreApplication::processEvents();
+    return true;
+}
+
 int WorkflowController::applyPresetToSelection(const QString& id) {
     if (owner_->agent() && owner_->agent()->takeoverLocked()) return 0;
     const UserPresetEntry* p = findPresetById(id);
@@ -404,11 +481,7 @@ int WorkflowController::applyPresetToSelection(const QString& id) {
     if (targets.isEmpty() && isActivePhotoVisibleInFilter()) {
         return applyPresetToCurrent(id) ? 1 : 0;
     }
-    QString status;
-    const int n = applyTransferPayloadToPaths(p->payload, targets, QStringLiteral("应用预设"), &status);
-    presetStatusMessage_ = status;
-    emit presetsChanged();
-    return n;
+    return runBatchTransferWithPrecheck(p->payload, targets, QStringLiteral("应用预设"), true);
 }
 
 bool WorkflowController::copyCurrentAdjustments(const QVariantMap& scopeMap) {
@@ -453,11 +526,7 @@ int WorkflowController::pasteToSelectedPhotos() {
     if (targets.isEmpty() && isActivePhotoVisibleInFilter()) {
         return pasteToCurrentPhoto() ? 1 : 0;
     }
-    QString status;
-    const int n = applyTransferPayloadToPaths(clipboardPayload_, targets, QStringLiteral("粘贴调整"), &status);
-    transferStatusMessage_ = status;
-    emit transferChanged();
-    return n;
+    return runBatchTransferWithPrecheck(clipboardPayload_, targets, QStringLiteral("粘贴调整"), false);
 }
 
 int WorkflowController::syncCurrentToSelectedPhotos(const QVariantMap& scopeMap) {
@@ -475,11 +544,7 @@ int WorkflowController::syncCurrentToSelectedPhotos(const QVariantMap& scopeMap)
         emit transferChanged();
         return 0;
     }
-    QString status;
-    const int n = applyTransferPayloadToPaths(clipboardPayload_, targets, QStringLiteral("同步调整"), &status);
-    transferStatusMessage_ = status;
-    emit transferChanged();
-    return n;
+    return runBatchTransferWithPrecheck(clipboardPayload_, targets, QStringLiteral("同步调整"), false);
 }
 
 // --- Library Filtering ---

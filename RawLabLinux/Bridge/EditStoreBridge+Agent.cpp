@@ -28,16 +28,6 @@ QString resolveCanonicalPhotoPath(const QString& rawPath) {
     return QString::fromUtf8(resolved);
 }
 
-QString storeErrorOrDefault(sony2fuji_store* store, const QString& fallback) {
-    if (store != nullptr) {
-        const char* msg = sony2fuji_store_last_error(store);
-        if (msg != nullptr && *msg != '\0') {
-            return QString::fromUtf8(msg);
-        }
-    }
-    return fallback;
-}
-
 QJsonObject sanitizeSnapshotStatePayload(const QJsonObject& rawState) {
     QJsonObject state = rawState;
     QJsonObject settings = state.value(QStringLiteral("settings")).toObject();
@@ -69,11 +59,6 @@ bool EditStoreBridge::savePhotoEditWithProvenance(
     (void)drainPendingSaves(5000);
     (void)bumpPhotoSaveEpoch(photoPath);
 
-    std::lock_guard<std::mutex> ioLock(ioMutex_);
-    if (!ensureNativeMigrated(errorOut)) {
-        return false;
-    }
-
     QString canonicalPath;
     QJsonObject mergedRecord;
     if (!buildMergedRecordJson(photoPath, state, isRaster, canonicalPath, mergedRecord)) {
@@ -97,33 +82,32 @@ bool EditStoreBridge::savePhotoEditWithProvenance(
     provObj.insert(QStringLiteral("source_timestamp_ms"), tsMs);
     mergedRecord.insert(QStringLiteral("provenance"), provObj);
 
-    sony2fuji_store* store = nullptr;
-    const QByteArray dirUtf8 = dataDir_.toUtf8();
-    if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) != SONY2FUJI_STATUS_OK ||
-        store == nullptr) {
-        if (errorOut) *errorOut = QStringLiteral("Failed to open edit store for provenance save");
+    const std::shared_ptr<SharedEditStore> store = sharedStore(errorOut);
+    if (!store || !store->isOpen()) {
+        if (errorOut && errorOut->isEmpty()) *errorOut = QStringLiteral("Failed to open edit store for provenance save");
         return false;
     }
 
     const QByteArray keyUtf8 = canonicalPath.toUtf8();
     const QByteArray payload = QJsonDocument(mergedRecord).toJson(QJsonDocument::Compact);
-    const sony2fuji_status opSt = sony2fuji_edits_upsert(store, keyUtf8.constData(), payload.constData());
-    if (opSt != SONY2FUJI_STATUS_OK && errorOut != nullptr) {
-        *errorOut = storeErrorOrDefault(store, QStringLiteral("Native edit store provenance upsert failed"));
-    }
-    sony2fuji_store_close(store);
+    const std::optional<uint64_t> seqBefore = store->editsNotifySequence();
+    const sony2fuji_status opSt = sony2fuji_edits_upsert(store->rawHandle(), keyUtf8.constData(), payload.constData());
     if (opSt != SONY2FUJI_STATUS_OK) {
+        if (errorOut != nullptr) {
+            *errorOut = store->lastErrorOr(QStringLiteral("Native edit store provenance upsert failed"));
+        }
         return false;
     }
 
-    const uint64_t postSeq = readNotifyFileSequence(QDir(dataDir_).filePath(QStringLiteral("Edits/.edits.notify")));
-    const bool mergedOk = mergeRecordIntoDiskJson(canonicalPath, &mergedRecord, errorOut);
-    if (mergedOk && outStamp != nullptr) {
+    const uint64_t postSeq = store->editsNotifySequence().value_or(
+        readNotifyFileSequence(QDir(store->dataDir()).filePath(QStringLiteral("Edits/.edits.notify")))
+    );
+    store->notifySelfWrite(seqBefore.value_or(0u), postSeq, true);
+    if (outStamp != nullptr) {
         outStamp->editsNotifySeq = postSeq;
-        outStamp->editsJsonSha256 = lastWrittenJsonSha256_;
         outStamp->valid = true;
     }
-    return mergedOk;
+    return true;
 }
 
 bool EditStoreBridge::ensurePreAgentBaselineSnapshot(
@@ -137,11 +121,6 @@ bool EditStoreBridge::ensurePreAgentBaselineSnapshot(
     outSnapshot = EditSnapshotSummary{};
     (void)drainPendingSaves(5000);
 
-    std::lock_guard<std::mutex> ioLock(ioMutex_);
-    if (!ensureNativeMigrated(errorOut)) {
-        return false;
-    }
-
     QString canonicalPath;
     QJsonObject currentRecord;
     if (!buildMergedRecordJson(photoPath, preEditState, isRaster, canonicalPath, currentRecord)) {
@@ -149,18 +128,16 @@ bool EditStoreBridge::ensurePreAgentBaselineSnapshot(
         return false;
     }
 
-    sony2fuji_store* store = nullptr;
-    const QByteArray dirUtf8 = dataDir_.toUtf8();
-    if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) != SONY2FUJI_STATUS_OK ||
-        store == nullptr) {
-        if (errorOut) *errorOut = QStringLiteral("Failed to open edit store for baseline snapshot");
+    const std::shared_ptr<SharedEditStore> store = sharedStore(errorOut);
+    if (!store || !store->isOpen()) {
+        if (errorOut && errorOut->isEmpty()) *errorOut = QStringLiteral("Failed to open edit store for baseline snapshot");
         return false;
     }
 
     const QByteArray keyUtf8 = canonicalPath.toUtf8();
     QSet<QString> existingNames;
     sony2fuji_blob listBlob{};
-    if (sony2fuji_edits_snapshots_list(store, keyUtf8.constData(), "sdr", &listBlob) == SONY2FUJI_STATUS_OK &&
+    if (sony2fuji_edits_snapshots_list(store->rawHandle(), keyUtf8.constData(), "sdr", &listBlob) == SONY2FUJI_STATUS_OK &&
         listBlob.data != nullptr && listBlob.size_bytes > 0u) {
         const QJsonDocument listDoc = QJsonDocument::fromJson(
             QByteArray(static_cast<const char*>(listBlob.data), static_cast<qsizetype>(listBlob.size_bytes))
@@ -191,11 +168,11 @@ bool EditStoreBridge::ensurePreAgentBaselineSnapshot(
 
     sony2fuji_blob createBlob{};
     const QByteArray reqUtf8 = QJsonDocument(createReq).toJson(QJsonDocument::Compact);
-    const sony2fuji_status createSt = sony2fuji_edits_snapshots_create(store, reqUtf8.constData(), &createBlob);
+    const std::optional<uint64_t> seqBefore = store->editsNotifySequence();
+    const sony2fuji_status createSt = sony2fuji_edits_snapshots_create(store->rawHandle(), reqUtf8.constData(), &createBlob);
     if (createSt != SONY2FUJI_STATUS_OK || createBlob.data == nullptr || createBlob.size_bytes == 0u) {
-        if (errorOut) *errorOut = storeErrorOrDefault(store, QStringLiteral("Failed to create pre-agent baseline snapshot"));
+        if (errorOut) *errorOut = store->lastErrorOr(QStringLiteral("Failed to create pre-agent baseline snapshot"));
         sony2fuji_release_blob(&createBlob);
-        sony2fuji_store_close(store);
         return false;
     }
 
@@ -203,7 +180,11 @@ bool EditStoreBridge::ensurePreAgentBaselineSnapshot(
         QByteArray(static_cast<const char*>(createBlob.data), static_cast<qsizetype>(createBlob.size_bytes))
     );
     sony2fuji_release_blob(&createBlob);
-    sony2fuji_store_close(store);
+
+    const uint64_t postSeq = store->editsNotifySequence().value_or(
+        readNotifyFileSequence(QDir(store->dataDir()).filePath(QStringLiteral("Edits/.edits.notify")))
+    );
+    store->notifySelfWrite(seqBefore.value_or(0u), postSeq, true);
 
     const QJsonObject createdObj = createdDoc.object();
     outSnapshot.snapshotId = createdObj.value(QStringLiteral("snapshot_id")).toString();
@@ -231,27 +212,19 @@ bool EditStoreBridge::loadSnapshotState(
         if (errorOut) *errorOut = QStringLiteral("Snapshot id is empty");
         return false;
     }
-    std::lock_guard<std::mutex> ioLock(ioMutex_);
-    if (!ensureNativeMigrated(errorOut)) {
-        return false;
-    }
-
-    sony2fuji_store* store = nullptr;
-    const QByteArray dirUtf8 = dataDir_.toUtf8();
-    if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) != SONY2FUJI_STATUS_OK ||
-        store == nullptr) {
-        if (errorOut) *errorOut = QStringLiteral("Failed to open edit store for snapshot lookup");
+    const std::shared_ptr<SharedEditStore> store = sharedStore(errorOut);
+    if (!store || !store->isOpen()) {
+        if (errorOut && errorOut->isEmpty()) *errorOut = QStringLiteral("Failed to open edit store for snapshot lookup");
         return false;
     }
 
     int32_t found = 0;
     sony2fuji_blob blob{};
     const QByteArray sidUtf8 = snapshotId.trimmed().toUtf8();
-    const sony2fuji_status st = sony2fuji_edits_snapshots_get(store, sidUtf8.constData(), &found, &blob);
+    const sony2fuji_status st = sony2fuji_edits_snapshots_get(store->rawHandle(), sidUtf8.constData(), &found, &blob);
     if (st != SONY2FUJI_STATUS_OK || found == 0 || blob.data == nullptr || blob.size_bytes == 0u) {
-        if (errorOut) *errorOut = storeErrorOrDefault(store, QStringLiteral("Baseline snapshot not found"));
+        if (errorOut) *errorOut = store->lastErrorOr(QStringLiteral("Baseline snapshot not found"));
         sony2fuji_release_blob(&blob);
-        sony2fuji_store_close(store);
         return false;
     }
 
@@ -259,7 +232,6 @@ bool EditStoreBridge::loadSnapshotState(
         QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
     );
     sony2fuji_release_blob(&blob);
-    sony2fuji_store_close(store);
 
     const QJsonObject snapObj = snapDoc.object();
     const QString canonicalPath = resolveCanonicalPhotoPath(photoPath);
@@ -294,22 +266,15 @@ bool EditStoreBridge::readPhotoProvenance(
     if (canonicalPath.isEmpty()) {
         return false;
     }
-    std::lock_guard<std::mutex> ioLock(ioMutex_);
-    if (!ensureNativeMigrated(errorOut)) {
-        return false;
-    }
-
-    sony2fuji_store* store = nullptr;
-    const QByteArray dirUtf8 = dataDir_.toUtf8();
-    if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) != SONY2FUJI_STATUS_OK ||
-        store == nullptr) {
+    const std::shared_ptr<SharedEditStore> store = sharedStore(errorOut);
+    if (!store || !store->isOpen()) {
         return false;
     }
 
     int32_t found = 0;
     sony2fuji_blob blob{};
     const QByteArray keyUtf8 = canonicalPath.toUtf8();
-    const sony2fuji_status st = sony2fuji_edits_get(store, keyUtf8.constData(), 0, &found, &blob);
+    const sony2fuji_status st = sony2fuji_edits_get(store->rawHandle(), keyUtf8.constData(), 0, &found, &blob);
     bool ok = false;
     if (st == SONY2FUJI_STATUS_OK && found != 0 && blob.data != nullptr && blob.size_bytes > 0u) {
         const QJsonDocument doc = QJsonDocument::fromJson(
@@ -329,7 +294,6 @@ bool EditStoreBridge::readPhotoProvenance(
         ok = !outProvenance.sourceKind.isEmpty();
     }
     sony2fuji_release_blob(&blob);
-    sony2fuji_store_close(store);
     return ok;
 }
 

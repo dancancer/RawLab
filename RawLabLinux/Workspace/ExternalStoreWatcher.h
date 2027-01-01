@@ -8,6 +8,9 @@
 #include <QTimer>
 
 #include <cstdint>
+#include <mutex>
+#include <utility>
+#include <vector>
 
 namespace rawlab {
 
@@ -42,9 +45,11 @@ public:
     StoreStamp captureCurrentStamp() const;
     void recordSelfWriteStamp(
         uint64_t selfEditsSeq,
-        const QByteArray& selfJsonSha256,
         uint64_t expectedMaxStep = 1u
     );
+    // 线程安全登记本进程推进的编辑序号区间（如后台 resolve 接回、缩略图、保存），
+    // 避免异步回调到达前被轮询或 inotify 误判为“检测到外部编辑更新”。
+    void noteSelfEditsWrite(uint64_t seqBefore, uint64_t seqAfter);
     void recordSelfPresetWriteStamp(
         uint64_t selfPresetsSeq,
         const QByteArray& selfPresetsJsonSha256,
@@ -60,6 +65,7 @@ private:
     void refreshWatchPaths();
     void scheduleDebouncedCheck();
     void evaluateChanges();
+    bool consumeCoveredSelfEditsJump(uint64_t fromSeq, uint64_t toSeq);
     QByteArray hashIfChanged(const QString& path) const;
 
     // 每 450 毫秒在界面线程检查一次。带图像蒙版的记录会让 edits.json 长到十几 MB，
@@ -71,6 +77,9 @@ private:
         QByteArray sha256;
     };
     mutable QHash<QString, HashedFile> hashedFiles_;
+
+    mutable std::mutex selfWriteMutex_;
+    std::vector<std::pair<uint64_t, uint64_t>> selfEditsTransitions_;
 
     QString dataDir_;
     bool enabled_ = true;
