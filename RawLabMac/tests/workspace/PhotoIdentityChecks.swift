@@ -50,6 +50,26 @@ enum PhotoIdentityChecks {
         return model
     }
 
+    static func runBackfillToCompletion(_ store: MacEditPersistence) throws {
+        let done = DispatchSemaphore(value: 0)
+        final class ErrBox: @unchecked Sendable {
+            let lock = NSLock()
+            var failed = false
+        }
+        let box = ErrBox()
+        store.startPhotoIdentityBackfill(
+            initialDelay: 0,
+            stepInterval: 0,
+            maxItemsPerStep: 32,
+            onFinished: { err in
+                box.lock.withLock { box.failed = err }
+                done.signal()
+            }
+        )
+        try check(done.wait(timeout: .now() + 10) == .success, "backfill helper timed out")
+        try check(!box.lock.withLock { box.failed }, "backfill helper finished with error")
+    }
+
     static func run(root: URL) throws {
         RawLabNativeBootstrap.registerAll()
         try testRenameMoveCopyFolderRenameAndMtimePreserveEditsAndSnapshots(root: root)
@@ -76,8 +96,8 @@ enum PhotoIdentityChecks {
             try check(editor.saveEdits(), "initial save should succeed")
             let snap = editor.createEditSnapshot(name: "Warm Daylight")
             try check(snap != nil, "creating named snapshot should succeed")
-            // 触发一次读，确保指纹入库，模拟正常使用后搬家。
-            _ = try editor.editStore?.readState(for: orig)
+            // 跑完空闲补算，模拟正常使用后指纹入库再搬家。
+            try runBackfillToCompletion(editor.editStore!)
         }
 
         // 1. 仅改修改时间
@@ -144,7 +164,7 @@ enum PhotoIdentityChecks {
             editor.open(orig)
             editor.settings.exposure = 0.6
             try check(editor.saveEdits(), "orig save should succeed")
-            _ = try editor.editStore?.readState(for: orig)
+            try runBackfillToCompletion(editor.editStore!)
         }
 
         try FileManager.default.copyItem(at: orig, to: copy)
@@ -196,7 +216,7 @@ enum PhotoIdentityChecks {
             editor.open(p1)
             editor.settings.exposure = 0.5
             try check(editor.saveEdits(), "initial save before move")
-            _ = try editor.editStore?.readState(for: p1)
+            try runBackfillToCompletion(editor.editStore!)
         }
         try FileManager.default.moveItem(at: p1, to: p2)
 
@@ -276,11 +296,7 @@ enum PhotoIdentityChecks {
             let otherProcStore = try MacEditPersistence(directory: editsDir)
             var bAdj = Adjustments(); bAdj.exposure = 1.75
             try otherProcStore.save(photoB, state: MacPhotoEditState(settings: bAdj, filmID: ""))
-            // 读一次并改时间再读确保 photoB 指纹写入 edit_fingerprints。
-            let bAttrs = try FileManager.default.attributesOfItem(atPath: photoB.path)
-            let bMtime = (bAttrs[.modificationDate] as? Date) ?? Date()
-            try FileManager.default.setAttributes([.modificationDate: bMtime.addingTimeInterval(60)], ofItemAtPath: photoB.path)
-            _ = try otherProcStore.readState(for: photoB)
+            try runBackfillToCompletion(otherProcStore)
         }
 
         // 先测带 expected 的写入路径（saveTransferredState）：写路径只按位置取，绝不把乙的调整拉过来导致过期。

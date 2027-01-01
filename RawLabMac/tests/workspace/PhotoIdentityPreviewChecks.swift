@@ -133,7 +133,9 @@ enum PhotoIdentityPreviewChecks {
             let store = try MacEditPersistence(directory: editsDir)
             var adj = Adjustments(); adj.exposure = 0.8
             try store.save(orig, state: MacPhotoEditState(settings: adj, filmID: ""))
-            _ = try store.readState(for: orig)
+            let done = DispatchSemaphore(value: 0)
+            store.startPhotoIdentityBackfill(initialDelay: 0, stepInterval: 0, maxItemsPerStep: 16, onFinished: { _ in done.signal() })
+            try check(done.wait(timeout: .now() + 10) == .success, "backfill timed out")
         }
 
         let originalFactory = RawLabCoreBackends.editStore!

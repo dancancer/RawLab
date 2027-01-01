@@ -219,7 +219,7 @@ enum PhotoIdentityFlowChecks {
             let st = try MacEditPersistence(directory: editsDir)
             var cAdj = Adjustments(); cAdj.exposure = 0.95
             try st.save(origCloud, state: MacPhotoEditState(settings: cAdj, filmID: ""))
-            _ = try st.readState(for: origCloud)
+            try PhotoIdentityChecks.runBackfillToCompletion(st)
             var lAdj = Adjustments(); lAdj.exposure = 0.25
             try st.save(localPhoto, state: MacPhotoEditState(settings: lAdj, filmID: ""))
         }
