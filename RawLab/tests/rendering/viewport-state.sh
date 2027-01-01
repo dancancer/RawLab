@@ -14,8 +14,10 @@ rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all
 rawlab_ios_sim_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -O \
     -module-cache-path "$OUT/module-cache" \
     -import-objc-header "$ROOT/RawLab/RawLab/Support/RawLab-Bridging-Header.h" -Xcc -I"$ROOT/lutools/include" \
-    "${SOURCES[@]}" "$ROOT/RawLab/tests/rendering/ViewportStateTests.swift" "$OUT/bridge.o" \
+    "${SOURCES[@]}" "$ROOT/RawLab/tests/rendering/ViewportStateTests.swift" \
+    "$ROOT/RawLab/tests/rendering/IOSLookPreviewChecks.swift" \
+    "$ROOT/RawLab/tests/rendering/IOSAutoAdjustChecks.swift" "$OUT/bridge.o" \
     -F "$HARNESS/Frameworks" -framework sony2fuji -lc++ \
     -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$HARNESS/viewport-state"
 codesign --force --deep --sign - "$HARNESS" >/dev/null
-xcrun simctl spawn "$DEVICE" "$HARNESS/viewport-state" "$OUT"
+xcrun simctl spawn "$DEVICE" "$HARNESS/viewport-state" "$OUT" "$ROOT"

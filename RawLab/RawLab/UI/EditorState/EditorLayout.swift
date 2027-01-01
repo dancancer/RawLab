@@ -246,6 +246,9 @@ extension ContentView {
                     .disabled((toolWorkspaceOpen ? workspaceDraft?.canRedo != true : !viewModel.canRedoAdjustment) || editorBusy)
                     .accessibilityLabel(L10n.text("重做")).accessibilityIdentifier("editor.draft.redo")
                 workspaceResetControl
+                if !toolWorkspaceOpen && !viewModel.quickPresetsVisible {
+                    autoAdjustButton
+                }
             }
             .padding(.horizontal, 4)
             .background(Color.black.opacity(0.62), in: Capsule())
