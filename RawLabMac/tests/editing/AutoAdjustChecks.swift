@@ -256,6 +256,33 @@ private func checkRealBayerDNGAutoAdjust(dir: URL, bayerDNG: URL) throws {
     try checkAuto(model.settings == expectedReal, "bayerDNG real autoAdjust matches engine estimate")
     let rawBaseline = model.settings
 
+    // 开启 AI 降噪且机器上没有模型时，估算照常成功且结果与没开 AI 时完全相同。
+    if sony2fuji_ai_available() != 0 {
+        let emptyAI = dir.appendingPathComponent("empty-ai-models", isDirectory: true)
+        let emptyCache = dir.appendingPathComponent("empty-ai-cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyAI, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: emptyCache, withIntermediateDirectories: true)
+        let aiEngine = try RenderEngine(gpuMode: model.desiredEngineGPUMode)
+        var aiCfg = sony2fuji_ai_denoise_config()
+        aiCfg.version = UInt32(SONY2FUJI_AI_DENOISE_CONFIG_VERSION)
+        aiCfg.struct_size = UInt32(MemoryLayout<sony2fuji_ai_denoise_config>.size)
+        aiCfg.enabled = 1
+        aiCfg.backend = SONY2FUJI_AI_AUTO
+        let aiStatus: sony2fuji_status = emptyAI.path.withCString { mDir in
+            emptyCache.path.withCString { cDir in
+                aiCfg.model_directory = mDir
+                aiCfg.cache_directory = cDir
+                return sony2fuji_session_set_ai_denoise(aiEngine.session, &aiCfg)
+            }
+        }
+        try checkAuto(aiStatus == SONY2FUJI_STATUS_OK, "enable AI denoise with empty model dir")
+        var aiSettings = model.settings
+        aiSettings.aiDenoiseEnabled = true
+        let aiEstimate = try aiEngine.estimateAutoAdjust(bayerDNG, settings: aiSettings)
+        try checkAuto(aiEstimate == realEstimate,
+                      "autoAdjust succeeds with AI denoise enabled and no model, matching non-AI estimate")
+    }
+
     // 故意改乱白平衡与滑杆后再走真实估算，结果应与原片起点一致（且能覆盖 RAW 写回逻辑）。
     model.settings.whiteBalanceMode = .custom
     model.settings.temperature = 3600
