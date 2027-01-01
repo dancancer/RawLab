@@ -1,6 +1,7 @@
 #include "domain/recipe/edit_recipe_internal.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/local_masks_recipe.h"
+#include "domain/recipe/master_recipe_overlay.h"
 
 #include "nlohmann/json.hpp"
 
@@ -502,22 +503,7 @@ void readCommonEdits(const Json& edits, CanonicalEditState& parsed, bool allowV1
 }
 
 void readMasterRecipeWb(const Json& master, const std::string& path, MasterRecipeWbConfig& out) {
-    fields(master, path, {"active", "strength", "custom_wb", "temperature_kelvin", "tint", "uncalibrated_fallback"});
-    out.active = boolean(master, "active", path) != 0;
-    out.strength = number(master, "strength", 1.0f, 0.0, 2.0, path);
-    out.customWb = boolean(master, "custom_wb", path) != 0;
-    out.temperatureKelvin = number(master, "temperature_kelvin", 6500.0f, 2000.0, 50000.0, path);
-    out.tint = number(master, "tint", 0.0f, -150.0, 150.0, path);
-    if (master.contains("uncalibrated_fallback")) {
-        const auto policy = text(master.at("uncalibrated_fallback"), path + ".uncalibrated_fallback");
-        if (policy == "camera") {
-            out.uncalibratedFallback = UncalibratedWbPolicy::FallbackCamera;
-        } else if (policy == "error") {
-            out.uncalibratedFallback = UncalibratedWbPolicy::Error;
-        } else {
-            throw std::invalid_argument(path + ".uncalibrated_fallback must be error or camera");
-        }
-    }
+    parseMasterRecipeJson(master, path, out);
 }
 
 MaskPoint readMaskPoint(const Json& obj, float lo, float hi, const std::string& path) {
@@ -537,6 +523,16 @@ std::string readOptionalLabel(const Json& obj, const char* key, size_t maxBytes,
         throw std::invalid_argument(path + "." + key + " exceeds max length or contains invalid characters");
     }
     return value;
+}
+
+RawExposureMode parseRawExposureMode(const std::string& mode, bool allowPreviewDisplay) {
+    if (mode == "scene") return RawExposureMode::Scene;
+    if (mode == "preview") return RawExposureMode::Preview;
+    if (mode == "sensor") return RawExposureMode::Sensor;
+    if (mode != "preview_display")
+        throw std::invalid_argument("edits.exposure.mode must be scene, preview, sensor or preview_display");
+    if (!allowPreviewDisplay) throw std::invalid_argument("edits.exposure.mode preview_display requires schema_version 29");
+    return RawExposureMode::PreviewDisplay;
 }
 
 void readLocalMasks(const Json& root, bool allowRaster, LocalMaskStackOptions& out) {
@@ -971,18 +967,18 @@ void readCameraDevelopment(const Json& camera, const std::string& path, bool ses
         config.useAi = boolean(camera, "use_ai", path) != 0;
         if (camera.contains("processing_version")) {
             config.hasProcessingVersion = true;
-            config.processingVersion = static_cast<ProcessingVersion>(integer(camera.at("processing_version"), 1, 4, path + ".processing_version"));
+            config.processingVersion = static_cast<ProcessingVersion>(integer(camera.at("processing_version"), 1, 5, path + ".processing_version"));
         }
         const bool v4 = config.hasProcessingVersion && usesCaptureSharpening(config.processingVersion), hasRawDetail = camera.contains("raw_detail");
         if (hasRawDetail) {
             const auto detail = text(camera.at("raw_detail"), path + ".raw_detail");
             if (detail != "on" && detail != "off") throw std::invalid_argument(path + ".raw_detail must be on or off");
-            if (!v4) throw std::invalid_argument(path + ".raw_detail requires processing_version 4");
+            if (!v4) throw std::invalid_argument(path + ".raw_detail requires processing_version >= 4");
             config.rawDetail = (detail == "on");
         }
         config.captureSharpening.enabled = config.rawDetail;
         if (camera.contains("capture_sharpening")) {
-            if (!v4) throw std::invalid_argument(path + ".capture_sharpening requires processing_version 4");
+            if (!v4) throw std::invalid_argument(path + ".capture_sharpening requires processing_version >= 4");
             const auto cs = parseCaptureSharpeningJson(camera.at("capture_sharpening"), path + ".capture_sharpening");
             if (hasRawDetail && config.rawDetail != cs.enabled) throw std::invalid_argument(path + ".capture_sharpening.enabled conflicts with raw_detail");
             config.captureSharpening = cs; config.rawDetail = cs.enabled;
@@ -1264,7 +1260,7 @@ CanonicalEditState parseSdrState(
                 throw std::invalid_argument("Unsupported processing.quality");
         }
         parsed.processingVersion = static_cast<ProcessingVersion>(
-            integer(required(processing, "version", "processing"), 1, 4, "processing.version"));
+            integer(required(processing, "version", "processing"), 1, 5, "processing.version"));
         parsed.wavelet.processingVersion = parsed.processingVersion;
     }
 
@@ -1337,10 +1333,7 @@ CanonicalEditState parseSdrState(
             fields(exposure, "edits.exposure", {"mode", "ev", "brightness"});
             if (!sessionMode || exposure.contains("mode")) {
                 const auto mode = text(required(exposure, "mode", "edits.exposure"), "edits.exposure.mode");
-                if (mode == "scene") parsed.exposureMode = RawExposureMode::Scene;
-                else if (mode == "preview") parsed.exposureMode = RawExposureMode::Preview;
-                else if (mode == "sensor") parsed.exposureMode = RawExposureMode::Sensor;
-                else throw std::invalid_argument("edits.exposure.mode must be scene, preview or sensor");
+                parsed.exposureMode = parseRawExposureMode(mode, version >= kPreviewDisplaySchemaVersion || !root.contains("schema_version"));
             }
             parsed.exposureEv = number(exposure, "ev", 0, -20, 20, "edits.exposure");
             parsed.brightness = number(exposure, "brightness", 1, std::numeric_limits<float>::min(),
@@ -1452,8 +1445,8 @@ CanonicalEditState parseSdrState(
                 if (!ip.at("tone_curve").is_boolean()) throw std::invalid_argument("edits.input_profile.tone_curve must be a boolean");
                 parsedIp.toneCurve = ip.at("tone_curve").get<bool>();
             }
-            if (parsed.processingVersion != ProcessingVersion::FrontEndV4) {
-                throw std::invalid_argument("edits.input_profile requires processing version 4");
+            if (!usesFrontEndV4(parsed.processingVersion)) {
+                throw std::invalid_argument("edits.input_profile requires processing version >= 4");
             }
             if (parsed.rasterInput) {
                 throw std::invalid_argument("edits.input_profile requires a raw input");
@@ -1790,7 +1783,7 @@ bool parseCanonicalEditState(
             if (hdrVer != 0) {
                 isHdrFamily = true;
             } else if (version != 17 && version != 18 && version != 20 && version != 21 && version != 22 &&
-                       version != 23 && version != 24 && version != 25 && version != 26 && version != 27 && version != 28 &&
+                       version != 23 && version != 24 && version != 25 && version != 26 && version != 27 && version != 28 && version != 29 &&
                        (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }

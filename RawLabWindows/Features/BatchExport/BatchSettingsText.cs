@@ -7,7 +7,21 @@ internal static class BatchSettingsText
     {
         var state=PhotoInput.PrepareInputSettings(path,snapshot.Restore());
         var raster=PhotoInput.IsRaster(path);
-        var text = Loc.Text("外观")+"  "+lookName+"\n"+string.Join("\n", ParameterSpec.All.Where(spec => state.Curve.Mode == ToneCurveMode.Legacy || spec.Id != Parameter.ToneCurve).Select(spec => $"{Loc.Text(spec.Title)}  {(spec.Id is Parameter.Temperature or Parameter.Tint && raster ? Loc.Text("不适用") : spec.Id is Parameter.Temperature or Parameter.Tint && state.CameraWhiteBalance ? Loc.Text("按每张照片") : spec.ToDisplay(state[spec.Id]).ToString("F" + spec.Decimals) + spec.Unit)}"));
+        var culture = CultureInfo.GetCultureInfo(Loc.Language);
+        var useV5RelativeWb = raster && !state.IsLegacyMasterRecipeActive && DisplayV5RelativeWhiteBalance.UsesRelativeSlider(state, isRaw: false);
+        string FormatParam(ParameterSpec spec)
+        {
+            if (spec.Id == Parameter.Temperature && useV5RelativeWb)
+                return DisplayV5RelativeWhiteBalance.FormattedSlider(DisplayV5RelativeWhiteBalance.SliderFromKelvin(state[spec.Id]), culture);
+            if (spec.Id == Parameter.Tint && useV5RelativeWb)
+                return DisplayV5RelativeWhiteBalance.ClampedTint(state[spec.Id]).ToString("+0.#;-0.#;0", culture);
+            if (spec.Id is Parameter.Temperature or Parameter.Tint && raster)
+                return Loc.Text("不适用");
+            if (spec.Id is Parameter.Temperature or Parameter.Tint && state.CameraWhiteBalance)
+                return Loc.Text("按每张照片");
+            return spec.ToDisplay(state[spec.Id]).ToString("F" + spec.Decimals) + spec.Unit;
+        }
+        var text = Loc.Text("外观")+"  "+lookName+"\n"+string.Join("\n", ParameterSpec.All.Where(spec => state.Curve.Mode == ToneCurveMode.Legacy || spec.Id != Parameter.ToneCurve).Select(spec => $"{Loc.Text(spec.Title)}  {FormatParam(spec)}"));
         foreach (var channel in Enum.GetValues<ToneCurveChannel>()) {
             var shape = state.Curve.Shape(channel);
             if (shape.Mode != ToneCurveMode.Custom) continue;

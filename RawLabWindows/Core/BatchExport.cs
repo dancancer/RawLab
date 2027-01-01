@@ -595,8 +595,8 @@ public sealed class BatchJournal
             IsFutureInteger(settings, "settingsVersion", AdjustmentSnapshot.CurrentSettingsVersion) ||
             IsFutureInteger(settings, "settings_version", AdjustmentSnapshot.CurrentSettingsVersion)) return true;
         if (TryGetObject(settings, "Processing", out var processing) &&
-            IsFutureInteger(processing, "version", ProcessingIdentity.Current.Version)) return true;
-        if (IsFutureInteger(settings, "MasterRecipeSettingsVersion", 5)) return true;
+            IsFutureInteger(processing, "version", ProcessingIdentity.MaxSupportedVersion)) return true;
+        if (IsFutureInteger(settings, "MasterRecipeSettingsVersion", 6)) return true;
         if (IsFutureInteger(settings, "ProRAWDecodeVersion", HDRNative.ProRAWDecodeVersion)) return true;
         if (TryGetObject(settings, "HDR", out var hdr))
         {

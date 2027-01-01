@@ -216,6 +216,21 @@ void WorkerSessionState::reset() noexcept {
     lensDatabase.clear();
     hasGpuOverride = false;
     gpuMode = SONY2FUJI_GPU_AUTO;
+    aiDenoiseActive = false;
+}
+
+sony2fuji_status WorkerSessionState::disableAiIfNeeded() {
+    if (!session || !aiDenoiseActive) return SONY2FUJI_STATUS_OK;
+    sony2fuji_ai_denoise_config cfg{};
+    cfg.version = SONY2FUJI_AI_DENOISE_CONFIG_VERSION;
+    cfg.struct_size = sizeof(cfg);
+    cfg.enabled = 0;
+    cfg.backend = SONY2FUJI_AI_AUTO;
+    cfg.model_directory = "";
+    cfg.cache_directory = "";
+    const auto status = sony2fuji_session_set_ai_denoise(session, &cfg);
+    if (status == SONY2FUJI_STATUS_OK) aiDenoiseActive = false;
+    return status;
 }
 
 sony2fuji_status WorkerSessionState::ensureSession(
@@ -293,6 +308,9 @@ HDRCommandResult renderHDR(
     sony2fuji_session* sessionPtr = nullptr;
     const std::string requiredLensDb = (settings.inputType == "raw") ? lensDatabase : std::string();
     result.status = acquireCliSession(workerSession, requiredLensDb, hasGpuOverride, gpuMode, ownedSession, sessionPtr);
+    if (result.status == SONY2FUJI_STATUS_OK && workerSession) {
+        result.status = workerSession->disableAiIfNeeded();
+    }
     if (result.status != SONY2FUJI_STATUS_OK) return result;
     EditRecipe stateSource = recipe;
     if (stateSource.outputPath.empty()) stateSource.outputPath = "unused-analyze.png";
@@ -481,6 +499,34 @@ int parseAgentArgs(int argc, char* argv[], AgentCommandOptions& opts) {
             else return failCommand(opts, "invalid_argument", "--gpu must be one of: off, auto, force", 2);
             opts.seenGpu = true;
             opts.hasGpuOverride = true;
+        } else if (arg == "--ai-denoise" && !opts.seenAiDenoise && i + 1 < argc) {
+            const std::string mode = argv[++i];
+            if (mode != "quality" && mode != "fast") {
+                return failCommand(opts, "invalid_argument", "--ai-denoise must be one of: quality, fast", 2);
+            }
+            opts.seenAiDenoise = true;
+            opts.aiDenoiseEnabled = true;
+            opts.aiDenoiseMode = mode;
+        } else if (arg == "--ai-strength" && !opts.seenAiStrength && i + 1 < argc) {
+            const std::string val = argv[++i];
+            char* endPtr = nullptr;
+            const double parsed = std::strtod(val.c_str(), &endPtr);
+            if (val.empty() || !endPtr || endPtr != val.c_str() + val.size() ||
+                !std::isfinite(parsed) || parsed < 0.0 || parsed > 1.0) {
+                return failCommand(opts, "invalid_argument", "--ai-strength must be a finite number in [0, 1]", 2);
+            }
+            opts.seenAiStrength = true;
+            opts.aiStrength = parsed;
+        } else if ((arg == "--ai-model-dir" || arg == "--ai-cache-dir") && i + 1 < argc) {
+            std::string& dst = (arg == "--ai-model-dir") ? opts.aiModelDir : opts.aiCacheDir;
+            const std::string val = argv[++i];
+            if (!dst.empty()) {
+                return failCommand(opts, "invalid_argument", "Duplicate argument: " + arg, 2);
+            }
+            if (val.empty() || val[0] == '-') {
+                return failCommand(opts, "invalid_argument", arg + " value must not be empty", 2);
+            }
+            dst = val;
         } else if (arg == "--long-edge" && !opts.seenEdge && i + 1 < argc) {
             const std::string value = argv[++i];
             const auto parsed = std::from_chars(value.data(), value.data() + value.size(), opts.previewEdge);
@@ -499,6 +545,10 @@ int parseAgentArgs(int argc, char* argv[], AgentCommandOptions& opts) {
          !opts.cliSnapshotSessionId.empty() || !opts.cliSnapshotName.empty())) {
         return failCommand(opts, "invalid_argument", "Provenance and auto-snapshot flags require --sync-photo-edit or --takeover", 2);
     }
+    if (!opts.aiDenoiseEnabled && (opts.seenAiStrength || !opts.aiModelDir.empty() || !opts.aiCacheDir.empty())) {
+        return failCommand(opts, "invalid_argument",
+            "--ai-strength, --ai-model-dir, and --ai-cache-dir require --ai-denoise", 2);
+    }
     return 0;
 }
 
@@ -511,6 +561,8 @@ int runAgentCommand(int argc, char* argv[], WorkerSessionState* workerSession) {
             return failCommand(opts, "invalid_argument", "--agent-scopes requires --analyze without --preview");
         const bool otherCommand = opts.capabilities || opts.info || opts.isProbeInputProfile || opts.isListDngProfiles ||
             opts.isImportXmp || opts.takeover || opts.savePreset || opts.syncPhotoEdit || opts.isSnapshotCommand;
+        if (otherCommand && opts.hasAnyAiFlag())
+            return failCommand(opts, "invalid_argument", "--ai-denoise cannot be combined with this command", 2);
         if (otherCommand && (opts.autoAdjust || !opts.autoAdjustScene.empty()))
             return failCommand(opts, "invalid_argument", "--auto-adjust and --scene cannot be combined with another command");
         if (opts.capabilities) return handleCapabilitiesCommand(opts);

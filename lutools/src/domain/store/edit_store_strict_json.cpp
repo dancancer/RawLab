@@ -1,6 +1,8 @@
 #include "domain/store/edit_store_internal.h"
+#include "domain/recipe/master_recipe_overlay.h"
 
 #include "domain/recipe/adjustment_field_spec.generated.h"
+#include "sony2fuji/processing_version.h"
 
 #include <algorithm>
 #include <array>
@@ -737,19 +739,7 @@ GradingWheelVal validateGradingWheel(const Json& val, const std::string& fieldNa
 }
 
 void validateRecipeContext(const Json& rc) {
-    if (!rc.is_object() || rc.size() != 3 || !rc.contains("id") || !rc.contains("strength") || !rc.contains("settings_version")) {
-        throw StoreError(2, "invalid_argument", "recipe_context must contain id, strength, settings_version");
-    }
-    if (!rc.at("id").is_string() || rc.at("id").get<std::string>().empty()) {
-        throw StoreError(2, "invalid_argument", "recipe_context.id must be a nonempty string");
-    }
-    if (!isFiniteNumberJson(rc.at("strength")) || rc.at("strength").get<double>() < 0.0 || rc.at("strength").get<double>() > 2.0) {
-        throw StoreError(2, "invalid_argument", "recipe_context.strength must be in [0, 2]");
-    }
-    int64_t sv = 0;
-    if (!isStrictIntJson(rc.at("settings_version"), sv) || (sv != 2 && sv != 3 && sv != 4 && sv != 5)) {
-        throw StoreError(2, "invalid_argument", "recipe_context.settings_version must be 2, 3, 4, or 5");
-    }
+    validateRecipeContextV6(rc);
 }
 
 void validateOpticalDiffusionObject(const Json& val, const std::string& prefix) {
@@ -1336,18 +1326,14 @@ void validateTransferValues(
                 throw StoreError(2, "invalid_argument", "Raster presets cannot use camera or temperature white_balance.mode");
             }
         }
-        if (!*isRaw && wbMode != "relative") {
-            if (hasTempNonNull || (recipeContext == nullptr && hasTintNonNull)) {
-                throw StoreError(2, "invalid_argument", "Raster presets without relative WB cannot specify temperature_kelvin or tint");
-            }
-        }
-        if (recipeContext != nullptr && !recipeContext->is_null() &&
-            values.contains("color.white_balance.tint") && values.at("color.white_balance.tint").is_null()) {
+        const bool legacyRecipeWb = recipeContext != nullptr && !recipeContext->is_null() &&
+            !(recipeContext->contains("recipe_overlay") && !recipeContext->at("recipe_overlay").is_null());
+        if (!*isRaw && wbMode != "relative" && (hasTempNonNull || (!legacyRecipeWb && hasTintNonNull)))
+            throw StoreError(2, "invalid_argument", "Raster presets without relative WB cannot specify temperature_kelvin or tint");
+        if (legacyRecipeWb && values.contains("color.white_balance.tint") && values.at("color.white_balance.tint").is_null())
             throw StoreError(2, "invalid_argument", "Recipe presets cannot set color.white_balance.tint to null");
-        }
-        if (wbMode == "camera" && (hasTempNonNull || (recipeContext == nullptr && hasTintNonNull))) {
+        if (wbMode == "camera" && (hasTempNonNull || (!legacyRecipeWb && hasTintNonNull)))
             throw StoreError(2, "invalid_argument", "Camera white balance conflicts with temperature_kelvin or tint");
-        }
         if (wbMode == "temperature" && (!hasTempNonNull || !hasTintNonNull)) {
             throw StoreError(2, "invalid_argument", "Temperature white balance requires non-null temperature_kelvin and tint");
         }
@@ -1409,7 +1395,8 @@ bool isCanonicalPresetEntry(const Json& entry) {
     if (!source.at("is_raw").is_boolean()) return false;
     const bool isRaw = source.at("is_raw").get<bool>();
     int64_t procVer = 0;
-    if (!isStrictIntJson(source.at("processing_version"), procVer) || procVer < 1 || procVer > 4) return false;
+    if (!isStrictIntJson(source.at("processing_version"), procVer) ||
+        !validProcessingVersion(procVer)) return false;
 
     std::optional<int> hdrVer;
     const bool hasHdrField = source.contains("hdr_processing_version") && !source.at("hdr_processing_version").is_null();

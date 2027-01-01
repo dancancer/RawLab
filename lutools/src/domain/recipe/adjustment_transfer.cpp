@@ -112,6 +112,7 @@ std::string noticeFixtureId(TransferNotice notice) {
         case TransferNotice::IgnoredRawDenoise: return "ignored_raw_denoise";
         case TransferNotice::IgnoredPostRgbDenoise: return "ignored_post_rgb_denoise";
         case TransferNotice::IgnoredTargetDenoise: return "ignored_target_denoise";
+        case TransferNotice::IgnoredRelativeWhiteBalance: return "ignored_relative_white_balance";
         case TransferNotice::RetainedTargetProcessingVersion: return "retained_target_processing_version";
     }
     return "";
@@ -122,6 +123,7 @@ std::string noticePromptKey(TransferNotice notice) {
         case TransferNotice::IgnoredRawDenoise: return "已忽略旧版 RAW 降噪（FBDD）";
         case TransferNotice::IgnoredPostRgbDenoise: return "已忽略渲染后 RGB 降噪";
         case TransferNotice::IgnoredTargetDenoise: return "已忽略目标不支持的普通降噪设置";
+        case TransferNotice::IgnoredRelativeWhiteBalance: return "已忽略非 RAW 相对白平衡";
         case TransferNotice::RetainedTargetProcessingVersion: return "处理版本与来源不同，已沿用当前照片的处理版本";
     }
     return "";
@@ -240,14 +242,10 @@ TransferPayload TransferPayload::parseAndValidate(const Json& doc) {
     if (src.contains("recipe") && !src.at("recipe").is_null()) {
         try {
             store::validateRecipeContext(src.at("recipe"));
+            out.source.recipe = detail::parseRecipeContextFromJson(src.at("recipe"));
         } catch (const platform::StoreError& err) {
             throw TransferError(TransferErrorReason::InvalidPayload, err.what());
         }
-        RecipeContext rc;
-        rc.id = src.at("recipe").at("id").get<std::string>();
-        rc.strength = src.at("recipe").at("strength").get<double>();
-        rc.settingsVersion = static_cast<int>(src.at("recipe").at("settings_version").get<int64_t>());
-        out.source.recipe = std::move(rc);
     }
 
     if (!doc.at("values").is_object()) {
@@ -294,7 +292,7 @@ void TransferPayload::validate() const {
     if (!values.is_object() || (values.empty() && !localMasks.has_value() && !spotHeal.has_value())) {
         throw TransferError(TransferErrorReason::EmptyScope, "Transfer payload values cannot be empty");
     }
-    if (source.identifier.empty() || source.processingVersion < 1 || source.processingVersion > 4) {
+    if (source.identifier.empty() || !validProcessingVersion(source.processingVersion)) {
         throw TransferError(TransferErrorReason::InvalidPayload, "source");
     }
 
@@ -302,11 +300,7 @@ void TransferPayload::validate() const {
         Json recipeJson;
         const Json* recipePtr = nullptr;
         if (source.recipe.has_value()) {
-            recipeJson = {
-                {"id", source.recipe->id},
-                {"strength", source.recipe->strength},
-                {"settings_version", source.recipe->settingsVersion},
-            };
+            recipeJson = detail::serializeRecipeContextToJson(*source.recipe);
             recipePtr = &recipeJson;
         }
 
@@ -342,11 +336,7 @@ Json TransferPayload::toJson() const {
         {"processing_version", source.processingVersion},
     };
     if (source.recipe.has_value()) {
-        src["recipe"] = {
-            {"id", source.recipe->id},
-            {"strength", source.recipe->strength},
-            {"settings_version", source.recipe->settingsVersion},
-        };
+        src["recipe"] = detail::serializeRecipeContextToJson(*source.recipe);
     }
     if (source.hdrProcessingVersion.has_value()) {
         src["hdr_processing_version"] = *source.hdrProcessingVersion;

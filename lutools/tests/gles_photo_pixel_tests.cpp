@@ -1,4 +1,5 @@
 #define SONY2FUJI_GLES_VM_IMPLEMENT
+#include "base/area_resample.h"
 #include "test_harness.h"
 #include "gles_spirv_vm.h"
 
@@ -20,12 +21,14 @@
 #include "domain/color/photo_selective_color.h"
 #include "domain/tone/photo_tone_curve.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/effects/photo_defringe.h"
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_sharpen_v2.h"
 #include "domain/effects/photo_spot_heal.h"
 #include "sony2fuji/dcp_look.h"
 #include "backends/gpu/gles/gles_photo.h"
+#include "backends/gpu/d3d11/d3d11_photo_shader.h"
 #include "backends/gpu/common/photo_tone_curve_shader.h"
 #include "sony2fuji/color_converter.h"
 #include "sony2fuji/ffi/analog_extension.h"
@@ -3123,6 +3126,1828 @@ void testPreLookBandedT2GlesParity() {
     rawlabtest::glesVmConfig() = savedCfg;
 }
 
+// 整幅纯色：亮的颜色曾落在直方图分格边上，近黑时大量像素取值相同，两种情况都容易找错空气光。
+void testBasicV5FlatDehazeGlesParity() {
+    constexpr int W = 32, H = 24;
+    constexpr float kAmount = 0.8f;
+    struct Case { const char* name; sony2fuji::RGB color; bool stars; };
+    const Case cases[] = {
+        {"light blue 143/183/201", {143.0f / 255.0f, 183.0f / 255.0f, 201.0f / 255.0f}, false},
+        {"gray 42276", {42276.0f / 65535.0f, 42276.0f / 65535.0f, 42276.0f / 65535.0f}, false},
+        {"gray 44389", {44389.0f / 65535.0f, 44389.0f / 65535.0f, 44389.0f / 65535.0f}, false},
+        {"near black 1 with stars", {1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f}, true},
+        {"near black 2 with stars", {2.0f / 255.0f, 2.0f / 255.0f, 2.0f / 255.0f}, true},
+        {"near black 3 with stars", {3.0f / 255.0f, 3.0f / 255.0f, 3.0f / 255.0f}, true},
+    };
+    sony2fuji::GlesPhotoRenderer renderer;
+    sony2fuji::RenderParams params{};
+    params.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+    params.basicV3 = true;
+    params.displayInput = true;
+    params.atmosphere.dehaze = kAmount;
+    params.intent = sony2fuji::RenderIntent::Preview;
+    for (const auto& item : cases) {
+        sony2fuji::ImageData encoded(W, H), linear(W, H);
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                const bool star = item.stars && x % 11 == 5 && y % 9 == 4;
+                const auto c = star ? sony2fuji::RGB(0.6f, 0.6f, 0.6f) : item.color;
+                linear.at(x, y) = {sony2fuji::GammaConverter::removeSRGBGamma(c.r),
+                                   sony2fuji::GammaConverter::removeSRGBGamma(c.g),
+                                   sony2fuji::GammaConverter::removeSRGBGamma(c.b)};
+                const auto& l = linear.at(x, y);
+                encoded.at(x, y) = {sony2fuji::GammaConverter::applySRGBGamma(l.r),
+                                    sony2fuji::GammaConverter::applySRGBGamma(l.g),
+                                    sony2fuji::GammaConverter::applySRGBGamma(l.b)};
+            }
+        }
+        sony2fuji::applyDehaze(encoded, kAmount, nullptr, 0, 0, sony2fuji::ProcessingVersion::BasicV5,
+                               sony2fuji::TargetGamut::sRGB);
+        sony2fuji::ImageData out;
+        const bool ok = renderer.render(linear, sony2fuji::ColorSpace::sRGB, params, W, H, 0u, out);
+        const double diff = ok ? maxPixelDiff(out, encoded) * 255.0 : 999.0;
+        checkPass(ok && diff <= 1.0, std::string("GLES BasicV5 flat dehaze ") + item.name +
+                  " diffDN=" + std::to_string(diff));
+    }
+}
+
+void testBasicV5ContrastGlesParity() {
+    const auto input = makeColorfulTestImage(24, 16);
+    sony2fuji::GlesPhotoRenderer renderer;
+
+    auto makeParams = [](sony2fuji::ProcessingVersion pv, float contrast) {
+        sony2fuji::RenderParams rp;
+        rp.processingVersion = pv;
+        rp.basicV3 = sony2fuji::usesBasicV3Controls(pv);
+        rp.displayInput = true;
+        rp.contrast = contrast;
+        return rp;
+    };
+
+    sony2fuji::ImageData outV4Zero, outV5Zero;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB,
+                  makeParams(sony2fuji::ProcessingVersion::FrontEndV4, 1.0f), 24, 16, 1, outV4Zero) &&
+              renderer.render(input, sony2fuji::ColorSpace::sRGB,
+                  makeParams(sony2fuji::ProcessingVersion::BasicV5, 1.0f), 24, 16, 1, outV5Zero) &&
+              maxPixelDiff(outV4Zero, outV5Zero) == 0.0,
+              "GLES v4 and v5 are identical when contrast == 0 (1.0)");
+
+    for (float contrast : {1.5f, 0.5f}) {
+        sony2fuji::ImageData outV4, outV5;
+        checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB,
+                      makeParams(sony2fuji::ProcessingVersion::FrontEndV4, contrast), 24, 16, 1, outV4) &&
+                  renderer.render(input, sony2fuji::ColorSpace::sRGB,
+                      makeParams(sony2fuji::ProcessingVersion::BasicV5, contrast), 24, 16, 1, outV5),
+                  "GLES v4/v5 contrast render succeeds");
+        sony2fuji::ImageData cpuV5 = input;
+        for (auto& px : cpuV5.pixels) {
+            px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                  sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                  sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+            px = sony2fuji::basicContrastV5Color(px, contrast - 1.0f);
+        }
+        const double diffV5 = maxPixelDiff(outV5, cpuV5);
+        const double diffV4V5 = maxPixelDiff(outV4, outV5);
+        checkPass(diffV5 <= 1e-4, "GLES BasicV5 contrast matches CPU <= 1e-4 maxDiff=" + std::to_string(diffV5));
+        checkPass(diffV4V5 > 1e-3, "GLES BasicV5 contrast differs from FrontEndV4 diff=" + std::to_string(diffV4V5));
+    }
+
+    // 4-gamut export parity on GLES: DisplayP3 / AdobeRGB / ProPhotoRGB must match sRGB within 1e-3 on in-gamut patches.
+    {
+        static constexpr float kPatches[16][3] = {
+            {0.70f, 0.56f, 0.56f}, {0.70f, 0.64f, 0.56f}, {0.70f, 0.70f, 0.56f}, {0.56f, 0.70f, 0.56f},
+            {0.56f, 0.70f, 0.70f}, {0.56f, 0.61f, 0.70f}, {0.56f, 0.56f, 0.70f}, {0.70f, 0.56f, 0.70f},
+            {0.70f, 0.35f, 0.35f}, {0.70f, 0.55f, 0.35f}, {0.35f, 0.70f, 0.35f}, {0.35f, 0.47f, 0.70f},
+            {0.30f, 0.18f, 0.14f}, {0.18f, 0.30f, 0.28f}, {0.82f, 0.58f, 0.48f}, {0.54f, 0.54f, 0.54f},
+        };
+        sony2fuji::ImageData patchImg(16, 1);
+        for (int i = 0; i < 16; ++i) {
+            patchImg.pixels[i] = sony2fuji::RGB(
+                sony2fuji::decodeSrgbWorkingTrc(kPatches[i][0]),
+                sony2fuji::decodeSrgbWorkingTrc(kPatches[i][1]),
+                sony2fuji::decodeSrgbWorkingTrc(kPatches[i][2]));
+        }
+        for (float contrast : {0.0f, 0.5f, 1.5f, 2.0f}) {
+            auto rpSrgb = makeParams(sony2fuji::ProcessingVersion::BasicV5, contrast);
+            rpSrgb.exportColorSpace = sony2fuji::ExportColorSpace::sRGB;
+            sony2fuji::ImageData outSrgb;
+            checkPass(renderer.render(patchImg, sony2fuji::ColorSpace::sRGB, rpSrgb, 16, 1, 1, outSrgb),
+                "GLES BasicV5 export sRGB renders");
+            for (auto cs : {sony2fuji::ExportColorSpace::DisplayP3,
+                            sony2fuji::ExportColorSpace::AdobeRGB,
+                            sony2fuji::ExportColorSpace::ProPhotoRGB}) {
+                auto rpTgt = rpSrgb;
+                rpTgt.exportColorSpace = cs;
+                sony2fuji::ImageData outTgt;
+                checkPass(renderer.render(patchImg, sony2fuji::ColorSpace::sRGB, rpTgt, 16, 1, 1, outTgt),
+                    "GLES BasicV5 export target gamut renders");
+                const auto tg = sony2fuji::targetGamutFromExportColorSpace(cs);
+                double maxDiff = 0.0;
+                int checked = 0;
+                for (size_t i = 0; i < outSrgb.pixels.size(); ++i) {
+                    const auto& s = outSrgb.pixels[i];
+                    if (s.r <= 0.002f || s.r >= 0.998f || s.g <= 0.002f || s.g >= 0.998f ||
+                        s.b <= 0.002f || s.b >= 0.998f) continue;
+                    const auto& p = outTgt.pixels[i];
+                    const sony2fuji::RGB linTgt(
+                        sony2fuji::decodeSrgbWorkingTrc(p.r),
+                        sony2fuji::decodeSrgbWorkingTrc(p.g),
+                        sony2fuji::decodeSrgbWorkingTrc(p.b));
+                    const sony2fuji::RGB linS = sony2fuji::applyGamutMat3(linTgt, sony2fuji::targetToSrgbMatrix(tg));
+                    const sony2fuji::RGB back(
+                        sony2fuji::encodeSrgbWorkingTrc(linS.r),
+                        sony2fuji::encodeSrgbWorkingTrc(linS.g),
+                        sony2fuji::encodeSrgbWorkingTrc(linS.b));
+                    maxDiff = std::max(maxDiff, double(std::abs(back.r - s.r)));
+                    maxDiff = std::max(maxDiff, double(std::abs(back.g - s.g)));
+                    maxDiff = std::max(maxDiff, double(std::abs(back.b - s.b)));
+                    ++checked;
+                }
+                const char* csName = cs == sony2fuji::ExportColorSpace::DisplayP3 ? "display_p3"
+                    : (cs == sony2fuji::ExportColorSpace::AdobeRGB ? "adobe_rgb" : "prophoto_rgb");
+                checkPass(checked >= 10 && maxDiff <= 1e-3,
+                    std::string("GLES BasicV5 export gamut parity ") + csName +
+                    " contrast=" + std::to_string(contrast) + " checked=" + std::to_string(checked) +
+                    " maxDiff=" + std::to_string(maxDiff));
+            }
+        }
+    }
+
+    // Local masks v5 contrast parity on GLES vs CPU.
+    sony2fuji::LocalMaskStackOptions masks;
+    sony2fuji::LocalMaskLayer layer;
+    layer.id = "v5_contrast_mask";
+    layer.enabled = true;
+    layer.amount = 100.0f;
+    sony2fuji::MaskComponent comp;
+    comp.id = "g";
+    comp.kind = sony2fuji::MaskComponentKind::LinearGradient;
+    comp.linear = {{0.0f, 0.0f}, {1.0f, 1.0f}, 80.0f};
+    layer.components = {comp};
+    layer.adjustments.contrast = 0.6f;
+    masks.layers = {layer};
+
+    auto lmParamsV4 = makeParams(sony2fuji::ProcessingVersion::FrontEndV4, 1.0f);
+    lmParamsV4.displayInput = false;
+    lmParamsV4.localMasks = masks;
+    auto lmParamsV5 = makeParams(sony2fuji::ProcessingVersion::BasicV5, 1.0f);
+    lmParamsV5.displayInput = false;
+    lmParamsV5.localMasks = masks;
+
+    sony2fuji::ImageData lmGlesV4, lmGlesV5;
+    checkPass(renderer.render(input, sony2fuji::ColorSpace::sRGB, lmParamsV4, 24, 16, 2, lmGlesV4) &&
+              renderer.render(input, sony2fuji::ColorSpace::sRGB, lmParamsV5, 24, 16, 2, lmGlesV5),
+              "GLES v4/v5 local masks contrast render succeeds");
+    sony2fuji::ImageData lmCpuV5 = input;
+    for (auto& px : lmCpuV5.pixels) {
+        const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+        px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+    }
+    sony2fuji::applyLocalMasksPostLookContrastV5(lmCpuV5, masks, sony2fuji::TargetGamut::sRGB);
+    const double lmDiff = maxPixelDiff(lmGlesV5, lmCpuV5);
+    const double lmV4V5Diff = maxPixelDiff(lmGlesV4, lmGlesV5);
+    checkPass(lmDiff <= 2e-4, "GLES BasicV5 local masks contrast matches CPU <= 2e-4 maxDiff=" + std::to_string(lmDiff));
+    checkPass(lmV4V5Diff > 1e-3, "GLES BasicV5 local masks contrast differs from FrontEndV4 diff=" + std::to_string(lmV4V5Diff));
+
+    // BasicV5 shadows & highlights on GLES vs CPU: both raster (displayInput=true) and RAW
+    // (displayInput=false), GPU-built field + CPU-uploaded field + banded, plus v4 <-> v5 switch.
+    sony2fuji::ImageData shImg(32, 24);
+    for (int y = 0; y < 24; ++y) {
+        for (int x = 0; x < 32; ++x) {
+            const float v = (x < 16) ? (0.02f + 0.12f * float(x) / 15.0f)
+                                     : (0.45f + 0.50f * float(y) / 23.0f);
+            shImg.at(x, y) = {v, v * 0.92f, v * 0.84f};
+        }
+    }
+    auto makeShParams = [&](sony2fuji::ProcessingVersion pv, bool displayIn, bool gpuField) {
+        sony2fuji::RenderParams p;
+        p.processingVersion = pv;
+        p.basicV3 = true;
+        p.basicTone = {-0.75f, 0.80f};
+        p.displayInput = displayIn;
+        p.computeBasicToneFieldOnGpu = gpuField;
+        p.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+        p.basicToneGpuScalarExposure = 1.0f;
+        p.intent = sony2fuji::RenderIntent::Final;
+        if (!gpuField) {
+            p.basicToneField = std::make_shared<sony2fuji::BasicToneV3Field>(
+                sony2fuji::buildBasicToneV3Field(shImg, 0, 0, sony2fuji::basicToneFieldVarianceEps(pv),
+                    sony2fuji::basicToneV5UnrollsDisplayShoulder(pv, !displayIn)));
+        }
+        return p;
+    };
+    auto cpuShRef = [&](sony2fuji::ProcessingVersion pv, bool displayIn) {
+        sony2fuji::ImageData out = shImg;
+        sony2fuji::applyBasicToneV3(out, {-0.75f, 0.80f}, 0, 0, pv, !displayIn);
+        for (auto& px : out.pixels) {
+            if (displayIn) {
+                px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                      sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                      sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+            } else {
+                const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+            }
+        }
+        return out;
+    };
+    for (bool displayIn : {true, false}) {
+        const auto cpuV4 = cpuShRef(sony2fuji::ProcessingVersion::FrontEndV4, displayIn);
+        const auto cpuV5 = cpuShRef(sony2fuji::ProcessingVersion::BasicV5, displayIn);
+        const uint64_t rev = displayIn ? 101u : 102u;
+        // Repeated v4 <-> v5 switching on the same renderer with GPU-built field cache.
+        for (int step = 0; step < 4; ++step) {
+            const auto pv = (step % 2 == 0) ? sony2fuji::ProcessingVersion::FrontEndV4 : sony2fuji::ProcessingVersion::BasicV5;
+            sony2fuji::ImageData glesOut;
+            const auto p = makeShParams(pv, displayIn, true);
+            const bool ok = renderer.render(shImg, sony2fuji::ColorSpace::sRGB, p, 32, 24, rev, glesOut);
+            const double diff = maxPixelDiff(glesOut, pv == sony2fuji::ProcessingVersion::BasicV5 ? cpuV5 : cpuV4);
+            checkPass(ok && diff <= 2e-3,
+                std::string("GLES BasicV5 shadows/highlights GPU-field ") + (displayIn ? "raster" : "raw") +
+                " step=" + std::to_string(step) + " maxDiff=" + std::to_string(diff));
+        }
+        // CPU-uploaded field + banded path (via small band override via spotHeal/non-resident fallback).
+        {
+            sony2fuji::ImageData glesOut;
+            auto p = makeShParams(sony2fuji::ProcessingVersion::BasicV5, displayIn, false);
+            const bool ok = renderer.render(shImg, sony2fuji::ColorSpace::sRGB, p, 32, 24, 0u, glesOut);
+            const double diff = maxPixelDiff(glesOut, cpuV5);
+            checkPass(ok && diff <= 2e-4,
+                std::string("GLES BasicV5 shadows/highlights CPU-field ") + (displayIn ? "raster" : "raw") +
+                " maxDiff=" + std::to_string(diff));
+        }
+        const double v4v5Diff = maxPixelDiff(cpuV4, cpuV5);
+        checkPass(v4v5Diff > 1e-2,
+            std::string("GLES BasicV5 shadows/highlights differs from FrontEndV4 ") +
+            (displayIn ? "raster" : "raw") + " diff=" + std::to_string(v4v5Diff));
+    }
+
+    // GLES adaptive dark-vs-bright parity with CPU (verifies GPU-built field uses adaptive mS/mH).
+    auto makeSplitPatch = [](float bgVal, float patchVal) {
+        sony2fuji::ImageData img(32, 32);
+        std::fill(img.pixels.begin(), img.pixels.end(), sony2fuji::RGB{bgVal, bgVal, bgVal});
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x)
+                img.at(x, y) = {patchVal, patchVal, patchVal};
+        return img;
+    };
+    const auto glesDark = makeSplitPatch(0.015f, 0.045f);
+    const auto glesBright = makeSplitPatch(0.45f, 0.045f);
+    for (bool displayIn : {true, false}) {
+        sony2fuji::RenderParams p;
+        p.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+        p.basicV3 = true;
+        p.basicTone = {0.0f, 0.5f};
+        p.displayInput = displayIn;
+        p.computeBasicToneFieldOnGpu = true;
+        p.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+        p.basicToneGpuScalarExposure = 1.0f;
+        p.intent = sony2fuji::RenderIntent::Final;
+        sony2fuji::ImageData outDark, outBright;
+        const bool okD = renderer.render(glesDark, sony2fuji::ColorSpace::sRGB, p, 32, 32, displayIn ? 201u : 203u, outDark);
+        const bool okB = renderer.render(glesBright, sony2fuji::ColorSpace::sRGB, p, 32, 32, displayIn ? 202u : 204u, outBright);
+        auto runCpuOne = [&](sony2fuji::ImageData img) {
+            sony2fuji::applyBasicToneV3(img, {0.0f, 0.5f}, 0, 0, sony2fuji::ProcessingVersion::BasicV5, !displayIn);
+            for (auto& px : img.pixels) {
+                if (displayIn) {
+                    px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+                } else {
+                    const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                    px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+                }
+            }
+            return img;
+        };
+        const auto cpuD = runCpuOne(glesDark), cpuB = runCpuOne(glesBright);
+        const double diffD = maxPixelDiff(outDark, cpuD), diffB = maxPixelDiff(outBright, cpuB);
+        const double patchDelta = std::abs(outDark.at(4, 4).r - outBright.at(4, 4).r);
+        checkPass(okD && okB && diffD <= 1e-3 && diffB <= 1e-3 && patchDelta > 0.01,
+            std::string("GLES BasicV5 adaptive dark-vs-bright ") + (displayIn ? "raster" : "raw") +
+            " diffD=" + std::to_string(diffD) + " diffB=" + std::to_string(diffB) +
+            " patchDelta=" + std::to_string(patchDelta));
+    }
+
+    // GLES ordinary image colored sky-blue + >1 recovery after +1 EV (and exposure-change cache rebuild).
+    {
+        sony2fuji::ImageData skyImg(32, 32);
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 32; ++x)
+                skyImg.at(x, y) = (x < 16) ? sony2fuji::RGB{0.0781874f, 0.2122308f, 0.5209956f}
+                                           : sony2fuji::RGB{0.85f, 0.78f, 0.70f};
+        sony2fuji::RenderParams p{};
+        p.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+        p.basicV3 = true;
+        p.basicTone = {-1.0f, 0.0f};
+        p.displayInput = true;
+        p.computeBasicToneFieldOnGpu = true;
+        p.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+        p.basicToneGpuScalarExposure = 1.0f;
+        p.exposureEV = 0.0f;
+        p.intent = sony2fuji::RenderIntent::Final;
+        sony2fuji::ImageData warm, ev1Cached, ev1Fresh;
+        const bool okW = renderer.render(skyImg, sony2fuji::ColorSpace::sRGB, p, 32, 32, 301u, warm);
+        p.exposureEV = 1.0f;
+        p.basicToneGpuScalarExposure = 2.0f;
+        const bool okC = renderer.render(skyImg, sony2fuji::ColorSpace::sRGB, p, 32, 32, 301u, ev1Cached);
+        const bool okF = renderer.render(skyImg, sony2fuji::ColorSpace::sRGB, p, 32, 32, 302u, ev1Fresh);
+        sony2fuji::ImageData cpuRef = skyImg;
+        for (auto& px : cpuRef.pixels) px = {px.r * 2.0f, px.g * 2.0f, px.b * 2.0f};
+        sony2fuji::applyBasicToneV3(cpuRef, {-1.0f, 0.0f}, 0, 0, sony2fuji::ProcessingVersion::BasicV5, false);
+        for (auto& px : cpuRef.pixels) {
+            px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                  sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                  sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+        }
+        const double dCache = maxPixelDiff(ev1Cached, ev1Fresh);
+        const double dCpu = maxPixelDiff(ev1Cached, cpuRef);
+        checkPass(okW && okC && okF && dCache <= 1e-4 && dCpu <= 1e-3,
+            "GLES BasicV5 ordinary sky/+1EV highlights=-100 parity & cache rebuild cacheDiff=" +
+            std::to_string(dCache) + " cpuDiff=" + std::to_string(dCpu));
+    }
+
+    // GLES 02e highlight hue correction parity vs CPU across bright saturated colors (RAW + Ordinary).
+    {
+        static const sony2fuji::RGB kPatches[8] = {
+            {0.16f, 0.52f, 1.40f}, {2.80f, 0.90f, 0.12f}, {1.40f, 0.22f, 0.12f}, {0.25f, 2.40f, 0.40f},
+            {0.15f, 1.80f, 2.50f}, {5.50f, 1.80f, 0.35f}, {1.20f, 0.72f, 0.48f}, {1.50f, 1.50f, 1.50f},
+        };
+        sony2fuji::ImageData rawChart(32, 16), dispChart(32, 16);
+        for (int y = 0; y < 16; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                const auto& c = kPatches[x / 4];
+                rawChart.at(x, y) = c;
+                dispChart.at(x, y) = {std::min(c.r * 0.35f, 0.96f), std::min(c.g * 0.35f, 0.96f), std::min(c.b * 0.35f, 0.96f)};
+            }
+        }
+        for (bool displayIn : {false, true}) {
+            const auto& src = displayIn ? dispChart : rawChart;
+            for (const auto hs : {std::pair<float, float>{-1.0f, 0.5f}, std::pair<float, float>{-0.5f, -0.5f}}) {
+                sony2fuji::RenderParams p{};
+                p.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                p.basicV3 = true;
+                p.basicTone = {hs.first, hs.second};
+                p.displayInput = displayIn;
+                p.computeBasicToneFieldOnGpu = true;
+                p.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+                p.basicToneGpuScalarExposure = 1.0f;
+                p.intent = sony2fuji::RenderIntent::Final;
+                sony2fuji::ImageData glesOut;
+                const bool okG = renderer.render(src, sony2fuji::ColorSpace::sRGB, p, 32, 16, displayIn ? 401u : 402u, glesOut);
+                sony2fuji::ImageData cpuRef = src;
+                sony2fuji::applyBasicToneV3(cpuRef, {hs.first, hs.second}, 0, 0, sony2fuji::ProcessingVersion::BasicV5, !displayIn);
+                for (auto& px : cpuRef.pixels) {
+                    if (displayIn) {
+                        px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                              sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                              sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+                    } else {
+                        const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                        px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+                    }
+                }
+                const double diff = maxPixelDiff(glesOut, cpuRef);
+                checkPass(okG && diff <= 1e-3,
+                    std::string("GLES BasicV5 02e highlight hue ") + (displayIn ? "Ordinary" : "RAW") +
+                    " h=" + std::to_string(hs.first) + " maxDiff=" + std::to_string(diff));
+            }
+        }
+    }
+
+    // 02f: GLES BasicV5 local mask highlights & shadows parity (Ordinary & RAW, GPU-field, CPU-field, spatial)
+    // plus D3D11 local mask shader & descriptor layout checks.
+    {
+        static_assert(sizeof(sony2fuji::LocalMaskGpuLayer) == 1200, "LocalMaskGpuLayer 300-word layout");
+        checkPass(sony2fuji::kD3DLocalMaskShader.find("StructuredBuffer<float2> lmBasicField : register(t4)") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("lmApplyLayerBasicToneV5") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("lmApplyBasicToneV5") != std::string::npos,
+            "D3D11 local masks shader contains lmBasicField t4 and shared BasicV5 functions");
+
+        sony2fuji::ImageData lmSrc(32, 24);
+        for (int y = 0; y < 24; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                const float fx = float(x) / 31.0f, fy = float(y) / 23.0f;
+                const float base = 0.03f + 0.90f * (0.6f * fx + 0.4f * fy);
+                lmSrc.at(x, y) = {base * 1.08f, base, base * 0.85f};
+            }
+        }
+        auto makeFullLm = [](float hl, float sh, float clarity = 0.0f) {
+            sony2fuji::LocalMaskStackOptions opts;
+            sony2fuji::LocalMaskLayer l;
+            l.id = "full"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+            l.adjustments.highlights = hl; l.adjustments.shadows = sh; l.adjustments.clarity = clarity;
+            opts.layers.push_back(l);
+            return opts;
+        };
+        auto finishDisplay = [](sony2fuji::ImageData& img, bool displayIn) {
+            for (auto& px : img.pixels) {
+                if (displayIn) {
+                    px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+                } else {
+                    const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                    px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+                }
+            }
+        };
+        for (bool displayIn : {true, false}) {
+            const auto cpuField = std::make_shared<sony2fuji::BasicToneV3Field>(
+                sony2fuji::buildBasicToneV3Field(lmSrc, 0, 0,
+                    sony2fuji::basicToneFieldVarianceEps(sony2fuji::ProcessingVersion::BasicV5),
+                    sony2fuji::basicToneV5UnrollsDisplayShoulder(sony2fuji::ProcessingVersion::BasicV5, !displayIn)));
+            for (const std::pair<float, float>& hs : std::vector<std::pair<float, float>>{{0.6f, 0.0f}, {-0.6f, 0.0f}, {0.0f, 0.7f}, {0.0f, -0.7f}}) {
+                sony2fuji::RenderParams pw{};
+                pw.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                pw.basicV3 = true;
+                pw.basicTone = {-hs.first, hs.second};
+                pw.displayInput = displayIn;
+                pw.basicToneField = cpuField;
+                pw.intent = sony2fuji::RenderIntent::Final;
+                sony2fuji::ImageData glesWhole;
+                checkPass(renderer.render(lmSrc, sony2fuji::ColorSpace::sRGB, pw, 32, 24, 0u, glesWhole), "GLES whole basicV5");
+
+                for (bool gpuField : {false, true}) {
+                    sony2fuji::RenderParams pm{};
+                    pm.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    pm.basicV3 = true;
+                    pm.displayInput = displayIn;
+                    pm.localMasks = makeFullLm(hs.first, hs.second);
+                    pm.computeBasicToneFieldOnGpu = gpuField;
+                    pm.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+                    pm.basicToneGpuScalarExposure = 1.0f;
+                    if (!gpuField) pm.basicToneField = cpuField;
+                    pm.intent = sony2fuji::RenderIntent::Final;
+                    sony2fuji::ImageData glesMask;
+                    const bool okM = renderer.render(lmSrc, sony2fuji::ColorSpace::sRGB, pm, 32, 24, gpuField ? 401u : 0u, glesMask);
+                    const double diffWhole = maxPixelDiff(glesMask, glesWhole) * 255.0;
+                    sony2fuji::ImageData cpuMask = lmSrc;
+                    sony2fuji::applyLocalMasks(cpuMask, pm.localMasks, true, true, cpuField.get(), displayIn);
+                    finishDisplay(cpuMask, displayIn);
+                    const double diffCpu = maxPixelDiff(glesMask, cpuMask) * 255.0;
+                    checkPass(okM && diffWhole <= 1.0 && diffCpu <= 1.0,
+                        std::string("GLES 02f local mask ") + (displayIn ? "Ordinary" : "RAW") +
+                        (gpuField ? " gpuField" : " cpuField") + " diffWholeDN=" + std::to_string(diffWhole) +
+                        " diffCpuDN=" + std::to_string(diffCpu));
+                }
+            }
+            {
+                sony2fuji::RenderParams ps{};
+                ps.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                ps.basicV3 = true;
+                ps.displayInput = displayIn;
+                ps.localMasks = makeFullLm(0.65f, 0.35f, 0.30f);
+                ps.basicToneField = cpuField;
+                ps.intent = sony2fuji::RenderIntent::Final;
+                sony2fuji::ImageData glesSp;
+                const bool okSp = renderer.render(lmSrc, sony2fuji::ColorSpace::sRGB, ps, 32, 24, 0u, glesSp);
+                sony2fuji::ImageData cpuSp = lmSrc;
+                sony2fuji::LocalMaskSavedWeights savedW;
+                sony2fuji::applyLocalMasks(cpuSp, ps.localMasks, sony2fuji::SubRectMap{}, nullptr,
+                    true, true, cpuField.get(), displayIn, &savedW);
+                finishDisplay(cpuSp, displayIn);
+                const auto clField = sony2fuji::buildClarityField(cpuSp, 32, 24,
+                    sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB);
+                sony2fuji::applyLocalMasksPostLookClarityV5(cpuSp, ps.localMasks, clField,
+                    sony2fuji::SubRectMap{}, nullptr, &savedW);
+                const double diffSp = maxPixelDiff(glesSp, cpuSp) * 255.0;
+                checkPass(okSp && diffSp <= 1.0,
+                    std::string("GLES 02f spatial local mask ") + (displayIn ? "Ordinary" : "RAW") +
+                    " diffCpuDN=" + std::to_string(diffSp));
+            }
+            {
+                sony2fuji::RenderParams pv4{};
+                pv4.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+                pv4.basicV3 = true;
+                pv4.displayInput = displayIn;
+                pv4.localMasks = makeFullLm(0.75f, 0.0f);
+                pv4.intent = sony2fuji::RenderIntent::Final;
+                sony2fuji::ImageData glesV4;
+                const bool okV4 = renderer.render(lmSrc, sony2fuji::ColorSpace::sRGB, pv4, 32, 24, 0u, glesV4);
+                sony2fuji::ImageData cpuV4 = lmSrc;
+                sony2fuji::applyLocalMasks(cpuV4, pv4.localMasks, true, false);
+                finishDisplay(cpuV4, displayIn);
+                const double diffV4 = maxPixelDiff(glesV4, cpuV4) * 255.0;
+                checkPass(okV4 && diffV4 <= 0.5,
+                    std::string("GLES 02f FrontEndV4 local mask unchanged ") + (displayIn ? "Ordinary" : "RAW") +
+                    " diffCpuDN=" + std::to_string(diffV4));
+            }
+        }
+        // Banded GLES BasicV5 local mask parity (Ordinary & RAW)
+        {
+            sony2fuji::ImageData bandImg(64, 64);
+            for (int y = 0; y < 64; ++y) {
+                for (int x = 0; x < 64; ++x) {
+                    const float base = 0.03f + 0.90f * (0.55f * float(x) / 63.0f + 0.45f * float(y) / 63.0f);
+                    bandImg.at(x, y) = {base * 1.06f, base, base * 0.88f};
+                }
+            }
+            sony2fuji::GlesPhotoRenderer bandRenderer;
+            const size_t savedMaxSsbo = rawlabtest::glesVmConfig().maxSsboBytes;
+            rawlabtest::glesVmConfig().maxSsboBytes = 40 * 1024u; // 64*64*12 = 49152 > 40KB forces banded
+            for (bool displayIn : {true, false}) {
+                sony2fuji::RenderParams pb{};
+                pb.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                pb.basicV3 = true;
+                pb.displayInput = displayIn;
+                pb.localMasks = makeFullLm(0.70f, 0.40f);
+                pb.computeBasicToneFieldOnGpu = true;
+                pb.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f};
+                pb.basicToneGpuScalarExposure = 1.0f;
+                pb.intent = sony2fuji::RenderIntent::Final;
+                sony2fuji::ImageData glesBand;
+                const bool okB = bandRenderer.render(bandImg, sony2fuji::ColorSpace::sRGB, pb, 64, 64, 0u, glesBand);
+                const auto bf = sony2fuji::buildBasicToneV3Field(bandImg, 0, 0,
+                    sony2fuji::basicToneFieldVarianceEps(sony2fuji::ProcessingVersion::BasicV5),
+                    sony2fuji::basicToneV5UnrollsDisplayShoulder(sony2fuji::ProcessingVersion::BasicV5, !displayIn));
+                sony2fuji::ImageData cpuBand = bandImg;
+                sony2fuji::applyLocalMasks(cpuBand, pb.localMasks, true, true, &bf, displayIn);
+                finishDisplay(cpuBand, displayIn);
+                const double diffB = maxPixelDiff(glesBand, cpuBand) * 255.0;
+                checkPass(okB && diffB <= 1.0,
+                    std::string("GLES 02f banded local mask ") + (displayIn ? "Ordinary" : "RAW") +
+                    " diffCpuDN=" + std::to_string(diffB));
+            }
+            rawlabtest::glesVmConfig().maxSsboBytes = savedMaxSsbo;
+        }
+    }
+
+    // 03: BasicV5 Dehaze — D3D11 struct/shader checks + GLES whole/mask/banded parity (Ordinary & RAW).
+    {
+        static_assert(sizeof(sony2fuji::D3DAtmoFieldGpuParams) == 48, "D3DAtmoFieldGpuParams size");
+        static_assert(sizeof(sony2fuji::SpatialGpuParams) == 240, "SpatialGpuParams size");
+        static_assert(offsetof(sony2fuji::SpatialGpuParams, airlight) == 64, "SpatialGpuParams airlight offset");
+        static_assert(offsetof(sony2fuji::SpatialGpuParams, flags) == 80, "SpatialGpuParams flags offset");
+        checkPass(sony2fuji::kD3DAtmoShader.find("atmoToEncodedProPhoto") != std::string::npos &&
+                  sony2fuji::kD3DAtmoShader.find("bool isMax = (atBasicV3 & 4u) != 0u;") != std::string::npos &&
+                  sony2fuji::kD3DSpatialShader.find("spDehazeV5Eval") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("StructuredBuffer<float> lmDehazeField : register(t5)") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("lmApplyLayerDehazeV5") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("lmDehazeV5Eval") != std::string::npos,
+            "D3D11 BasicV5 dehaze shaders contain ProPhoto analysis, max-filter, spatial eval, and t5 mask dehaze");
+
+        sony2fuji::ImageData dzSrc(32, 24);
+        for (int y = 0; y < 24; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                const float fx = float(x) / 31.0f, fy = float(y) / 23.0f;
+                float r = 0.08f + 0.70f * fx, g = 0.14f + 0.62f * fy, b = 0.55f - 0.25f * fx * fy;
+                if (y == 11) { r = g = b = 0.0f; }
+                dzSrc.at(x, y) = {r, g, b};
+            }
+        }
+        auto makeFullDzMask = [](float s) {
+            sony2fuji::LocalMaskStackOptions opts;
+            sony2fuji::LocalMaskLayer l;
+            l.id = "full_dz"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+            l.adjustments.dehaze = s;
+            opts.layers.push_back(l);
+            return opts;
+        };
+        auto toPostLook = [](const sony2fuji::ImageData& src, bool displayIn) {
+            sony2fuji::ImageData out = src;
+            for (auto& px : out.pixels) {
+                if (displayIn) {
+                    px = {sony2fuji::GammaConverter::applySRGBGamma(px.r),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.g),
+                          sony2fuji::GammaConverter::applySRGBGamma(px.b)};
+                } else {
+                    const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                    px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+                }
+            }
+            return out;
+        };
+        for (bool displayIn : {true, false}) {
+            const auto postLook = toPostLook(dzSrc, displayIn);
+            for (float s : {-0.5f, 0.5f, 1.0f}) {
+                sony2fuji::ImageData cpuRef = postLook;
+                sony2fuji::applyDehaze(cpuRef, s, nullptr, 0, 0, sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB);
+                sony2fuji::RenderParams pw{};
+                pw.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                pw.basicV3 = true; pw.displayInput = displayIn;
+                pw.atmosphere.dehaze = s; pw.intent = sony2fuji::RenderIntent::Final;
+                sony2fuji::ImageData glesWhole, glesMask;
+                const bool okW = renderer.render(dzSrc, sony2fuji::ColorSpace::sRGB, pw, 32, 24, displayIn ? 501u : 502u, glesWhole);
+                sony2fuji::RenderParams pm{};
+                pm.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                pm.basicV3 = true; pm.displayInput = displayIn;
+                pm.localMasks = makeFullDzMask(s); pm.intent = sony2fuji::RenderIntent::Final;
+                const bool okM = renderer.render(dzSrc, sony2fuji::ColorSpace::sRGB, pm, 32, 24, displayIn ? 501u : 502u, glesMask);
+                const double diffCpu = maxPixelDiff(glesWhole, cpuRef) * 255.0;
+                const double diffMask = maxPixelDiff(glesMask, glesWhole) * 255.0;
+                checkPass(okW && okM && diffCpu <= 1.0 && diffMask <= 1.0,
+                    std::string("GLES 03 BasicV5 dehaze ") + (displayIn ? "Ordinary" : "RAW") +
+                    " s=" + std::to_string(s) + " diffCpuDN=" + std::to_string(diffCpu) +
+                    " diffMaskDN=" + std::to_string(diffMask));
+            }
+        }
+        // Banded GLES BasicV5 whole + 100% mask dehaze parity
+        {
+            sony2fuji::ImageData bandImg(64, 64);
+            for (int y = 0; y < 64; ++y) for (int x = 0; x < 64; ++x) {
+                const float fx = float(x) / 63.0f, fy = float(y) / 63.0f;
+                bandImg.at(x, y) = {0.06f + 0.72f * fx, 0.12f + 0.65f * fy, 0.60f - 0.30f * fx};
+            }
+            sony2fuji::GlesPhotoRenderer bandRenderer;
+            const size_t savedMaxSsbo = rawlabtest::glesVmConfig().maxSsboBytes;
+            rawlabtest::glesVmConfig().maxSsboBytes = 40 * 1024u;
+            for (bool isMask : {false, true}) {
+                sony2fuji::RenderParams pb{};
+                pb.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                pb.basicV3 = true; pb.displayInput = true; pb.intent = sony2fuji::RenderIntent::Final;
+                pb.atmosphereSourceWidth = 32; pb.atmosphereSourceHeight = 32;
+                if (isMask) pb.localMasks = makeFullDzMask(0.6f);
+                else pb.atmosphere.dehaze = 0.6f;
+                sony2fuji::ImageData glesB;
+                const bool okB = bandRenderer.render(bandImg, sony2fuji::ColorSpace::sRGB, pb, 64, 64, 0u, glesB);
+                sony2fuji::ImageData cpuB = toPostLook(bandImg, true);
+                sony2fuji::applyDehaze(cpuB, 0.6f, nullptr, 32, 32, sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB);
+                const double diffB = maxPixelDiff(glesB, cpuB) * 255.0;
+                checkPass(okB && diffB <= 1.0,
+                    std::string("GLES 03 banded BasicV5 dehaze ") + (isMask ? "mask" : "whole") +
+                    " diffCpuDN=" + std::to_string(diffB));
+            }
+            rawlabtest::glesVmConfig().maxSsboBytes = savedMaxSsbo;
+        }
+    }
+
+    // 02i: BasicV5 Stage 8 local-mask contrast & Stage 6 weight preservation (GLES resident + banded + D3D11 static).
+    {
+        checkPass(sony2fuji::kD3DLocalMaskShader.find("passMode == 8u") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("lmPassMode == 9u") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("passMode == 9u") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("lmBasicContrastV5Color") != std::string::npos &&
+                  sony2fuji::kD3DLocalMaskShader.find("lmPrefix[(idx)]") != std::string::npos,
+            "D3D11 local masks shader contains Stage 8 PostLookContrast, Stage 6 SaveWeight, and saved weight load");
+
+        sony2fuji::ImageData cSrc(32, 24);
+        for (int y = 0; y < 24; ++y) {
+            for (int x = 0; x < 32; ++x) {
+                const float fx = float(x) / 31.0f, fy = float(y) / 23.0f;
+                cSrc.at(x, y) = {0.04f + 1.35f * fx, 0.05f + 0.95f * fy, 0.03f + 0.85f * (1.0f - fx * fy)};
+            }
+        }
+        auto makeFullCMask = [](float c, float dz = 0.0f, float hl = 0.0f) {
+            sony2fuji::LocalMaskStackOptions opts;
+            sony2fuji::LocalMaskLayer l;
+            l.id = "full_c"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+            l.adjustments.contrast = c; l.adjustments.dehaze = dz; l.adjustments.highlights = hl;
+            opts.layers.push_back(l);
+            return opts;
+        };
+        for (bool displayIn : {true, false}) {
+            for (sony2fuji::ExportColorSpace ecs : {sony2fuji::ExportColorSpace::sRGB, sony2fuji::ExportColorSpace::DisplayP3}) {
+                if (!displayIn && ecs == sony2fuji::ExportColorSpace::DisplayP3) {} // test both
+                for (float c : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+                    sony2fuji::RenderParams pw{};
+                    pw.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    pw.basicV3 = true; pw.displayInput = displayIn; pw.exportColorSpace = ecs;
+                    pw.contrast = 1.0f + c; pw.saturation = 1.15f; pw.intent = sony2fuji::RenderIntent::Final;
+                    sony2fuji::RenderParams pm = pw;
+                    pm.contrast = 1.0f; pm.localMasks = makeFullCMask(c);
+                    sony2fuji::ImageData gW, gM;
+                    const bool okW = renderer.render(cSrc, sony2fuji::ColorSpace::sRGB, pw, 32, 24, 0u, gW);
+                    const bool okM = renderer.render(cSrc, sony2fuji::ColorSpace::sRGB, pm, 32, 24, 0u, gM);
+                    const double diffDN = maxPixelDiff(gM, gW) * 255.0;
+                    checkPass(okW && okM && diffDN <= 1.0,
+                        std::string("GLES 02i mask==whole contrast ") + (displayIn ? "Ord" : "RAW") +
+                        " gamut=" + std::to_string(int(ecs)) + " c=" + std::to_string(c) +
+                        " diffDN=" + std::to_string(diffDN));
+                }
+            }
+        }
+        // Combined highlights + dehaze + contrast 100% mask == whole 3-slider parity on RAW
+        {
+            sony2fuji::RenderParams pw{};
+            pw.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+            pw.basicV3 = true; pw.displayInput = false; pw.intent = sony2fuji::RenderIntent::Final;
+            pw.basicTone = {-0.5f, 0.0f}; pw.atmosphere.dehaze = 0.45f; pw.contrast = 1.6f;
+            pw.computeBasicToneFieldOnGpu = true;
+            pw.basicToneGpuUnitWB = {1.0f, 1.0f, 1.0f}; pw.basicToneGpuScalarExposure = 1.0f;
+            sony2fuji::RenderParams pm = pw;
+            pm.basicTone = {0.0f, 0.0f}; pm.atmosphere.dehaze = 0.0f; pm.contrast = 1.0f;
+            pm.localMasks = makeFullCMask(0.6f, 0.45f, 0.5f);
+            sony2fuji::ImageData gW, gM;
+            const bool okW = renderer.render(cSrc, sony2fuji::ColorSpace::sRGB, pw, 32, 24, 601u, gW);
+            const bool okM = renderer.render(cSrc, sony2fuji::ColorSpace::sRGB, pm, 32, 24, 601u, gM);
+            const double diffDN = maxPixelDiff(gM, gW) * 255.0;
+            checkPass(okW && okM && diffDN <= 1.0,
+                "GLES 02i combined hl+dehaze+contrast 100% mask == whole RAW diffDN=" + std::to_string(diffDN));
+        }
+        // ColorRange + LuminanceRange Stage 6 weight preservation on RAW + whole contrast (resident & banded)
+        {
+            sony2fuji::LocalMaskStackOptions crOpts;
+            sony2fuji::LocalMaskLayer l1;
+            l1.id = "cr"; l1.enabled = true; l1.amount = 100.0f;
+            sony2fuji::MaskComponent c1;
+            c1.id = "c1"; c1.kind = sony2fuji::MaskComponentKind::ColorRange;
+            c1.colorRange = {20.0f, 0.55f, 0.45f, 45.0f, 35.0f, 40.0f, 40.0f};
+            l1.components = {c1};
+            l1.adjustments.contrast = 0.8f; l1.adjustments.dehaze = 0.5f;
+            crOpts.layers.push_back(l1);
+
+            sony2fuji::RenderParams pr{};
+            pr.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+            pr.basicV3 = true; pr.displayInput = false; pr.intent = sony2fuji::RenderIntent::Final;
+            pr.contrast = 1.5f; pr.localMasks = crOpts;
+
+            sony2fuji::ImageData cpuRef = cSrc;
+            sony2fuji::LocalMaskSavedWeights savedW;
+            sony2fuji::applyLocalMasks(cpuRef, crOpts, {}, nullptr, true, true, nullptr, false, &savedW);
+            for (auto& px : cpuRef.pixels) {
+                const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+            }
+            sony2fuji::DehazeAnalysis da;
+            const auto& activeDa = sony2fuji::resolveDehazeAnalysis(cpuRef, nullptr, 32, 24, sony2fuji::ProcessingVersion::BasicV5, da, sony2fuji::TargetGamut::sRGB);
+            sony2fuji::applyLocalMasksPostLookDehazeV5(cpuRef, crOpts, activeDa, {}, nullptr, &savedW);
+            const sony2fuji::BasicContrastV5Lut wholeLut(0.5f);
+            const auto& srgbLut = sony2fuji::simd::SrgbTransferLut::instance();
+            for (auto& px : cpuRef.pixels) px = wholeLut.applyColor(px, srgbLut, sony2fuji::TargetGamut::sRGB);
+            sony2fuji::applyLocalMasksPostLookContrastV5(cpuRef, crOpts, sony2fuji::TargetGamut::sRGB, {}, nullptr, &savedW);
+
+            sony2fuji::ImageData gRes;
+            const bool okRes = renderer.render(cSrc, sony2fuji::ColorSpace::sRGB, pr, 32, 24, 0u, gRes);
+            const double diffRes = maxPixelDiff(gRes, cpuRef) * 255.0;
+            checkPass(okRes && diffRes <= 1.0,
+                "GLES 02i ColorRange Stage6 weight preservation (resident) diffCpuDN=" + std::to_string(diffRes));
+
+            sony2fuji::ImageData bandSrc(64, 64);
+            for (int y = 0; y < 64; ++y)
+                for (int x = 0; x < 64; ++x) {
+                    const float fx = float(x) / 63.0f, fy = float(y) / 63.0f;
+                    bandSrc.at(x, y) = {0.04f + 1.35f * fx, 0.05f + 0.95f * fy, 0.03f + 0.85f * (1.0f - fx * fy)};
+                }
+            auto prBand = pr;
+            prBand.atmosphereSourceWidth = 32; prBand.atmosphereSourceHeight = 32;
+            sony2fuji::ImageData cpuBandRef = bandSrc;
+            sony2fuji::LocalMaskSavedWeights savedWB;
+            sony2fuji::applyLocalMasks(cpuBandRef, crOpts, {}, nullptr, true, true, nullptr, false, &savedWB);
+            for (auto& px : cpuBandRef.pixels) {
+                const auto c = sony2fuji::compressSceneGamut(px, sony2fuji::TargetGamut::sRGB);
+                px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+            }
+            sony2fuji::DehazeAnalysis daB;
+            const auto& activeDaB = sony2fuji::resolveDehazeAnalysis(cpuBandRef, nullptr, 32, 32, sony2fuji::ProcessingVersion::BasicV5, daB, sony2fuji::TargetGamut::sRGB);
+            sony2fuji::applyLocalMasksPostLookDehazeV5(cpuBandRef, crOpts, activeDaB, {}, nullptr, &savedWB);
+            for (auto& px : cpuBandRef.pixels) px = wholeLut.applyColor(px, srgbLut, sony2fuji::TargetGamut::sRGB);
+            sony2fuji::applyLocalMasksPostLookContrastV5(cpuBandRef, crOpts, sony2fuji::TargetGamut::sRGB, {}, nullptr, &savedWB);
+
+            sony2fuji::GlesPhotoRenderer bandRenderer;
+            const size_t savedMaxSsbo = rawlabtest::glesVmConfig().maxSsboBytes;
+            rawlabtest::glesVmConfig().maxSsboBytes = 40 * 1024u;
+            sony2fuji::ImageData gBand;
+            const bool okBand = bandRenderer.render(bandSrc, sony2fuji::ColorSpace::sRGB, prBand, 64, 64, 0u, gBand);
+            rawlabtest::glesVmConfig().maxSsboBytes = savedMaxSsbo;
+            const double diffBand = maxPixelDiff(gBand, cpuBandRef) * 255.0;
+            checkPass(okBand && diffBand <= 1.0,
+                "GLES 02i ColorRange Stage6 weight preservation (banded) diffCpuDN=" + std::to_string(diffBand));
+        }
+
+        // 03b GLES Tests: (1/2) autoMask Brush + dehaze/contrast (resident & banded, Ord & RAW);
+        // (3) same-layer ColorRange sat=-1 + dehaze=+0.6; (6) 2-layer pixel-dependent ordering.
+        {
+            auto makeBrushMask = [](bool autoM, float dz, float ct) {
+                sony2fuji::LocalMaskStackOptions opts;
+                sony2fuji::LocalMaskLayer l;
+                l.id = "b"; l.enabled = true; l.amount = 100.0f;
+                sony2fuji::MaskComponent c;
+                c.id = "bc"; c.kind = sony2fuji::MaskComponentKind::Brush;
+                sony2fuji::BrushStroke st;
+                st.radius = 0.25f; st.feather = 0.0f; st.flow = 100.0f; st.density = 100.0f; st.autoMask = autoM;
+                st.points = {{0.5f, 0.5f}};
+                c.brush.strokes = {st};
+                l.components = {c};
+                l.adjustments.dehaze = dz; l.adjustments.contrast = ct;
+                opts.layers = {l};
+                return opts;
+            };
+            for (bool displayIn : {true, false}) {
+                sony2fuji::ImageData patch(64, 64);
+                const float lv = displayIn ? 0.25f : 0.30f;
+                std::fill(patch.pixels.begin(), patch.pixels.end(), sony2fuji::RGB{lv, lv, lv});
+                sony2fuji::RenderParams pa{}, pp{};
+                pa.processingVersion = pp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                pa.basicV3 = pp.basicV3 = true; pa.displayInput = pp.displayInput = displayIn;
+                pa.intent = pp.intent = sony2fuji::RenderIntent::Final;
+                pa.atmosphereSourceWidth = pp.atmosphereSourceWidth = 32;
+                pa.atmosphereSourceHeight = pp.atmosphereSourceHeight = 32;
+                pa.localMasks = makeBrushMask(true, 0.8f, 0.5f);
+                pp.localMasks = makeBrushMask(false, 0.8f, 0.5f);
+                sony2fuji::ImageData gResA, gResP, gBandA;
+                const bool okRA = renderer.render(patch, sony2fuji::ColorSpace::sRGB, pa, 64, 64, 0u, gResA);
+                const bool okRP = renderer.render(patch, sony2fuji::ColorSpace::sRGB, pp, 64, 64, 0u, gResP);
+                sony2fuji::GlesPhotoRenderer bandR;
+                const size_t savedCap = rawlabtest::glesVmConfig().maxSsboBytes;
+                rawlabtest::glesVmConfig().maxSsboBytes = 40 * 1024u;
+                const bool okBA = bandR.render(patch, sony2fuji::ColorSpace::sRGB, pa, 64, 64, 0u, gBandA);
+                rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                const double dAuto = maxPixelDiff(gResA, gResP) * 255.0;
+                const double dBand = maxPixelDiff(gBandA, gResA) * 255.0;
+                checkPass(okRA && okRP && okBA && dAuto <= 1.0 && dBand <= 1.0,
+                    std::string("GLES 03b autoMask brush ") + (displayIn ? "Ord" : "RAW") +
+                    " autoVsPlainDN=" + std::to_string(dAuto) + " bandVsResDN=" + std::to_string(dBand));
+            }
+            // Same-layer blue sky ColorRange: sat=-1 + dehaze=+0.6
+            {
+                sony2fuji::ImageData sky(64, 64);
+                for (int y = 0; y < 64; ++y)
+                    for (int x = 0; x < 64; ++x)
+                        sky.at(x, y) = (y < 4) ? sony2fuji::RGB{0.96f, 0.96f, 0.96f}
+                            : ((y < 32) ? sony2fuji::RGB{0.10f, 0.30f, 0.78f} : sony2fuji::RGB{0.40f, 0.32f, 0.14f});
+                sony2fuji::LocalMaskStackOptions lmBoth, lmSatOnly;
+                sony2fuji::LocalMaskLayer l;
+                l.id = "sky"; l.enabled = true; l.amount = 100.0f;
+                sony2fuji::MaskComponent cr;
+                cr.id = "c"; cr.kind = sony2fuji::MaskComponentKind::ColorRange;
+                cr.colorRange = {215.0f, 0.61f, 0.89f, 60.0f, 50.0f, 60.0f, 60.0f};
+                l.components = {cr};
+                l.adjustments.saturation = -1.0f;
+                lmSatOnly.layers = {l};
+                l.adjustments.dehaze = 0.6f;
+                lmBoth.layers = {l};
+                sony2fuji::RenderParams pB{}, pS{};
+                pB.processingVersion = pS.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                pB.basicV3 = pS.basicV3 = true; pB.displayInput = pS.displayInput = true;
+                pB.intent = pS.intent = sony2fuji::RenderIntent::Final;
+                pB.localMasks = lmBoth; pS.localMasks = lmSatOnly;
+                sony2fuji::ImageData gB, gS;
+                const bool okB = renderer.render(sky, sony2fuji::ColorSpace::sRGB, pB, 64, 64, 0u, gB);
+                const bool okS = renderer.render(sky, sony2fuji::ColorSpace::sRGB, pS, 64, 64, 0u, gS);
+                const double skyDelta = std::abs(gB.at(32, 8).b - gS.at(32, 8).b) * 255.0;
+                const double gndDelta = std::abs(gB.at(32, 56).r - gS.at(32, 56).r) * 255.0;
+                checkPass(okB && okS && skyDelta > 5.0 && gndDelta <= 0.1,
+                    "GLES 03b same-layer ColorRange sat=-1 + dehaze=+0.6 skyDeltaDN=" +
+                    std::to_string(skyDelta) + " gndDeltaDN=" + std::to_string(gndDelta));
+            }
+            // 2-layer pixel-dependent ordering (resident & banded): Layer 0 +2EV -> Layer 1 LuminanceRange [0.50, 1.0] + dehaze/contrast
+            {
+                sony2fuji::ImageData dark(64, 64);
+                std::fill(dark.pixels.begin(), dark.pixels.end(), sony2fuji::RGB{0.073f, 0.073f, 0.073f});
+                sony2fuji::LocalMaskStackOptions twoL, oneL;
+                sony2fuji::LocalMaskLayer l0, l1;
+                l0.id = "l0"; l0.enabled = true; l0.inverted = true; l0.amount = 100.0f;
+                // Stage 6 non-exposure lift (since BasicV5 displayInput exposureEv runs in pre-Stage-6 DisplayV5ExpWb per 10b).
+                l0.adjustments.toneCurve.mode = sony2fuji::ToneCurveMode::Custom;
+                l0.adjustments.toneCurve.count = 3;
+                l0.adjustments.toneCurve.points[0] = {0.0, 0.0};
+                l0.adjustments.toneCurve.points[1] = {0.3, 0.75};
+                l0.adjustments.toneCurve.points[2] = {1.0, 1.0};
+                l0.adjustments.dehaze = 0.2f;
+                l1.id = "l1"; l1.enabled = true; l1.amount = 100.0f;
+                sony2fuji::MaskComponent lr;
+                lr.id = "lr"; lr.kind = sony2fuji::MaskComponentKind::LuminanceRange;
+                lr.luminanceRange = {0.50f, 1.0f, 0.02f, 0.0f};
+                l1.components = {lr}; l1.adjustments.dehaze = 0.8f; l1.adjustments.contrast = 0.8f;
+                oneL.layers = {l0}; twoL.layers = {l0, l1};
+                sony2fuji::RenderParams p1{}, p2{};
+                p1.processingVersion = p2.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                p1.basicV3 = p2.basicV3 = true; p1.displayInput = p2.displayInput = true;
+                p1.intent = p2.intent = sony2fuji::RenderIntent::Final;
+                p1.atmosphereSourceWidth = p2.atmosphereSourceWidth = 32;
+                p1.atmosphereSourceHeight = p2.atmosphereSourceHeight = 32;
+                p1.localMasks = oneL; p2.localMasks = twoL;
+                sony2fuji::ImageData g1, g2, g2Band;
+                const bool ok1 = renderer.render(dark, sony2fuji::ColorSpace::sRGB, p1, 64, 64, 0u, g1);
+                const bool ok2 = renderer.render(dark, sony2fuji::ColorSpace::sRGB, p2, 64, 64, 0u, g2);
+                sony2fuji::GlesPhotoRenderer bandR;
+                const size_t savedCap = rawlabtest::glesVmConfig().maxSsboBytes;
+                rawlabtest::glesVmConfig().maxSsboBytes = 40 * 1024u;
+                const bool ok2B = bandR.render(dark, sony2fuji::ColorSpace::sRGB, p2, 64, 64, 0u, g2Band);
+                rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                const double l1Effect = maxPixelDiff(g1, g2) * 255.0;
+                const double bandDiff = maxPixelDiff(g2, g2Band) * 255.0;
+                checkPass(ok1 && ok2 && ok2B && l1Effect > 5.0 && bandDiff <= 1.0,
+                    "GLES 03b 2-layer pixel-dependent ordering l1EffectDN=" + std::to_string(l1Effect) +
+                    " bandVsResDN=" + std::to_string(bandDiff));
+            }
+            // 04-1: BasicV5 vibrance GLES (resident + banded, sRGB + DisplayP3, Ord + RAW, + mask contrast split) & D3D11 static check.
+            {
+                sony2fuji::ImageData vImg(64, 48);
+                for (int y = 0; y < 48; ++y)
+                    for (int x = 0; x < 64; ++x)
+                        vImg.at(x, y) = sony2fuji::RGB{
+                            0.05f + 0.90f * (float(x) / 63.0f),
+                            0.05f + 0.85f * (float(y) / 47.0f),
+                            0.05f + 0.85f * (1.0f - 0.5f * (float(x) / 63.0f + float(y) / 47.0f))};
+                for (bool displayIn : {true, false}) {
+                    for (sony2fuji::ExportColorSpace ecs : {sony2fuji::ExportColorSpace::sRGB, sony2fuji::ExportColorSpace::DisplayP3}) {
+                        for (float vib : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+                            sony2fuji::RenderParams rp{};
+                            rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                            rp.basicV3 = true; rp.displayInput = displayIn; rp.exportColorSpace = ecs;
+                            rp.toneControls.vibrance = vib; rp.intent = sony2fuji::RenderIntent::Final;
+                            const bool withMaskC = (displayIn && ecs == sony2fuji::ExportColorSpace::sRGB && vib == 0.5f);
+                            if (withMaskC) {
+                                sony2fuji::LocalMaskLayer l; l.id = "mc"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                                l.adjustments.contrast = 0.4f;
+                                rp.localMasks.layers = {l};
+                            }
+                            sony2fuji::ImageData gRes;
+                            const bool okR = renderer.render(vImg, sony2fuji::ColorSpace::sRGB, rp, 64, 48, 0u, gRes);
+                            const auto tg = sony2fuji::targetGamutFromExportColorSpace(ecs);
+                            sony2fuji::ImageData cpuOut = vImg;
+                            for (auto& px : cpuOut.pixels) {
+                                const auto linTgt = (tg == sony2fuji::TargetGamut::sRGB) ? px
+                                    : sony2fuji::applyGamutMat3(px, sony2fuji::srgbToTargetMatrix(tg));
+                                if (displayIn) {
+                                    px = {sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, linTgt.r)),
+                                          sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, linTgt.g)),
+                                          sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, linTgt.b))};
+                                } else {
+                                    const auto c = sony2fuji::compressSceneGamut(linTgt, tg);
+                                    px = {sony2fuji::neutralDisplay(c.r), sony2fuji::neutralDisplay(c.g), sony2fuji::neutralDisplay(c.b)};
+                                }
+                                if (withMaskC) px = sony2fuji::basicContrastV5Color(px, 0.4f, tg);
+                                px = sony2fuji::basicVibranceV5(px, vib, tg);
+                            }
+                            const bool okC = true;
+                            const double diffDn = maxPixelDiff(gRes, cpuOut) * 255.0;
+                            checkPass(okR && okC && diffDn <= 1.0,
+                                std::string("GLES 04-1 BasicV5 vibrance ") + (displayIn ? "Ord" : "RAW") +
+                                " ecs=" + std::to_string(int(ecs)) + " vib=" + std::to_string(vib) +
+                                " maskC=" + std::to_string(int(withMaskC)) + " diffDN=" + std::to_string(diffDn));
+                            if (withMaskC) {
+                                sony2fuji::GlesPhotoRenderer bandR;
+                                const size_t savedCap = rawlabtest::glesVmConfig().maxSsboBytes;
+                                rawlabtest::glesVmConfig().maxSsboBytes = 40 * 1024u;
+                                sony2fuji::ImageData gBand;
+                                const bool okB = bandR.render(vImg, sony2fuji::ColorSpace::sRGB, rp, 64, 48, 0u, gBand);
+                                rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                                const double bDiff = maxPixelDiff(gBand, cpuOut) * 255.0;
+                                checkPass(okB && bDiff <= 1.0,
+                                    "GLES 04-1 BasicV5 vibrance+maskContrast banded diffDN=" + std::to_string(bDiff));
+                            }
+                        }
+                    }
+                }
+                const bool d3dVibOk =
+                    sony2fuji::kD3DPhotoShader.find("tcBasicVibranceV5(pixel,toneControls.z,vibranceV5A,vibranceV5B,targetGamut)") != std::string::npos &&
+                    sony2fuji::kD3DPhotoShader.find("float4 vibranceV5A;") != std::string::npos &&
+                    sony2fuji::kD3DPhotoShader.find("float4 vibranceV5B;") != std::string::npos;
+                checkPass(d3dVibOk, "D3D11 shader contains BasicV5 vibrance cbuffer and call site");
+            }
+            // 04a: GLES Preview downscale with ONLY BasicV5 mask contrast must NOT earlyResize and must match CPU <= 1 DN.
+            {
+                const int sw = 64, sh = 48, dw = 32, dh = 24;
+                sony2fuji::ImageData stripe(sw, sh);
+                for (int y = 0; y < sh; ++y)
+                    for (int x = 0; x < sw; ++x) {
+                        const float v = ((x + y) & 1) ? 0.85f : 0.02f;
+                        stripe.at(x, y) = {v, v, v};
+                    }
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.intent = sony2fuji::RenderIntent::Preview;
+                sony2fuji::LocalMaskLayer l; l.id = "mc"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                l.adjustments.contrast = 1.0f;
+                rp.localMasks.layers = {l};
+                sony2fuji::ImageData gOut;
+                const bool okG = renderer.render(stripe, sony2fuji::ColorSpace::sRGB, rp, dw, dh, 0u, gOut);
+                const auto rep = renderer.lastExecutionReport();
+                // CPU reference: full-res sRGB encode + BasicContrastV5, then bilinear resize to dw x dh.
+                sony2fuji::ImageData fullCpu = stripe;
+                for (auto& px : fullCpu.pixels) {
+                    px = {sony2fuji::encodeSrgbWorkingTrc(px.r), sony2fuji::encodeSrgbWorkingTrc(px.g), sony2fuji::encodeSrgbWorkingTrc(px.b)};
+                    px = sony2fuji::basicContrastV5Color(px, 1.0f, sony2fuji::TargetGamut::sRGB);
+                }
+                const auto cpuOut = sony2fuji::resizeAreaOrBilinearCpu(fullCpu.pixels.data(), sw, sh, uint32_t(dw), uint32_t(dh));
+                const double diffDn = maxPixelDiff(gOut, cpuOut) * 255.0;
+                checkPass(okG && diffDn <= 1.0 && rep.workWidth == uint32_t(sw) && rep.workHeight == uint32_t(sh),
+                    "GLES 04a Preview downscale mask-contrast-only disables earlyResize work=" +
+                    std::to_string(rep.workWidth) + "x" + std::to_string(rep.workHeight) +
+                    " diffCpuDN=" + std::to_string(diffDn));
+            }
+        }
+
+        // 04-2: BasicV5 texture CPU vs GLES (resident + banded, sRGB + DisplayP3, Ord + RAW,
+        // whole + 100% mask + ColorRange Stage 6 saved weights) + D3D11 static check.
+        {
+            const uint32_t tw = 96, th = 64;
+            sony2fuji::ImageData tImg(static_cast<int>(tw), static_cast<int>(th));
+            for (uint32_t y = 0; y < th; ++y) {
+                for (uint32_t x = 0; x < tw; ++x) {
+                    const float stripe = ((x % 6u) < 3u) ? 0.14f : -0.14f;
+                    const float base = (y < th / 2u) ? 0.35f : 0.25f;
+                    const float r = std::clamp((y < th / 2u ? 0.22f : 0.65f) + stripe, 0.02f, 0.95f);
+                    const float g = std::clamp(base + 0.8f * stripe, 0.02f, 0.95f);
+                    const float b = std::clamp((y < th / 2u ? 0.72f : 0.18f) + 0.5f * stripe, 0.02f, 0.95f);
+                    tImg.at(static_cast<int>(x), static_cast<int>(y)) = {r, g, b};
+                }
+            }
+            auto makeFullTexMask = [](float tv) {
+                sony2fuji::LocalMaskStackOptions ms;
+                sony2fuji::LocalMaskLayer l; l.id = "t"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                l.adjustments.texture = tv;
+                ms.layers = {l};
+                return ms;
+            };
+            auto runCpuTex = [&](const sony2fuji::ImageData& src, bool rawInput, sony2fuji::ExportColorSpace ecs,
+                                 float wholeTex, const sony2fuji::LocalMaskStackOptions& masks) {
+                const auto tg = sony2fuji::targetGamutFromExportColorSpace(ecs);
+                sony2fuji::ImageData img = src;
+                sony2fuji::LocalMaskSavedWeights sw;
+                if (masks.active()) {
+                    sony2fuji::applyLocalMasks(img, masks, {}, nullptr, true, true, nullptr, !rawInput,
+                        sony2fuji::localMasksPostLookV5ReadsColor(sony2fuji::ProcessingVersion::BasicV5, masks) ? &sw : nullptr);
+                }
+                for (auto& px : img.pixels) {
+                    if (rawInput) {
+                        px = sony2fuji::neutralDisplayFromLinearSrgb(px, true, tg);
+                    } else {
+                        const auto lt = (tg == sony2fuji::TargetGamut::sRGB) ? px
+                            : sony2fuji::applyGamutMat3(px, sony2fuji::srgbToTargetMatrix(tg));
+                        px = {sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.r)),
+                              sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.g)),
+                              sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.b))};
+                    }
+                }
+                if (wholeTex != 0.0f) sony2fuji::applyTextureV5(img, wholeTex, src.width, src.height, {}, tg, nullptr);
+                if (sony2fuji::localMasksNeedBasicV5Texture(sony2fuji::ProcessingVersion::BasicV5, masks)) {
+                    sony2fuji::applyLocalMasksPostLookTextureV5(img, masks, src.width, src.height, tg, {}, nullptr,
+                        sw.empty() ? nullptr : &sw, nullptr);
+                }
+                return img;
+            };
+            for (bool rawInput : {false, true}) {
+                for (sony2fuji::ExportColorSpace ecs : {sony2fuji::ExportColorSpace::sRGB, sony2fuji::ExportColorSpace::DisplayP3}) {
+                    for (float tv : {-0.5f, 0.5f, 1.0f}) {
+                        sony2fuji::GlesPhotoRenderer gr;
+                        sony2fuji::RenderParams rpW{};
+                        rpW.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        rpW.basicV3 = true; rpW.displayInput = !rawInput;
+                        rpW.inputType = rawInput ? sony2fuji::RenderInputType::Raw : sony2fuji::RenderInputType::DisplayBuffer;
+                        rpW.exportColorSpace = ecs; rpW.atmosphere.texture = tv;
+                        sony2fuji::ImageData gW, gM;
+                        const bool okW = gr.render(tImg, sony2fuji::ColorSpace::sRGB, rpW, tw, th, 0u, gW);
+                        const auto cW = runCpuTex(tImg, rawInput, ecs, tv, {});
+                        sony2fuji::RenderParams rpM = rpW;
+                        rpM.atmosphere.texture = 0.0f; rpM.localMasks = makeFullTexMask(tv);
+                        const bool okM = gr.render(tImg, sony2fuji::ColorSpace::sRGB, rpM, tw, th, 0u, gM);
+                        const auto cM = runCpuTex(tImg, rawInput, ecs, 0.0f, rpM.localMasks);
+                        const double dW = maxPixelDiff(gW, cW) * 255.0;
+                        const double dM = maxPixelDiff(gM, cM) * 255.0;
+                        const double dMW = maxPixelDiff(gM, gW) * 255.0;
+                        checkPass(okW && okM && dW <= 1.0 && dM <= 1.0 && dMW <= 2.0,
+                            std::string("GLES 04-2 BasicV5 texture ") + (rawInput ? "RAW" : "Ord") +
+                            " ecs=" + std::to_string(int(ecs)) + " t=" + std::to_string(tv) +
+                            " dWholeDN=" + std::to_string(dW) + " dMaskDN=" + std::to_string(dM) +
+                            " dMaskVsWholeDN=" + std::to_string(dMW));
+                    }
+                }
+            }
+            // ColorRange + Stage 6 sat=-1 + Stage 8 texture (03b saved weight preservation) in Resident & Banded.
+            {
+                sony2fuji::LocalMaskStackOptions crMasks;
+                sony2fuji::LocalMaskLayer l; l.id = "cr"; l.enabled = true; l.amount = 100.0f;
+                sony2fuji::MaskComponent c; c.id = "c"; c.kind = sony2fuji::MaskComponentKind::ColorRange;
+                c.colorRange = {215.0f, 0.61f, 0.89f, 60.0f, 50.0f, 60.0f, 60.0f};
+                l.components = {c};
+                l.adjustments.saturation = -1.0f; l.adjustments.texture = 0.9f;
+                crMasks.layers = {l};
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.localMasks = crMasks;
+                const auto cRef = runCpuTex(tImg, false, sony2fuji::ExportColorSpace::sRGB, 0.0f, crMasks);
+                sony2fuji::GlesPhotoRenderer gRes;
+                sony2fuji::ImageData oRes;
+                const bool okRes = gRes.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 0u, oRes);
+                const double dRes = maxPixelDiff(oRes, cRef) * 255.0;
+                // Multi-band test (64x160 = 122.9 KB > 100 KB SSBO cap, halo=44 -> forces genuine multi-band split).
+                const uint32_t bw = 64, bh = 160;
+                sony2fuji::ImageData bImg(static_cast<int>(bw), static_cast<int>(bh));
+                for (uint32_t y = 0; y < bh; ++y)
+                    for (uint32_t x = 0; x < bw; ++x)
+                        bImg.at(static_cast<int>(x), static_cast<int>(y)) = tImg.at(static_cast<int>(x % tw), static_cast<int>(y % th));
+                const auto cRefBand = runCpuTex(bImg, false, sony2fuji::ExportColorSpace::sRGB, 0.0f, crMasks);
+                const auto cRefBandW = runCpuTex(bImg, false, sony2fuji::ExportColorSpace::sRGB, 0.9f, {});
+                sony2fuji::GlesPhotoRenderer gBand;
+                const size_t savedCap = rawlabtest::glesVmConfig().maxSsboBytes;
+                rawlabtest::glesVmConfig().maxSsboBytes = 100u * 1024u;
+                sony2fuji::ImageData oBand, oBandW;
+                const bool okBand = gBand.render(bImg, sony2fuji::ColorSpace::sRGB, rp, bw, bh, 0u, oBand);
+                const auto repBandM = gBand.lastExecutionReport();
+                sony2fuji::RenderParams rpW = rp; rpW.localMasks = {}; rpW.atmosphere.texture = 0.9f;
+                const bool okBandW = gBand.render(bImg, sony2fuji::ColorSpace::sRGB, rpW, bw, bh, 0u, oBandW);
+                const auto repBandW = gBand.lastExecutionReport();
+                rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                const double dBand = maxPixelDiff(oBand, cRefBand) * 255.0;
+                const double dBandW = maxPixelDiff(oBandW, cRefBandW) * 255.0;
+                checkPass(okRes && okBand && okBandW &&
+                          repBandM.tier == sony2fuji::GpuExecutionTier::Banded &&
+                          repBandW.tier == sony2fuji::GpuExecutionTier::Banded &&
+                          dRes <= 1.0 && dBand <= 1.0 && dBandW <= 1.0,
+                    "GLES 04-2 BasicV5 texture ColorRange+Banded dResDN=" + std::to_string(dRes) +
+                    " dBandMaskDN=" + std::to_string(dBand) + " dBandWholeDN=" + std::to_string(dBandW));
+                // 两层都带预存权重时，同一段里连续写同一个权重缓冲，中间没有读回：不能覆盖显卡可能还在读的数据。
+                auto warm = l;
+                warm.id = "warm"; warm.components[0].colorRange.srcHue = 20.0f; warm.adjustments.texture = -0.6f;
+                rp.localMasks.layers.push_back(warm);
+                const auto cRefTwo = runCpuTex(bImg, false, sony2fuji::ExportColorSpace::sRGB, 0.0f, rp.localMasks);
+                sony2fuji::ImageData oTwo;
+                rawlabtest::glesVmConfig().maxSsboBytes = 100u * 1024u;
+                rawlabtest::glesVmStats().resetCounters();
+                const bool okTwo = gBand.render(bImg, sony2fuji::ColorSpace::sRGB, rp, bw, bh, 0u, oTwo);
+                const size_t overwrites = rawlabtest::glesVmStats().ssboInFlightOverwrites;
+                rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                const double dTwo = maxPixelDiff(oTwo, cRefTwo) * 255.0;
+                checkPass(okTwo && gBand.lastExecutionReport().tier == sony2fuji::GpuExecutionTier::Banded &&
+                          overwrites == 0 && dTwo <= 1.0,
+                    "GLES banded texture with two saved-weight masks dDN=" + std::to_string(dTwo) +
+                    " in-flight overwrites=" + std::to_string(overwrites));
+            }
+            // D3D11 static HLSL & struct layout verification for BasicV5 texture.
+            {
+                const bool hasSpatial = sony2fuji::kD3DSpatialShader.find("spTextureV5ApplyPixel") != std::string::npos &&
+                                        sony2fuji::kD3DSpatialShader.find("st == 9u") != std::string::npos;
+                const bool hasAtmo = sony2fuji::kD3DAtmoShader.find("atmoTexV5Downsample") != std::string::npos &&
+                                     sony2fuji::kD3DAtmoShader.find("atmoTexV5BoxH") != std::string::npos &&
+                                     sony2fuji::kD3DAtmoShader.find("atmoTexV5VarPrepV") != std::string::npos &&
+                                     sony2fuji::kD3DAtmoShader.find("atmoTexV5FinalH") != std::string::npos &&
+                                     sony2fuji::kD3DAtmoShader.find("atmoTexV5FinalV") != std::string::npos;
+                const bool hasMask = sony2fuji::kD3DLocalMaskShader.find("lmApplyLayerTextureV5") != std::string::npos &&
+                                     sony2fuji::kD3DLocalMaskShader.find("passMode == 10u") != std::string::npos;
+                checkPass(hasSpatial && hasAtmo && hasMask,
+                    "D3D11 shaders contain BasicV5 texture spatial/atmo/local-mask kernels and passMode 10u");
+            }
+            // 04b F1 GPU (GLES): sequentially vary exposure, contrast, saturation, clarity, dehaze,
+            // mask exposure, mask selection, crop (roiMap + geometry), and exportColorSpace -> each matches fresh <= 1 DN.
+            {
+                sony2fuji::GlesPhotoRenderer persistent;
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.intent = sony2fuji::RenderIntent::Preview;
+                rp.atmosphere.texture = 0.8f;
+
+                auto verifyGlesStep = [&](const char* label, uint32_t outW, uint32_t outH) {
+                    sony2fuji::GlesPhotoRenderer fresh;
+                    sony2fuji::ImageData oPers, oFresh;
+                    const bool ok = persistent.render(tImg, sony2fuji::ColorSpace::sRGB, rp, outW, outH, 0u, oPers) &&
+                                    fresh.render(tImg, sony2fuji::ColorSpace::sRGB, rp, outW, outH, 0u, oFresh);
+                    const double dn = ok ? (maxPixelDiff(oPers, oFresh) * 255.0) : 999.0;
+                    checkPass(ok && dn <= 1.0, std::string("04b F1 GLES ") + label + " maxDn=" + std::to_string(dn));
+                };
+
+                verifyGlesStep("base", tw, th);
+                rp.exposureEV = 0.7f; verifyGlesStep("exposure", tw, th);
+                rp.contrast = 1.35f; verifyGlesStep("contrast", tw, th);
+                rp.saturation = 1.35f; verifyGlesStep("saturation", tw, th);
+                rp.atmosphere.clarity = 0.6f; verifyGlesStep("clarity", tw, th);
+                rp.atmosphere.dehaze = 0.5f; verifyGlesStep("dehaze", tw, th);
+                sony2fuji::LocalMaskLayer ml; ml.id = "m1"; ml.enabled = true; ml.amount = 100.0f;
+                sony2fuji::MaskComponent mc; mc.id = "c1"; mc.kind = sony2fuji::MaskComponentKind::RadialGradient;
+                mc.radial = {{0.30f, 0.40f}, 0.25f, 0.25f, 0.0f, 20.0f, 50.0f};
+                ml.components = {mc}; ml.adjustments.exposureEv = 0.8f;
+                rp.localMasks.layers = {ml}; verifyGlesStep("mask_exposure", tw, th);
+                rp.localMasks.layers[0].components[0].radial.center = {0.70f, 0.60f}; verifyGlesStep("mask_selection", tw, th);
+                rp.roiMap = {96, 72, 12.0, 9.0, 64.0, 48.0}; verifyGlesStep("crop_roi", tw, th);
+                rp.roiMap = {};
+                rp.applyGeometryOnGpu = true;
+                rp.geometry.crop_x = 0.1f; rp.geometry.crop_y = 0.1f; rp.geometry.crop_width = 0.75f; rp.geometry.crop_height = 0.75f;
+                verifyGlesStep("crop_geometry", 48, 36);
+                rp.applyGeometryOnGpu = false; rp.geometry = {};
+                rp.exportColorSpace = sony2fuji::ExportColorSpace::DisplayP3; verifyGlesStep("export_p3", tw, th);
+                rp.exportColorSpace = sony2fuji::ExportColorSpace::AdobeRGB; verifyGlesStep("export_adobergb", tw, th);
+            }
+            // 04b F2 GPU (GLES): whole-texture drag alone, mask-texture drag alone, and mask-texture drag with clarity != 0
+            // build texV5Field exactly ONCE across two consecutive Preview frames (Ordinary rev=0 and RAW rev=901).
+            {
+                for (bool rawInput : {false, true}) {
+                    const uint64_t rev = rawInput ? 901u : 0u;
+                    const char* kind = rawInput ? "RAW" : "Ordinary";
+                    auto makeBase = [&]() {
+                        sony2fuji::RenderParams rp{};
+                        rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        rp.basicV3 = true; rp.displayInput = !rawInput;
+                        rp.intent = sony2fuji::RenderIntent::Preview;
+                        return rp;
+                    };
+                    // 1) Whole texture drag alone
+                    {
+                        sony2fuji::GlesPhotoRenderer g;
+                        sony2fuji::ImageData o1, o2;
+                        auto rp1 = makeBase(); rp1.atmosphere.texture = 0.4f;
+                        auto rp2 = makeBase(); rp2.atmosphere.texture = 0.8f;
+                        checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp1, tw, th, rev, o1) &&
+                                  g.render(tImg, sony2fuji::ColorSpace::sRGB, rp2, tw, th, rev, o2) &&
+                                  g.textureV5FieldBuilds() == 1 && maxPixelDiff(o1, o2) > 1e-3,
+                            std::string("04b F2 GLES ") + kind + " whole-texture drag builds=" + std::to_string(g.textureV5FieldBuilds()));
+                    }
+                    // 2) Mask texture drag alone
+                    {
+                        sony2fuji::GlesPhotoRenderer g;
+                        sony2fuji::ImageData o1, o2;
+                        auto rp1 = makeBase(); rp1.localMasks = makeFullTexMask(0.4f);
+                        auto rp2 = makeBase(); rp2.localMasks = makeFullTexMask(0.8f);
+                        checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp1, tw, th, rev, o1) &&
+                                  g.render(tImg, sony2fuji::ColorSpace::sRGB, rp2, tw, th, rev, o2) &&
+                                  g.textureV5FieldBuilds() == 1 && maxPixelDiff(o1, o2) > 1e-3,
+                            std::string("04b F2 GLES ") + kind + " mask-texture drag builds=" + std::to_string(g.textureV5FieldBuilds()));
+                    }
+                    // 3) Mask texture drag with clarity != 0
+                    {
+                        sony2fuji::GlesPhotoRenderer g;
+                        sony2fuji::ClarityField clCache{};
+                        sony2fuji::ImageData o1, o2;
+                        auto rp1 = makeBase(); rp1.atmosphere.clarity = 0.5f; rp1.localMasks = makeFullTexMask(0.4f); rp1.clarityCache = &clCache;
+                        auto rp2 = makeBase(); rp2.atmosphere.clarity = 0.5f; rp2.localMasks = makeFullTexMask(0.8f); rp2.clarityCache = &clCache;
+                        checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp1, tw, th, rev, o1) &&
+                                  g.render(tImg, sony2fuji::ColorSpace::sRGB, rp2, tw, th, rev, o2) &&
+                                  g.textureV5FieldBuilds() == 1 && clCache.builds == 1 && maxPixelDiff(o1, o2) > 1e-3,
+                            std::string("04b F2 GLES ") + kind + " clarity+mask-texture drag texBuilds=" +
+                            std::to_string(g.textureV5FieldBuilds()) + " clarityBuilds=" + std::to_string(clCache.builds));
+                    }
+                }
+            }
+            // 05/0.5 GLES: same heap address with modified precomputedDehaze/precomputedClarity content must invalidate
+            // clarityKey / texKey; zero fingerprint must disable caching for that frame.
+            {
+                sony2fuji::ImageData altImg(static_cast<int>(tw), static_cast<int>(th));
+                for (uint32_t y = 0; y < th; ++y) {
+                    for (uint32_t x = 0; x < tw; ++x) {
+                        const float u = static_cast<float>(x) / static_cast<float>(tw - 1);
+                        const float v = static_cast<float>(y) / static_cast<float>(th - 1);
+                        altImg.pixels[size_t(y) * tw + x] = sony2fuji::RGB(0.8f - 0.5f * u, 0.7f - 0.4f * v, 0.15f + 0.6f * v);
+                    }
+                }
+                sony2fuji::GlesPhotoRenderer g;
+                auto preDehaze = std::make_shared<sony2fuji::DehazeAnalysis>(
+                    sony2fuji::buildDehazeAnalysis(tImg, static_cast<int>(tw), static_cast<int>(th), sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB));
+                auto preClarity = std::make_shared<sony2fuji::ClarityField>(
+                    sony2fuji::buildClarityField(tImg, static_cast<int>(tw), static_cast<int>(th), sony2fuji::ProcessingVersion::BasicV5));
+                sony2fuji::RenderParams rp{};
+                rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                rp.basicV3 = true; rp.displayInput = true;
+                rp.intent = sony2fuji::RenderIntent::Preview;
+                rp.atmosphere.dehaze = 0.6f; rp.atmosphere.clarity = 0.5f; rp.atmosphere.texture = 0.6f;
+                rp.precomputedDehaze = preDehaze; rp.precomputedClarity = preClarity;
+                sony2fuji::ImageData o1, o2, oRef;
+                const void* const dAddr = preDehaze.get();
+                const void* const cAddr = preClarity.get();
+                checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 888u, o1) && g.textureV5FieldBuilds() == 1,
+                    "05/0.5 GLES precomputed initial build");
+                *preDehaze = sony2fuji::buildDehazeAnalysis(altImg, static_cast<int>(tw), static_cast<int>(th), sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB);
+                preDehaze->builds = 2;
+                *preClarity = sony2fuji::buildClarityField(altImg, static_cast<int>(tw), static_cast<int>(th), sony2fuji::ProcessingVersion::BasicV5);
+                preClarity->builds = 2;
+                checkPass(preDehaze.get() == dAddr && preClarity.get() == cAddr, "05/0.5 GLES same heap address");
+                checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 888u, o2) && g.textureV5FieldBuilds() == 2,
+                    "05/0.5 GLES same-address content change must rebuild texV5Field");
+                sony2fuji::GlesPhotoRenderer fresh;
+                checkPass(fresh.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 888u, oRef) && maxPixelDiff(o2, oRef) < 1e-4,
+                    "05/0.5 GLES same-address rebuild matches fresh renderer");
+                preClarity->fingerprint = 0;
+                sony2fuji::ImageData o3, o4;
+                checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 888u, o3) &&
+                          g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 888u, o4) &&
+                          g.textureV5FieldBuilds() == 4,
+                    "05/0.5 GLES zero precomputedClarity fingerprint disables cache");
+            }
+            // 07 BasicV5 clarity: Ordinary & RAW × sRGB & DisplayP3 × ±0.5/±1.0,
+            // whole/100% mask/whole+mask/2-layer mask (Resident & Banded), cache hit/invalidation, D3D11 static check.
+            {
+                auto runCpuClarity = [&](const sony2fuji::ImageData& in, bool isRaw, sony2fuji::ExportColorSpace ecs,
+                                         float wholeCl, const sony2fuji::LocalMaskStackOptions& lm) {
+                    const sony2fuji::TargetGamut tg = sony2fuji::targetGamutFromExportColorSpace(ecs);
+                    sony2fuji::ImageData cur = in;
+                    sony2fuji::LocalMaskSavedWeights savedW;
+                    if (!lm.layers.empty()) {
+                        sony2fuji::applyLocalMasks(cur, lm, sony2fuji::SubRectMap{}, nullptr, true, true, nullptr, !isRaw, &savedW);
+                    }
+                    for (auto& px : cur.pixels) {
+                        if (isRaw) {
+                            px = sony2fuji::neutralDisplayFromLinearSrgb(px, true, tg);
+                        } else {
+                            const auto lt = (tg == sony2fuji::TargetGamut::sRGB) ? px
+                                : sony2fuji::applyGamutMat3(px, sony2fuji::srgbToTargetMatrix(tg));
+                            px = {sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.r)),
+                                  sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.g)),
+                                  sony2fuji::encodeSrgbWorkingTrc(std::max(0.0f, lt.b))};
+                        }
+                    }
+                    if (wholeCl != 0.0f) {
+                        sony2fuji::applyClarity(cur, wholeCl, cur.width, cur.height, sony2fuji::ProcessingVersion::BasicV5, tg);
+                    }
+                    if (sony2fuji::localMasksNeedBasicV5Clarity(sony2fuji::ProcessingVersion::BasicV5, lm)) {
+                        const auto f = sony2fuji::buildClarityField(cur, cur.width, cur.height, sony2fuji::ProcessingVersion::BasicV5, tg);
+                        sony2fuji::applyLocalMasksPostLookClarityV5(cur, lm, f, {}, nullptr, &savedW);
+                    }
+                    return cur;
+                };
+                auto makeClMask = [](float cl) {
+                    sony2fuji::LocalMaskStackOptions lm;
+                    sony2fuji::LocalMaskLayer l; l.id = "mCl"; l.enabled = true; l.inverted = true; l.amount = 100.0f;
+                    l.adjustments.clarity = cl; lm.layers.push_back(l);
+                    return lm;
+                };
+                for (bool isRaw : {false, true}) {
+                    for (auto ecs : {sony2fuji::ExportColorSpace::sRGB, sony2fuji::ExportColorSpace::DisplayP3}) {
+                        for (float amt : {-1.0f, -0.5f, 0.5f, 1.0f}) {
+                            sony2fuji::RenderParams rw{}, rm{};
+                            rw.processingVersion = rm.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                            rw.basicV3 = rm.basicV3 = true;
+                            rw.displayInput = rm.displayInput = !isRaw;
+                            rw.exportColorSpace = rm.exportColorSpace = ecs;
+                            rw.atmosphere.clarity = amt;
+                            rm.localMasks = makeClMask(amt);
+                            sony2fuji::GlesPhotoRenderer g;
+                            sony2fuji::ImageData ow, om;
+                            const bool okW = g.render(tImg, sony2fuji::ColorSpace::sRGB, rw, tw, th, 0u, ow);
+                            const bool okM = g.render(tImg, sony2fuji::ColorSpace::sRGB, rm, tw, th, 0u, om);
+                            const auto cw = runCpuClarity(tImg, isRaw, ecs, amt, {});
+                            const auto cm = runCpuClarity(tImg, isRaw, ecs, 0.0f, rm.localMasks);
+                            const double dW = maxPixelDiff(ow, cw) * 255.0;
+                            const double dM = maxPixelDiff(om, cm) * 255.0;
+                            const double dMW = maxPixelDiff(om, ow) * 255.0;
+                            checkPass(okW && okM && dW <= 1.0 && dM <= 1.0 && dMW <= 1.0,
+                                std::string("GLES 07 BasicV5 clarity ") + (isRaw ? "RAW" : "Ord") +
+                                " ecs=" + std::to_string(int(ecs)) + " cl=" + std::to_string(amt) +
+                                " dW=" + std::to_string(dW) + " dM=" + std::to_string(dM) + " dMW=" + std::to_string(dMW));
+                        }
+                    }
+                }
+                // Whole + 2-layer masks (ColorRange Stage 6 sat=-1 + Stage 8 clarity=+0.8 + Radial clarity=-0.5), Resident & Banded.
+                {
+                    sony2fuji::LocalMaskStackOptions lm;
+                    sony2fuji::LocalMaskLayer l1; l1.id = "cr"; l1.enabled = true; l1.amount = 100.0f;
+                    sony2fuji::MaskComponent c1; c1.id = "c1"; c1.kind = sony2fuji::MaskComponentKind::ColorRange;
+                    c1.colorRange = {205.0f, 0.55f, 0.50f, 65.0f, 50.0f, 50.0f, 50.0f};
+                    l1.components = {c1}; l1.adjustments.saturation = -1.0f; l1.adjustments.clarity = 0.8f;
+                    sony2fuji::LocalMaskLayer l2; l2.id = "rad"; l2.enabled = true; l2.amount = 100.0f;
+                    sony2fuji::MaskComponent c2; c2.id = "c2"; c2.kind = sony2fuji::MaskComponentKind::RadialGradient;
+                    c2.radial = {{0.5f, 0.5f}, 0.35f, 0.35f, 0.0f, 30.0f, 50.0f};
+                    l2.components = {c2}; l2.adjustments.clarity = -0.5f;
+                    lm.layers = {l1, l2};
+                    sony2fuji::RenderParams rp{};
+                    rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    rp.basicV3 = true; rp.displayInput = true;
+                    rp.atmosphere.clarity = 0.5f; rp.localMasks = lm;
+                    const auto cRef = runCpuClarity(tImg, false, sony2fuji::ExportColorSpace::sRGB, 0.5f, lm);
+                    sony2fuji::GlesPhotoRenderer gRes, gBand;
+                    sony2fuji::ImageData oRes, oBand;
+                    const bool okRes = gRes.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 0u, oRes);
+                    // 32x448 (>384 long edge): image=168 KB > 144 KB cap -> genuine multi-band, clarity field 27x384=121.5 KB <= 144 KB.
+                    const uint32_t bw = 32, bh = 448;
+                    sony2fuji::ImageData bImg(static_cast<int>(bw), static_cast<int>(bh));
+                    for (uint32_t y = 0; y < bh; ++y)
+                        for (uint32_t x = 0; x < bw; ++x)
+                            bImg.at(static_cast<int>(x), static_cast<int>(y)) = tImg.at(static_cast<int>(x % tw), static_cast<int>(y % th));
+                    const auto cRefBand = runCpuClarity(bImg, false, sony2fuji::ExportColorSpace::sRGB, 0.5f, lm);
+                    const size_t savedCap = rawlabtest::glesVmConfig().maxSsboBytes;
+                    rawlabtest::glesVmConfig().maxSsboBytes = 144u * 1024u;
+                    sony2fuji::RenderParams rpBand = rp;
+                    rpBand.atmosphereSourceWidth = 32; rpBand.atmosphereSourceHeight = 32;
+                    const bool okBand = gBand.render(bImg, sony2fuji::ColorSpace::sRGB, rpBand, bw, bh, 0u, oBand);
+                    const auto repBand = gBand.lastExecutionReport();
+                    rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                    const double dRes = maxPixelDiff(oRes, cRef) * 255.0;
+                    const double dBand = maxPixelDiff(oBand, cRefBand) * 255.0;
+                    checkPass(okRes && okBand && repBand.tier == sony2fuji::GpuExecutionTier::Banded && dRes <= 1.0 && dBand <= 1.0,
+                        "GLES 07 BasicV5 clarity whole+2-layer masks dRes=" + std::to_string(dRes) +
+                        " dBand=" + std::to_string(dBand));
+                }
+                // GLES clarity cache hit on drag (builds == 1) and rebuild on exposure / gamut / version change.
+                {
+                    sony2fuji::GlesPhotoRenderer g;
+                    sony2fuji::ClarityField cache;
+                    sony2fuji::RenderParams rp{};
+                    rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    rp.basicV3 = true; rp.displayInput = true;
+                    rp.intent = sony2fuji::RenderIntent::Preview;
+                    rp.atmosphere.clarity = 0.4f;
+                    rp.clarityCache = &cache;
+                    sony2fuji::ImageData o1, o2, o3, o4;
+                    checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 901u, o1) && cache.builds == 1,
+                        "GLES 07 clarity cache initial build=1");
+                    rp.atmosphere.clarity = -0.8f;
+                    checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 901u, o2) && cache.builds == 1 && maxPixelDiff(o1, o2) > 1e-3,
+                        "GLES 07 clarity drag hits cache (builds=" + std::to_string(cache.builds) + ")");
+                    rp.exposureEV = 0.5f;
+                    checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 901u, o3) && cache.builds == 2,
+                        "GLES 07 exposure change rebuilds clarity cache (builds=" + std::to_string(cache.builds) + ")");
+                    rp.exportColorSpace = sony2fuji::ExportColorSpace::DisplayP3;
+                    checkPass(g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 901u, o4) && cache.builds == 3,
+                        "GLES 07 gamut change rebuilds clarity cache (builds=" + std::to_string(cache.builds) + ")");
+                }
+                // GLES 07b: simultaneous whole clarity (0.4) + mask clarity (0.5) independent GPU/CPU cache slots,
+                // compact single-buffer single-map readback, and mKey mixing precomputedClarity.
+                {
+                    sony2fuji::GlesPhotoRenderer g;
+                    sony2fuji::ClarityField wholeCache, maskCache;
+                    sony2fuji::RenderParams rp{};
+                    rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    rp.basicV3 = true; rp.displayInput = true;
+                    rp.intent = sony2fuji::RenderIntent::Preview;
+                    rp.atmosphere.clarity = 0.4f;
+                    rp.clarityCache = &wholeCache;
+                    rp.maskClarityCache = &maskCache;
+                    auto makeRadialMask = [](float cl) {
+                        sony2fuji::LocalMaskStackOptions lm;
+                        sony2fuji::LocalMaskLayer l; l.id = "m07b"; l.enabled = true; l.amount = 100.0f;
+                        sony2fuji::MaskComponent c; c.id = "c07b"; c.kind = sony2fuji::MaskComponentKind::RadialGradient;
+                        c.radial = {{0.5f, 0.5f}, 0.4f, 0.4f, 0.0f, 30.0f, 50.0f};
+                        l.components = {c}; l.adjustments.clarity = cl;
+                        lm.layers = {l};
+                        return lm;
+                    };
+                    rp.localMasks = makeRadialMask(0.5f);
+                    sony2fuji::ImageData o1, o2, o3, o4, o5, o6, o7;
+                    const bool ok1 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o1);
+                    const uint64_t rb1 = g.readbackCount();
+                    const size_t ws1 = g.workspaceBytes();
+                    // Compact single-map readback: 1 whole smallLE + 1 mask smallLE + 1 final output = 3 readbacks.
+                    checkPass(ok1 && wholeCache.builds == 1 && maskCache.builds == 1 && rb1 == 3 && ws1 > 0,
+                        "GLES 07b whole+mask initial builds=(1,1) compact rb=3 got=(" +
+                        std::to_string(wholeCache.builds) + "," + std::to_string(maskCache.builds) +
+                        ") rb=" + std::to_string(rb1) + " ws=" + std::to_string(ws1));
+                    // Drag mask clarity (+0.5 -> +0.85 -> -0.6): 0 field rebuilds, 0 clarity readbacks (only 1 output readback).
+                    rp.localMasks = makeRadialMask(0.85f);
+                    const bool ok2 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o2);
+                    const uint64_t rb2 = g.readbackCount();
+                    const auto cRef2 = runCpuClarity(tImg, false, sony2fuji::ExportColorSpace::sRGB, 0.4f, rp.localMasks);
+                    checkPass(ok2 && wholeCache.builds == 1 && maskCache.builds == 1 && (rb2 - rb1) == 1 &&
+                              maxPixelDiff(o1, o2) > 1e-3 && maxPixelDiff(o2, cRef2) * 255.0 <= 1.0,
+                        "GLES 07b mask clarity drag +0.85 hits both slots (0 clarity readbacks, dRb=" +
+                        std::to_string(rb2 - rb1) + ")");
+                    rp.localMasks = makeRadialMask(-0.6f);
+                    const bool ok3 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o3);
+                    const uint64_t rb3 = g.readbackCount();
+                    checkPass(ok3 && wholeCache.builds == 1 && maskCache.builds == 1 && (rb3 - rb2) == 1 &&
+                              maxPixelDiff(o2, o3) > 1e-3,
+                        "GLES 07b mask clarity drag -0.6 hits both slots (dRb=" + std::to_string(rb3 - rb2) + ")");
+                    // Drag whole clarity (0.4 -> 0.8): whole slot hits (0 whole readbacks), mask slot rebuilds (+1 readback +1 output = 2).
+                    rp.atmosphere.clarity = 0.8f;
+                    const bool ok4 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o4);
+                    const uint64_t rb4 = g.readbackCount();
+                    const auto cRef4 = runCpuClarity(tImg, false, sony2fuji::ExportColorSpace::sRGB, 0.8f, rp.localMasks);
+                    checkPass(ok4 && wholeCache.builds == 1 && maskCache.builds == 2 && (rb4 - rb3) == 2 &&
+                              maxPixelDiff(o4, cRef4) * 255.0 <= 1.0,
+                        "GLES 07b whole clarity drag keeps whole=1, rebuilds mask=2 (dRb=" + std::to_string(rb4 - rb3) + ")");
+                    // Subsequent mask drag at whole=0.8 hits both slots (0 clarity readbacks).
+                    rp.localMasks = makeRadialMask(0.7f);
+                    const bool ok5 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o5);
+                    const uint64_t rb5 = g.readbackCount();
+                    checkPass(ok5 && wholeCache.builds == 1 && maskCache.builds == 2 && (rb5 - rb4) == 1,
+                        "GLES 07b mask drag at whole=0.8 hits both slots (dRb=" + std::to_string(rb5 - rb4) + ")");
+                    // Gamut change rebuilds both slots.
+                    rp.exportColorSpace = sony2fuji::ExportColorSpace::DisplayP3;
+                    const bool ok6 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 910u, o6);
+                    checkPass(ok6 && wholeCache.builds == 2 && maskCache.builds == 3,
+                        "GLES 07b gamut change rebuilds both slots (" +
+                        std::to_string(wholeCache.builds) + "," + std::to_string(maskCache.builds) + ")");
+                    // Photo switch (different sourceRevision) rebuilds both slots.
+                    const bool ok7 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rp, tw, th, 911u, o7);
+                    checkPass(ok7 && wholeCache.builds == 3 && maskCache.builds == 4,
+                        "GLES 07b source change rebuilds both slots (" +
+                        std::to_string(wholeCache.builds) + "," + std::to_string(maskCache.builds) + ")");
+                    // Release workspace clears maskClarityFieldCap and resets workspaceBytes to 0.
+                    g.releaseWorkspace();
+                    checkPass(g.workspaceBytes() == 0,
+                        "GLES 07b releaseWorkspace frees maskClarityFieldBuf (ws=" + std::to_string(g.workspaceBytes()) + ")");
+                    // 07b-4: mKey mixes precomputedClarity identity hash when only precomputedClarity is supplied.
+                    {
+                        auto preA = std::make_shared<sony2fuji::ClarityField>(wholeCache);
+                        preA->fingerprint = 0x1111222233334444ull;
+                        auto preB = std::make_shared<sony2fuji::ClarityField>(wholeCache);
+                        preB->fingerprint = 0x5555666677778888ull;
+                        sony2fuji::ClarityField mPreCache;
+                        sony2fuji::RenderParams rpPre = rp;
+                        rpPre.exportColorSpace = sony2fuji::ExportColorSpace::sRGB;
+                        rpPre.clarityCache = nullptr;
+                        rpPre.maskClarityCache = &mPreCache;
+                        rpPre.precomputedClarity = preA;
+                        rpPre.precomputedMaskClarity.reset();
+                        sony2fuji::ImageData pOut1, pOut2;
+                        const bool okP1 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rpPre, tw, th, 912u, pOut1);
+                        rpPre.precomputedClarity = preB;
+                        const bool okP2 = g.render(tImg, sony2fuji::ColorSpace::sRGB, rpPre, tw, th, 912u, pOut2);
+                        checkPass(okP1 && okP2 && mPreCache.builds == 2,
+                            "GLES 07b-4 mKey mixes precomputedClarity (builds=" + std::to_string(mPreCache.builds) + ")");
+                    }
+                }
+                // D3D11 static HLSL & struct layout verification for BasicV5 clarity.
+                {
+                    static_assert(sizeof(sony2fuji::SpatialGpuParams) == 240, "SpatialGpuParams layout unchanged");
+                    const bool hasSpatial = sony2fuji::kD3DSpatialShader.find("spClarityV5Eval") != std::string::npos &&
+                                            sony2fuji::kD3DSpatialShader.find("spV5ProPhotoEffect") != std::string::npos;
+                    const bool hasAtmo = sony2fuji::kD3DAtmoShader.find("atmoClarityV5Luma") != std::string::npos &&
+                                         sony2fuji::kD3DAtmoShader.find("atmoClarityV5LogL") != std::string::npos &&
+                                         sony2fuji::kD3DAtmoShader.find("(atBasicV3 & 4u)") != std::string::npos;
+                    const bool hasMask = sony2fuji::kD3DLocalMaskShader.find("lmApplyLayerClarityV5") != std::string::npos &&
+                                         sony2fuji::kD3DLocalMaskShader.find("passMode == 11u") != std::string::npos;
+                    checkPass(hasSpatial && hasAtmo && hasMask,
+                        "D3D11 shaders contain BasicV5 clarity spatial/atmo/local-mask kernels and passMode 11u");
+                }
+                // GLES 08: BasicV5 continuous area-average downscale (Resident, Banded, Simple cache v4<->v5, single-axis, D3D11 static).
+                {
+                    sony2fuji::ImageData cb(256, 256);
+                    for (int y = 0; y < 256; ++y)
+                        for (int x = 0; x < 256; ++x) {
+                            const float v = ((x + y) & 1) ? 1.0f : 0.0f;
+                            cb.at(x, y) = {v, v, v};
+                        }
+                    sony2fuji::RenderParams rp{};
+                    rp.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    rp.basicV3 = true; rp.displayInput = true;
+                    rp.intent = sony2fuji::RenderIntent::Final;
+                    sony2fuji::GlesPhotoRenderer gRes, gBand;
+                    sony2fuji::ImageData oRes, oBand;
+                    const size_t dstBytes48 = size_t(48u) * 48u * sizeof(sony2fuji::RGB);
+                    const size_t srcBytes256 = cb.pixels.size() * sizeof(sony2fuji::RGB);
+                    rawlabtest::glesVmStats().resetCounters();
+                    const bool okRes = gRes.render(cb, sony2fuji::ColorSpace::sRGB, rp, 48u, 48u, 920u, oRes);
+                    const size_t resMapRead = rawlabtest::glesVmStats().totalMapReadBytes;
+                    const size_t resUploadBytes = rawlabtest::glesVmStats().totalBufferSubDataBytes;
+                    checkPass(okRes && gRes.lastExecutionReport().tier == sony2fuji::GpuExecutionTier::Resident &&
+                        gRes.readbackCount() == 1 && resMapRead == dstBytes48 && resUploadBytes <= srcBytes256 + 16384u,
+                        "GLES 08b BasicV5 Final shrink uses Resident path with 0 full-res host readback (tier=" +
+                        std::to_string(int(gRes.lastExecutionReport().tier)) + " rb=" + std::to_string(gRes.readbackCount()) +
+                        " mapRead=" + std::to_string(resMapRead) + " upload=" + std::to_string(resUploadBytes) + ")");
+                    const size_t savedCap = rawlabtest::glesVmConfig().maxSsboBytes;
+                    rawlabtest::glesVmConfig().maxSsboBytes = 96u * 1024u;
+                    rawlabtest::glesVmStats().resetCounters();
+                    const bool okBand = gBand.render(cb, sony2fuji::ColorSpace::sRGB, rp, 48u, 48u, 920u, oBand);
+                    const size_t bandMapRead256 = rawlabtest::glesVmStats().totalMapReadBytes;
+                    const size_t bandMaxBuf256 = rawlabtest::glesVmStats().maxBufferDataBytes;
+                    const size_t bandUpload256 = rawlabtest::glesVmStats().totalBufferSubDataBytes;
+                    // Larger source (512x256 -> 48x48) must keep total readback bytes constant == dstBytes48 (independent of source size).
+                    sony2fuji::ImageData cb512(512, 256);
+                    for (int y = 0; y < 256; ++y)
+                        for (int x = 0; x < 512; ++x) {
+                            const float v = ((x + y) & 1) ? 1.0f : 0.0f;
+                            cb512.at(x, y) = {v, v, v};
+                        }
+                    sony2fuji::ImageData oBand512;
+                    rawlabtest::glesVmStats().resetCounters();
+                    const bool okBand512 = gBand.render(cb512, sony2fuji::ColorSpace::sRGB, rp, 48u, 48u, 922u, oBand512);
+                    const size_t bandMapRead512 = rawlabtest::glesVmStats().totalMapReadBytes;
+                    const size_t bandMaxBuf512 = rawlabtest::glesVmStats().maxBufferDataBytes;
+                    rawlabtest::glesVmConfig().maxSsboBytes = savedCap;
+                    const auto cpuRef = sony2fuji::resizeAreaOrBilinearCpu(cb.pixels.data(), cb.width, cb.height, 48u, 48u);
+                    const double dRes = maxPixelDiff(oRes, cpuRef) * 255.0;
+                    const double dBand = maxPixelDiff(oBand, cpuRef) * 255.0;
+                    const double dResBand = maxPixelDiff(oRes, oBand) * 255.0;
+                    double errHalf = 0.0;
+                    for (const auto& p : oRes.pixels) errHalf = std::max(errHalf, std::abs(double(p.r) - 0.5));
+                    checkPass(okRes && okBand && okBand512 && dRes <= 1.0 && dBand <= 1.0 && dResBand <= 1.0 && errHalf <= 0.02,
+                        "GLES 08 BasicV5 checkerboard Final dRes=" + std::to_string(dRes) +
+                        " dBand=" + std::to_string(dBand) + " dResBand=" + std::to_string(dResBand) + " errHalf=" + std::to_string(errHalf));
+                    checkPass(bandMapRead256 == dstBytes48 && bandMapRead512 == dstBytes48 &&
+                        bandMaxBuf256 <= 96u * 1024u && bandMaxBuf512 <= 96u * 1024u &&
+                        bandUpload256 < srcBytes256 * 3u / 2u,
+                        "GLES 08b Banded BasicV5 Final shrink reads only output rows (read256=" +
+                        std::to_string(bandMapRead256) + " read512=" + std::to_string(bandMapRead512) +
+                        " dst=" + std::to_string(dstBytes48) + " upload256=" + std::to_string(bandUpload256) +
+                        " maxBuf=" + std::to_string(std::max(bandMaxBuf256, bandMaxBuf512)) + ")");
+                    // Single-axis shrink & non-integer shrink on synthetic pattern.
+                    const auto tEnc = runCpuClarity(tImg, false, sony2fuji::ExportColorSpace::sRGB, 0.0f, {});
+                    const struct { uint32_t dw, dh; const char* name; } cases[] = {
+                        {53u, 41u, "non-integer"}, {43u, th, "shrink X only"}, {tw, 43u, "shrink Y only"}
+                    };
+                    for (const auto& c : cases) {
+                        sony2fuji::ImageData out;
+                        const bool ok = gRes.render(tImg, sony2fuji::ColorSpace::sRGB, rp, c.dw, c.dh, 0u, out);
+                        const auto ref = sony2fuji::resizeAreaOrBilinearCpu(tEnc.pixels.data(), tEnc.width, tEnc.height, c.dw, c.dh);
+                        const double d = maxPixelDiff(out, ref) * 255.0;
+                        checkPass(ok && d <= 1.0, std::string("GLES 08 BasicV5 ") + c.name + " dDN=" + std::to_string(d));
+                    }
+                    // Simple PreviewResized cache invalidates cleanly on v4 <-> v5 switch with same sourceRevision.
+                    sony2fuji::GlesPhotoRenderer gSimple;
+                    sony2fuji::RenderParams rpP{};
+                    rpP.basicV3 = true; rpP.displayInput = true;
+                    rpP.intent = sony2fuji::RenderIntent::Preview;
+                    rpP.processingVersion = sony2fuji::ProcessingVersion::FrontEndV4;
+                    sony2fuji::ImageData oV4, oV5, oV5Fresh;
+                    const bool ok4 = gSimple.render(cb, sony2fuji::ColorSpace::sRGB, rpP, 48u, 48u, 921u, oV4);
+                    rpP.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                    const bool ok5 = gSimple.render(cb, sony2fuji::ColorSpace::sRGB, rpP, 48u, 48u, 921u, oV5);
+                    sony2fuji::GlesPhotoRenderer gFresh5;
+                    const bool ok5f = gFresh5.render(cb, sony2fuji::ColorSpace::sRGB, rpP, 48u, 48u, 921u, oV5Fresh);
+                    checkPass(ok4 && ok5 && ok5f && maxPixelDiff(oV5, oV5Fresh) * 255.0 <= 1e-3 && maxPixelDiff(oV4, oV5) * 255.0 > 50.0,
+                        "GLES 08 PreviewResized cache invalidates on v4->v5 switch");
+                    // D3D11 static check for BasicV5 area downscale in kD3DPhotoShader.
+                    const bool hasD3dArea = sony2fuji::kD3DPhotoShader.find("resizeAreaV5") != std::string::npos &&
+                                            sony2fuji::kD3DPhotoShader.find("contrastV5.x != 0.0") != std::string::npos;
+                    checkPass(hasD3dArea, "D3D11 photo shader contains BasicV5 resizeAreaV5 gated by contrastV5.x");
+
+                    // 10: BasicV5 display-input exposure, temperature, tint & local masks GLES VM pixel parity (resident & banded).
+                    {
+                        auto src10 = makeColorfulTestImage(64, 64);
+                        auto srgbEnc10 = [](float v) {
+                            return (v <= 0.0031308f) ? (v * 12.92f) : (1.055f * std::pow(std::max(v, 0.0f), 1.0f / 2.4f) - 0.055f);
+                        };
+                        auto runCpu10 = [&](const sony2fuji::RenderParams& p) {
+                            sony2fuji::ImageData img = src10;
+                            if (p.displayV5ExpWb.active) {
+                                for (auto& px : img.pixels) px = sony2fuji::applyDisplayV5ExposureWb(px, p.displayV5ExpWb);
+                            }
+                            if (p.basicTone.active() && p.basicToneField) {
+                                sony2fuji::applyBasicToneV3WithField(img, p.basicTone, *p.basicToneField, {},
+                                    sony2fuji::ProcessingVersion::BasicV5, false);
+                            }
+                            if (p.localMasks.active()) {
+                                sony2fuji::applyLocalMasks(img, p.localMasks, true, true, p.basicToneField.get(), true);
+                            }
+                            for (auto& px : img.pixels) {
+                                px = {srgbEnc10(px.r), srgbEnc10(px.g), srgbEnc10(px.b)};
+                            }
+                            return img;
+                        };
+                        auto clampDiffDn10 = [](const sony2fuji::ImageData& a, const sony2fuji::ImageData& b) {
+                            if (a.pixels.size() != b.pixels.size() || a.pixels.empty()) return 999.0;
+                            double worst = 0.0;
+                            for (size_t i = 0; i < a.pixels.size(); ++i) {
+                                worst = std::max(worst, double(std::abs(std::clamp(a.pixels[i].r, 0.0f, 1.0f) - std::clamp(b.pixels[i].r, 0.0f, 1.0f))) * 255.0);
+                                worst = std::max(worst, double(std::abs(std::clamp(a.pixels[i].g, 0.0f, 1.0f) - std::clamp(b.pixels[i].g, 0.0f, 1.0f))) * 255.0);
+                                worst = std::max(worst, double(std::abs(std::clamp(a.pixels[i].b, 0.0f, 1.0f) - std::clamp(b.pixels[i].b, 0.0f, 1.0f))) * 255.0);
+                            }
+                            return worst;
+                        };
+                        sony2fuji::RenderParams p10{};
+                        p10.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                        p10.displayInput = true;
+                        p10.basicV3 = true;
+                        p10.intent = sony2fuji::RenderIntent::Final;
+                        p10.displayV5ExpWb = sony2fuji::makeDisplayV5ExposureWbParams(
+                            true, sony2fuji::ProcessingVersion::BasicV5, true,
+                            sony2fuji::displayV5KelvinFromTempSlider(55.0), -35.0f, 1.25f, 1.0f, {1, 1, 1});
+                        p10.basicTone = {1.0f, 0.5f}; // highlights=-100 (negated), shadows=+50
+                        auto postFn = +[](const sony2fuji::RGB& px, const void* ctx) -> sony2fuji::RGB {
+                            return sony2fuji::applyDisplayV5ExposureWb(px, *static_cast<const sony2fuji::DisplayV5ExposureWbParams*>(ctx));
+                        };
+                        const sony2fuji::ColorConverter::Matrix3x3 idM{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+                        auto field10 = std::make_shared<sony2fuji::BasicToneV3Field>(sony2fuji::buildBasicToneV3Field(
+                            src10.pixels.data(), src10.width, src10.height, idM, {1, 1, 1}, postFn, &p10.displayV5ExpWb,
+                            src10.width, src10.height, sony2fuji::basicToneFieldVarianceEps(sony2fuji::ProcessingVersion::BasicV5), false));
+                        p10.basicToneField = field10;
+                        p10.basicToneGuideQuantiles = field10->guideQuantiles;
+
+                        sony2fuji::GlesPhotoRenderer g10;
+                        sony2fuji::ImageData gOut, gBandOut;
+                        const bool ok10 = g10.render(src10, sony2fuji::ColorSpace::sRGB, p10, 64u, 64u, 1001u, gOut);
+                        const auto cOut = runCpu10(p10);
+                        checkPass(ok10 && clampDiffDn10(gOut, cOut) <= 1.0,
+                            "GLES 10 display-v5 exp+WB+HS resident maxDN=" + std::to_string(clampDiffDn10(gOut, cOut)));
+
+                        // 2-layer stacked local masks (exposure + WB) resident & banded
+                        sony2fuji::RenderParams pm10 = p10;
+                        pm10.basicTone = {}; pm10.basicToneField.reset(); pm10.basicToneGuideQuantiles = {};
+                        sony2fuji::LocalMaskLayer ml1{}, ml2{};
+                        ml1.id = "gm1"; ml1.enabled = true; ml1.inverted = true; ml1.amount = 70.0f;
+                        ml1.adjustments.exposureEv = 1.0f; ml1.adjustments.temperature = 40.0f; ml1.adjustments.tint = -25.0f;
+                        ml2.id = "gm2"; ml2.enabled = true; ml2.amount = 80.0f;
+                        sony2fuji::MaskComponent mc2{}; mc2.id = "gmc2"; mc2.kind = sony2fuji::MaskComponentKind::LinearGradient;
+                        mc2.linear = {{0.1f, 0.2f}, {0.9f, 0.8f}, 50.0f};
+                        ml2.components = {mc2}; ml2.adjustments.exposureEv = -0.6f; ml2.adjustments.temperature = -30.0f; ml2.adjustments.tint = 35.0f;
+                        pm10.localMasks.layers = {ml1, ml2};
+                        const auto cmOut = runCpu10(pm10);
+                        const bool okM = g10.render(src10, sony2fuji::ColorSpace::sRGB, pm10, 64u, 64u, 1002u, gOut);
+                        const auto savedCfg10 = rawlabtest::glesVmConfig();
+                        rawlabtest::glesVmConfig().maxSsboBytes = 40u * 1024u;
+                        sony2fuji::GlesPhotoRenderer g10Band;
+                        const bool okMB = g10Band.render(src10, sony2fuji::ColorSpace::sRGB, pm10, 64u, 64u, 0u, gBandOut);
+                        const auto rep10Band = g10Band.lastExecutionReport();
+                        rawlabtest::glesVmConfig() = savedCfg10;
+                        checkPass(okM && okMB && rep10Band.tier == sony2fuji::GpuExecutionTier::Banded &&
+                            clampDiffDn10(gOut, cmOut) <= 1.0 && clampDiffDn10(gBandOut, cmOut) <= 1.0,
+                            "GLES 10 2-layer local mask exp+WB resDN=" + std::to_string(clampDiffDn10(gOut, cmOut)) +
+                            " bandDN=" + std::to_string(clampDiffDn10(gBandOut, cmOut)));
+
+                        // 10b-1: GLES pre-exposure saved mask weights (non-spatial, autoMask, cross-layer, and SpatialBlend).
+                        auto checkGles10b = [&](const char* label, const sony2fuji::LocalMaskStackOptions& lm, bool needField = false) {
+                            sony2fuji::RenderParams rp10b = p10;
+                            rp10b.displayV5ExpWb = {};
+                            rp10b.basicTone = {};
+                            rp10b.basicToneField = needField ? field10 : nullptr;
+                            rp10b.basicToneGuideQuantiles = needField ? field10->guideQuantiles : sony2fuji::BasicToneGuideQuantiles{};
+                            rp10b.localMasks = lm;
+                            const auto cRef = runCpu10(rp10b);
+                            sony2fuji::ImageData oRes, oBand;
+                            sony2fuji::GlesPhotoRenderer gRes, gBand;
+                            const bool okR = gRes.render(src10, sony2fuji::ColorSpace::sRGB, rp10b, 64u, 64u, 1010u, oRes);
+                            const auto sc = rawlabtest::glesVmConfig();
+                            rawlabtest::glesVmConfig().maxSsboBytes = 40u * 1024u;
+                            const bool okB = gBand.render(src10, sony2fuji::ColorSpace::sRGB, rp10b, 64u, 64u, 0u, oBand);
+                            const auto rb = gBand.lastExecutionReport();
+                            rawlabtest::glesVmConfig() = sc;
+                            const double dR = clampDiffDn10(oRes, cRef);
+                            const double dB = clampDiffDn10(oBand, cRef);
+                            checkPass(okR && okB && rb.tier == sony2fuji::GpuExecutionTier::Banded && dR <= 1.0 && dB <= 1.0,
+                                std::string("GLES 10b ") + label + " resDN=" + std::to_string(dR) + " bandDN=" + std::to_string(dB));
+                        };
+                        {
+                            sony2fuji::MaskComponent lum{};
+                            lum.id = "glum"; lum.enabled = true; lum.kind = sony2fuji::MaskComponentKind::LuminanceRange;
+                            lum.luminanceRange = {0.0f, 0.35f, 0.03f, 0.03f};
+                            sony2fuji::LocalMaskLayer la{}; la.id = "gla"; la.enabled = true; la.amount = 100.0f;
+                            la.components = {lum}; la.adjustments.exposureEv = 1.5f; la.adjustments.saturation = -1.0f;
+                            sony2fuji::LocalMaskStackOptions stA; stA.layers = {la};
+                            checkGles10b("luma+exp+sat", stA);
+
+                            sony2fuji::LocalMaskLayer lb{}; lb.id = "glb"; lb.enabled = true; lb.amount = 100.0f;
+                            sony2fuji::MaskComponent bc{}; bc.id = "gbc"; bc.enabled = true; bc.kind = sony2fuji::MaskComponentKind::Brush;
+                            sony2fuji::BrushStroke bs{}; bs.radius = 0.25f; bs.feather = 20.0f; bs.autoMask = true; bs.points = {{0.5f, 0.5f}};
+                            bc.brush.strokes = {bs}; lb.components = {bc}; lb.adjustments.exposureEv = 2.0f; lb.adjustments.highlights = -0.8f;
+                            sony2fuji::LocalMaskStackOptions stB; stB.layers = {lb};
+                            checkGles10b("autoMask+exp+hl", stB, true);
+
+                            sony2fuji::LocalMaskLayer lc0{}; lc0.id = "glc0"; lc0.enabled = true; lc0.amount = 100.0f;
+                            lc0.components = {lum}; lc0.adjustments.saturation = -1.0f;
+                            sony2fuji::LocalMaskLayer lc1{}; lc1.id = "glc1"; lc1.enabled = true; lc1.inverted = true; lc1.amount = 100.0f;
+                            lc1.adjustments.exposureEv = -1.5f;
+                            sony2fuji::LocalMaskStackOptions stC; stC.layers = {lc0, lc1};
+                            checkGles10b("L0-luma-sat+L1-exp", stC);
+
+                            sony2fuji::LocalMaskLayer ld = la; ld.id = "gld";
+                            ld.adjustments.saturation = 0.0f; ld.adjustments.denoise = 0.8f; ld.adjustments.sharpening = 0.6f;
+                            sony2fuji::LocalMaskStackOptions stD; stD.layers = {ld};
+                            checkGles10b("luma+exp+SpatialBlend", stD);
+                        }
+
+                        // 10b-5: GLES saturated yellow + EV=-1, temp=+30, tint=-25 + mask/whole clarity +0.4:
+                        // CPU == GLES (resident & banded) <= 1 DN, and full mask clarity == whole clarity.
+                        {
+                            sony2fuji::ImageData yImg(64, 64);
+                            auto srgbDec = [](float u) {
+                                return (u <= 0.04045f) ? (u / 12.92f) : std::pow((u + 0.055f) / 1.055f, 2.4f);
+                            };
+                            const sony2fuji::RGB yCol(srgbDec(250.0f / 255.0f), srgbDec(235.0f / 255.0f), srgbDec(5.0f / 255.0f));
+                            const sony2fuji::RGB bCol(srgbDec(60.0f / 255.0f), srgbDec(55.0f / 255.0f), srgbDec(50.0f / 255.0f));
+                            for (int y = 0; y < 64; ++y)
+                                for (int x = 0; x < 64; ++x)
+                                    yImg.at(x, y) = (x >= 14 && x < 50 && y >= 14 && y < 50) ? yCol : bCol;
+
+                            sony2fuji::RenderParams rpW{};
+                            rpW.processingVersion = sony2fuji::ProcessingVersion::BasicV5;
+                            rpW.displayInput = true; rpW.basicV3 = true; rpW.intent = sony2fuji::RenderIntent::Final;
+                            rpW.displayV5ExpWb = sony2fuji::makeDisplayV5ExposureWbParams(
+                                true, sony2fuji::ProcessingVersion::BasicV5, true,
+                                sony2fuji::displayV5KelvinFromTempSlider(30.0), -25.0f, -1.0f, 1.0f, {1, 1, 1});
+                            sony2fuji::RenderParams rpM = rpW;
+                            rpW.atmosphere.clarity = 0.4f;
+                            sony2fuji::LocalMaskLayer lm5{};
+                            lm5.id = "gcl5"; lm5.enabled = true; lm5.inverted = true; lm5.amount = 100.0f;
+                            lm5.adjustments.clarity = 0.4f;
+                            rpM.localMasks.layers = {lm5};
+
+                            // 32x448 (>384 long edge): image=168 KB > 144 KB cap -> genuine multi-band, clarity field 27x384=121.5 KB <= 144 KB.
+                            const uint32_t bw5 = 32, bh5 = 448;
+                            sony2fuji::ImageData yBand(static_cast<int>(bw5), static_cast<int>(bh5));
+                            for (uint32_t y = 0; y < bh5; ++y)
+                                for (uint32_t x = 0; x < bw5; ++x)
+                                    yBand.at(int(x), int(y)) = (x >= 6 && x < 26 && y >= 80 && y < 368) ? yCol : bCol;
+                            auto runCpuClarityImg = [&](const sony2fuji::ImageData& src, const sony2fuji::RenderParams& p, int aw, int ah) {
+                                sony2fuji::ImageData img = src;
+                                for (auto& px : img.pixels) px = sony2fuji::applyDisplayV5ExposureWb(px, p.displayV5ExpWb);
+                                for (auto& px : img.pixels) px = {srgbEnc10(px.r), srgbEnc10(px.g), srgbEnc10(px.b)};
+                                const auto cf = sony2fuji::buildClarityField(img, aw, ah,
+                                    sony2fuji::ProcessingVersion::BasicV5, sony2fuji::TargetGamut::sRGB);
+                                if (p.atmosphere.clarity != 0.0f) sony2fuji::applyClarityWithField(img, p.atmosphere.clarity, cf, {});
+                                if (p.localMasks.active()) sony2fuji::applyLocalMasksPostLookClarityV5(img, p.localMasks, cf, {}, nullptr, nullptr);
+                                return img;
+                            };
+                            const auto cW = runCpuClarityImg(yImg, rpW, 64, 64);
+                            const auto cM = runCpuClarityImg(yImg, rpM, 64, 64);
+                            sony2fuji::GlesPhotoRenderer gResW, gResM, gBandW, gBandM;
+                            sony2fuji::ImageData oResW, oResM, oBandW, oBandM;
+                            const bool okRW = gResW.render(yImg, sony2fuji::ColorSpace::sRGB, rpW, 64u, 64u, 0u, oResW);
+                            const bool okRM = gResM.render(yImg, sony2fuji::ColorSpace::sRGB, rpM, 64u, 64u, 0u, oResM);
+                            const auto sc5 = rawlabtest::glesVmConfig();
+                            rawlabtest::glesVmConfig().maxSsboBytes = 144u * 1024u;
+                            sony2fuji::RenderParams rpBW = rpW, rpBM = rpM;
+                            rpBW.atmosphereSourceWidth = rpBM.atmosphereSourceWidth = 32;
+                            rpBW.atmosphereSourceHeight = rpBM.atmosphereSourceHeight = 32;
+                            const auto cBW = runCpuClarityImg(yBand, rpBW, 32, 32);
+                            const auto cBM = runCpuClarityImg(yBand, rpBM, 32, 32);
+                            const bool okBW = gBandW.render(yBand, sony2fuji::ColorSpace::sRGB, rpBW, bw5, bh5, 0u, oBandW);
+                            const bool okBM = gBandM.render(yBand, sony2fuji::ColorSpace::sRGB, rpBM, bw5, bh5, 0u, oBandM);
+                            const auto rBW = gBandW.lastExecutionReport();
+                            const auto rBM = gBandM.lastExecutionReport();
+                            rawlabtest::glesVmConfig() = sc5;
+                            const double dRW = clampDiffDn10(oResW, cW), dBW = clampDiffDn10(oBandW, cBW);
+                            const double dRM = clampDiffDn10(oResM, cM), dBM = clampDiffDn10(oBandM, cBM);
+                            const double dMWc = clampDiffDn10(cW, cM), dMWg = clampDiffDn10(oResW, oResM);
+                            checkPass(okRW && okRM && okBW && okBM &&
+                                      rBW.tier == sony2fuji::GpuExecutionTier::Banded &&
+                                      rBM.tier == sony2fuji::GpuExecutionTier::Banded &&
+                                      dRW <= 1.0 && dBW <= 1.0 && dRM <= 1.0 && dBM <= 1.0 &&
+                                      dMWc <= 1.0 && dMWg <= 1.0,
+                                "GLES 10b-5 yellow clarity negative sRGB dRW=" + std::to_string(dRW) +
+                                " dBW=" + std::to_string(dBW) + " dRM=" + std::to_string(dRM) +
+                                " dBM=" + std::to_string(dBM) + " dMWc=" + std::to_string(dMWc) +
+                                " dMWg=" + std::to_string(dMWg));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -3153,6 +4978,16 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (argc > 1 && std::string(argv[1]) == "--only-basic-v5") {
+        testBasicV5FlatDehazeGlesParity();
+        testBasicV5ContrastGlesParity();
+        if (rawlab::test::failureCount() != 0) {
+            std::cerr << rawlab::test::failureCount() << " checkPass(s) failed\n";
+            return 1;
+        }
+        return 0;
+    }
+
     testPixelAndTextureContract();
     testShaderBranchesPixelParity();
     testResizeStagesEffectsAndMultiBand();
@@ -3168,6 +5003,10 @@ int main(int argc, char** argv) {
     testLocalMasksGlesParity();
     testCombinedSpotHealAndLocalMasksGlesParity();
     testFrontEndV4SceneGamutCompression();
+    if (!(argc > 1 && std::string(argv[1]) == "--skip-basic-v5")) {
+        testBasicV5FlatDehazeGlesParity();
+        testBasicV5ContrastGlesParity();
+    }
     testFrontEndV4AppendixUnboundedClamps();
     testWideGamutExportGlesParity();
     testConsolidatedEvaluateAndWideGamutLutResizeParity();

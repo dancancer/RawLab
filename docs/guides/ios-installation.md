@@ -128,4 +128,4 @@ Report **build/signing, install, and first-screen launch** separately; simulator
 | Xcode does not support phone iOS | Update Xcode/device support; do not lower minimum iOS version |
 | TestFlight requested | Current package is unsigned; maintainer would need a separate TestFlight build |
 
-Checked 2026-10-13. Development builds of RawLab have been run on an iPhone 14 Pro Max only; an iPad and other iPhones have not been tested. Re-signing and installing the released IPA, and heat during long use, have not been verified ([release limitations](../releases/v0.19/v0.19.0.md)).
+Installation steps checked 2026-10-13. As of 0.19.0, development builds of RawLab have been run on an iPhone 14 Pro Max only; an iPad and other iPhones have not been tested. Re-signing and installing the released IPA, and heat during long use, have not been verified ([release limitations](../releases/v0.19/v0.19.0.md)).

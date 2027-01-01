@@ -29,7 +29,7 @@ struct TransferField {
 };
 
 namespace detail {
-inline constexpr const char* kLightExposureModeAllowedStrings[] = {"scene", "preview", "sensor"};
+inline constexpr const char* kLightExposureModeAllowedStrings[] = {"scene", "preview", "sensor", "preview_display"};
 inline constexpr const char* kColorWhiteBalanceModeAllowedStrings[] = {"camera", "temperature", "relative", "none"};
 inline constexpr const char* kEffectsGrainToneCurveAllowedStrings[] = {"legacy", "negative_asymmetric"};
 inline constexpr const char* kEffectsGrainFormatPresetAllowedStrings[] = {"custom", "135", "120"};
@@ -44,7 +44,7 @@ inline constexpr TransferField kTransferFields[] = {
     {"looks.optical_diffusion", ValueType::Object, true, false, 0.0, false, 0.0, false, false, false, false, nullptr, 0, nullptr, 0},
     {"looks.film_emulsion", ValueType::Object, true, false, 0.0, false, 0.0, false, false, false, false, nullptr, 0, nullptr, 0},
     {"light.exposure", ValueType::Number, false, true, -20.0, true, 20.0, false, false, false, false, nullptr, 0, nullptr, 0},
-    {"light.exposure_mode", ValueType::String, false, false, 0.0, false, 0.0, false, false, false, false, detail::kLightExposureModeAllowedStrings, 3, nullptr, 0},
+    {"light.exposure_mode", ValueType::String, false, false, 0.0, false, 0.0, false, false, false, false, detail::kLightExposureModeAllowedStrings, 4, nullptr, 0},
     {"light.contrast", ValueType::Number, false, true, 0.0, true, 2.0, false, false, false, false, nullptr, 0, nullptr, 0},
     {"light.highlights", ValueType::Number, false, true, -1.0, true, 1.0, false, false, false, false, nullptr, 0, nullptr, 0},
     {"light.shadows", ValueType::Number, false, true, -1.0, true, 1.0, false, false, false, false, nullptr, 0, nullptr, 0},
@@ -161,6 +161,13 @@ inline constexpr TransferField kTransferFields[] = {
 inline constexpr std::size_t kTransferFieldCount = sizeof(kTransferFields) / sizeof(kTransferFields[0]);
 inline constexpr int kV25RecipeSchemaVersion = 25;
 inline constexpr std::size_t kTotalParameterCount = 120;
+
+namespace DisplayV5RelativeWb {
+inline constexpr double kZeroKelvin = 6500.0;
+inline constexpr double kMiredPerUnit = 1.3;
+inline constexpr double kSliderMin = -100.0;
+inline constexpr double kSliderMax = 100.0;
+} // namespace DisplayV5RelativeWb
 
 } // namespace adjustment_field_spec
 } // namespace sony2fuji

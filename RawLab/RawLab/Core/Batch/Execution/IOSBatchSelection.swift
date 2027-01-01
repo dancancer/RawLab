@@ -252,7 +252,7 @@ public struct IOSCollectionExportInput {
                     guard look.assetIsAvailable() else {
                         throw BatchExportError.target(L10n.text("目标所需的外观不可用，请先导入外观。"))
                     }
-                } else if settings.processing.version == 4,
+                } else if settings.processing.supportsRawFrontEndV4,
                           let inputProfile = settings.inputProfile,
                           inputProfile.source == .dcpFile {
                     try validateInputProfile(inputProfile)
@@ -297,7 +297,7 @@ public struct IOSCollectionExportInput {
                 }
                 if let settings = row.settings,
                    !settings.isHDREditing,
-                   settings.processing.version == 4,
+                   settings.processing.supportsRawFrontEndV4,
                    let inputProfile = settings.inputProfile,
                    inputProfile.source == .dcpFile {
                     do {

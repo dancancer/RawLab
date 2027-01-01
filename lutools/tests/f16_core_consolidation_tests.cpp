@@ -521,8 +521,42 @@ void testAdjustmentTransferAndFixtures() {
             }
             ++checked;
         }
-        assert(checked == 88);
+        assert(checked == 99);
         std::cout << "  [OK] transfer scenario fixture cases: " << checked << "\n";
+    }
+
+    {
+        // Modified-scope capture treats legacy preview and preview_display as equivalent preview baseline.
+        Json legacyPreviewModifiedReq = {
+            {"is_hdr", false},
+            {"is_raw", true},
+            {"identifier", "legacy.ARW"},
+            {"processing_version", 3},
+            {"scope", "modified"},
+            {"values", {
+                {"light.exposure_mode", "preview"},
+                {"light.exposure", 0.5},
+            }},
+        };
+        Json captured = captureTransferJson(legacyPreviewModifiedReq);
+        assert(!captured.at("values").contains("light.exposure_mode"));
+        assert(captured.at("values").at("light.exposure").get<double>() == 0.5);
+
+        Json legacyPreviewOnlyReq = legacyPreviewModifiedReq;
+        legacyPreviewOnlyReq["values"] = {{"light.exposure_mode", "preview"}};
+        bool threwEmpty = false;
+        try {
+            (void)captureTransferJson(legacyPreviewOnlyReq);
+        } catch (const TransferError& err) {
+            threwEmpty = (err.reason == TransferErrorReason::EmptyScope);
+        }
+        assert(threwEmpty);
+
+        Json sceneModifiedReq = legacyPreviewModifiedReq;
+        sceneModifiedReq["values"] = {{"light.exposure_mode", "scene"}};
+        Json capturedScene = captureTransferJson(sceneModifiedReq);
+        assert(capturedScene.at("values").at("light.exposure_mode") == "scene");
+        std::cout << "  [OK] capture modified omits legacy preview exposure_mode\n";
     }
 
     {
@@ -814,13 +848,16 @@ void testBatchJournal() {
             }}}}.dump();
         };
         assert(!isUnsupportedFutureJournal(frozenJob(4), kMaxPropertiesJournalVersion));
-        assert(isUnsupportedFutureJournal(frozenJob(5), kMaxPropertiesJournalVersion));
+        assert(!isUnsupportedFutureJournal(frozenJob(5), kMaxPropertiesJournalVersion));
+        assert(isUnsupportedFutureJournal(frozenJob(6), kMaxPropertiesJournalVersion));
         std::string fields;
         for (int i = 0; i < 53; ++i) fields += "0|";
         const std::string v4Props = "journal.version=1\nsource.settings=" + fields + "rawlab,4\n";
         const std::string v5Props = "journal.version=1\nsource.settings=" + fields + "rawlab,5\n";
+        const std::string v6Props = "journal.version=1\nsource.settings=" + fields + "rawlab,6\n";
         assert(!isUnsupportedFutureJournal(v4Props, kMaxPropertiesJournalVersion));
-        assert(isUnsupportedFutureJournal(v5Props, kMaxPropertiesJournalVersion));
+        assert(!isUnsupportedFutureJournal(v5Props, kMaxPropertiesJournalVersion));
+        assert(isUnsupportedFutureJournal(v6Props, kMaxPropertiesJournalVersion));
     }
 
     {

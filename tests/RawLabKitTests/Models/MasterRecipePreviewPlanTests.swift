@@ -37,7 +37,6 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
         var edited = base
         edited.applyMasterRecipe(.hamadaDaylightV2)
         edited.strength = 0.45
-        edited.exposure = 1.25
         edited.contrast = 1.3
         edited.saturation = 0.85
         edited.clarity = 18
@@ -45,7 +44,13 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
         XCTAssertEqual(
             MasterRecipePreviewPlan.makeKey(sourceID: "a.ARW", settings: edited, isRaw: true),
             initialKey,
-            "Recipe selection, strength, tone, and color tweaks must not invalidate recipe thumbnail cache"
+            "Recipe selection, strength, style tone, and color tweaks must not invalidate recipe thumbnail cache"
+        )
+        edited.exposure = 1.25
+        XCTAssertNotEqual(
+            MasterRecipePreviewPlan.makeKey(sourceID: "a.ARW", settings: edited, isRaw: true),
+            initialKey,
+            "Changing base exposure must invalidate recipe thumbnail cache so thumbnails preview over user base"
         )
 
         XCTAssertNotEqual(
@@ -160,11 +165,11 @@ final class MasterRecipePreviewPlanTests: XCTestCase {
         let keyB = MasterRecipePreviewPlan.makeKey(sourceID: "b.ARW", settings: Adjustments(), isRaw: true)!
 
         let batchA = cache.prepare(for: keyA)!
-        XCTAssertEqual(batchA.pending.count, MasterRecipe.allRecipes.count)
+        XCTAssertEqual(batchA.pending.count, MasterRecipe.selectableRecipes.count)
         for recipe in batchA.pending {
             XCTAssertTrue(cache.accept("img-\(recipe.id)", for: recipe.id, generation: batchA.generation, key: keyA))
         }
-        XCTAssertEqual(cache.images.count, 14)
+        XCTAssertEqual(cache.images.count, 13)
         XCTAssertNil(cache.prepare(for: keyA), "Warm cache needs no re-render for same baseline key")
 
         let batchB = cache.prepare(for: keyB)!

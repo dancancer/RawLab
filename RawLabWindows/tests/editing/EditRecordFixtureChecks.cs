@@ -797,6 +797,7 @@ internal static class EditRecordFixtureChecks
             2 => ProcessingIdentity.C5,
             3 => ProcessingIdentity.V3,
             4 => ProcessingIdentity.V4,
+            5 => ProcessingIdentity.V5,
             _ => ProcessingIdentity.Current
         };
         bool? rawDetail = metadata.TryGetProperty("raw_detail", out var rdEl) &&
@@ -881,7 +882,7 @@ internal static class EditRecordFixtureChecks
             if (sdrValues.TryGetProperty("light.exposure", out var le)) values[(int)Parameter.Exposure] = le.GetDouble();
             if (sdrValues.TryGetProperty("light.exposure_mode", out var em))
             {
-                exposureMode = em.GetString() switch { "scene" => 0, "preview" => 1, "sensor" => 2, _ => 1 };
+                exposureMode = em.GetString() switch { "scene" => 0, "preview" => 1, "sensor" => 2, "preview_display" => 3, _ => 3 };
             }
             if (sdrValues.TryGetProperty("light.contrast", out var lc)) values[(int)Parameter.Contrast] = lc.GetDouble();
             if (sdrValues.TryGetProperty("light.highlights", out var lhi)) values[(int)Parameter.Highlights] = lhi.GetDouble();
@@ -1208,7 +1209,7 @@ internal static class EditRecordFixtureChecks
             if (sdrValues.TryGetProperty("light.exposure", out var le)) Expect(Approx(s.Values[(int)Parameter.Exposure], le.GetDouble()), "exposure");
             if (sdrValues.TryGetProperty("light.exposure_mode", out var em))
             {
-                var actualEm = s.ExposureMode == 0 ? "scene" : s.ExposureMode == 1 ? "preview" : "sensor";
+                var actualEm = s.ExposureMode switch { 0 => "scene", 1 => "preview", 2 => "sensor", _ => "preview_display" };
                 Expect(actualEm == em.GetString(), "exposure_mode");
             }
             if (sdrValues.TryGetProperty("light.contrast", out var lc)) Expect(Approx(s.Values[(int)Parameter.Contrast], lc.GetDouble()), "contrast");

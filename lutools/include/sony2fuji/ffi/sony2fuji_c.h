@@ -204,15 +204,17 @@ typedef enum sony2fuji_gpu_mode {
 typedef enum sony2fuji_raw_exposure_mode {
     SONY2FUJI_EXPOSURE_SCENE = 0,
     SONY2FUJI_EXPOSURE_PREVIEW = 1,
-    SONY2FUJI_EXPOSURE_SENSOR = 2
+    SONY2FUJI_EXPOSURE_SENSOR = 2,
+    // 按出图后的明暗对齐内嵌预览。PREVIEW 在影调曲线之前对齐，暗的画面会比相机直出更暗，只为旧编辑保留。
+    SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY = 3
 } sony2fuji_raw_exposure_mode;
 
 typedef enum sony2fuji_processing_version {
     SONY2FUJI_PROCESSING_LEGACY = 1,
     SONY2FUJI_PROCESSING_C5_V2 = 2,
     SONY2FUJI_PROCESSING_BASIC_V3 = 3,
-    // Unreleased: v3 plus the AAHD/VNG dual demosaic for Bayer; pixels may change until clients switch.
-    SONY2FUJI_PROCESSING_FRONTEND_V4 = 4
+    SONY2FUJI_PROCESSING_FRONTEND_V4 = 4, // v0.17.0+: v3 + dual demosaic, capture sharpening, gamut compression, DCP
+    SONY2FUJI_PROCESSING_BASIC_V5 = 5     // v4 RAW front-end + updated basic controls
 } sony2fuji_processing_version;
 
 typedef enum sony2fuji_x3f_mode {
@@ -226,7 +228,6 @@ typedef enum sony2fuji_output_sharpening {
     SONY2FUJI_OUTPUT_SHARPENING_STANDARD = 2,
     SONY2FUJI_OUTPUT_SHARPENING_HIGH = 3
 } sony2fuji_output_sharpening;
-
 
 // ============================================================================
 // Request/Buffer
@@ -1112,6 +1113,7 @@ sony2fuji_status sony2fuji_session_set_chroma_denoise(sony2fuji_session* session
 // Auto falls back to the same CPU filter; Force reports an error instead of
 // substituting CPU (a build without a GPU backend rejects active C5 under Force).
 // Old FBDD/display-chroma settings are independent; clients choose whether to stack.
+int32_t sony2fuji_wavelet_denoise_available(void);
 sony2fuji_status sony2fuji_session_set_wavelet_denoise(
     sony2fuji_session* session, const sony2fuji_wavelet_denoise_config* config
 );

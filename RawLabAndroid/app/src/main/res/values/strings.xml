@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"Coarse Artifact Suppression"</string>
     <string name="denoise_custom">"Custom"</string>
     <string name="denoise_detail">"Detail Priority"</string>
+    <string name="denoise_light">"Light"</string>
     <string name="denoise_luma">"Luma Noise Reduction"</string>
     <string name="diagnostics_clear">"Clear Logs"</string>
     <string name="diagnostics_cleared">"Local diagnostic logs cleared."</string>
@@ -286,6 +287,7 @@
     <string name="exposure">"Exposure"</string>
     <string name="exposure_basis">"Exposure reference"</string>
     <string name="exposure_preview">"Match embedded preview"</string>
+    <string name="exposure_preview_legacy">"Match embedded preview (legacy)"</string>
     <string name="exposure_scene">"Standard development"</string>
     <string name="exposure_sensor">"Sensor reference"</string>
     <string name="film">"Film"</string>
@@ -510,9 +512,9 @@
     <string name="recipe_subtitle_hamada_daylight_v2">"Japanese blue sky · high-key daylight"</string>
     <string name="recipe_subtitle_ivan_ivanchenko_twilight">"Twilight dusk · adjacent-color transition"</string>
     <string name="recipe_subtitle_iwona_fairy_tale">"Fairy-tale oil painting · dreamy glow"</string>
-    <string name="recipe_subtitle_jungraphy_neon">"Neon city · cool cyan and pink-purple"</string>
+    <string name="recipe_subtitle_jungraphy_neon">"Tokyo rainy night · electric cyan &amp; fiery orange"</string>
     <string name="recipe_subtitle_luizclas_portrait">"Warm golden light · textured portrait"</string>
-    <string name="recipe_subtitle_rkrkrk_cyberpunk">"Cyberpunk · extreme contrast"</string>
+    <string name="recipe_subtitle_rkrkrk_cyberpunk">"Hard urban · steel blue &amp; crimson"</string>
     <string name="recipe_subtitle_samalive_vintage">"Rich vintage · urban film"</string>
     <string name="recipe_subtitle_takahiro_sakai_blue">"Airy clarity · soft blue"</string>
     <string name="recipe_subtitle_takashi_yasui_zen">"Minimalist Zen · Japanese street photography"</string>

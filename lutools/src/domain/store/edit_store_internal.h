@@ -66,7 +66,6 @@ bool validateSnapshotRow(
     const std::string& payloadJson,
     int64_t createdAt,
     int64_t updatedAt,
-    bool isUnusableFlag,
     Json& outParsedPayload,
     std::string& outReason);
 Json snapshotEntryToJson(

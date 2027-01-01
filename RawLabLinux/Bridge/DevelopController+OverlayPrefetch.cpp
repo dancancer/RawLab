@@ -31,7 +31,7 @@ bool DevelopController::supportsCaptureSharpening() const noexcept {
 }
 
 bool DevelopController::captureSharpeningModified() const noexcept {
-    if (!supportsCaptureSharpening() || state_.params.processingVersion != 4u) {
+    if (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion)) {
         return false;
     }
     return state_.params.captureSharpening != openBaselineCaptureSharpening_;
@@ -81,7 +81,7 @@ QString DevelopController::captureSharpeningAutoCaption() const {
 }
 
 void DevelopController::setCaptureSharpeningEnabled(bool enabled) {
-    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion))) {
         return;
     }
     if (state_.params.captureSharpening.enabled == enabled && state_.params.rawDetail == enabled) {
@@ -97,7 +97,7 @@ void DevelopController::setCaptureSharpeningEnabled(bool enabled) {
 }
 
 void DevelopController::setCaptureSharpeningRadiusMode(const QString& mode) {
-    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion))) {
         return;
     }
     CaptureSharpeningRadiusMode next = CaptureSharpeningRadiusMode::V4Legacy;
@@ -124,7 +124,7 @@ void DevelopController::setCaptureSharpeningRadiusMode(const QString& mode) {
 }
 
 void DevelopController::setCaptureSharpeningRadius(double radius, bool interactive) {
-    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion))) {
         return;
     }
     const double clamped = std::clamp(
@@ -148,7 +148,7 @@ void DevelopController::setCaptureSharpeningRadius(double radius, bool interacti
 }
 
 void DevelopController::setCaptureSharpeningThresholdMode(const QString& mode) {
-    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion))) {
         return;
     }
     const CaptureSharpeningThresholdMode next = (mode == QStringLiteral("manual"))
@@ -163,7 +163,7 @@ void DevelopController::setCaptureSharpeningThresholdMode(const QString& mode) {
 }
 
 void DevelopController::setCaptureSharpeningThreshold(double threshold, bool interactive) {
-    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion))) {
         return;
     }
     const double clamped = std::clamp(
@@ -187,7 +187,7 @@ void DevelopController::setCaptureSharpeningThreshold(double threshold, bool int
 }
 
 void DevelopController::setCaptureSharpeningIterations(int iterations, bool interactive) {
-    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion))) {
         return;
     }
     const int clamped = std::clamp(
@@ -209,7 +209,7 @@ void DevelopController::setCaptureSharpeningIterations(int iterations, bool inte
 }
 
 void DevelopController::setCaptureSharpeningAntiRinging(bool enabled) {
-    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion))) {
         return;
     }
     if (enabled == state_.params.captureSharpening.antiRinging) {
@@ -221,7 +221,7 @@ void DevelopController::setCaptureSharpeningAntiRinging(bool enabled) {
 }
 
 void DevelopController::setCaptureSharpeningCornerBoost(double boost, bool interactive) {
-    if (hasPhoto_ && (!supportsCaptureSharpening() || state_.params.processingVersion != 4u)) {
+    if (hasPhoto_ && (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion))) {
         return;
     }
     const double clamped = std::clamp(
@@ -243,7 +243,7 @@ void DevelopController::setCaptureSharpeningCornerBoost(double boost, bool inter
 }
 
 void DevelopController::resetCaptureSharpening() {
-    const CaptureSharpeningSettings target = (!isRasterPhoto_ && !isX3fPhoto_ && state_.params.processingVersion == 4u)
+    const CaptureSharpeningSettings target = (!isRasterPhoto_ && !isX3fPhoto_ && rawlab::supportsRawFrontEndV4(state_.params.processingVersion))
         ? openBaselineCaptureSharpening_
         : CaptureSharpeningSettings::v4LegacyDefault();
     if (state_.params.captureSharpening == target && state_.params.rawDetail == target.enabled) {
@@ -259,7 +259,7 @@ void DevelopController::resetCaptureSharpening() {
 }
 
 void DevelopController::upgradeToV4ForCaptureSharpening() {
-    if (!supportsCaptureSharpening() || state_.params.processingVersion == 4u) {
+    if (!supportsCaptureSharpening() || rawlab::supportsRawFrontEndV4(state_.params.processingVersion)) {
         return;
     }
     recordHistoryBefore(QStringLiteral("处理版本"), {}, false);
@@ -289,7 +289,7 @@ void DevelopController::setCaptureSharpeningDefaults(bool enabled, const QString
 void DevelopController::setCaptureSharpeningMaskPreview(bool active) {
     if (active) {
         if (!hasPhoto_ || !supportsCaptureSharpening() ||
-            state_.params.processingVersion != 4u || !state_.params.captureSharpening.enabled) {
+            !rawlab::supportsRawFrontEndV4(state_.params.processingVersion) || !state_.params.captureSharpening.enabled) {
             clearMaskPreviews(true);
             return;
         }
@@ -517,6 +517,7 @@ void DevelopController::triggerAdjacentPrefetchNow() {
         if (!isX3f) {
             candState.params.captureSharpening = captureSharpeningDefaults_.toNewRawSettings();
             candState.params.rawDetail = candState.params.captureSharpening.enabled;
+            candState.params.waveletDenoise = WaveletDenoiseState::baseline(candState.params.processingVersion, false, false, false);
         }
     } else {
         candState.params.x3fInput = isX3f;

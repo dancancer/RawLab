@@ -100,6 +100,11 @@ inline bool nouveauGlesAllowedByEnv() noexcept {
     return raw != nullptr && (raw[0] == '1' || raw[0] == 't' || raw[0] == 'T' || raw[0] == 'y' || raw[0] == 'Y');
 }
 
+inline bool softwareGlesAllowedInAutoByEnv() noexcept {
+    const char* raw = std::getenv("RAWLAB_ALLOW_SOFTWARE_GLES");
+    return raw != nullptr && (raw[0] == '1' || raw[0] == 't' || raw[0] == 'T' || raw[0] == 'y' || raw[0] == 'Y');
+}
+
 inline bool isUnsupportedLinuxGlesDriver(std::string_view vendorName, std::string_view rendererName) {
     return !nouveauGlesAllowedByEnv() && isNouveauGlesDriver(vendorName, rendererName);
 }

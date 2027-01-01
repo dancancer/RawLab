@@ -195,6 +195,7 @@ public enum AdjustmentFieldSpec {
             public static let lumaRange: ClosedRange<Double> = 0.0...100.0
             public static let chromaRange: ClosedRange<Double> = 0.0...100.0
             public static let coarseRange: ClosedRange<Double> = 0.0...100.0
+            public static let newRawDefaultMinProcessingVersion: Int = 5; public static let newRawDefaultEnabled: Bool = true; public static let newRawDefaultLuma: Double = 0.0; public static let newRawDefaultChroma: Double = 10.0; public static let newRawDefaultCoarse: Double = 0.0
         }
         public enum PointColor {
             public static let maxSwatches = 8
@@ -221,6 +222,13 @@ public enum AdjustmentFieldSpec {
             public static let allowedChannels: [String] = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]
             public static let channelRange: ClosedRange<Double> = -100.0...100.0
             public static let channelDefault = 0.0
+        }
+        public enum DisplayV5RelativeWb {
+            public static let zeroKelvin: Double = 6500.0
+            public static let miredPerUnit: Double = 1.3
+            public static let sliderMin: Double = -100.0
+            public static let sliderMax: Double = 100.0
+            public static let sliderRange: ClosedRange<Double> = -100.0...100.0
         }
     }
 
@@ -263,9 +271,9 @@ public enum AdjustmentFieldSpec {
         public static let lightExposureMode = AdjustmentFieldDefinition(
             id: "light.exposure_mode",
             group: "light",
-            protocolSpec: AdjustmentProtocolSpec(transferable: true, valueType: .string, wirePrecision: .enumString, nullable: false, min: nil, max: nil, exclusiveMin: false, nonEmpty: false, allowedStringValues: ["scene", "preview", "sensor"], allowedIntValues: [], objectKeys: [], optionalKeys: [], isHDROnly: false, isHDRRelative: false, isHDRRendition: false),
-            macosModel: AdjustmentFieldModelSpec(supported: true, modes: ["sdr"], storageType: "enum", nullable: false, min: nil, max: nil, defaultValue: .string("preview"), scaleFromProtocol: "p", quantization: .discrete, hdrMin: nil, hdrMax: nil, hdrDefaultNumber: nil, hdrScaleFromProtocol: nil),
-            iosModel: AdjustmentFieldModelSpec(supported: true, modes: ["sdr"], storageType: "enum", nullable: false, min: nil, max: nil, defaultValue: .string("preview"), scaleFromProtocol: "p", quantization: .discrete, hdrMin: nil, hdrMax: nil, hdrDefaultNumber: nil, hdrScaleFromProtocol: nil)
+            protocolSpec: AdjustmentProtocolSpec(transferable: true, valueType: .string, wirePrecision: .enumString, nullable: false, min: nil, max: nil, exclusiveMin: false, nonEmpty: false, allowedStringValues: ["scene", "preview", "sensor", "preview_display"], allowedIntValues: [], objectKeys: [], optionalKeys: [], isHDROnly: false, isHDRRelative: false, isHDRRendition: false),
+            macosModel: AdjustmentFieldModelSpec(supported: true, modes: ["sdr"], storageType: "enum", nullable: false, min: nil, max: nil, defaultValue: .string("preview_display"), scaleFromProtocol: "p", quantization: .discrete, hdrMin: nil, hdrMax: nil, hdrDefaultNumber: nil, hdrScaleFromProtocol: nil),
+            iosModel: AdjustmentFieldModelSpec(supported: true, modes: ["sdr"], storageType: "enum", nullable: false, min: nil, max: nil, defaultValue: .string("preview_display"), scaleFromProtocol: "p", quantization: .discrete, hdrMin: nil, hdrMax: nil, hdrDefaultNumber: nil, hdrScaleFromProtocol: nil)
         )
         public static let lightContrast = AdjustmentFieldDefinition(
             id: "light.contrast",
@@ -1131,8 +1139,8 @@ public enum AdjustmentFieldSpec {
             protocolSpec: Fields.lightExposureMode.protocolSpec,
             macosModel: Fields.lightExposureMode.macosModel,
             iosModel: Fields.lightExposureMode.iosModel,
-            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("preview"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
-            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("preview"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
+            macosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("preview_display"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil),
+            iosUI: AdjustmentFieldUISpec(exposed: true, modes: ["sdr"], unit: nil, min: nil, max: nil, defaultValue: .string("preview_display"), step: nil, subSteps: [:], secondaryInspectorStep: nil, hdrMin: nil, hdrMax: nil)
         )
         public static let lightContrast = AdjustmentParameterDescriptorV25(
             id: Fields.lightContrast.id,

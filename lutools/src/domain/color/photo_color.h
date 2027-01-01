@@ -39,9 +39,19 @@ inline RGB hueUnitRGB(float hue) {
 }
 RGB applyHsl(const RGB& pixel, const HslOptions& options);
 void applyHsl(ImageData& image, const HslOptions& options);
+struct DisplayV5ExposureWbParams;
+
+// Shared near-white definition for DisplayV5 auto-exposure ceiling (P98) and auto-adjust highlight pull (<= 2% near-white).
+inline constexpr float kAutoNearWhiteSrgb = 0.95f;
+inline constexpr float kAutoNearWhiteMaxFraction = 0.02f;
+
 bool estimateAutoExposure(const RGB* pixels, int width, int height, ColorSpace space, const RGB& whiteBalance, float& ev,
     bool preserveBrightHighlights = false);
 bool estimateAutoExposure(const ImageData& image, ColorSpace space, const RGB& whiteBalance, float& ev,
     bool preserveBrightHighlights = false);
+bool estimateAutoExposureDisplayV5(const RGB* pixels, int width, int height, ColorSpace space,
+    const DisplayV5ExposureWbParams& wbOnlyParams, float& ev);
+bool estimateAutoExposureDisplayV5(const ImageData& image, ColorSpace space,
+    const DisplayV5ExposureWbParams& wbOnlyParams, float& ev);
 
 }

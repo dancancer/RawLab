@@ -1620,6 +1620,7 @@ sony2fuji_status sony2fuji_compile_dcp_with_options(const void*, size_t, const c
 sony2fuji_status sony2fuji_compare_lut_previews(const sony2fuji_buffer*, const sony2fuji_buffer*, const char*,
     sony2fuji_blob*) { return SONY2FUJI_STATUS_OK; }
 int32_t sony2fuji_x3f_available(void) { return 1; }
+int32_t sony2fuji_wavelet_denoise_available(void) { return 1; }
 sony2fuji_status sony2fuji_x3f_default_mode(const char*, sony2fuji_x3f_mode* m) {
     *m = SONY2FUJI_X3F_NORMAL;
     return SONY2FUJI_STATUS_OK;

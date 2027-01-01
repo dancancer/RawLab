@@ -640,7 +640,8 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
         hasAsShotWb_ = true;
         asShotTempKelvin_ = frame->asShotTempKelvin;
         asShotTint_ = frame->asShotTint;
-        if (!isRasterPhoto_ && state_.params.wbMode == 0u && state_.lookKind != QStringLiteral("recipe")) {
+        if (!isRasterPhoto_ && state_.params.wbMode == 0u &&
+            !(state_.lookKind == QStringLiteral("recipe") && !state_.hasActiveRecipeOverlay())) {
             state_.params.wbTempKelvin = asShotTempKelvin_;
             state_.params.wbTint = asShotTint_;
             emit adjustmentsChanged();
@@ -691,6 +692,7 @@ void DevelopController::handleWorkerFrame(const std::shared_ptr<const RenderedFr
 
     if (photoKindChanged) {
         emit photoStateChanged();
+        emit adjustmentsChanged();
     }
     if (prevNativeW != nativeWidth_ || prevNativeH != nativeHeight_) {
         emit viewChanged();

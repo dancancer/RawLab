@@ -108,17 +108,17 @@ internal object AdjustmentTransferValues {
         values[AdjustmentField.FILM_EMULSION] = s.filmEmulsionJson?.let {
             FilmEmulsionSettings.fromJson(it).toNormalizedJson()?.let(AdjustmentPayload::decodeJsonObject)
         } ?: AdjustmentValue.Null
-        values[AdjustmentField.EXPOSURE_MODE] = AdjustmentValue.Text(if (!context.isRaw) "sensor" else listOf("scene", "preview", "sensor")[s.exposureMode])
+        values[AdjustmentField.EXPOSURE_MODE] = AdjustmentValue.Text(if (!context.isRaw) "sensor" else listOf("scene", "preview", "sensor", "preview_display")[s.exposureMode])
         if (!context.isRaw) {
-            val rasterRelative = s.recipeID == null && (s.temperature != 6500f || s.tint != 0f)
+            val rasterRelative = !s.isLegacyMasterRecipe && (s.temperature != 6500f || s.tint != 0f)
             values[AdjustmentField.WHITE_BALANCE_MODE] = AdjustmentValue.Text(if (rasterRelative) "relative" else "none")
             values[AdjustmentField.TEMPERATURE] = if (rasterRelative) AdjustmentValue.Number(s.temperature.toDouble()) else AdjustmentValue.Null
-            values[AdjustmentField.TINT] = if (rasterRelative || s.recipeID != null) AdjustmentValue.Number(s.tint.toDouble()) else AdjustmentValue.Null
+            values[AdjustmentField.TINT] = if (rasterRelative || s.isLegacyMasterRecipe) AdjustmentValue.Number(s.tint.toDouble()) else AdjustmentValue.Null
         } else {
             val camera = !s.customWb
             values[AdjustmentField.WHITE_BALANCE_MODE] = AdjustmentValue.Text(if (camera) "camera" else "temperature")
             values[AdjustmentField.TEMPERATURE] = if (camera) AdjustmentValue.Null else AdjustmentValue.Number(s.temperature.toDouble())
-            values[AdjustmentField.TINT] = if (s.recipeID != null || !camera) AdjustmentValue.Number(s.tint.toDouble()) else AdjustmentValue.Null
+            values[AdjustmentField.TINT] = if (s.isLegacyMasterRecipe || !camera) AdjustmentValue.Number(s.tint.toDouble()) else AdjustmentValue.Null
         }
         with(s.effects) {
             number(AdjustmentField.VIGNETTE_AMOUNT, vignetteAmount); number(AdjustmentField.VIGNETTE_MIDPOINT, vignetteMidpoint)
@@ -174,7 +174,12 @@ internal object AdjustmentTransferValues {
         return values
     }
 
-    fun applyObjects(payload: AdjustmentPayload, original: EditSettings, context: AdjustmentTransferContext): EditSettings {
+    fun applyObjects(
+        payload: AdjustmentPayload,
+        original: EditSettings,
+        context: AdjustmentTransferContext,
+        fullRecipe: Boolean = false,
+    ): EditSettings {
         fun number(field: AdjustmentField, fallback: Float) = payload[field]?.number?.toFloat() ?: fallback
         fun boolean(field: AdjustmentField, fallback: Boolean) = payload[field]?.boolean ?: fallback
         for (field in listOf(AdjustmentField.RAW_DENOISE, AdjustmentField.POST_RGB_DENOISE)) {
@@ -204,16 +209,20 @@ internal object AdjustmentTransferValues {
             })
         }
         payload[AdjustmentField.POINT_COLOR]?.pointColor()?.let { result = result.copy(pointColor = it) }
+        val scaleAnalog = !fullRecipe && payload.source.recipe?.stacksBase == true
+        val analogStrength = payload.source.recipe?.strength?.toFloat() ?: 1f
         payload[AdjustmentField.OPTICAL_DIFFUSION]?.let { value ->
+            val raw = if (value == AdjustmentValue.Null) null
+            else OpticalDiffusionSettings.fromJson(AdjustmentPayload.encodeJsonObject(value)).toNormalizedJson()
             result = result.copy(
-                opticalDiffusionJson = if (value == AdjustmentValue.Null) null
-                else OpticalDiffusionSettings.fromJson(AdjustmentPayload.encodeJsonObject(value)).toNormalizedJson(),
+                opticalDiffusionJson = if (scaleAnalog) scaleOpticalDiffusionJson(raw, analogStrength) else raw,
             )
         }
         payload[AdjustmentField.FILM_EMULSION]?.let { value ->
+            val raw = if (value == AdjustmentValue.Null) null
+            else FilmEmulsionSettings.fromJson(AdjustmentPayload.encodeJsonObject(value)).toNormalizedJson()
             result = result.copy(
-                filmEmulsionJson = if (value == AdjustmentValue.Null) null
-                else FilmEmulsionSettings.fromJson(AdjustmentPayload.encodeJsonObject(value)).toNormalizedJson(),
+                filmEmulsionJson = if (scaleAnalog) scaleFilmEmulsionJson(raw, analogStrength) else raw,
             )
         }
         if (payload[AdjustmentField.BW_ENABLED] != null || payload[AdjustmentField.BW_MIXER] != null) {

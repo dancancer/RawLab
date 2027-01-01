@@ -108,7 +108,7 @@ extension Sony2FujiProcessor {
         case SONY2FUJI_INPUT_DISPLAY_BUFFER:
             var raster = settings
             raster.exposureMode = .sensor
-            if settings.masterRecipeID != nil || raster.whiteBalanceMode != .camera {
+            if settings.hasLegacyRecipeTint || raster.whiteBalanceMode != .camera {
                 raster.whiteBalanceMode = .camera
                 raster.temperature = 6500
                 raster.tint = 0
@@ -478,7 +478,7 @@ extension Sony2FujiProcessor {
         var result = try prepareRecipe(settings, session: session, url: url)
         guard inputType == SONY2FUJI_INPUT_DISPLAY_BUFFER else { return result }
         result.exposureMode = .sensor
-        if settings.masterRecipeID != nil || result.whiteBalanceMode != .camera {
+        if settings.hasLegacyRecipeTint || result.whiteBalanceMode != .camera {
             result.whiteBalanceMode = .camera
             result.temperature = 6500
             result.tint = 0

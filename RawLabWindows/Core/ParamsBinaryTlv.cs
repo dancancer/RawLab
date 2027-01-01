@@ -82,6 +82,11 @@ internal static partial class ParamsBinaryTlv
         MasterRecipeTempKelvin = 0x0105,
         MasterRecipeTint = 0x0106,
         MasterRecipeWbPolicy = 0x0107,
+        MasterRecipeStacksBase = 0x0108,
+        MasterRecipeExposureDeltaEv = 0x0109,
+        MasterRecipeHighlightsDelta = 0x010A,
+        MasterRecipeShadowsDelta = 0x010B,
+        MasterRecipeTintDelta = 0x010C,
         ExposureEv = 0x0200,
         ExposureMode = 0x0201,
         Brightness = 0x0202,
@@ -257,7 +262,7 @@ internal static partial class ParamsBinaryTlv
                (raw >= 0x000E && raw <= 0x0019) ||
                tag == Tag.X3fMode ||
                tag == Tag.RasterInput ||
-               (raw >= 0x0102 && raw <= 0x0107) ||
+               (raw >= 0x0102 && raw <= 0x010C) ||
                tag == Tag.ExposureMode ||
                tag == Tag.Brightness ||
                (raw >= 0x0300 && raw <= 0x0302) ||
@@ -861,7 +866,12 @@ internal static partial class ParamsBinaryTlv
         string? InputProfileName = null,
         string? InputProfileCameraModel = null,
         uint InputProfileDngIndex = 0u,
-        uint InputProfileFlags = 3u, CaptureSharpeningSettings? CaptureSharpening = null)
+        uint InputProfileFlags = 3u, CaptureSharpeningSettings? CaptureSharpening = null,
+        bool MasterRecipeStacksBase = false,
+        float MasterRecipeExposureDeltaEv = 0f,
+        float MasterRecipeHighlightsDelta = 0f,
+        float MasterRecipeShadowsDelta = 0f,
+        float MasterRecipeTintDelta = 0f)
     {
         public static SdrSnapshot FromSdr(
             Adjustments settings,
@@ -895,8 +905,16 @@ internal static partial class ParamsBinaryTlv
             var spotHeal = settings.SpotHeal.Copy();
             spotHeal.Validate();
 
-            var rasterRelativeActive = isRaster && settings.MasterRecipeID == null &&
-                (settings[Parameter.Temperature] != 6500 || settings[Parameter.Tint] != 0);
+            var resolvedMaster = ResolveMasterRecipeTlv(settings, isRaster);
+            var rasterRelativeActive = resolvedMaster.RasterRelativeActive;
+            var wbMode = resolvedMaster.WbMode;
+            var wbTemp = resolvedMaster.WbTemp;
+            var wbTint = resolvedMaster.WbTint;
+            var masterActive = resolvedMaster.Active;
+            var masterStrength = resolvedMaster.Strength;
+            var masterCustomWb = resolvedMaster.CustomWb;
+            var masterTemp = resolvedMaster.TempKelvin;
+            var masterTint = resolvedMaster.Tint;
             var hasV12Features = curve.HasV2Extensions || grading.HasV2Extensions || rasterRelativeActive ||
                 outputSharpening != RawLab.Windows.OutputSharpening.Off;
             var hasV14Features = !calibration.IsDefault || !pointColor.IsDefault || !selectiveColor.IsDefault ||
@@ -906,7 +924,7 @@ internal static partial class ParamsBinaryTlv
             var csEff = ResolveSdrCaptureSharpening(settings, isRaster, processingVersion);
             var activeInputProfile = includeInputProfile &&
                 !isRaster &&
-                processingVersion == 4 &&
+                ProcessingIdentity.HasRawFrontEndV4((int)processingVersion) &&
                 settings.InputProfile is { IsValid: true } ip &&
                 (!ip.IsDcpFile || !string.IsNullOrEmpty(inputProfilePath))
                 ? ip
@@ -921,68 +939,9 @@ internal static partial class ParamsBinaryTlv
                 effectiveColorSpace != RawLab.Windows.ExportColorSpace.Srgb;
             uint schemaVersion = localMasks.HasRaster ? 28u : csEff.RequiresSchemaV27 ? 27u : hasInputProfile ? 25u : hasV24OutputOptions ? 24u : csEff.IsLegacyV4SimpleOff ? 23u : hasV22Features ? 22u : hasV14Features ? 20u : curve.HasFreeEndpointX ? 18u : hasV12Features ? 17u : (isRaster ? 5u : 7u);
 
-            uint exposureMode = isRaster
-                ? 2u
-                : settings.ExposureMode switch
-                {
-                    0 => 0u,
-                    2 => 2u,
-                    _ => 1u
-                };
-
-            var scale = settings.MasterRecipeID == null ? 1.0 : settings[Parameter.Strength];
-
-            uint wbMode;
-            float wbTemp;
-            float wbTint;
-            bool masterActive = false;
-            float masterStrength = 1.0f;
-            bool masterCustomWb = false;
-            float masterTemp = 6500.0f;
-            float masterTint = 0.0f;
-
-            if (isRaster)
-            {
-                if (rasterRelativeActive)
-                {
-                    wbMode = WbModeRasterRelative;
-                    wbTemp = (float)settings[Parameter.Temperature];
-                    wbTint = (float)settings[Parameter.Tint];
-                }
-                else
-                {
-                    wbMode = WbModeAsShot;
-                    wbTemp = 6500.0f;
-                    wbTint = 0.0f;
-                }
-            }
-            else if (settings.MasterRecipeID != null)
-            {
-                var customWb = !settings.CameraWhiteBalance;
-                var strength = Math.Clamp(settings[Parameter.Strength], 0.0, 2.0);
-                var tint = settings[Parameter.Tint];
-                wbMode = WbModeAsShot;
-                wbTemp = 6500.0f;
-                wbTint = 0.0f;
-                masterActive = true;
-                masterStrength = (float)strength;
-                masterCustomWb = customWb;
-                masterTemp = customWb ? (float)settings[Parameter.Temperature] : 6500.0f;
-                masterTint = (!customWb && (strength == 0.0 || tint == 0.0)) ? 0.0f : (float)tint;
-            }
-            else if (!settings.CameraWhiteBalance)
-            {
-                wbMode = WbModeCustom;
-                wbTemp = (float)settings[Parameter.Temperature];
-                wbTint = (float)settings[Parameter.Tint];
-            }
-            else
-            {
-                wbMode = WbModeAsShot;
-                wbTemp = 6500.0f;
-                wbTint = 0.0f;
-            }
-
+            uint exposureMode = isRaster ? 2u : settings.ExposureMode is >= 0 and <= 3 ? (uint)settings.ExposureMode : 3u;
+            var baseScale = resolvedMaster.BaseScale;
+            var styleScale = resolvedMaster.StyleScale;
             var hslArr = hsl.Values.Select(v => (float)v).ToImmutableArray();
             var lookNorm = string.IsNullOrEmpty(lutPath) ? null : lutPath;
             var profileNorm = string.IsNullOrEmpty(settings.Lens.CoreProfileId) ? null : settings.Lens.CoreProfileId;
@@ -1004,12 +963,12 @@ internal static partial class ParamsBinaryTlv
                 MasterRecipeTempKelvin: masterTemp,
                 MasterRecipeTint: masterTint,
                 MasterRecipeWbPolicy: 0u,
-                ExposureEv: (float)(settings[Parameter.Exposure] * scale),
+                ExposureEv: (float)(settings[Parameter.Exposure] * baseScale),
                 ExposureMode: exposureMode,
                 Brightness: 1.0f,
-                Contrast: (float)Math.Clamp(1.0 + (settings[Parameter.Contrast] - 1.0) * scale, 0.0, 2.0),
-                Highlights: (float)Math.Clamp(settings[Parameter.Highlights] * scale, -1.0, 1.0),
-                Shadows: (float)Math.Clamp(settings[Parameter.Shadows] * scale, -1.0, 1.0),
+                Contrast: (float)Math.Clamp(1.0 + (settings[Parameter.Contrast] - 1.0) * styleScale, 0.0, 2.0),
+                Highlights: (float)Math.Clamp(settings[Parameter.Highlights] * baseScale, -1.0, 1.0),
+                Shadows: (float)Math.Clamp(settings[Parameter.Shadows] * baseScale, -1.0, 1.0),
                 SCurve: curve.Mode != ToneCurveMode.Custom ? (float)Math.Clamp(settings[Parameter.ToneCurve] * settings.RefinementScale, -1.0, 1.0) : 0.0f,
                 ToneCurveMaster: curve.Master,
                 ToneCurveRed: curve.Channels.Red,
@@ -1023,7 +982,7 @@ internal static partial class ParamsBinaryTlv
                 WbMode: wbMode,
                 WbTempKelvin: wbTemp,
                 WbTint: wbTint,
-                Saturation: (float)Math.Clamp(1.0 + (settings[Parameter.Saturation] - 1.0) * scale, 0.0, 2.0),
+                Saturation: (float)Math.Clamp(1.0 + (settings[Parameter.Saturation] - 1.0) * styleScale, 0.0, 2.0),
                 GradingShadows: grading.Shadows,
                 GradingMidtones: grading.Midtones,
                 GradingHighlights: grading.Highlights,
@@ -1103,7 +1062,12 @@ internal static partial class ParamsBinaryTlv
                 InputProfileName: activeInputProfile == null || string.IsNullOrEmpty(activeInputProfile.ProfileName) ? null : activeInputProfile.ProfileName,
                 InputProfileCameraModel: activeInputProfile == null || string.IsNullOrEmpty(activeInputProfile.UniqueCameraModel) ? null : activeInputProfile.UniqueCameraModel,
                 InputProfileDngIndex: activeInputProfile is { IsDngEmbedded: true, DngProfileIndex: { } dngIdx } ? checked((uint)dngIdx) : 0u,
-                InputProfileFlags: activeInputProfile?.FlagBitmask ?? 3u, CaptureSharpening: csEff);
+                InputProfileFlags: activeInputProfile?.FlagBitmask ?? 3u, CaptureSharpening: csEff,
+                MasterRecipeStacksBase: resolvedMaster.StacksBase,
+                MasterRecipeExposureDeltaEv: resolvedMaster.ExposureDeltaEv,
+                MasterRecipeHighlightsDelta: resolvedMaster.HighlightsDelta,
+                MasterRecipeShadowsDelta: resolvedMaster.ShadowsDelta,
+                MasterRecipeTintDelta: resolvedMaster.TintDelta);
         }
 
         public bool CanPatchFrom(SdrSnapshot previous) =>
@@ -1199,6 +1163,7 @@ internal static partial class ParamsBinaryTlv
             fb.AddF32(Tag.MasterRecipeTempKelvin, MasterRecipeTempKelvin);
             fb.AddF32(Tag.MasterRecipeTint, MasterRecipeTint);
             fb.AddU32(Tag.MasterRecipeWbPolicy, MasterRecipeWbPolicy);
+            AppendMasterRecipeOverlayFull(fb);
 
             fb.AddF32(Tag.ExposureEv, ExposureEv);
             fb.AddU32(Tag.ExposureMode, ExposureMode);
@@ -1329,6 +1294,7 @@ internal static partial class ParamsBinaryTlv
             if (MasterRecipeTempKelvin != prev.MasterRecipeTempKelvin) fb.AddF32(Tag.MasterRecipeTempKelvin, MasterRecipeTempKelvin);
             if (MasterRecipeTint != prev.MasterRecipeTint) fb.AddF32(Tag.MasterRecipeTint, MasterRecipeTint);
             if (MasterRecipeWbPolicy != prev.MasterRecipeWbPolicy) fb.AddU32(Tag.MasterRecipeWbPolicy, MasterRecipeWbPolicy);
+            AppendMasterRecipeOverlayPatch(fb, prev);
 
             if (ExposureEv != prev.ExposureEv) fb.AddF32(Tag.ExposureEv, ExposureEv);
             if (ExposureMode != prev.ExposureMode) fb.AddU32(Tag.ExposureMode, ExposureMode);

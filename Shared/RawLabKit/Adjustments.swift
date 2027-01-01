@@ -137,7 +137,7 @@ public struct Adjustments: Equatable, Codable {
 
     public var processing = ProcessingIdentity.current {
         didSet {
-            if processing.version != 4 {
+            if !processing.supportsRawFrontEndV4 {
                 captureSharpening = .v4LegacyDefault
                 inputProfile = nil
             }
@@ -152,7 +152,7 @@ public struct Adjustments: Equatable, Codable {
     public var hdr: HDRSettings?
     public var proRAWDecodeVersion: Int?
     public var isHDREditing: Bool { hdr?.mode == .hdr }
-    public var exposureMode = ExposureMode.preview
+    public var exposureMode = ExposureMode.previewDisplay
     public var exposure = 0.0, temperature = 6500.0, tint = 0.0
     public var whiteBalanceMode = WhiteBalanceMode.camera
     public private(set) var asShotWhiteBalance: WhiteBalance?
@@ -185,6 +185,7 @@ public struct Adjustments: Equatable, Codable {
     public private(set) var supportsRawNoiseReduction = false
     public var lutID: String? = nil, masterRecipeID: String? = nil
     public var masterRecipeSettingsVersion: Int? = 3
+    public var recipeOverlay: MasterRecipeOverlay? = nil
 
     public var lutStrength: Double { get { strength } set { strength = newValue } }
     public var clampedLUTStrength: Float { Float(min(max(strength, Self.lutStrengthRange.lowerBound), Self.lutStrengthRange.upperBound)) }
@@ -216,9 +217,22 @@ public struct Adjustments: Equatable, Codable {
 
     public static func sourceDefaults(for url: URL, isRaw: Bool, sourceIsHDR: Bool, x3fDefaultMode: (URL) throws -> X3fMode) throws -> Adjustments {
         var settings = Adjustments()
-        if !isRaw { settings.exposureMode = .sensor }
-        if isRaw && url.pathExtension.lowercased() == "x3f" { settings.x3fMode = try x3fDefaultMode(url) }
-        if sourceIsHDR { settings.hdr = HDRSettings() }
+        if !isRaw {
+            settings.exposureMode = .sensor
+        }
+        let isX3f = isRaw && url.pathExtension.lowercased() == "x3f"
+        if isX3f {
+            settings.x3fMode = try x3fDefaultMode(url)
+        }
+        if sourceIsHDR {
+            settings.hdr = HDRSettings()
+        }
+        settings.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: settings.processing.version,
+            isRaw: isRaw,
+            isX3f: isX3f,
+            isHDREditing: sourceIsHDR
+        )
         return settings
     }
 
@@ -236,7 +250,7 @@ public struct Adjustments: Equatable, Codable {
 
     public func customWhiteBalance(cameraTemperature: Double, cameraTint: Double) -> Adjustments {
         var result = self
-        if whiteBalanceMode == .camera { result.temperature = cameraTemperature; if masterRecipeID == nil { result.tint = cameraTint } }
+        if whiteBalanceMode == .camera { result.temperature = cameraTemperature; if !hasLegacyRecipeTint { result.tint = cameraTint } }
         result.whiteBalanceMode = .custom
         return result
     }
@@ -256,8 +270,8 @@ public struct Adjustments: Equatable, Codable {
     public var renderFilmOpticsSettings: FilmOpticsSettings { filmOpticsSettings.scaled(by: v5RefinementScale) }
     public var renderEffectSettings: PhotoEffectsSettings { effectSettings.scaledGrain(by: v5RefinementScale) }
 
-    public mutating func setTransferRecipe(_ id: String?, settingsVersion: Int = 3) {
-        masterRecipeID = id; masterRecipeSettingsVersion = settingsVersion
+    public mutating func setTransferRecipe(_ id: String?, settingsVersion: Int = 3, recipeOverlay: MasterRecipeOverlay? = nil) {
+        masterRecipeID = id; masterRecipeSettingsVersion = settingsVersion; self.recipeOverlay = id == nil ? nil : recipeOverlay
     }
     public var effectSettings: PhotoEffectsSettings { get { photoEffects ?? PhotoEffectsSettings() } set { photoEffects = newValue.isDefault ? nil : newValue } }
     public var hslSettings: HSLSettings { get { hsl ?? HSLSettings() } set { hsl = newValue.isIdentity ? nil : newValue } }
@@ -313,7 +327,9 @@ public struct Adjustments: Equatable, Codable {
 
     public var neutralSettings: Adjustments {
         if isHDREditing { var n = self; n.hdr?.reset(); n.hdrCameraAIEnabled = false; n.aiDenoiseMode = .fast; return n }
-        var n = Adjustments(); n.processing = processing; n.inputProfile = inputProfile; n.x3fMode = x3fMode; return n
+        var n = Adjustments(); n.processing = processing; n.inputProfile = inputProfile; n.x3fMode = x3fMode
+        if exposureMode == .preview { n.exposureMode = .preview }
+        return n
     }
     public var neutralGeometrySettings: Adjustments {
         var n = neutralSettings; n.setGeometrySettings(geometrySettings)
@@ -323,7 +339,7 @@ public struct Adjustments: Equatable, Codable {
 
     public func stage4NeutralSettings() -> Adjustments {
         var stage4 = self
-        if masterRecipe != nil {
+        if hasLegacyRecipeTint {
             let scale = recipeScale
             stage4.exposure = min(5.0, max(-5.0, exposure * scale))
             stage4.highlights = min(1.0, max(-1.0, highlights * scale))
@@ -341,6 +357,7 @@ public struct Adjustments: Equatable, Codable {
         stage4.lutID = nil
         stage4.masterRecipeID = nil
         stage4.masterRecipeSettingsVersion = 3
+        stage4.recipeOverlay = nil
         stage4.strength = 1.0
         stage4.contrast = 1.0
         stage4.saturation = 1.0
@@ -469,10 +486,21 @@ public struct Adjustments: Equatable, Codable {
     }
 
     public var usesAsShotWhiteBalance: Bool {
-        whiteBalanceMode == .asShot || (masterRecipe == nil && temperature == asShotWhiteBalance?.temperature && tint == asShotWhiteBalance?.tint)
+        whiteBalanceMode == .asShot || (!hasLegacyRecipeTint && temperature == asShotWhiteBalance?.temperature && tint == asShotWhiteBalance?.tint)
     }
 
     public func resolvedRenderValues() -> ResolvedRenderValues {
+        if hasActiveRecipeOverlay {
+            let scale = recipeScale, cameraWB = usesAsShotWhiteBalance
+            return ResolvedRenderValues(
+                usesTemperatureWB: !cameraWB, exposureEV: Float(exposure), brightness: 1,
+                temperature: cameraWB ? 6500 : Float(temperature), tint: cameraWB ? 0 : Float(tint),
+                contrast: Float(1 + (contrast - 1) * scale), saturation: Float(1 + (saturation - 1) * scale),
+                highlights: Float(highlights), shadows: Float(shadows),
+                toneCurve: curveSettings.mode == .custom ? 0 : Float(min(1, max(-1, toneCurve * refinementScale))),
+                sharpening: Float(sharpening)
+            )
+        }
         let recipeActive = masterRecipe != nil, scale = recipeActive ? strength : 1, tintOffset = recipeActive ? tint * scale : 0
         let cameraWB = usesAsShotWhiteBalance, effectiveTemp = cameraWB ? (asShotWhiteBalance?.temperature ?? 6500) : temperature
         let effectiveTint = recipeActive ? (asShotWhiteBalance?.tint ?? 0) + tintOffset : tint, temperatureWB = !cameraWB || tintOffset != 0
@@ -488,35 +516,13 @@ public struct Adjustments: Equatable, Codable {
     }
 
     public mutating func applyMasterRecipe(_ recipe: MasterRecipe) {
-        masterRecipeID = recipe.id; lutID = nil; masterRecipeSettingsVersion = recipe.version; strength = 1
-        exposure = recipe.exposureDelta; shadows = recipe.shadowsDelta / 100; highlights = -recipe.highlightsDelta / 100
-        contrast = 1 + recipe.contrastDelta / 100; saturation = 1 + recipe.saturationDelta / 100; tint = recipe.tintDelta
-        hsl = recipe.hsl.isIdentity ? nil : recipe.hsl
-        if recipe.version >= 4 {
-            toneControls = recipe.tone?.isIdentity == true ? nil : recipe.tone
-            atmosphere = recipe.atmosphere?.isIdentity == true ? nil : recipe.atmosphere
-            gradingSettings = recipe.grading ?? ColorGradingSettings()
-            curveSettings = recipe.curve ?? ToneCurveSettings(); toneCurve = 0
-        }
-        if recipe.version >= 5 {
-            calibrationSettings = recipe.calibration ?? CameraCalibrationSettings()
-            selectiveColorSettings = recipe.selectiveColor ?? SelectiveColorSettings()
-            filmOpticsSettings = recipe.filmOptics ?? FilmOpticsSettings()
-            var effects = effectSettings
-            let g = recipe.grain ?? MasterRecipe.GrainSettings()
-            effects.grainAmount = g.amount
-            effects.grainSize = g.size
-            effects.grainRoughness = g.roughness
-            effects.grainToneCurve = g.toneCurve
-            effects.grainFormatPreset = g.formatPreset
-            photoEffects = effects.isDefault ? nil : effects
-        }
+        _ = applyMasterRecipe(recipe, fromOriginal: false, isRaw: true)
     }
 
     public func renderedRecipe(cameraTemperature: Double, cameraTint: Double) -> Adjustments {
         guard masterRecipeID != nil else { return self }
-        var result = self; let scale = recipeScale
-        result.exposure *= scale; result.shadows *= scale; result.highlights *= scale
+        var result = self; let scale = recipeScale; let isV6 = hasActiveRecipeOverlay
+        if !isV6 { result.exposure *= scale; result.shadows *= scale; result.highlights *= scale }
         result.contrast = 1 + (contrast - 1) * scale; result.saturation = 1 + (saturation - 1) * scale
         result.hslSettings = hslSettings.scaled(by: recipeSettingsVersion >= 3 ? scale : 1)
         if recipeSettingsVersion >= 4 {
@@ -533,15 +539,20 @@ public struct Adjustments: Equatable, Codable {
             let eff = renderEffectSettings
             result.photoEffects = eff.isDefault ? nil : eff
         }
-        if whiteBalanceMode == .camera { result.temperature = cameraTemperature }
-        result.tint = min(150, max(-150, cameraTint + tint * scale))
-        if tint * scale != 0 { result.whiteBalanceMode = .custom }
-        result.masterRecipeID = nil; result.masterRecipeSettingsVersion = 3; return result
+        if isV6 {
+            result.opticalDiffusionSettings = renderOpticalDiffusionSettings
+            result.filmEmulsionSettings = renderFilmEmulsionSettings
+        } else {
+            if whiteBalanceMode == .camera { result.temperature = cameraTemperature }
+            result.tint = min(150, max(-150, cameraTint + tint * scale))
+            if tint * scale != 0 { result.whiteBalanceMode = .custom }
+        }
+        result.masterRecipeID = nil; result.masterRecipeSettingsVersion = 3; result.recipeOverlay = nil; return result
     }
 
     public func editorEffectiveValues(isRaw: Bool, cameraTemperature: Double, cameraTint: Double) -> [Float] {
         var effective = renderedRecipe(cameraTemperature: cameraTemperature, cameraTint: cameraTint)
-        if !isRaw { if masterRecipeID != nil || effective.whiteBalanceMode != .camera { effective.temperature = 6500; effective.tint = 0 } }
+        if !isRaw { if hasLegacyRecipeTint || effective.whiteBalanceMode != .camera { effective.temperature = 6500; effective.tint = 0 } }
         else if effective.whiteBalanceMode == .camera { effective.temperature = 6500; effective.tint = 0 }
         return [effective.exposure, effective.contrast, effective.saturation, effective.temperature, effective.tint,
                 effective.highlights, effective.shadows, effective.toneCurve, 0.0, effective.sharpening].map(Float.init) +
@@ -551,6 +562,9 @@ public struct Adjustments: Equatable, Codable {
 
     @discardableResult public mutating func clearMasterRecipe(isRaw: Bool = true) -> Bool {
         guard masterRecipeID != nil else { return true }
+        if hasActiveRecipeOverlay {
+            let savedStrength = strength; clearMasterRecipeV6(); strength = savedStrength; return true
+        }
         let ctx = EditorAdjustmentContext(isRaw: isRaw, defaultExposureMode: exposureMode, neutralFilmID: "", analogAvailable: true)
         guard var independent = try? detachingRecipeForReset(context: ctx) else { return false }
         independent.strength = strength; self = independent; return true
@@ -558,7 +572,7 @@ public struct Adjustments: Equatable, Codable {
 
     public mutating func reset(_ group: AdjustmentGroup) {
         if isHDREditing {
-            for p in group.parameters where p.hdrKeyPath != nil { set(p, to: p.spec(for: self).defaultValue) }
+            for p in group.parameters where p.hdrKeyPath != nil { set(p, to: p.spec(for: self, isRaw: false).defaultValue) }
             if group == .tone { hdr?.toneSettings.curve = ToneCurveSettings() }
             if group == .color { hdr?.colorSettings = HDRColorSettings() }
             if group == .detail { hdrCameraAIEnabled = false; aiDenoiseMode = .fast }
@@ -566,8 +580,9 @@ public struct Adjustments: Equatable, Codable {
             return
         }
         if group == .film { guard clearMasterRecipe() else { return } }
-        for p in group.parameters { set(p, to: p.spec(for: self).defaultValue) }
-        if group == .input { exposureMode = .preview; resetWhiteBalance() }
+        let assumeRaw = asShotWhiteBalance != nil
+        for p in group.parameters { set(p, to: p.spec(for: self, isRaw: assumeRaw).defaultValue) }
+        if group == .input { exposureMode = .previewDisplay; resetWhiteBalance() }
         if group == .color {
             hsl = nil; colorGrading = nil
             cameraCalibration = nil; pointColor = nil; selectiveColor = nil; bwMixer = nil
@@ -581,12 +596,13 @@ public struct Adjustments: Equatable, Codable {
 
     public func isDefault(_ group: AdjustmentGroup) -> Bool {
         if isHDREditing {
-            return group.parameters.filter { $0.hdrKeyPath != nil }.allSatisfy { $0.value(from: self) == $0.spec(for: self).defaultValue }
+            return group.parameters.filter { $0.hdrKeyPath != nil }.allSatisfy { $0.value(from: self) == $0.spec(for: self, isRaw: false).defaultValue }
                 && (group != .geometry || geometrySettings.isIdentity) && (group != .tone || editingCurveSettings.isDefault)
                 && (group != .color || (hdr?.colorSettings.isDefault ?? true)) && (group != .detail || (!hdrCameraAIEnabled && aiDenoiseMode == .fast))
         }
-        return group.parameters.allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self).defaultValue }
-            && (group != .input || exposureMode == .preview) && (group != .tone || curveSettings.isDefault)
+        let assumeRaw = asShotWhiteBalance != nil
+        return group.parameters.allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self, isRaw: assumeRaw).defaultValue }
+            && (group != .input || exposureMode == .previewDisplay) && (group != .tone || curveSettings.isDefault)
             && (group != .color || (hslSettings.isIdentity && gradingSettings.isDefault
                 && calibrationSettings.isDefault && pointColorSettings.isDefault
                 && selectiveColorSettings.isDefault && bwMixerSettings.isDefault))
@@ -597,16 +613,17 @@ public struct Adjustments: Equatable, Codable {
     }
 
     public mutating func resolveWhiteBalance(_ camera: WhiteBalance?) {
-        let changed = asShotWhiteBalance != camera; asShotWhiteBalance = camera; if isHDREditing || (camera == nil && !changed && masterRecipe == nil) { return }
-        if whiteBalanceMode == .asShot { if masterRecipe != nil { temperature = camera?.temperature ?? 6500 } else { resetWhiteBalance() } }
+        let changed = asShotWhiteBalance != camera; asShotWhiteBalance = camera; if isHDREditing || (camera == nil && !changed && !hasLegacyRecipeTint) { return }
+        if whiteBalanceMode == .asShot { if hasLegacyRecipeTint { temperature = camera?.temperature ?? 6500 } else { resetWhiteBalance() } }
     }
     public mutating func resetWhiteBalance() {
         if isHDREditing { hdr?.temperature = 6500; hdr?.tint = 0; return }
-        temperature = asShotWhiteBalance?.temperature ?? 6500; tint = masterRecipe != nil ? 0 : (asShotWhiteBalance?.tint ?? 0); whiteBalanceMode = .asShot
+        temperature = asShotWhiteBalance?.temperature ?? 6500; tint = hasLegacyRecipeTint ? 0 : (asShotWhiteBalance?.tint ?? 0); whiteBalanceMode = .asShot
     }
     public var isWhiteBalanceDefault: Bool {
         if isHDREditing { return hdr?.temperature == 6500 && hdr?.tint == 0 }
-        return [AdjustmentParameter.temperature, .tint].allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self).defaultValue }
+        let assumeRaw = asShotWhiteBalance != nil
+        return [AdjustmentParameter.temperature, .tint].allSatisfy { self[keyPath: $0.spec.keyPath] == $0.spec(for: self, isRaw: assumeRaw).defaultValue }
     }
     public mutating func resolveRawNoiseReductionSupport(_ supported: Bool) {
         supportsRawNoiseReduction = supported; if !supported && !isHDREditing { rawNoiseReduction = 0 }
@@ -618,7 +635,7 @@ public struct Adjustments: Equatable, Codable {
         }
         self[keyPath: parameter.spec.keyPath] = value
         if parameter.isWhiteBalance, let camera = asShotWhiteBalance {
-            if masterRecipe != nil { if parameter == .temperature { whiteBalanceMode = temperature == camera.temperature ? .asShot : .custom } }
+            if hasLegacyRecipeTint { if parameter == .temperature { whiteBalanceMode = temperature == camera.temperature ? .asShot : .custom } }
             else { whiteBalanceMode = temperature == camera.temperature && tint == camera.tint ? .asShot : .custom }
         }
     }
@@ -634,10 +651,18 @@ public struct Adjustments: Equatable, Codable {
             && isAnalogDefault
             && (isHDREditing || (localMaskSettings.isEmpty && spotHealSettings.isEmpty))
     }
+    /// 沿用另一份调整里的小波降噪与 AI 降噪。
+    public mutating func keepDenoise(from other: Adjustments) {
+        waveletNoiseReduction = other.waveletNoiseReduction
+        aiDenoiseEnabled = other.aiDenoiseEnabled
+        aiDenoiseStrength = other.aiDenoiseStrength
+        aiDenoiseMode = other.aiDenoiseMode
+    }
+
     public var resolvedForRaster: Adjustments {
         if isHDREditing { return self }
         var state = self; state.exposureMode = .sensor
-        if state.whiteBalanceMode != .asShot || state.asShotWhiteBalance != nil || state.masterRecipe != nil {
+        if state.whiteBalanceMode != .asShot || state.asShotWhiteBalance != nil || state.hasLegacyRecipeTint {
             state.whiteBalanceMode = .asShot; state.resolveWhiteBalance(nil); state.temperature = 6500; state.tint = 0
         }
         state.rawNoiseReduction = 0; state.aiDenoiseEnabled = false
@@ -673,14 +698,17 @@ public struct Adjustments: Equatable, Codable {
                   AdjustmentParameter.tint.spec.range.contains(cam.tint) else { throw EditorResetBlockedReason.invalidSnapshot("asShotWhiteBalance") }
         }
         if let ip = inputProfile {
-            guard processing.version == 4, ip.isValid else {
+            guard processing.supportsRawFrontEndV4, ip.isValid else {
                 throw EditorResetBlockedReason.invalidSnapshot("inputProfile")
             }
         }
         if masterRecipeID != nil {
-            guard masterRecipe != nil, [2, 3, 4, 5].contains(masterRecipeSettingsVersion ?? 2) else {
+            guard masterRecipe != nil, [2, 3, 4, 5, 6].contains(masterRecipeSettingsVersion ?? 2) else {
                 throw EditorResetBlockedReason.invalidSnapshot("masterRecipe")
             }
+        }
+        if let ov = recipeOverlay, !ov.isValid {
+            throw EditorResetBlockedReason.invalidSnapshot("recipeOverlay")
         }
     }
 
@@ -747,7 +775,7 @@ public struct Adjustments: Equatable, Codable {
         case settingsVersion, toneCurveConfig, colorGrading, atmosphere, toneControls, processing, rawDetail, captureSharpening, inputProfile, x3fMode, hdr, proRAWDecodeVersion
         case exposureMode, exposure, temperature, tint, whiteBalanceMode, asShotWhiteBalance, strength, contrast, highlights, shadows
         case toneCurve, saturation, sharpening, rawNoiseReduction, chromaNoiseReduction, waveletNoiseReduction, aiDenoiseEnabled, aiDenoiseBlend, aiDenoiseMode, hdrCameraAI
-        case photoEffects, hsl, lensCorrection, geometry, supportsRawNoiseReduction, masterRecipeID, masterRecipeSettingsVersion
+        case photoEffects, hsl, lensCorrection, geometry, supportsRawNoiseReduction, masterRecipeID, masterRecipeSettingsVersion, recipeOverlay
         case lutID, lutStrength, denoise, displayChromaDenoise
         case cameraCalibration, pointColor, selectiveColor, bwMixer, sharpenV2, filmOptics
         case opticalDiffusion, filmEmulsion
@@ -761,10 +789,10 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(toneCurveConfig, forKey: .toneCurveConfig); try c.encodeIfPresent(colorGrading, forKey: .colorGrading)
         try c.encodeIfPresent(atmosphere, forKey: .atmosphere); try c.encodeIfPresent(toneControls, forKey: .toneControls)
         try c.encode(processing, forKey: .processing); try c.encode(x3fMode, forKey: .x3fMode)
-        if processing.version == 4, !captureSharpening.isLegacyV4Default {
+        if processing.supportsRawFrontEndV4, !captureSharpening.isLegacyV4Default {
             if captureSharpening.isLegacyV4SimpleOff { try c.encode(false, forKey: .rawDetail) } else { try c.encode(captureSharpening, forKey: .captureSharpening) }
         }
-        if processing.version == 4, let ip = inputProfile, ip.isValid {
+        if processing.supportsRawFrontEndV4, let ip = inputProfile, ip.isValid {
             try c.encode(ip, forKey: .inputProfile)
         }
         try c.encodeIfPresent(hdr, forKey: .hdr); try c.encodeIfPresent(proRAWDecodeVersion, forKey: .proRAWDecodeVersion)
@@ -778,7 +806,10 @@ public struct Adjustments: Equatable, Codable {
             try c.encode((saturation - 1) * 100, forKey: .saturation); try c.encode(sharpening * 100, forKey: .sharpening)
             try c.encode(rawNoiseReduction, forKey: .rawNoiseReduction)
             if chromaNoiseReduction != 0 { try c.encode(Double(chromaNoiseReduction), forKey: .chromaNoiseReduction) }
-            if waveletNoiseReduction != WaveletDenoiseSettings() { try c.encode(waveletNoiseReduction, forKey: .waveletNoiseReduction) }
+            if processing.version >= AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultMinProcessingVersion ||
+                waveletNoiseReduction != WaveletDenoiseSettings() {
+                try c.encode(waveletNoiseReduction, forKey: .waveletNoiseReduction)
+            }
         } else {
             try c.encode(2, forKey: .settingsVersion); try c.encode(contrast, forKey: .contrast); try c.encode(highlights, forKey: .highlights)
             try c.encode(shadows, forKey: .shadows); try c.encode(toneCurve, forKey: .toneCurve); try c.encode(saturation, forKey: .saturation)
@@ -792,6 +823,7 @@ public struct Adjustments: Equatable, Codable {
         try c.encodeIfPresent(hsl, forKey: .hsl); try c.encodeIfPresent(lensCorrection, forKey: .lensCorrection)
         try c.encodeIfPresent(geometry, forKey: .geometry); try c.encode(supportsRawNoiseReduction, forKey: .supportsRawNoiseReduction)
         try c.encodeIfPresent(masterRecipeID, forKey: .masterRecipeID); try c.encodeIfPresent(masterRecipeSettingsVersion, forKey: .masterRecipeSettingsVersion)
+        try c.encodeIfPresent(recipeOverlay, forKey: .recipeOverlay)
         try c.encodeIfPresent(cameraCalibration, forKey: .cameraCalibration)
         try c.encodeIfPresent(pointColor, forKey: .pointColor)
         try c.encodeIfPresent(selectiveColor, forKey: .selectiveColor)
@@ -834,7 +866,7 @@ public struct Adjustments: Equatable, Codable {
         let storedRawDetail = try v.decodeIfPresent(Bool.self, forKey: .rawDetail)
         let storedCS = try v.decodeIfPresent(CaptureSharpeningSettings.self, forKey: .captureSharpening)
         captureSharpening = try CaptureSharpeningSettings.resolveDecoded(processingVersion: processing.version, storedRawDetail: storedRawDetail, storedSettings: storedCS, container: v, key: .captureSharpening)
-        if processing.version == 4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid {
+        if processing.supportsRawFrontEndV4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid {
             inputProfile = decodedIP
         } else {
             inputProfile = nil
@@ -926,7 +958,7 @@ public struct Adjustments: Equatable, Codable {
         supportsRawNoiseReduction = try v.decodeIfPresent(Bool.self, forKey: .supportsRawNoiseReduction) ?? false
         masterRecipeID = try v.decodeIfPresent(String.self, forKey: .masterRecipeID)
         let version = try v.decodeIfPresent(Int.self, forKey: .masterRecipeSettingsVersion)
-        guard [2, 3, 4, 5].contains(version ?? 3) else { throw DecodingError.dataCorruptedError(forKey: .masterRecipeSettingsVersion, in: v, debugDescription: "Invalid master recipe version") }
+        guard [2, 3, 4, 5, 6].contains(version ?? 3) else { throw DecodingError.dataCorruptedError(forKey: .masterRecipeSettingsVersion, in: v, debugDescription: "Invalid master recipe version") }
         if format == .legacyMacV1 {
             masterRecipeSettingsVersion = masterRecipeID == nil ? 3 : (version ?? 2)
             if version == nil, let recipe = masterRecipe {
@@ -937,6 +969,7 @@ public struct Adjustments: Equatable, Codable {
                 if cameraWB { whiteBalanceMode = .asShot }
             }
         } else { masterRecipeSettingsVersion = version ?? 3 }
+        recipeOverlay = try v.decodeIfPresent(MasterRecipeOverlay.self, forKey: .recipeOverlay); sanitizeDecodedRecipeOverlay()
     }
 
     public func withHDRMode(_ enabled: Bool, sourceIsHDR: Bool, cameraRAW: Bool = false) throws -> Adjustments {
@@ -944,9 +977,9 @@ public struct Adjustments: Equatable, Codable {
         guard enabled else { result.hdr?.mode = .sdr; return result }
         var initial = HDRSettings()
         if !cameraRAW {
-            let scale = recipeScale
-            initial.exposure = min(4, max(-4, exposure * scale)); initial.contrast = min(100, max(-100, (contrast - 1) * 100 * scale))
-            initial.highlights = min(100, max(-100, -highlights * 100 * scale)); initial.shadows = min(100, max(-100, shadows * scale * 100))
+            let scale = recipeScale, baseScale = hasActiveRecipeOverlay ? 1.0 : scale
+            initial.exposure = min(4, max(-4, exposure * baseScale)); initial.contrast = min(100, max(-100, (contrast - 1) * 100 * scale))
+            initial.highlights = min(100, max(-100, -highlights * 100 * baseScale)); initial.shadows = min(100, max(-100, shadows * baseScale * 100))
             initial.saturation = min(100, max(-100, (saturation - 1) * 100 * scale)); initial.geometry = geometry ?? GeometrySettings()
         }
         result.hdr = try HDRSettings.enabling(stored: hdr, initial: initial, sourceIsHDR: sourceIsHDR || cameraRAW); return result
@@ -955,61 +988,3 @@ public struct Adjustments: Equatable, Codable {
 
 public typealias RawSettings = Adjustments
 public typealias PhotoAdjustments = Adjustments
-
-public struct PhotoEditState: Codable, Equatable {
-    public var settings: Adjustments
-    public var filmID: String?
-    public var masterRecipeID: String?
-    public var updatedAt: Date
-
-    public init(settings: Adjustments = Adjustments(), filmID: String? = nil, updatedAt: Date = Date(timeIntervalSince1970: 0)) {
-        self.settings = settings; self.filmID = filmID ?? settings.lutID
-        self.masterRecipeID = settings.masterRecipeID; self.updatedAt = updatedAt
-    }
-    public init(settings: Adjustments = Adjustments(), filmID: String, masterRecipeID: String?) {
-        self.settings = settings; self.filmID = filmID; self.masterRecipeID = masterRecipeID; self.updatedAt = Date(timeIntervalSince1970: 0)
-    }
-    private init(settings: Adjustments, exactFilmID: String?, masterRecipeID: String?, updatedAt: Date) {
-        self.settings = settings; self.filmID = exactFilmID; self.masterRecipeID = masterRecipeID; self.updatedAt = updatedAt
-    }
-    public func replacing(settings: Adjustments, preservingFilmID filmID: String?) -> PhotoEditState {
-        PhotoEditState(settings: settings, exactFilmID: filmID, masterRecipeID: settings.masterRecipeID, updatedAt: updatedAt)
-    }
-    public func hasSameAdjustments(as other: PhotoEditState) -> Bool { settings == other.settings && filmID == other.filmID }
-    public func withUpdatedAt(_ date: Date) -> PhotoEditState { .init(settings: settings, exactFilmID: filmID, masterRecipeID: masterRecipeID, updatedAt: date) }
-
-    private enum CodingKeys: String, CodingKey { case settings, filmID, masterRecipeID, updatedAt }
-
-    public init(from decoder: Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        settings = try Adjustments(from: try values.superDecoder(forKey: .settings), defaultLegacyFlavor: values.contains(.updatedAt) ? .ios : .mac)
-        filmID = try values.decodeIfPresent(String.self, forKey: .filmID)
-        masterRecipeID = try values.decodeIfPresent(String.self, forKey: .masterRecipeID)
-        updatedAt = try values.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date(timeIntervalSince1970: 0)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        let isLegacyV1 = (encoder.userInfo[Adjustments.legacyV1EncodingKey] as? Bool) == true
-        try container.encode(settings, forKey: .settings)
-        if isLegacyV1 {
-            try container.encode(filmID ?? "", forKey: .filmID); try container.encodeIfPresent(masterRecipeID, forKey: .masterRecipeID)
-        } else {
-            try container.encodeIfPresent(filmID, forKey: .filmID); try container.encodeIfPresent(masterRecipeID, forKey: .masterRecipeID)
-            if updatedAt != Date(timeIntervalSince1970: 0) { try container.encode(updatedAt, forKey: .updatedAt) }
-        }
-    }
-}
-
-public typealias MacPhotoEditState = PhotoEditState
-
-public struct MacPhotoEditSession {
-    private var edits: [URL: PhotoEditState] = [:]
-    public init() {}
-    public mutating func save(_ url: URL, settings: Adjustments, filmID: String, masterRecipeID: String? = nil) {
-        edits[url.standardizedFileURL] = PhotoEditState(settings: settings, filmID: filmID, masterRecipeID: masterRecipeID)
-    }
-    public func state(for url: URL, defaultFilmID: String) -> PhotoEditState {
-        edits[url.standardizedFileURL] ?? PhotoEditState(settings: Adjustments(), filmID: defaultFilmID, masterRecipeID: nil)
-    }
-}

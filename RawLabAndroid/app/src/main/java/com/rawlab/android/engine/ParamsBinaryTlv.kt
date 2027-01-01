@@ -33,25 +33,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
 
-internal enum class TlvOp(val code: Int) {
-    FULL_SNAPSHOT(0),
-    INCREMENTAL_PATCH(1),
-}
+internal enum class TlvOp(val code: Int) { FULL_SNAPSHOT(0), INCREMENTAL_PATCH(1) }
 
-internal enum class TlvMode(val code: Int) {
-    SDR(0),
-    HDR(1),
-}
+internal enum class TlvMode(val code: Int) { SDR(0), HDR(1) }
 
-internal enum class TlvValueType(val code: Int) {
-    BOOL(0),
-    U32(1),
-    I32(2),
-    F32(3),
-    F64(4),
-    UTF8(5),
-    BLOB(6),
-}
+internal enum class TlvValueType(val code: Int) { BOOL(0), U32(1), I32(2), F32(3), F64(4), UTF8(5), BLOB(6) }
 
 internal object TlvTag {
     const val SCHEMA_VERSION = 0x0001
@@ -87,6 +73,11 @@ internal object TlvTag {
     const val MASTER_RECIPE_TEMP_KELVIN = 0x0105
     const val MASTER_RECIPE_TINT = 0x0106
     const val MASTER_RECIPE_WB_POLICY = 0x0107
+    const val MASTER_RECIPE_STACKS_BASE = 0x0108
+    const val MASTER_RECIPE_EXPOSURE_DELTA_EV = 0x0109
+    const val MASTER_RECIPE_HIGHLIGHTS_DELTA = 0x010A
+    const val MASTER_RECIPE_SHADOWS_DELTA = 0x010B
+    const val MASTER_RECIPE_TINT_DELTA = 0x010C
     const val EXPOSURE_EV = 0x0200
     const val EXPOSURE_MODE = 0x0201
     const val BRIGHTNESS = 0x0202
@@ -227,7 +218,7 @@ internal object TlvTag {
             tag in 0x000E..0x0019 ||
             tag == X3F_MODE ||
             tag == RASTER_INPUT ||
-            tag in 0x0102..0x0107 ||
+            tag in 0x0102..0x010C ||
             tag == EXPOSURE_MODE ||
             tag == BRIGHTNESS ||
             tag in 0x0300..0x0302 ||
@@ -391,6 +382,7 @@ internal class ParamsCanonicalState private constructor(
     val hdrCamDevPresent: Boolean,
     val inputProfileState: InputProfileTlvState = InputProfileTlvState(),
     val captureSharpeningState: CaptureSharpeningSettings = CaptureSharpeningSettings(),
+    val hasMasterRecipeOverlayTags: Boolean = false,
 ) {
     companion object {
         fun fromSdr(
@@ -406,79 +398,31 @@ internal class ParamsCanonicalState private constructor(
             includeInputProfile: Boolean = true,
         ): ParamsCanonicalState {
             val scale = settings.recipeScale
+            val baseScale = settings.legacyRecipeBaseScale
             val clampedStrength = settings.strength.coerceIn(0f, 2f)
-            val rasterRelativeWb = isRaster && settings.recipeID == null && (settings.temperature != 6500f || settings.tint != 0f)
             val hasLut = !lutPath.isNullOrEmpty()
-            val exposureMode = if (isRaster) 2 else settings.exposureMode.coerceIn(0, 2)
-
-            val wbMode: Long
-            val wbTemp: Float
-            val wbTint: Float
-            val mrActive: Boolean
-            val mrStrength: Float
-            val mrCustomWb: Boolean
-            val mrTemp: Float
-            val mrTint: Float
-            when {
-                rasterRelativeWb -> {
-                    wbMode = 4L
-                    wbTemp = settings.temperature
-                    wbTint = settings.tint
-                    mrActive = false
-                    mrStrength = 1f
-                    mrCustomWb = false
-                    mrTemp = 6500f
-                    mrTint = 0f
-                }
-                isRaster -> {
-                    wbMode = 0L
-                    wbTemp = 6500f
-                    wbTint = 0f
-                    mrActive = false
-                    mrStrength = 1f
-                    mrCustomWb = false
-                    mrTemp = 6500f
-                    mrTint = 0f
-                }
-                settings.recipeID != null -> {
-                    val effectiveTemp = if (settings.customWb) settings.temperature else 6500f
-                    val effectiveTint = if (!settings.customWb && (clampedStrength == 0f || settings.tint == 0f)) 0f else settings.tint
-                    wbMode = 0L
-                    wbTemp = 6500f
-                    wbTint = 0f
-                    mrActive = true
-                    mrStrength = clampedStrength
-                    mrCustomWb = settings.customWb
-                    mrTemp = effectiveTemp
-                    mrTint = effectiveTint
-                }
-                settings.customWb -> {
-                    wbMode = 3L
-                    wbTemp = settings.temperature
-                    wbTint = settings.tint
-                    mrActive = false
-                    mrStrength = 1f
-                    mrCustomWb = false
-                    mrTemp = 6500f
-                    mrTint = 0f
-                }
-                else -> {
-                    wbMode = 0L
-                    wbTemp = 6500f
-                    wbTint = 0f
-                    mrActive = false
-                    mrStrength = 1f
-                    mrCustomWb = false
-                    mrTemp = 6500f
-                    mrTint = 0f
-                }
-            }
+            val exposureMode = if (isRaster) 2 else settings.exposureMode.coerceIn(0, 3)
+            val wbMr = resolveSdrWbAndMasterRecipeTlv(settings, isRaster)
+            val wbMode = wbMr.wbMode
+            val wbTemp = wbMr.wbTemp
+            val wbTint = wbMr.wbTint
+            val mrActive = wbMr.mrActive
+            val mrStrength = wbMr.mrStrength
+            val mrCustomWb = wbMr.mrCustomWb
+            val mrTemp = wbMr.mrTemp
+            val mrTint = wbMr.mrTint
+            val mrStacksBase = wbMr.mrStacksBase
+            val mrExposureDelta = wbMr.mrExposureDelta
+            val mrHighlightsDelta = wbMr.mrHighlightsDelta
+            val mrShadowsDelta = wbMr.mrShadowsDelta
+            val mrTintDelta = wbMr.mrTintDelta
+            val hasOverlayTags = wbMr.hasNonDefaultOverlayTags
 
             val contrastVal = (if (scale == 1f) settings.contrast else 1f + (settings.contrast - 1f) * scale).coerceIn(0f, 2f)
             val saturationVal = (if (scale == 1f) settings.saturation else 1f + (settings.saturation - 1f) * scale).coerceIn(0f, 2f)
-            val highlightsVal = (settings.highlights * scale).canonicalZero().coerceIn(-1f, 1f)
-            val shadowsVal = (settings.shadows * scale).coerceIn(-1f, 1f)
-            val exposureEv = (settings.exposure * scale).coerceIn(-20f, 20f)
+            val highlightsVal = (settings.highlights * baseScale).canonicalZero().coerceIn(-1f, 1f)
+            val shadowsVal = (settings.shadows * baseScale).coerceIn(-1f, 1f)
+            val exposureEv = (settings.exposure * baseScale).coerceIn(-20f, 20f)
             val renderCurve = settings.renderCurve
             val grading = settings.renderColorGrading
             val renderCal = settings.renderCalibration
@@ -499,7 +443,7 @@ internal class ParamsCanonicalState private constructor(
             val activeInputProfile = if (
                 includeInputProfile &&
                 !isRaster &&
-                settings.processing.version == 4 &&
+                settings.processing.supportsRawFrontEndV4 &&
                 settings.inputProfile != null &&
                 settings.inputProfile.isValid &&
                 (settings.inputProfile.source != com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE ||
@@ -528,7 +472,7 @@ internal class ParamsCanonicalState private constructor(
                 InputProfileTlvState()
             }
 
-            val csState = if (!isRaster && settings.processing.version == 4) settings.effectiveCaptureSharpening.canonicalZeros() else CaptureSharpeningSettings()
+            val csState = if (!isRaster && settings.processing.supportsRawFrontEndV4) settings.effectiveCaptureSharpening.canonicalZeros() else CaptureSharpeningSettings()
             val requiresCsV27 = csState.requiresSchemaV27; val rawDetailOff = csState.isLegacyV4SimpleOff()
             val activeV22 = !settings.localMasks.isDefault || !settings.spotHeal.isDefault
             val activeV14 = !renderCal.isDefault || !settings.pointColor.isDefault ||
@@ -576,6 +520,11 @@ internal class ParamsCanonicalState private constructor(
             rec.f32(TlvTag.MASTER_RECIPE_TEMP_KELVIN, mrTemp)
             rec.f32(TlvTag.MASTER_RECIPE_TINT, mrTint)
             rec.u32(TlvTag.MASTER_RECIPE_WB_POLICY, 0L)
+            rec.bool(TlvTag.MASTER_RECIPE_STACKS_BASE, mrStacksBase)
+            rec.f32(TlvTag.MASTER_RECIPE_EXPOSURE_DELTA_EV, mrExposureDelta)
+            rec.f32(TlvTag.MASTER_RECIPE_HIGHLIGHTS_DELTA, mrHighlightsDelta)
+            rec.f32(TlvTag.MASTER_RECIPE_SHADOWS_DELTA, mrShadowsDelta)
+            rec.f32(TlvTag.MASTER_RECIPE_TINT_DELTA, mrTintDelta)
 
             rec.f32(TlvTag.EXPOSURE_EV, exposureEv)
             rec.u32(TlvTag.EXPOSURE_MODE, exposureMode.toLong())
@@ -672,7 +621,8 @@ internal class ParamsCanonicalState private constructor(
             }
 
             return ParamsCanonicalState(TlvMode.SDR, rec.map, hslArr, hdrCamDevPresent = false,
-                inputProfileState = inputProfileTlv, captureSharpeningState = csState)
+                inputProfileState = inputProfileTlv, captureSharpeningState = csState,
+                hasMasterRecipeOverlayTags = hasOverlayTags)
         }
 
         fun fromHdr(
@@ -868,9 +818,9 @@ internal class ParamsCanonicalState private constructor(
                     rec.nullUtf8(TlvTag.HDR_CAMDEV_CAMERA_PROFILE_SHA256)
                 }
                 rec.bool(TlvTag.HDR_CAMDEV_USE_AI, useCameraAi)
-                val effectiveCamVersion = (cameraProcessingVersion ?: 3).coerceIn(1, 4)
+                val effectiveCamVersion = (cameraProcessingVersion ?: 3).coerceIn(1, com.rawlab.android.settings.ProcessingIdentity.MAX_SUPPORTED_VERSION)
                 rec.u32(TlvTag.HDR_CAMDEV_PROCESSING_VERSION, effectiveCamVersion.toLong())
-                hdrCsState = if (effectiveCamVersion == 4) (cameraCaptureSharpening ?: CaptureSharpeningSettings(enabled = cameraRawDetail)).canonicalZeros() else CaptureSharpeningSettings()
+                hdrCsState = if (com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(effectiveCamVersion)) (cameraCaptureSharpening ?: CaptureSharpeningSettings(enabled = cameraRawDetail)).canonicalZeros() else CaptureSharpeningSettings()
             }
 
             return ParamsCanonicalState(TlvMode.HDR, rec.map, hslArr, hdrCamDevPresent = camDevPresent, captureSharpeningState = hdrCsState)
@@ -1046,6 +996,9 @@ internal object ParamsBinaryTlv {
         val outputFormatCode = state.records[TlvTag.OUTPUT_FORMAT]?.payload?.takeIf { it.size == 4 }
             ?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).int } ?: 0
         for ((tag, record) in state.records) {
+            if (state.mode == TlvMode.SDR && tag in 0x0108..0x010C && !state.hasMasterRecipeOverlayTags) {
+                continue
+            }
             if (state.mode == TlvMode.HDR && tag in 0x0801..0x0814 && !state.hdrCamDevPresent) {
                 continue
             }

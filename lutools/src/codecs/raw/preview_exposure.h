@@ -49,6 +49,8 @@ PreviewExposureCache* currentPreviewExposureCache();
 bool buildFileIdentityKey(const char* inputPathStr, std::string& outKey);
 
 float estimatePreviewExposureEV(std::vector<float> raw, std::vector<float> preview, bool* matched=nullptr);
+// 让 RAW 经 neutralDisplay 之后的明暗分布最接近内嵌预览。上面的旧估计只对齐曲线之前的中位数，为旧编辑保留。
+float estimatePreviewDisplayExposureEV(std::vector<float> raw, std::vector<float> preview, bool* matched=nullptr);
 std::vector<float> loadPreviewLuminance(const std::string& path);
 PreviewExposureDiagnostics previewExposureDiagnostics();
 PreviewExposureDiagnostics previewExposureDiagnostics(const sony2fuji_session* session);

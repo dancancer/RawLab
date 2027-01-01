@@ -132,6 +132,37 @@ ColumnLayout {
         visible: root.recipesExpanded
         spacing: 5
 
+        Button {
+            objectName: "applyRecipeFromOriginalButton"
+            Layout.fillWidth: true
+            implicitHeight: 26
+            enabled: root.controller.hasPhoto && root.controller.canApplyRecipeFromOriginal
+            hoverEnabled: true
+            focusPolicy: Qt.NoFocus
+            opacity: enabled ? 1.0 : 0.45
+            ToolTip.visible: hovered
+            ToolTip.delay: 500
+            ToolTip.text: root.controller.trKey("把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方")
+            onClicked: root.controller.applyCurrentRecipeFromOriginal()
+
+            contentItem: Text {
+                text: root.controller.trKey("从原片套用")
+                color: parent.enabled ? "#eeeef2" : "#8e8e98"
+                font.pixelSize: 11
+                font.weight: Font.Medium
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+            }
+
+            background: Rectangle {
+                radius: 4
+                color: (parent.enabled && parent.hovered) ? "#32343a" : "#212124"
+                border.width: 1
+                border.color: parent.enabled ? "#444449" : "#303035"
+            }
+        }
+
         Repeater {
             model: root.controller.masterRecipes
 

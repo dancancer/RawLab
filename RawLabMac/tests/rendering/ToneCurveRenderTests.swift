@@ -70,6 +70,7 @@ import ImageIO
         require(try bytes(Adjustments()) == baseline, "reset clears the complete curve state")
 
         var v2 = Adjustments()
+        v2.exposureMode = .preview
         v2.curveSettings = ToneCurveSettings(
             mode: .custom,
             points: [.init(x: 0, y: 0.1), .init(x: 0.5, y: 0.55), .init(x: 1, y: 0.9)],
@@ -116,6 +117,7 @@ import ImageIO
         }
 
         var freeX = Adjustments()
+        freeX.exposureMode = .preview
         freeX.curveSettings = ToneCurveSettings(
             mode: .custom,
             points: [.init(x: 0.2, y: 0.0), .init(x: 0.8, y: 1.0)],

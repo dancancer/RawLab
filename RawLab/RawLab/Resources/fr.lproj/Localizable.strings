@@ -153,6 +153,8 @@
 "不透明度" = "Opacité";
 "不采集照片、预览、文件名、路径、EXIF 或 AI 内容。关闭后停止新采集，已发出的请求无法撤回。" = "Les photos, aperçus, noms de fichiers, chemins, données EXIF et contenus IA ne sont pas collectés. La désactivation arrête toute nouvelle collecte ; les requêtes déjà envoyées ne peuvent pas être retirées.";
 "不限" = "Sans limite";
+"东京雨夜 · 电青炽橘" = "Nuit pluvieuse à Tokyo · cyan électrique et orange ardent";
+"东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Néon de nuit pluvieuse à Tokyo, contraste franc, tons cyan électrique froids et lumières rouge-orange ardentes";
 "中性" = "Neutre";
 "中性显影" = "Développement neutre";
 "中性显影与调整后对比" = "Comparer le développement neutre et les réglages";
@@ -189,6 +191,7 @@
 "仅用于本次导出，保留各照片原有调整" = "Pour cette exportation uniquement ; les réglages existants de chaque photo sont conservés";
 "仍需假设：%@" = "Hypothèses restantes : %@";
 "从 %@ 开始（相机时间）" = "À partir du %@ (heure de l’appareil)";
+"从原片套用" = "Appliquer depuis l’original";
 "从原片开始" = "Partir de l’original";
 "从导入记录打开原件进行编辑；原始照片不会被调整覆盖。" = "Ouvrez un original depuis l’historique des importations pour le modifier. Les réglages ne remplacent pas la photo originale.";
 "从文件导入" = "Importer depuis Fichiers";
@@ -213,6 +216,7 @@
 "位置与尺寸" = "Position et dimensions";
 "低" = "Faible";
 "低饱和保护" = "Protection faible sat.";
+"低饱和冷钢蓝基底配克制猩红点睛，硬朗反差与细密城市纹理" = "Base bleu acier peu saturée aux accents cramoisis mesurés, contraste franc et texture urbaine fine";
 "低饱和阈值" = "Seuil faible saturation";
 "作者的小红书主页" = "L’auteur sur Xiaohongshu (RED)";
 "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。" = "Utilise le développement neutre de RawLab comme base, sans reproduire le style Standard de l’appareil.";
@@ -241,6 +245,7 @@
 "保存预设" = "Enregistrer le préréglage";
 "保护强度" = "Intensité de protection";
 "保持相机开机，在机身菜单打开智能手机连接。菜单名称以你的机型为准。关闭占用相机连接的其他应用。" = "Laissez l’appareil allumé et ouvrez Connexion smartphone dans son menu. Les noms varient selon le modèle. Fermez les autres apps utilisant la connexion à l’appareil.";
+"保暗黑柔物理空气柔雾与无颗粒 Gold 200 奶油暖光油画，通透粉桃肤色、清澈蓝天与清晰眼眸字迹，零颗粒" = "Brume optique préservant les ombres et éclat pictural chaud Gold 200 sans grain, teints pêche lumineux, ciels bleus purs et regard net";
 "保留旧版的特殊色彩。" = "Conserve les couleurs particulières de l’ancien développement.";
 "保留最近 100 张照片及约 2 GB 本机副本。移除记录不会删除原照片或调整。" = "Conserve jusqu’à 100 photos récentes et environ 2 Go de copies locales. Retirer une entrée conserve l’original et ses réglages.";
 "修复" = "Corriger";
@@ -292,6 +297,7 @@
 "内置" = "Intégré";
 "冲印暗房调色 (Lab)" = "Étalonnage labo (Lab)";
 "冷暖反差黑白" = "N&B chaud/froid";
+"冷硬都市 · 钢蓝猩红" = "Urbain brut · bleu acier et cramoisi";
 "减去" = "Soustraire";
 "几何" = "Géométrie";
 "几何与镜头" = "Géométrie et objectif";
@@ -322,6 +328,7 @@
 "包含筛选范围外的已选照片" = "Contient des photos sélectionnées hors du filtre";
 "化学边缘锐度 (Acutance)" = "Acutance chimique";
 "匹配内嵌预览" = "Adapter à l'aperçu intégré";
+"匹配内嵌预览（旧版）" = "Adapter à l'aperçu intégré (ancien)";
 "匹配照片" = "Correspond à la photo";
 "半径" = "Rayon";
 "单张微调" = "Affiner la photo";
@@ -380,6 +387,7 @@
 "史诗自然 · 雾气冷青" = "Nature épique · cyan froid brumeux";
 "同名快照已存在，请使用其他名称。" = "Un instantané portant ce nom existe déjà. Choisissez un autre nom.";
 "同名预设已存在，请使用其他名称。" = "Un préréglage porte déjà ce nom. Utilisez un autre nom.";
+"同时包含 RAW 色温白平衡，已忽略相对白平衡增量。" = "Décalages relatifs de balance des blancs ignorés car une balance des blancs RAW en température est également présente.";
 "同步范围" = "Portée de synchronisation";
 "同步调整" = "Synchroniser les réglages";
 "向右旋转 90°" = "Pivoter de 90° à droite";
@@ -422,6 +430,7 @@
 "处理 v2" = "Traitement v2";
 "处理 v3" = "Traitement v3";
 "处理 v4" = "Traitement v4";
+"处理 v5" = "Traitement v5";
 "处理失败：%@" = "Échec du traitement : %@";
 "处理版本" = "Version de traitement";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Version de traitement différente de la source ; la version de traitement de la photo actuelle est conservée";
@@ -567,6 +576,7 @@
 "已忽略旧版 RAW 降噪（FBDD）" = "Réduction du bruit RAW héritée (FBDD) ignorée";
 "已忽略渲染后 RGB 降噪" = "Réduction du bruit RVB post-rendu ignorée";
 "已忽略目标不支持的普通降噪设置" = "Les réglages de réduction du bruit standard non pris en charge par la cible ont été ignorés";
+"已忽略非 RAW 相对白平衡" = "Balance des blancs relative (non-RAW) ignorée";
 "已恢复上次调整" = "Réglages précédents restaurés";
 "已恢复已登记的接收任务。断线期间拍摄的照片请从相机手动导入。" = "Les transferts enregistrés ont été restaurés. Importez manuellement les photos prises pendant l’interruption.";
 "已接管传统外观渲染，关闭后将自动恢复原外观。" = "Remplace le rendu du Look classique ; la désactivation restaure le Look précédent.";
@@ -618,7 +628,6 @@
 "开始新的联机" = "Démarrer une nouvelle prise de vue connectée";
 "强度" = "Intensité";
 "强度为 0，其他参数会保留。" = "L’intensité est à 0. Les autres réglages sont conservés.";
-"强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Contraste marqué, ombres cyan froid profond, noirs maîtrisés et touches de lumière chaude";
 "当前" = "Actif";
 "当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。" = "Ce DNG contient un étalonnage caméra non unitaire et ne prend pas encore en charge les profils d'entrée caméra.";
 "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。" = "Les réglages SDR utilisent des outils encore incompatibles avec le HDR. Réinitialisez-les avant d’activer le HDR.";
@@ -691,6 +700,7 @@
 "批量编辑" = "Retouche par lot";
 "找不到 HDR 相机配置，请重新导入。" = "Le profil de caméra HDR est introuvable. Importez-le à nouveau.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "Le profil d'entrée caméra importé est introuvable. Veuillez le réimporter.";
+"把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方" = "Réinitialiser Exposition, Température, Teinte, Hautes lumières et Ombres sur l’original, puis appliquer la recette actuelle";
 "拆分点" = "Points de séparation";
 "拉直" = "Redresser";
 "拍后审片" = "Vérifier après la prise de vue";
@@ -837,7 +847,6 @@
 "无配方" = "Aucune recette";
 "日光" = "Lumière du jour";
 "日志体积超出云端单次上限，请使用「保存到设备」导出诊断包。" = "Le journal dépasse la taille maximale d’envoi cloud. Utilisez « Enregistrer sur l’appareil ».";
-"日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光" = "Peau lumineuse japonaise, bleu cyan transparent et aérien, ombres ouvertes et hautes lumières douces";
 "日系青空 · 高调日光" = "Ciel bleu japonais · lumière du jour high-key";
 "旧版" = "Ancien";
 "旧版 FBDD" = "Ancien FBDD";
@@ -1163,7 +1172,7 @@
 "相机裁切系数" = "Facteur de recadrage du boîtier";
 "相机访问验证" = "Authentification d'accès à l'appareil photo";
 "相机输入配置" = "Profil d'entrée caméra";
-"相机输入配置仅支持处理版本 v4。" = "Les profils d'entrée caméra nécessitent la version de traitement v4.";
+"相机输入配置仅支持处理版本 v4 及以上。" = "Les profils d'entrée caméra nécessitent la version de traitement v4 ou ultérieure.";
 "相机输入配置文件内容已变更或校验失败，请重新导入。" = "Le fichier du profil d'entrée caméra a été modifié ou sa vérification a échoué. Veuillez le réimporter.";
 "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。" = "Le profil d'entrée caméra est introuvable. Rendu avec la matrice intégrée ; vos réglages enregistrés sont conservés.";
 "相机连接已断开。已保存的照片仍可查看。" = "L’appareil photo est déconnecté. Les photos enregistrées restent disponibles.";
@@ -1178,6 +1187,7 @@
 "相机配置文件过大（上限 128 MB）。" = "Le fichier de profil caméra est trop volumineux (limite de 128 Mo).";
 "省略自动黑位" = "Ignorer le rendu automatique du noir";
 "矢量示波器" = "Vecteurscope";
+"硬朗明暗切割，克制冷青暗部与中性深黑托底，深邃青蓝天、暗橄榄绿与醇厚点睛朱红" = "Découpe nette d'ombres et lumières, ombres cyan froides sur noirs neutres profonds, ciels bleu cyan soutenus, verts olive sombres et accents vermillon riches";
 "确定" = "OK";
 "确认兼容导入" = "Importer avec ces réglages";
 "确认并冻结任务" = "Confirmer et figer la tâche";
@@ -1191,7 +1201,6 @@
 "移除外观…" = "Supprimer le look…";
 "空气清透 · 少女淡蓝" = "Transparence aérienne · bleu tendre";
 "童话油画 · 梦幻微光" = "Peinture à l'huile féerique · lueur onirique";
-"童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光" = "Peinture à l'huile de livre de contes, ombres profondes et calmes, lumière dorée enveloppante et lueur diffuse";
 "端点固定" = "Les extrémités sont fixes";
 "第三方开源声明" = "Mentions de tiers";
 "等待导出" = "En attente d’exportation";
@@ -1220,6 +1229,7 @@
 "红原色饱和度" = "Saturation primaire rouge";
 "红色" = "Rouges";
 "约 ~%@" = "Env. ~%@";
+"纯数码零颗粒清透水光肌，实黑锐利发丝眼眸、极净冷白高光、透明苏打晴蓝与清爽浅薄荷绿" = "Peau lumineuse nette sans grain, cheveux et yeux d'un noir franc, hautes lumières blanc froid pures, bleu soda aérien et vert menthe clair";
 "纯预览" = "Aperçu";
 "纹理" = "Texture";
 "纽约电影 · 戏剧光影" = "Cinéma new-yorkais · lumière dramatique";
@@ -1279,7 +1289,6 @@
 "自定义" = "Personnalisé";
 "自由" = "Libre";
 "自适应或专有 Adobe 参数无法映射，已忽略。" = "Les paramètres Adobe adaptatifs ou propriétaires ne peuvent pas être mappés et ont été ignorés.";
-"致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞" = "Texture urbaine dense, courbe en S marquée, affrontement orange-cyan et violet-or saturés";
 "色度降噪" = "Réduction du bruit chroma";
 "色彩" = "Couleur";
 "色彩容差" = "Tolérance couleur";
@@ -1404,12 +1413,12 @@
 "负片扫描" = "Scan négatif";
 "负片非对称" = "Négatif asymétrique";
 "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。" = "Tracez un cadre au plus près de l’objet entier. Ou touchez l’objet.";
-"赛博朋克 · 极致反差" = "Cyberpunk · contraste extrême";
 "跟随系统" = "Suivre le système";
 "跳过" = "Ignorer";
 "跳过以上目标后重试" = "Ignorer les photos ci-dessus et réessayer";
 "转换 XMP 文件时发生错误。" = "Une erreur est survenue lors de la conversion du fichier XMP.";
 "轻度" = "Doux";
+"轻微" = "Léger";
 "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。" = "Touchez ou glissez sur les défauts à corriger ; déplacez l’anneau vert pour la source manuelle.";
 "输入 Wi-Fi 名称与密码" = "Saisir le nom et le mot de passe Wi-Fi";
 "输入参考" = "Référence en entrée";
@@ -1567,7 +1576,6 @@
 "隐藏照片信息" = "Masquer les informations de la photo";
 "需处理 v4" = "Nécessite le traitement v4";
 "需要相机权限才能扫描相机二维码，请允许相机权限或在下方手动连接 Wi-Fi。" = "L’autorisation d’accès à l’appareil photo est requise pour scanner le QR code. Autorisez l’accès ou connectez-vous manuellement au Wi-Fi ci-dessous.";
-"霓虹都市 · 冷青粉紫" = "Ville néon · cyan froid et rose-violet";
 "青" = "Cyan";
 "青色" = "Cyans";
 "青色 (C)" = "Cyan (C)";
@@ -1608,7 +1616,6 @@
 "饱和度偏移" = "Décalage de saturation";
 "饱和度范围" = "Plage de saturation";
 "饱和度：从灰色到彩色。" = "Saturation : du gris à la couleur.";
-"首尔都市霓虹夜景，冷青基底与粉紫高光对撞，雨夜路面反射倒影" = "Nuit urbaine néon à Séoul, base cyan froide opposée aux hautes lumières rose-violet et aux reflets de rue mouillée";
 "验证并连接" = "Vérifier et connecter";
 "高" = "Élevé";
 "高光" = "Hautes lumières";

@@ -74,7 +74,7 @@ internal val editorToolIcons: List<ImageVector> get() = listOf(AppIcons.Outlined
 
 internal fun whiteBalanceChanged(edits: EditSettings, shotTemperature: Float?, shotTint: Float?): Boolean {
     val temperature = shotTemperature ?: edits.temperature
-    val tint = if (edits.recipeID != null) 0f else shotTint ?: edits.tint
+    val tint = if (edits.isLegacyMasterRecipe) 0f else shotTint ?: edits.tint
     return abs(edits.temperature - temperature) > .0001f || abs(edits.tint - tint) > .0001f
 }
 
@@ -101,6 +101,7 @@ internal fun EditorTool(
 ) {
     val edits = state.visibleEdits
     val rawOnly = state.photo?.inputKind == PhotoInputKind.RAW
+    val isV5RelativeWb = com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.usesRelativeSlider(edits, rawOnly)
     val scalar = when (index) {
         1 -> Triple(edits.strength * 100f, 100f, 0f..200f)
         2 -> Triple(edits.exposure, 0f, if (edits.isHDREditing) -4f..4f else -5f..5f)
@@ -109,7 +110,8 @@ internal fun EditorTool(
         5 -> Triple((edits.contrast - 1f) * 100f, 0f, -100f..100f)
         6 -> if (edits.editingCurve.mode == com.rawlab.android.settings.ToneCurveMode.LEGACY) Triple(edits.editingCurveStrength * 100f, 0f, -100f..100f) else null
         7 -> Triple((edits.saturation - 1f) * 100f, 0f, -100f..100f)
-        9 -> Triple(edits.tint, if (edits.recipeID != null) 0f else state.preview?.tint ?: edits.tint, -150f..150f)
+        9 -> if (isV5RelativeWb) Triple(com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.clampedTint(edits.tint), 0f, com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.tintFloatRange)
+             else Triple(edits.tint, if (edits.isLegacyMasterRecipe) 0f else state.preview?.tint ?: edits.tint, -150f..150f)
         10 -> Triple(edits.editingSharpening * 100f, 0f, 0f..200f)
         18 -> Triple(edits.editingBlackPoint, 0f, -100f..100f)
         19 -> Triple(edits.editingWhitePoint, 0f, -100f..100f)
@@ -132,9 +134,14 @@ internal fun EditorTool(
     val number = scalar?.let { formatAdjustment(it.first, if (index == 2) .05f else if (index == 24 || index == 25) .1f else 1f) }
     val title = stringResource(editorToolTitles[index])
     val status = stringResource(if (changed) R.string.hsl_adjusted else R.string.hsl_unadjusted)
-    val valueDescription = if (index == 8) listOf(
-        "${formatAdjustment(edits.temperature, 1f)} K", formatAdjustment(edits.tint, 1f)
-    ).joinToString(" · ") else number
+    val valueDescription = if (index == 8) {
+        if (isV5RelativeWb) {
+            val wb = com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance
+            listOf(wb.formattedSlider(wb.sliderFromKelvin(edits.temperature)), wb.formattedSlider(wb.clampedTint(edits.tint))).joinToString(" · ")
+        } else {
+            listOf("${formatAdjustment(edits.temperature, 1f)} K", formatAdjustment(edits.tint, 1f)).joinToString(" · ")
+        }
+    } else number
     val unavailableReason = when {
         state.edits.isHDREditing && !EditorAdjustmentRules.supportsHDR(index) -> stringResource(R.string.tool_unavailable_hdr)
         index == 16 && state.photo?.isX3f == true && edits.x3fMode == com.rawlab.android.settings.X3fMode.NORMAL -> stringResource(R.string.lens_input_unsupported)

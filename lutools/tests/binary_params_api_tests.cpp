@@ -1220,6 +1220,41 @@ void testTransactionalRollbackAndMalformedFrames() {
                 revCur == expectedRev,
             "sony2fuji_apply_params_json must rollback on malformed JSON", __FILE__, __LINE__);
     }
+    {
+        SessionGuard v5Sess;
+        CanonicalEditState v5State;
+        v5State.isHdr = false;
+        v5State.schemaVersion = 27;
+        v5State.processingVersion = ProcessingVersion::BasicV5;
+        v5State.wavelet.processingVersion = ProcessingVersion::BasicV5;
+        v5State.rawDetail = false;
+        v5State.captureSharpening.enabled = false;
+        const auto encoded = tlv::encodeFullSnapshot(v5State);
+        CanonicalEditState emptyState, decoded;
+        tlv::FrameOp decodedOp = tlv::FrameOp::FullSnapshot;
+        std::string decodeErr;
+        require(tlv::decodeEditStateBinaryFrame(
+                    encoded.data(), encoded.size(), false, emptyState, decoded, decodedOp, &decodeErr) &&
+                decoded.processingVersion == ProcessingVersion::BasicV5 && !decoded.rawDetail,
+            "TLV must roundtrip ProcessingVersion::BasicV5 with v4 front-end raw_detail", __FILE__, __LINE__);
+        require(sony2fuji_apply_params_binary(v5Sess.ptr, encoded.data(), encoded.size()) == SONY2FUJI_STATUS_OK,
+            "sony2fuji_apply_params_binary must accept BasicV5", __FILE__, __LINE__);
+        ProcessingVersion committedPv = ProcessingVersion::Legacy;
+        const auto committed = inspectCommitted(v5Sess.ptr, nullptr, nullptr, &committedPv);
+        require(committed.processingVersion == ProcessingVersion::BasicV5 &&
+                committedPv == ProcessingVersion::BasicV5,
+            "BasicV5 must survive binary commit without clamping to 4", __FILE__, __LINE__);
+
+        tlv::FrameBuilder badV6(tlv::FrameOp::FullSnapshot, tlv::FrameMode::Sdr);
+        badV6.addU32(tlv::Tag::ProcessingVersion, 6u);
+        const auto v6Bytes = badV6.build();
+        require(sony2fuji_apply_params_binary(v5Sess.ptr, v6Bytes.data(), v6Bytes.size()) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+            "ProcessingVersion 6 must be rejected by binary TLV", __FILE__, __LINE__);
+        const auto afterV6 = inspectCommitted(v5Sess.ptr, nullptr, nullptr, &committedPv);
+        require(afterV6.processingVersion == ProcessingVersion::BasicV5 &&
+                committedPv == ProcessingVersion::BasicV5,
+            "Rejected version 6 must keep committed BasicV5 intact", __FILE__, __LINE__);
+    }
 }
 
 }

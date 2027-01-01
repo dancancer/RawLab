@@ -11,6 +11,7 @@ import com.rawlab.android.settings.ColorGradingZone
 import com.rawlab.android.settings.LocalMaskStackSettings
 import com.rawlab.android.settings.SpotHealSettings
 import com.rawlab.android.settings.canonicalZeros
+import com.rawlab.android.settings.clearMasterRecipeOverlay
 import com.rawlab.android.settings.independentForReset
 import com.rawlab.android.settings.editingBlackPoint
 import com.rawlab.android.settings.editingWhitePoint
@@ -101,7 +102,7 @@ object EditorAdjustmentRules {
         sourceSupportsRawDetail: Boolean = true,
         isCameraRawHDR: Boolean = false,
     ): Boolean =
-        showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) && edits.processing.version == 4 && sourceSupportsRawDetail
+        showsProcessingVersionPicker(input, isX3f, edits, isCameraRawHDR) && edits.processing.supportsRawFrontEndV4 && sourceSupportsRawDetail
     fun showsCaptureSharpeningCard(
         input: PhotoInputKind,
         isX3f: Boolean,
@@ -143,12 +144,16 @@ object EditorAdjustmentRules {
         if (!isModified(scope, snapshot, context)) return EditorResetResult.NoChange
         val clearsRecipe = !snapshot.isHDREditing && snapshot.recipeID != null && (scope == EditorResetScope.Group(EditorAdjustmentGroup.LOOKS) ||
             scope == EditorResetScope.Tool(15) || scope == EditorResetScope.Tool(0))
-        val independent = if (clearsRecipe) snapshot.independentForReset(context.input,
-            context.asShot?.temperature, context.asShot?.tint)
-            ?: return EditorResetResult.Blocked(if (context.input == PhotoInputKind.RAW && context.asShot == null &&
-                (snapshot.customWb || snapshot.tint != 0f)) "Missing white balance calibration"
-                else "Recipe values cannot be represented without loss")
-        else snapshot
+        val independent = if (clearsRecipe) {
+            if (snapshot.hasActiveRecipeOverlay) {
+                snapshot.clearMasterRecipeOverlay()
+            } else {
+                snapshot.independentForReset(context.input, context.asShot?.temperature, context.asShot?.tint)
+                    ?: return EditorResetResult.Blocked(if (context.input == PhotoInputKind.RAW && context.asShot == null &&
+                        (snapshot.customWb || snapshot.tint != 0f)) "Missing white balance calibration"
+                        else "Recipe values cannot be represented without loss")
+            }
+        } else snapshot
         val baseCandidate = if (clearsRecipe) {
             if (scope == EditorResetScope.Group(EditorAdjustmentGroup.LOOKS)) {
                 independent.copy(opticalDiffusionJson = null, filmEmulsionJson = null)
@@ -162,7 +167,7 @@ object EditorAdjustmentRules {
             if (context.analogAvailable || snapshot.isHDREditing) it
             else it.copy(opticalDiffusionJson = snapshot.opticalDiffusionJson, filmEmulsionJson = snapshot.filmEmulsionJson)
         }
-        val converted = if (clearsRecipe) changedFields(snapshot, candidate) else emptySet()
+        val converted = if (clearsRecipe && snapshot.isLegacyMasterRecipe) changedFields(snapshot, candidate) else emptySet()
         return EditorResetResult.Ready(candidate,
             scope is EditorResetScope.Group || scope == EditorResetScope.All || scope == EditorResetScope.AllHsl || scope == EditorResetScope.Tool(14) || scope == EditorResetScope.AllGrading || scope == EditorResetScope.Tool(21) ||
                 converted.isNotEmpty(), converted)
@@ -184,14 +189,14 @@ object EditorAdjustmentRules {
         context.input == PhotoInputKind.RASTER -> snapshot.copy(
             exposureMode = 2,
             customWb = false,
-            temperature = if (!snapshot.customWb && snapshot.recipeID == null) snapshot.temperature else 6500f,
-            tint = if (!snapshot.customWb || snapshot.recipeID != null) snapshot.tint else 0f,
+            temperature = if (!snapshot.customWb && !snapshot.isLegacyMasterRecipe) snapshot.temperature else 6500f,
+            tint = if (!snapshot.customWb || snapshot.isLegacyMasterRecipe) snapshot.tint else 0f,
             inputProfile = null,
             rawDetail = true,
             captureSharpening = CaptureSharpeningSettings(),
         )
         !snapshot.customWb -> snapshot.copy(temperature = 6500f,
-            tint = if (snapshot.recipeID != null) snapshot.tint else 0f)
+            tint = if (snapshot.isLegacyMasterRecipe) snapshot.tint else 0f)
         else -> snapshot
     }
 
@@ -207,14 +212,14 @@ object EditorAdjustmentRules {
         if (snapshot.isHDREditing) {
             val hdrBase = snapshot.hdrDefaults()
             val eligibleHdrCs = context.input == PhotoInputKind.RAW && !context.isX3f && !context.isProRAW &&
-                context.isCameraRawHDR && snapshot.proRAWDecodeVersion == null && snapshot.processing.version == 4
+                context.isCameraRawHDR && snapshot.proRAWDecodeVersion == null && snapshot.processing.supportsRawFrontEndV4
             val cs = if (eligibleHdrCs && resetCs) {
                 context.defaults.effectiveCaptureSharpening
             } else snapshotCs
             return hdrBase.withCaptureSharpening(cs)
         }
         val eligibleSdrCs = context.input == PhotoInputKind.RAW && !context.isX3f && !context.isProRAW &&
-            snapshot.processing.version == 4
+            snapshot.processing.supportsRawFrontEndV4
         val defaultCs = if (eligibleSdrCs && resetCs) {
             context.defaults.effectiveCaptureSharpening
         } else snapshotCs
@@ -222,19 +227,22 @@ object EditorAdjustmentRules {
             processing = snapshot.processing,
             rawDetail = defaultCs.enabled,
             captureSharpening = defaultCs,
+            denoise = com.rawlab.android.settings.DenoiseSettings.baseline(
+                snapshot.processing.version, context.input, context.isX3f, false,
+            ),
             inputProfile = if (context.input == PhotoInputKind.RASTER) null else snapshot.inputProfile,
             x3fMode = snapshot.x3fMode,
         )
         if (context.input == PhotoInputKind.RAW && includesWhiteBalance(scope) && context.asShot != null) {
-            val source = if (scope == EditorResetScope.All) snapshot.copy(recipeID = null) else snapshot
+            val source = if (scope == EditorResetScope.All) snapshot.copy(recipeID = null, recipeOverlay = null) else snapshot
             val wb = source.resetWhiteBalance(context.asShot.temperature, context.asShot.tint)
             return defaults.copy(customWb = wb.customWb, temperature = wb.temperature, tint = wb.tint)
         }
-        return if (scope != EditorResetScope.All && snapshot.recipeID != null) defaults.copy(tint = 0f) else defaults
+        return if (scope != EditorResetScope.All && snapshot.isLegacyMasterRecipe) defaults.copy(tint = 0f) else defaults
     }
 
     private fun resetStored(scope: EditorResetScope, s: EditSettings, d: EditSettings): EditSettings = when (scope) {
-        EditorResetScope.All -> if (s.isHDREditing) d else d.copy(film = "neutral", recipeID = null, strength = 1f,
+        EditorResetScope.All -> if (s.isHDREditing) d else d.copy(film = "neutral", recipeID = null, recipeOverlay = null, strength = 1f,
             hdr = s.hdr, sdrSnapshot = s.sdrSnapshot, proRAWDecodeVersion = s.proRAWDecodeVersion)
         EditorResetScope.AllGrading -> s.withEditingGrading(d.editingGrading)
         EditorResetScope.GradingGlobal -> s.withEditingGrading(s.editingGrading.copy(global = d.editingGrading.global))
@@ -260,7 +268,7 @@ object EditorAdjustmentRules {
 
     private fun resetTool(id: Int, s: EditSettings, d: EditSettings): EditSettings = if (s.isHDREditing && !supportsHDR(id)) s else when (id) {
         0 -> if (s.isHDREditing) s.copy(hdr = s.hdr!!.withLook(HDRLookSettings())) else s.copy(film = "neutral")
-        15 -> s.copy(recipeID = null)
+        15 -> s.copy(recipeID = null, recipeOverlay = null)
         1 -> s.copy(strength = d.strength)
         2 -> s.copy(exposure = d.exposure, exposureMode = d.exposureMode)
         3 -> s.copy(highlights = d.highlights)
@@ -339,7 +347,7 @@ object EditorAdjustmentRules {
     ): Boolean = input == PhotoInputKind.RAW &&
         !isX3f &&
         !edits.isHDREditing &&
-        edits.processing.version == 4 &&
+        edits.processing.supportsRawFrontEndV4 &&
         sourceSupportsInputProfile
 
     fun canEditCameraInputProfile(

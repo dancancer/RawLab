@@ -84,7 +84,7 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
             }
             EXPOSURE, HDR_SDR_EXPOSURE -> number(number, minimum = 2, signed = true) + " EV"
             HDR_PEAK_LIMIT -> if (number == 0.0) text("不限") else number(number, signed = true) + " EV"
-            EXPOSURE_MODE -> text(when (value.text) { "scene" -> "场景"; "preview" -> "预览"; else -> "传感器基准" })
+            EXPOSURE_MODE -> text(when (value.text) { "scene" -> "场景"; "preview_display" -> "匹配内嵌预览"; "preview" -> "匹配内嵌预览（旧版）"; else -> "传感器基准" })
             CONTRAST, SATURATION -> percent(number - 1, true)
             HIGHLIGHTS -> percent(-number, true)
             SHADOWS, S_CURVE -> percent(number, true)
@@ -94,6 +94,9 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
             WHITE_BALANCE_MODE -> text(when (value.text) { "camera" -> "相机白平衡（按目标照片）"; "temperature" -> "自定义"; "relative" -> "相对白平衡"; else -> "不适用" })
             TEMPERATURE, TINT -> if (value == AdjustmentValue.Null) {
                 text(if (payload[WHITE_BALANCE_MODE]?.text == "camera") "相机白平衡（按目标照片）" else "不适用")
+            } else if (usesDisplayV5RelativeWbSummary) {
+                if (field == TEMPERATURE) number(kotlin.math.round(DisplayV5RelativeWhiteBalance.sliderFromKelvin(number).toDouble()), signed = true)
+                else number(DisplayV5RelativeWhiteBalance.clampedTint(number.toFloat()).toDouble(), signed = true)
             } else number(number, signed = field == TINT) + if (field == TEMPERATURE) " K" else ""
             CURVE -> curveText(value)
             CURVE_APPLY_TO_LUMINOSITY, BW_ENABLED, SHARPENING_LUMINANCE_V2 -> text(if (value.boolean == true) "开启" else "停用")
@@ -154,6 +157,14 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
         }
     }
 
+    private val usesDisplayV5RelativeWbSummary: Boolean
+        get() = payload[WHITE_BALANCE_MODE]?.text == "relative" &&
+            DisplayV5RelativeWhiteBalance.usesRelativeSlider(
+                isRaw = payload.source.isRaw,
+                isHDREditing = payload.source.isHDR,
+                processingVersion = payload.source.processingVersion,
+            )
+
     private fun lookText(value: AdjustmentValue, lookName: (String, String) -> String?): String {
         val look = value.objectValue!!
         val kind = look.getValue("kind").text!!
@@ -186,11 +197,17 @@ class AdjustmentSummary(val payload: AdjustmentPayload, private val locale: Loca
     private fun waveletText(value: AdjustmentValue): String {
         if (value == AdjustmentValue.Null) return text("默认降噪设置")
         val data = value.objectValue!!
-        val preset = text(when (data.getValue("preset").text) { "detail" -> "细节优先"; "clean" -> "去噪优先"; else -> "自定义" })
+        val luma = data.getValue("luma").number!!
+        val chroma = data.getValue("chroma").number!!
+        val coarse = data.getValue("coarse").number!!
+        val preset = text(
+            if (com.rawlab.android.settings.DenoiseSettings.isLightPreset(luma, chroma, coarse)) "轻微"
+            else when (data.getValue("preset").text) { "detail" -> "细节优先"; "clean" -> "去噪优先"; else -> "自定义" },
+        )
         return text(if (data.getValue("enabled").boolean == true) "开启" else "停用") + " · " +
-            text("亮度降噪") + " " + number(data.getValue("luma").number!!) + " · " +
-            text("色彩降噪") + " " + number(data.getValue("chroma").number!!) + " · " +
-            text("粗色斑抑制") + " " + number(data.getValue("coarse").number!!) + " · " + preset
+            text("亮度降噪") + " " + number(luma) + " · " +
+            text("色彩降噪") + " " + number(chroma) + " · " +
+            text("粗色斑抑制") + " " + number(coarse) + " · " + preset
     }
 
     private fun format(key: String, vararg arguments: Any) = String.format(locale, text(key), *arguments)

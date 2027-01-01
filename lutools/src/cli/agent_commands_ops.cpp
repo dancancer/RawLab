@@ -2,6 +2,7 @@
 #include "bsh_cli_report.h"
 #include "ipc_takeover_client.h"
 #include "sony2fuji/gui_store.h"
+#include "sony2fuji/processing_version.h"
 
 #include <chrono>
 #include <filesystem>
@@ -126,7 +127,7 @@ int saveXmpPreset(const AgentCommandOptions& opts, Json& report) {
         {"name", resolvedName},
         {"values", report.at("preset_payload").at("values")},
         {"is_raw", srcMeta.value("is_raw", false)},
-        {"processing_version", srcMeta.value("processing_version", 3)},
+        {"processing_version", srcMeta.value("processing_version", static_cast<int>(ProcessingVersion::BasicV5))},
         {"overwrite", opts.xmpOverwrite},
     };
     if (!opts.xmpDataDir.empty()) presetReq["data_dir"] = opts.xmpDataDir;
@@ -509,13 +510,20 @@ sony2fuji_status executeSdrRender(
     WorkerSessionState* workerSession,
     OwnedFfiBuffer& sdrDiagRgba16,
     Json& lensResult,
+    Json& captureSharpeningResult,
+    AiRenderOutcome& aiOutcome,
     std::string& sourceError
 ) {
     DiagnosticsToStderr diagnostics;
+    aiOutcome = {};
+    captureSharpeningResult = nullptr;
     std::unique_ptr<sony2fuji_session, decltype(&sony2fuji_session_destroy)> ownedSession(nullptr, sony2fuji_session_destroy);
     sony2fuji_session* sessionPtr = nullptr;
     sony2fuji_status status = acquireCliSession(
         workerSession, opts.lensDatabase, opts.hasGpuOverride, opts.gpuMode, ownedSession, sessionPtr);
+    if (status == SONY2FUJI_STATUS_OK && !opts.aiDenoiseEnabled && workerSession) {
+        status = workerSession->disableAiIfNeeded();
+    }
     if (status == SONY2FUJI_STATUS_OK) {
         EditRecipe canonicalSource = recipe;
         if (opts.analyze && canonicalSource.outputPath.empty()) {
@@ -523,7 +531,13 @@ sony2fuji_status executeSdrRender(
             canonicalSource.outputFormat = SONY2FUJI_OUTPUT_PNG;
         }
         const std::string canonicalJson = serializeEditRecipe(canonicalSource);
-        status = sony2fuji_apply_params(sessionPtr, canonicalJson.c_str());
+        if (opts.aiDenoiseEnabled) {
+            if (!prepareCliAiDenoise(opts, recipe, sessionPtr, workerSession, canonicalJson, aiOutcome)) {
+                return aiOutcome.status;
+            }
+        } else {
+            status = sony2fuji_apply_params(sessionPtr, canonicalJson.c_str());
+        }
     }
     auto request = recipe.toRequest();
     if (opts.analyze && !opts.preview) {
@@ -546,7 +560,17 @@ sony2fuji_status executeSdrRender(
             ? sony2fuji_session_render_rgba16(sessionPtr, &request, &sdrDiagRgba16.value)
             : sony2fuji_process(sessionPtr, &request, nullptr);
     }
-    if (status != SONY2FUJI_STATUS_OK) sourceError = sony2fuji_session_x3f_error(sessionPtr);
+    if (status != SONY2FUJI_STATUS_OK) {
+        classifyPostRenderAiError(opts, sessionPtr, status, aiOutcome);
+        sourceError = sony2fuji_session_x3f_error(sessionPtr);
+    }
+    if (status == SONY2FUJI_STATUS_OK && opts.aiDenoiseEnabled) {
+        const char* backend = sony2fuji_session_get_ai_backend(sessionPtr);
+        aiOutcome.backend = backend ? backend : "";
+    }
+    if (status == SONY2FUJI_STATUS_OK) {
+        captureSharpeningResult = buildCaptureSharpeningResult(opts, recipe, sessionPtr);
+    }
     if (status == SONY2FUJI_STATUS_OK && recipe.schemaVersion >= 4 &&
         (recipe.lensDistortion || recipe.lensTca || recipe.lensVignetting)) {
         sony2fuji_lens_report_v2 report{};
@@ -585,12 +609,27 @@ int emitRenderResult(
     const HDRCommandResult& hdrResult,
     const OwnedFfiBuffer& sdrDiagRgba16,
     const Json& lensResult,
+    const Json& captureSharpeningResult,
+    const AiRenderOutcome& aiOutcome,
     const std::vector<BshSampleQueryItem>& sampleQueries
 ) {
+    auto attachRenderMetadata = [&](Json& target) {
+        if (opts.aiDenoiseEnabled) {
+            target["ai_denoise"] = {
+                {"mode", opts.aiDenoiseMode},
+                {"strength", opts.aiStrength},
+                {"backend", aiOutcome.backend},
+            };
+        }
+        if (!captureSharpeningResult.is_null()) {
+            target["capture_sharpening"] = captureSharpeningResult;
+        }
+    };
     if (opts.analyze && !opts.preview) {
         const sony2fuji_buffer& diagBuf = recipe.hdr ? hdrResult.sdrRgba16.value : sdrDiagRgba16.value;
         Json diagResult = runBshDiagnosticsOnRgba16(diagBuf, sampleQueries);
         if (opts.agentScopes) diagResult["agent_scopes"] = runAgentScopesOnRgba16(diagBuf, sampleQueries);
+        attachRenderMetadata(diagResult);
         if (opts.jsonOutput) std::cout << machineJson(envelope(opts.command, diagResult)) << '\n';
         else std::cout << diagResult.dump(2) + "\n";
         return 0;
@@ -603,6 +642,7 @@ int emitRenderResult(
         if (opts.preview) result["rendition"] = "sdr";
     }
     if (!lensResult.is_null()) result["lens_correction"] = lensResult;
+    attachRenderMetadata(result);
     if (opts.preview) {
         uint32_t width = 0, height = 0;
         if (!readPngSize(recipe.outputPath, width, height)) {
@@ -626,8 +666,12 @@ int emitRenderResult(
 
 int handleRenderOrRecipeCommand(const AgentCommandOptions& opts, WorkerSessionState* workerSession) {
     if (opts.printTransfer && (opts.recipeFile.empty() || !opts.inputFile.empty() || opts.preview ||
-            opts.printRecipe || opts.analyze || !opts.rawSamples.empty() || opts.seenEdge || !opts.lensDatabase.empty())) {
+            opts.printRecipe || opts.analyze || !opts.rawSamples.empty() || opts.seenEdge || !opts.lensDatabase.empty() ||
+            opts.hasAnyAiFlag())) {
         return failCommand(opts, "invalid_argument", "--print-transfer requires --recipe <file> and cannot be combined with rendering");
+    }
+    if (opts.printRecipe && opts.hasAnyAiFlag()) {
+        return failCommand(opts, "invalid_argument", "--ai-denoise cannot be combined with --print-recipe");
     }
     if (!opts.rawSamples.empty() && !opts.analyze)
         return failCommand(opts, "invalid_argument", "--sample requires --analyze");
@@ -660,9 +704,16 @@ int handleRenderOrRecipeCommand(const AgentCommandOptions& opts, WorkerSessionSt
         return rc;
     }
 
+    if (recipe.hdr && opts.aiDenoiseEnabled) {
+        return failCommand(opts, "invalid_argument",
+            "HDR recipes do not support --ai-denoise", SONY2FUJI_STATUS_INVALID_ARGUMENT);
+    }
+
     sony2fuji_status status = SONY2FUJI_STATUS_OK;
     std::string sourceError;
     Json lensResult = nullptr;
+    Json captureSharpeningResult = nullptr;
+    AiRenderOutcome aiOutcome;
     HDRCommandResult hdrResult;
     OwnedFfiBuffer sdrDiagRgba16;
     if (recipe.hdr) {
@@ -670,7 +721,11 @@ int handleRenderOrRecipeCommand(const AgentCommandOptions& opts, WorkerSessionSt
         hdrResult = renderHDR(recipe, opts.preview, opts.analyze, opts.lensDatabase, workerSession, opts.hasGpuOverride, opts.gpuMode);
         status = hdrResult.status;
     } else {
-        status = executeSdrRender(opts, recipe, workerSession, sdrDiagRgba16, lensResult, sourceError);
+        status = executeSdrRender(
+            opts, recipe, workerSession, sdrDiagRgba16, lensResult, captureSharpeningResult, aiOutcome, sourceError);
+    }
+    if (!aiOutcome.errorCode.empty()) {
+        return failCommand(opts, aiOutcome.errorCode, aiOutcome.errorMessage, aiOutcome.status);
     }
     if (status != SONY2FUJI_STATUS_OK) {
         const std::string detail = recipe.hdr
@@ -683,7 +738,8 @@ int handleRenderOrRecipeCommand(const AgentCommandOptions& opts, WorkerSessionSt
                     : std::string(sony2fuji_status_message(status))));
         return failCommand(opts, statusCode(status), detail, status);
     }
-    return emitRenderResult(opts, recipe, hdrResult, sdrDiagRgba16, lensResult, sampleQueries);
+    return emitRenderResult(
+        opts, recipe, hdrResult, sdrDiagRgba16, lensResult, captureSharpeningResult, aiOutcome, sampleQueries);
 }
 
 }

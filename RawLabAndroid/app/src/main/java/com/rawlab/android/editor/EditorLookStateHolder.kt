@@ -289,7 +289,7 @@ internal class EditorLookStateHolder(
         val candidate = runCatching {
             base.selectFilm("neutral", current.preview?.tint, current.preview?.temperature, photo.inputKind)
         }.getOrElse {
-            base.copy(film = "neutral", recipeID = null)
+            base.copy(film = "neutral", recipeID = null, recipeOverlay = null)
         }
         session.actions.edit(candidate, false, false)
         return mutable.value.visibleEdits == candidate

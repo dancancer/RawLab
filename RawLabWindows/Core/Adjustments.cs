@@ -170,7 +170,7 @@ public sealed partial class Adjustments
         set
         {
             var next = value ?? ProcessingIdentity.Current;
-            if (next.Version != 4)
+            if (!next.SupportsRawFrontEndV4)
             {
                 captureSharpening = CaptureSharpeningSettings.Default;
                 InputProfile = null;
@@ -186,7 +186,7 @@ public sealed partial class Adjustments
     public HDRSettings? HDR { get; set; }
     public int? ProRAWDecodeVersion { get; set; }
     public bool IsHDREditing => HDR?.Mode == HDRMode.Hdr;
-    public int ExposureMode { get; set; } = 1;
+    public int ExposureMode { get; set; } = 3;
     public HslSettings Hsl { get; set; } = new();
     public DenoiseSettings Denoise { get; set; } = new();
     public bool AIDenoiseEnabled { get; set; }
@@ -290,83 +290,6 @@ public sealed partial class Adjustments
     public SelectiveColorSettings RenderSelectiveColor => SelectiveColor.Scaled(V5RefinementScale);
     public FilmOpticsSettings RenderFilmOptics => FilmOptics.Scaled(V5RefinementScale);
     public PhotoEffectsSettings RenderEffects => Effects.ScaledGrain(V5RefinementScale);
-    public void ApplyMasterRecipe(MasterRecipe recipe)
-    {
-        recipe.Validate();
-        MasterRecipeID = recipe.Id;
-        MasterRecipeSettingsVersion = recipe.SettingsVersion;
-        values[0] = 1;
-        values[(int)Parameter.Exposure] = recipe.ExposureDelta;
-        values[(int)Parameter.Shadows] = recipe.ShadowsDelta / 100.0;
-        values[(int)Parameter.Highlights] = -recipe.HighlightsDelta / 100.0;
-        values[(int)Parameter.Contrast] = 1.0 + recipe.ContrastDelta / 100.0;
-        values[(int)Parameter.Saturation] = 1.0 + recipe.SaturationDelta / 100.0;
-        values[(int)Parameter.Tint] = recipe.TintDelta;
-        Hsl = recipe.Hsl.Settings();
-        if (recipe.SettingsVersion >= 4) {
-            ToneControls = recipe.Tone!; Atmosphere = recipe.Atmosphere!;
-            ColorGrading = recipe.Grading!; Curve = recipe.Curve!;
-            values[(int)Parameter.ToneCurve] = 0;
-        }
-        if (recipe.SettingsVersion >= 5) {
-            Calibration = recipe.Calibration ?? new();
-            SelectiveColor = recipe.SelectiveColor ?? new();
-            FilmOptics = recipe.FilmOptics ?? new();
-            var g = recipe.Grain ?? new();
-            Effects = Effects with {
-                GrainAmount = g.Amount,
-                GrainSize = g.Size,
-                GrainRoughness = g.Roughness,
-                GrainToneCurve = g.ToneCurve,
-                GrainFormatPreset = g.FormatPreset
-            };
-        }
-    }
-    internal void SetMasterRecipeReferenceOnly(MasterRecipe recipe) =>
-        (MasterRecipeID, MasterRecipeSettingsVersion) = (recipe.Id, recipe.SettingsVersion);
-    internal void ClearMasterRecipeReferenceOnly()
-    {
-        MasterRecipeID = null;
-        MasterRecipeSettingsVersion = 3;
-    }
-    public void ClearMasterRecipe(bool isRaw = true)
-    {
-        if (MasterRecipeID == null) return;
-        var scale = this[Parameter.Strength];
-        var offset = this[Parameter.Tint] * scale;
-        if (isRaw && (!CameraWhiteBalance || offset != 0) && AsShot == null)
-            throw new System.IO.InvalidDataException(Loc.Text("缺少拍摄时白平衡数据，无法保留配方效果。"));
-        var snapshot = Capture().Copy();
-        foreach (var parameter in new[] { Parameter.Exposure, Parameter.Highlights, Parameter.Shadows })
-            snapshot.Values[(int)parameter] *= scale;
-        foreach (var parameter in new[] { Parameter.Contrast, Parameter.Saturation })
-            snapshot.Values[(int)parameter] = 1.0 + (snapshot.Values[(int)parameter] - 1.0) * scale;
-        var request = Request("", null, 0, null);
-        snapshot.Values[(int)Parameter.Tint] = !isRaw ? 0 : request.WbMode == 3
-            ? Math.Clamp((AsShot?.Tint ?? 0) + offset, -150, 150) : AsShot?.Tint ?? 0;
-        if (!isRaw) snapshot.Values[(int)Parameter.Temperature] = 6500;
-        snapshot.Values[(int)Parameter.ToneCurve] = Math.Clamp(this[Parameter.ToneCurve] * RefinementScale, -1, 1);
-        var renderedCalibration = RenderCalibration;
-        var renderedSelectiveColor = RenderSelectiveColor;
-        var renderedFilmOptics = RenderFilmOptics;
-        var renderedEffects = RenderEffects;
-        snapshot = snapshot with { MasterRecipeID = null, MasterRecipeSettingsVersion = 3, Hsl = RenderHsl,
-            ToneControls = RenderToneControls, Atmosphere = RenderAtmosphere, ColorGrading = RenderGrading, Curve = RenderCurve,
-            CameraCalibration = renderedCalibration.IsDefault ? null : renderedCalibration,
-            SelectiveColor = renderedSelectiveColor.IsDefault ? null : renderedSelectiveColor,
-            FilmOptics = renderedFilmOptics.IsDefault ? null : renderedFilmOptics,
-            Effects = renderedEffects,
-            CameraWhiteBalance = !isRaw || request.WbMode != 3,
-            AsShotTemperature = isRaw ? snapshot.AsShotTemperature : null, AsShotTint = isRaw ? snapshot.AsShotTint : null };
-        var independent = FromSnapshot(snapshot);
-        values = independent.values; Hsl = independent.Hsl; ToneControls = independent.ToneControls;
-        Atmosphere = independent.Atmosphere; ColorGrading = independent.ColorGrading; Curve = independent.Curve;
-        Calibration = independent.Calibration; SelectiveColor = independent.SelectiveColor;
-        FilmOptics = independent.FilmOptics; Effects = independent.Effects;
-        CameraWhiteBalance = independent.CameraWhiteBalance; AsShot = independent.AsShot;
-        MasterRecipeID = null;
-        MasterRecipeSettingsVersion = 3;
-    }
     private int displayChromaDenoise;
     public int DisplayChromaDenoise
     {
@@ -389,13 +312,14 @@ public sealed partial class Adjustments
         Denoise, Effects, DisplayChromaDenoise, Hsl, MasterRecipeID, Lens, geometry) {
         SettingsVersion = AdjustmentSnapshot.CurrentSettingsVersion,
         Processing = ProcessingIdentity.Require(Processing),
-        RawDetail = Processing.Version == 4 && !RawDetail ? false : null,
+        RawDetail = Processing.SupportsRawFrontEndV4 && !RawDetail ? false : null,
         CaptureSharpening = CaptureSharpeningForSnapshot(),
-        InputProfile = Processing.Version == 4 && InputProfile is { IsValid: true } ip ? ip : null,
+        InputProfile = Processing.SupportsRawFrontEndV4 && InputProfile is { IsValid: true } ip ? ip : null,
         X3fMode = X3fMode, AIDenoiseEnabled = AIDenoiseEnabled,
         AIDenoiseBlend = AIDenoiseStrength == 100.0 ? null : AIDenoiseStrength,
         AIDenoiseMode = AIDenoiseMode == "fast" ? null : AIDenoiseMode,
         MasterRecipeSettingsVersion = MasterRecipeSettingsVersion,
+        RecipeOverlay = IsOverlayRecipeActive ? RecipeOverlay!.Normalized() : null,
         HDR = HDR, HDRCameraAIEnabled = HDRCameraAIEnabled,
         ProRAWDecodeVersion = ProRAWDecodeVersion,
         Atmosphere = Atmosphere.IsIdentity ? null : Atmosphere,
@@ -434,10 +358,17 @@ public sealed partial class Adjustments
     public static Adjustments FromSnapshot(AdjustmentSnapshot snapshot)
     {
         if (!Enum.IsDefined(snapshot.X3fMode)) throw new System.IO.InvalidDataException("Invalid X3F rendering mode");
-        if (snapshot.MasterRecipeSettingsVersion is not (2 or 3 or 4 or 5))
+        if (snapshot.MasterRecipeSettingsVersion is not (2 or 3 or 4 or 5 or 6))
             throw new System.IO.InvalidDataException("Invalid master recipe version");
+        RecipeOverlay? validOverlay = null;
+        if (snapshot.RecipeOverlay is { } rawOverlay)
+        {
+            rawOverlay.Validate();
+            if (snapshot.MasterRecipeID != null && string.Equals(rawOverlay.Id, snapshot.MasterRecipeID, StringComparison.Ordinal))
+                validOverlay = rawOverlay.Normalized();
+        }
         if (snapshot.SettingsVersion is < 0 or > AdjustmentSnapshot.CurrentSettingsVersion ||
-            snapshot.Values.Length != ParameterSpec.All.Length || snapshot.ExposureMode is < 0 or > 2)
+            snapshot.Values.Length != ParameterSpec.All.Length || snapshot.ExposureMode is < 0 or > 3)
             throw new System.IO.InvalidDataException(Loc.Text("调整记录无效，原有文件未被覆盖。"));
         double[] migrated;
         if (snapshot.SettingsVersion < AdjustmentSnapshot.CurrentSettingsVersion)
@@ -515,7 +446,7 @@ public sealed partial class Adjustments
         var result = new Adjustments {
             Processing = processing,
             CaptureSharpening = ResolveSnapshotCaptureSharpening(processing, snapshot),
-            InputProfile = processing.Version == 4 ? snapshot.InputProfile : null,
+            InputProfile = processing.SupportsRawFrontEndV4 ? snapshot.InputProfile : null,
             X3fMode = snapshot.X3fMode,
             Denoise = denoise,
             AIDenoiseEnabled = snapshot.AIDenoiseEnabled,
@@ -540,6 +471,7 @@ public sealed partial class Adjustments
             Hsl = snapshot.Hsl ?? new HslSettings(),
             MasterRecipeID = snapshot.MasterRecipeID,
             MasterRecipeSettingsVersion = snapshot.MasterRecipeSettingsVersion,
+            RecipeOverlay = validOverlay,
             Lens = lens,
             DisplayChromaDenoise = snapshot.DisplayChromaDenoise,
             values = migrated, ExposureMode = snapshot.ExposureMode,
@@ -553,7 +485,7 @@ public sealed partial class Adjustments
     }
     public double Default(Parameter id) => IsHDREditing && (id is Parameter.Temperature or Parameter.Tint) ? id == Parameter.Temperature ? 6500 : 0 :
         id is Parameter.Strength or Parameter.Contrast or Parameter.Saturation ? 1 :
-        id == Parameter.Temperature ? AsShot?.Temperature ?? 6500 : id == Parameter.Tint ? (MasterRecipeID == null ? AsShot?.Tint ?? 0 : 0) : 0;
+        id == Parameter.Temperature ? AsShot?.Temperature ?? 6500 : id == Parameter.Tint ? (IsLegacyMasterRecipeActive ? 0 : AsShot?.Tint ?? 0) : 0;
     public void Set(Parameter id, double value)
     {
         if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
@@ -564,7 +496,7 @@ public sealed partial class Adjustments
         }
         var spec = ParameterSpec.All[(int)id];
         values[(int)id] = Math.Clamp(value, spec.Min, spec.Max);
-        if (MasterRecipeID != null) { if (id == Parameter.Temperature) CameraWhiteBalance = AsShot?.Temperature == value; return; }
+        if (IsLegacyMasterRecipeActive) { if (id == Parameter.Temperature) CameraWhiteBalance = AsShot?.Temperature == value; return; }
         if (id is Parameter.Temperature or Parameter.Tint)
             CameraWhiteBalance = AsShot is { } wb && this[Parameter.Temperature] == wb.Temperature && this[Parameter.Tint] == wb.Tint;
     }
@@ -608,7 +540,7 @@ public sealed partial class Adjustments
         AsShot = wb;
         if (IsHDREditing) return;
         if (CameraWhiteBalance) {
-            if (MasterRecipeID != null) values[2] = wb?.Temperature ?? 6500;
+            if (IsLegacyMasterRecipeActive) values[2] = wb?.Temperature ?? 6500;
             else ResetWhiteBalance();
         }
     }
@@ -617,7 +549,7 @@ public sealed partial class Adjustments
         if (IsHDREditing) { HDR = HDR! with { Temperature = 6500, Tint = 0 }; return; }
         values[2] = Default(Parameter.Temperature); values[3] = Default(Parameter.Tint); CameraWhiteBalance = true;
     }
-    internal void SetCustomWhiteBalance() { if (IsHDREditing) return; if (CameraWhiteBalance) { values[2] = AsShot?.Temperature ?? values[2]; if (MasterRecipeID == null) values[3] = AsShot?.Tint ?? values[3]; } CameraWhiteBalance = false; }
+    internal void SetCustomWhiteBalance() { if (IsHDREditing) return; if (CameraWhiteBalance) { values[2] = AsShot?.Temperature ?? values[2]; if (!IsLegacyMasterRecipeActive) values[3] = AsShot?.Tint ?? values[3]; } CameraWhiteBalance = false; }
     public void SetAtmosphere(AtmosphereParameter id, double value)
     {
         if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
@@ -718,7 +650,7 @@ public sealed partial class Adjustments
     public void ResetGroup(string group)
     {
         foreach (var spec in ParameterSpec.All.Where(p => p.Group == group)) Reset(spec.Id);
-        if (group == "输入") { ExposureMode = 1; ResetWhiteBalance(); }
+        if (group == "输入") { ExposureMode = 3; ResetWhiteBalance(); }
         if (group == "色彩") { ColorGrading = new(); Hsl = new(); ToneControls = ToneControls with { Vibrance = 0 }; Calibration = new(); PointColor = new(); SelectiveColor = new(); BwMixer = new(); }
         if (group == "明暗") { Curve = new(); ToneControls = ToneControls with { BlackPoint = 0, WhitePoint = 0 }; }
         if (group == "细节") { ActiveAIDenoise = false; AIDenoiseStrength = 100.0; AIDenoiseMode = "fast"; Denoise = new(); DisplayChromaDenoise = 0; SharpenV2 = new(); }
@@ -810,7 +742,9 @@ public sealed partial class Adjustments
         if (longEdge is { } requested && !ExportSize.IsValid(requested))
             throw new ArgumentOutOfRangeException(nameof(longEdge), Loc.Text("导出长边必须为 1-65535 像素。"));
         var limitedFinal = output != null && longEdge.HasValue;
-        var scale = MasterRecipeID == null ? 1 : this[Parameter.Strength];
+        var legacyRecipe = IsLegacyMasterRecipeActive;
+        var baseScale = legacyRecipe ? this[Parameter.Strength] : 1;
+        var styleScale = MasterRecipeID == null ? 1 : this[Parameter.Strength];
         int wbMode;
         float temperature, tint;
         if (resolvedWhiteBalance is { } wb)
@@ -821,28 +755,34 @@ public sealed partial class Adjustments
         }
         else if (PhotoInput.IsRaster(path))
         {
-            var relativeActive = MasterRecipeID == null && (this[Parameter.Temperature] != 6500 || this[Parameter.Tint] != 0);
+            var relativeActive = !legacyRecipe && (this[Parameter.Temperature] != 6500 || this[Parameter.Tint] != 0);
             wbMode = relativeActive ? 4 : 0;
             temperature = relativeActive ? (float)this[Parameter.Temperature] : 6500f;
             tint = relativeActive ? (float)this[Parameter.Tint] : 0f;
         }
-        else
+        else if (legacyRecipe)
         {
-            var tintOffset = MasterRecipeID == null ? 0 : this[Parameter.Tint] * scale;
+            var tintOffset = this[Parameter.Tint] * baseScale;
             var temperatureWb = !CameraWhiteBalance || tintOffset != 0;
-            var effectiveTint = MasterRecipeID == null ? this[Parameter.Tint] : Math.Clamp((AsShot?.Tint ?? 0) + tintOffset, -150, 150);
+            var effectiveTint = Math.Clamp((AsShot?.Tint ?? 0) + tintOffset, -150, 150);
             wbMode = temperatureWb ? 3 : 0;
             temperature = temperatureWb ? (float)this[Parameter.Temperature] : 6500f;
             tint = temperatureWb ? (float)effectiveTint : 0f;
+        }
+        else
+        {
+            wbMode = CameraWhiteBalance ? 0 : 3;
+            temperature = wbMode == 3 ? (float)this[Parameter.Temperature] : 6500f;
+            tint = wbMode == 3 ? (float)this[Parameter.Tint] : 0f;
         }
         return new Native.Request {
             Version=2, StructSize=(uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.Request>(), InputPath=path,
             LutPath=lut, LutStrength=lut == null ? 0 : (float)this[Parameter.Strength],
             WbMode=wbMode, Wb0=1,Wb1=1,Wb2=1,Wb3=1,
-            ExposureEv=(float)(this[Parameter.Exposure]*scale), Brightness=1, Contrast=(float)(1.0+(this[Parameter.Contrast]-1.0)*scale),
-            Saturation=(float)(1.0+(this[Parameter.Saturation]-1.0)*scale), Temperature=temperature,
-            Tint=tint, Highlights=(float)(this[Parameter.Highlights]*scale),
-            Shadows=(float)(this[Parameter.Shadows]*scale),ToneCurve=Curve.Mode == ToneCurveMode.Custom ? 0 : (float)Math.Clamp(this[Parameter.ToneCurve]*RefinementScale,-1,1),Sharpening=(float)this[Parameter.Sharpening],
+            ExposureEv=(float)(this[Parameter.Exposure]*baseScale), Brightness=1, Contrast=(float)(1.0+(this[Parameter.Contrast]-1.0)*styleScale),
+            Saturation=(float)(1.0+(this[Parameter.Saturation]-1.0)*styleScale), Temperature=temperature,
+            Tint=tint, Highlights=(float)(this[Parameter.Highlights]*baseScale),
+            Shadows=(float)(this[Parameter.Shadows]*baseScale),ToneCurve=Curve.Mode == ToneCurveMode.Custom ? 0 : (float)Math.Clamp(this[Parameter.ToneCurve]*RefinementScale,-1,1),Sharpening=(float)this[Parameter.Sharpening],
             SizeMode=limitedFinal ? 4 : 3,LongEdge=limitedFinal ? (uint)longEdge!.Value : 0,
             OutputTarget=output == null ? 1 : 0,OutputPath=output,
             OutputFormat=output == null ? 3 : ExportFormatExtensions.FromPath(output).NativeValue(),

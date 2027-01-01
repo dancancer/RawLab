@@ -140,11 +140,12 @@ struct BatchExportView: View {
                 ForEach(model.job.items) { item in
                     if let frozen = item.frozen {
                         DisclosureGroup(item.input.lastPathComponent + " · " + L10n.text(frozen.lookName ?? "中性")) {
-                            MacBatchSettingsSummaryView(settings: frozen.settings)
+                            MacBatchSettingsSummaryView(settings: frozen.settings, isRaw: !RenderEngine.isRasterInput(item.input))
                         }
                     }
                 }
             } else {
+            let sourceIsRaw = !RenderEngine.isRasterInput(model.job.source)
             Text(L10n.text("调整来源")).font(.headline)
             HStack(spacing: 12) {
                 BatchThumbnail(url: model.job.source).frame(width: 96, height: 76)
@@ -155,13 +156,13 @@ struct BatchExportView: View {
                 }
             }
             if model.job.settings.isHDREditing {
-                MacBatchSettingsSummaryView(settings: model.job.settings)
+                MacBatchSettingsSummaryView(settings: model.job.settings, isRaw: sourceIsRaw)
             } else {
             valueRow(L10n.text("曝光"), AdjustmentParameter.exposure.spec.display(model.job.settings.exposure))
-            valueRow(L10n.text("白平衡"), model.job.settings.whiteBalanceMode.title)
+            valueRow(L10n.text("白平衡"), sourceIsRaw ? model.job.settings.whiteBalanceMode.title : L10n.text("相对白平衡"))
             valueRow(L10n.text("曝光基准"), model.job.settings.exposureMode.title)
             DisclosureGroup(L10n.text("全部调整")) {
-                MacBatchSettingsSummaryView(settings: model.job.settings, perPhotoAdaptive: true, omitTopSummaryFields: true)
+                MacBatchSettingsSummaryView(settings: model.job.settings, isRaw: sourceIsRaw, perPhotoAdaptive: true, omitTopSummaryFields: true)
                     .padding(.top, 10)
             }
             }

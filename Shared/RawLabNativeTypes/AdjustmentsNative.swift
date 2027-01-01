@@ -13,8 +13,15 @@ public extension ProcessingIdentity {
         case 2: return SONY2FUJI_PROCESSING_C5_V2
         case 3: return SONY2FUJI_PROCESSING_BASIC_V3
         case 4: return SONY2FUJI_PROCESSING_FRONTEND_V4
+        case 5: return SONY2FUJI_PROCESSING_BASIC_V5
         default: preconditionFailure("Unsupported processing version \(version)")
         }
+    }
+}
+
+public extension sony2fuji_processing_version {
+    var supportsRawFrontEndV4: Bool {
+        ProcessingIdentity.supportsRawFrontEndV4(Int(rawValue))
     }
 }
 
@@ -24,6 +31,7 @@ public extension ExposureMode {
         case .scene: return SONY2FUJI_EXPOSURE_SCENE
         case .preview: return SONY2FUJI_EXPOSURE_PREVIEW
         case .sensor: return SONY2FUJI_EXPOSURE_SENSOR
+        case .previewDisplay: return SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY
         }
     }
 }

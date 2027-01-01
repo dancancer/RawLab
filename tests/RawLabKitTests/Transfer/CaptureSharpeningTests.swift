@@ -233,7 +233,8 @@ final class CaptureSharpeningTests: XCTestCase {
 
     func testCanonicalEditRecipeMinimalCompatibleEmissionSDRAndHDR() throws {
         // Default v4 emits neither raw_detail nor edits.capture_sharpening and stays at minimal schema.
-        let defaultV4 = Adjustments()
+        var defaultV4 = Adjustments()
+        defaultV4.exposureMode = .preview
         let defaultRecipe = try jsonObject(try defaultV4.canonicalParamsJSON())
         XCTAssertEqual(defaultRecipe["schema_version"] as? Int, 7)
         XCTAssertNil(defaultRecipe["raw_detail"])
@@ -241,6 +242,7 @@ final class CaptureSharpeningTests: XCTestCase {
 
         // Legacy simple off stays at schema 23 with raw_detail: "off".
         var simpleOff = Adjustments()
+        simpleOff.exposureMode = .preview
         simpleOff.captureSharpening = .v4LegacyOff
         let offRecipe = try jsonObject(try simpleOff.canonicalParamsJSON())
         XCTAssertEqual(offRecipe["schema_version"] as? Int, 23)
@@ -249,6 +251,7 @@ final class CaptureSharpeningTests: XCTestCase {
 
         // v2 settings bump to schema 27 and emit edits.capture_sharpening with snake_case keys.
         var custom = Adjustments()
+        custom.exposureMode = .preview
         custom.captureSharpening = CaptureSharpeningSettings(
             enabled: true,
             radiusMode: .auto,
@@ -418,7 +421,7 @@ final class CaptureSharpeningTests: XCTestCase {
             analogAvailable: true,
             defaultCaptureSharpening: autoDefault
         )
-        var initial = Adjustments()
+        var initial = Adjustments.newRaw
         initial.captureSharpening = autoDefault
         let initialSnap = PhotoEditState(settings: initial, filmID: "")
         XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .tool(.captureSharpening), snapshot: initialSnap, context: ctx))
@@ -601,13 +604,13 @@ final class CaptureSharpeningTests: XCTestCase {
         let rasterSourceJSON = jsonText.replacingOccurrences(of: #""is_raw":true"#, with: #""is_raw":false"#)
         XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(rasterSourceJSON.utf8)))
 
-        let v3SourceJSON = jsonText.replacingOccurrences(of: #""processing_version":4"#, with: #""processing_version":3"#)
+        let v3SourceJSON = jsonText.replacingOccurrences(of: #""processing_version":\#(ProcessingIdentity.current.version)"#, with: #""processing_version":3"#)
         XCTAssertThrowsError(try AdjustmentTransferPayload.decodeTransferJSON(Data(v3SourceJSON.utf8)))
     }
 
     func testPreviewCaptureDefaultCaptureSharpeningAndHDRPasteAndResetGating() throws {
         let autoDefault = CaptureSharpeningDefaults.factoryDefault.initialSettings
-        var untouchedRaw = Adjustments()
+        var untouchedRaw = Adjustments.newRaw
         untouchedRaw.captureSharpening = autoDefault
         let rawCtx = AdjustmentTransferContext(
             identifier: "untouched.ARW",
@@ -643,9 +646,11 @@ final class CaptureSharpeningTests: XCTestCase {
             sourceIsX3f: true,
             defaultCaptureSharpening: autoDefault
         ).withMacCapabilities()
+        var untouchedX3f = Adjustments()
+        untouchedX3f.captureSharpening = autoDefault
         XCTAssertThrowsError(try AdjustmentTransfer.previewCapture(
             scope: .all,
-            snapshot: PhotoEditState(settings: untouchedRaw, filmID: ""),
+            snapshot: PhotoEditState(settings: untouchedX3f, filmID: ""),
             committed: nil,
             context: x3fCtx
         )) { error in

@@ -153,7 +153,7 @@ extension ContentView {
                                             (tool == .lens && usesNormalX3f) ||
                                             (tool == .adjustment(.temperature) && !settings.isHDREditing &&
                                                 ((viewModel.sourceKind == .raw && viewModel.rawWhiteBalance == nil) ||
-                                                 (viewModel.sourceKind == .raster && workingSettings.masterRecipeID != nil)))
+                                                 (viewModel.sourceKind == .raster && workingSettings.hasLegacyRecipeTint)))
                                         let tileTitle = settings.isHDREditing && tool == .film ? L10n.text("外观") : tool.title
                                         ZStack {
                                             Button { coordinator.geometryPerspective = false; coordinator.geometryRotation = false; selectEditorTool(tool) } label: {

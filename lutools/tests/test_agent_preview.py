@@ -309,8 +309,9 @@ def write_png(path, width, height, pixel):
                      + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def write_dng(path, as_shot, light=(.5, 1.0, .625), width=192, height=128):
-    """灰阶画面的合成 RAW：light 是灰在传感器上的真实比例，as_shot 是相机记录的（可以故意记错）。"""
+def write_dng(path, as_shot, light=(.5, 1.0, .625), width=192, height=128, exposure=None):
+    """灰阶画面的合成 RAW：light 是灰在传感器上的真实比例，as_shot 是相机记录的（可以故意记错）。
+    exposure 是（感光度，快门秒数，光圈），写进 ExifIFD；不给就当相机没有记录。"""
     def sample(x, y):
         channel = (0, 1, 1, 2)[(y & 1) * 2 + (x & 1)]
         return int(64 + 16000 * light[channel] * 2 ** (-6 + 5.2 * x / width + .3 * math.sin(y / 5)))
@@ -322,6 +323,7 @@ def write_dng(path, as_shot, light=(.5, 1.0, .625), width=192, height=128):
         (254, "I", [0]), (256, "I", [width]), (257, "I", [height]), (258, "H", [16]), (259, "H", [1]), (262, "H", [32803]),
         (271, "s", b"RawLab\0"), (272, "s", b"Auto adjust fixture\0"), (273, "I", None), (274, "H", [1]), (277, "H", [1]),
         (278, "I", [height]), (279, "I", [len(pixels)]), (284, "H", [1]), (33421, "H", [2, 2]), (33422, "B", [0, 1, 1, 2]),
+        *([(34665, "I", None)] if exposure else []),
         (50706, "B", [1, 4, 0, 0]), (50707, "B", [1, 3, 0, 0]), (50708, "s", b"RawLab synthetic Bayer\0"), (50714, "I", [64]),
         (50717, "I", [16383]), (50721, "i/", ratio(matrix)), (50728, "I/", ratio(as_shot)), (50778, "H", [21]),
     ]
@@ -331,7 +333,7 @@ def write_dng(path, as_shot, light=(.5, 1.0, .625), width=192, height=128):
     sizes = [len(v) if isinstance(v, bytes) else struct.calcsize(f"<{len(v)}{k[0]}") if v else 4 for _, k, v in tags]
     pixels_at = extra_at + sum(size + (size & 1) for size in sizes if size > 4)
     for (tag, kind, values), size in zip(tags, sizes):
-        values = [pixels_at] if values is None else values
+        values = [pixels_at if tag == 273 else pixels_at + len(pixels)] if values is None else values
         data = values if isinstance(values, bytes) else struct.pack(f"<{len(values)}{kind[0]}", *values)
         count = len(values) // (2 if kind.endswith("/") else 1)
         if size > 4:
@@ -340,7 +342,13 @@ def write_dng(path, as_shot, light=(.5, 1.0, .625), width=192, height=128):
         else:
             value = data.ljust(4, b"\0")
         entries += struct.pack("<HHI", tag, kinds[kind], count) + value
-    path.write_bytes(b"II*\0" + struct.pack("<IH", 8, len(tags)) + entries + b"\0" * 4 + extra + pixels)
+    exif = b""
+    if exposure:
+        iso, seconds, aperture = exposure
+        values_at = pixels_at + len(pixels) + 2 + 12 * 3 + 4
+        exif = struct.pack("<HHHIIHHIIHHIHHI", 3, 33434, 5, 1, values_at, 33437, 5, 1, values_at + 8, 34855, 3, 1, iso, 0, 0)
+        exif += struct.pack("<4I", round(seconds * 1000000), 1000000, round(aperture * 100), 100)
+    path.write_bytes(b"II*\0" + struct.pack("<IH", 8, len(tags)) + entries + b"\0" * 4 + extra + pixels + exif)
 
 
 def read_png_mean(path, channel=1):
@@ -415,6 +423,7 @@ class AutoAdjust(unittest.TestCase):
         self.assertTrue(result["changed"])
         self.assertEqual(result["preview"]["output_path"], str(preview))
         self.assertEqual(result["recipe"]["edits"], result["edits"])
+        self.assertEqual(result["recipe"]["processing"]["version"], 5)
         self.assertEqual(self.render(result["recipe"], "same").read_bytes(), preview.read_bytes())
         untouched = dict(result["recipe"], edits={"exposure": {"mode": result["edits"]["exposure"]["mode"]}})
         self.assertGreater(read_png_mean(preview), read_png_mean(self.render(untouched, "before")))
@@ -448,6 +457,8 @@ class AutoAdjust(unittest.TestCase):
                 else:
                     write_png(photo, 96, 64, lambda x, y: [int(v * (20 + 190 * x)) for v in colour])
                 result = self.result(photo)
+                # RAW 起点带编辑器给新照片的轻微彩色降噪，普通图没有。
+                self.assertEqual(result["edits"].get("denoise"), self.new_raw_denoise() if name.endswith(".dng") else None)
                 balance = result["edits"]["white_balance"]
                 self.assertEqual(balance["mode"], mode)
                 exposure = {"exposure": {"mode": result["edits"]["exposure"]["mode"]}}
@@ -461,8 +472,61 @@ class AutoAdjust(unittest.TestCase):
                 self.assertLess(after, before * .8)
                 self.assertGreater(after, -before * .2)
 
+    def test_raw_white_balance_uses_the_scene_light(self):
+        # 现场亮度来自拍摄参数。日光下相机记成偏绿的光，画面发洋红；室内的灯比相机记的更绿。
+        daylight = (1.194, 1.0, .801)
+        off = lambda colour, green: tuple(value if i == 1 else value / green for i, value in enumerate(colour))
+        photo = self.root / "daylight.dng"
+        write_dng(photo, off(daylight, 1.09), daylight, exposure=(100, 1 / 250, 8))
+        day = self.result(photo)
+        self.assertGreater(day["metering"]["scene_luminance_log2"], 7)
+        self.assertTrue(day["metering"]["scene_luminance_exact"])
+        self.assertGreater(day["as_shot_white_balance"]["tint"], 14)
+        self.assertEqual(day["edits"]["white_balance"]["mode"], "temperature")
+        self.assertLess(day["edits"]["white_balance"]["tint"], 6)
+        self.assertIn("magenta_cast", {note["reason_code"] for note in day["notes"]})
+
+        photo = self.root / "lamp.dng"
+        write_dng(photo, off(daylight, 1.05), off(daylight, 1.2), exposure=(800, 1 / 60, 2.8))
+        lamp = self.result(photo)
+        self.assertLess(lamp["metering"]["scene_luminance_log2"], 5)
+        self.assertGreater(lamp["edits"]["white_balance"]["tint"], lamp["as_shot_white_balance"]["tint"] + 10)
+        self.assertIn("lamp_cast", {note["reason_code"] for note in lamp["notes"]})
+
+    def test_daylight_raw_gets_contrast_in_recipe_units(self):
+        photo = self.root / "contrast.dng"
+        write_dng(photo, (.5, 1.0, .625), exposure=(100, 1 / 250, 8))
+        result = self.result(photo)
+        # 配方里 1 表示不变，自动结果只在白天略加。
+        self.assertGreater(result["edits"]["tone"]["contrast"], 1)
+        self.assertLessEqual(result["edits"]["tone"]["contrast"], 1.25)
+        flat = json.loads(json.dumps(result["recipe"]))
+        del flat["edits"]["tone"]["contrast"]
+        self.assertNotEqual(self.render(result["recipe"], "contrast").read_bytes(), self.render(flat, "flat").read_bytes())
+
+    def test_noisy_raw_gets_colour_denoise_only(self):
+        features = json.loads(self.run_cli("--capabilities", "--json").stdout)["result"]["optional_features"]
+        start = {"wavelet": {"enabled": True, "luma": 0, "chroma": 10, "coarse": 0}}
+        strong = {"chroma_mode": 1, "wavelet": {"enabled": True, "luma": 0, "chroma": 30, "coarse": 50}}
+        # 同样是 ISO 1600，提亮多的那张等效感光度过线；夜里不提亮，只看感光度本身。
+        cases = (("clean", 1600, 1 / 60, 1.0, False), ("night", 3200, 1 / 60, 1.0, True), ("lifted", 1600, 1 / 8000, .2, True))
+        for name, iso, seconds, level, noisy in cases:
+            with self.subTest(name=name):
+                photo, preview = self.root / f"{name}.dng", self.root / f"{name}.png"
+                write_dng(photo, (.5, 1.0, .625), (.5 * level, level, .625 * level), exposure=(iso, seconds, 2.8))
+                result = self.result(photo, "--preview", preview)
+                noisy = noisy and features["chroma_denoise"]
+                self.assertEqual(result["edits"]["denoise"], strong if noisy else start)
+                self.assertEqual("high_iso" in {note["reason_code"] for note in result["notes"]}, noisy)
+                self.assertEqual(self.render(result["recipe"], f"{name}-again").read_bytes(), preview.read_bytes())
+
     def test_unknown_scene_luminance_is_null(self):
         self.assertIsNone(self.result(self.dark)["metering"]["scene_luminance_log2"])
+
+    def new_raw_denoise(self):
+        # 没有编进小波降噪的程序，新照片起点里也没有这项。
+        features = json.loads(self.run_cli("--capabilities", "--json").stdout)["result"]["optional_features"]
+        return {"wavelet": {"enabled": True, "luma": 0, "chroma": 10, "coarse": 0}} if features["wavelet_denoise"] else None
 
     def test_repeats_exactly_and_explains_every_item(self):
         first, second = self.result(self.dark), self.result(self.dark)
@@ -522,11 +586,25 @@ class AutoAdjust(unittest.TestCase):
                 self.assertNotEqual(process.returncode, 0)
                 self.assertEqual(json.loads(process.stdout)["error"]["code"], code)
 
+    def test_raw_analysis_without_a_recipe_uses_the_editor_defaults(self):
+        if not RAW:
+            self.skipTest("RAW fixture is not installed")
+        denoise = self.new_raw_denoise()
+        recipe = self.root / "default-exposure.json"
+        recipe.write_text(json.dumps({
+            "schema_version": 29, "processing": {"family": "rawlab", "version": 5, "quality": "standard"},
+            "input": {"path": str(RAW), "type": "raw"}, "edits": {
+                "exposure": {"mode": "preview_display"}, **({"denoise": denoise} if denoise else {})},
+            "output": {"path": "unused.png", "format": "png"}}), encoding="utf-8")
+        plain = json.loads(self.run_cli("--input", RAW, "--analyze", "--json").stdout)["result"]
+        chosen = json.loads(self.run_cli("--recipe", recipe, "--analyze", "--json").stdout)["result"]
+        self.assertEqual(plain["luma_zones"], chosen["luma_zones"])
+
     def test_raw_starts_from_the_editor_defaults(self):
         if not RAW:
             self.skipTest("RAW fixture is not installed")
         result = self.result(RAW)
-        self.assertEqual(result["edits"]["exposure"]["mode"], "preview")
+        self.assertEqual(result["edits"]["exposure"]["mode"], "preview_display")
         self.assertEqual(result["recipe"]["input"]["type"], "raw")
         self.assertLessEqual(abs(result["edits"]["exposure"].get("ev", 0)), 2)
         self.render(result["recipe"], "raw")

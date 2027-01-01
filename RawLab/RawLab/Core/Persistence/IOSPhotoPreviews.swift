@@ -33,7 +33,7 @@ struct IOSPhotoPreviewPlan {
         guard let state = record.repairingLegacyNormalX3f(isX3f: isX3f).record.state else { return false }
         return EditorAdjustmentRules.isModified(.all, snapshot: state,
             context: .init(isRaw: isRaw, defaultExposureMode: isRaw ? RawSettings.default.exposureMode : .sensor,
-                          analogAvailable: analogAvailable))
+                          analogAvailable: analogAvailable, isX3f: isX3f))
     }
 
     init(source: IOSPhotoPreviewSource, record: PhotoEditRecord, look: URL?,
@@ -62,7 +62,7 @@ struct IOSPhotoPreviewPlan {
                 hdr: hdr,
                 profileURLProvider: { try HDRCameraProfileAssetStore.url(for: $0) }
             ))
-        } else if state.settings.processing.version == 4,
+        } else if state.settings.processing.supportsRawFrontEndV4,
                   let inputProfile = state.settings.inputProfile,
                   inputProfile.source == .dcpFile,
                   let profileURL = CameraInputProfileLibrary.resolveURLIfValid(for: inputProfile, in: inputProfileDirectory) {

@@ -341,7 +341,7 @@ extension RenderEngine {
     }
 
     private func resolveInputProfile(for settings: Adjustments, isRaster: Bool, isExport: Bool) throws -> (path: String?, include: Bool) {
-        guard !isRaster, !settings.isHDREditing, settings.processing.version == 4,
+        guard !isRaster, !settings.isHDREditing, settings.processing.supportsRawFrontEndV4,
               let profile = settings.inputProfile, profile.isValid else {
             return (nil, false)
         }

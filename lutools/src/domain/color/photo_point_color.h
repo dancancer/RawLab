@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace sony2fuji {
 
@@ -53,6 +54,23 @@ struct PointColorOptions {
             if (!(swatches[i] == other.swatches[i])) return false;
         }
         return true;
+    }
+
+    uint64_t hash() const noexcept {
+        uint64_t h = (14695981039346656037ull ^ swatchCount) * 1099511628211ull;
+        auto mixF = [&](float f) noexcept {
+            uint32_t b = 0; std::memcpy(&b, &f, sizeof(b));
+            h = (h ^ b) * 1099511628211ull;
+        };
+        const uint32_t n = swatchCount < kPointColorMaxSwatches ? swatchCount : static_cast<uint32_t>(kPointColorMaxSwatches);
+        for (uint32_t i = 0; i < n; ++i) {
+            const auto& s = swatches[i];
+            mixF(s.srcHue); mixF(s.srcSaturation); mixF(s.srcLuminance);
+            mixF(s.hueShift); mixF(s.saturationShift); mixF(s.luminanceShift);
+            mixF(s.variance); mixF(s.range); mixF(s.hueRange); mixF(s.satRange); mixF(s.lumRange);
+            h = (h ^ (s.enabled ? 1u : 0u)) * 1099511628211ull;
+        }
+        return h;
     }
 };
 

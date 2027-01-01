@@ -2,6 +2,7 @@
 
 #include "sony2fuji/gui_store.h"
 
+#include "domain/recipe/master_recipe_overlay.h"
 #include "domain/store/edit_store_sqlite.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
@@ -17,11 +18,12 @@ namespace gui_store {
 using Json = nlohmann::json;
 
 struct ParsedAdjustments {
+    // 只给缺版本字段的旧记录补用；没有记录的照片由 applyNewPhotoDefaults 改成新照片的版本。
     int procVer = 3;
     std::string x3fMode = "normal-v1";
     std::optional<bool> rawDetail;
     std::optional<CaptureSharpeningConfig> captureSharpening;
-    std::string expModeCanonical = "preview";
+    std::string expModeCanonical = "preview_display";
     std::string wbModeInput = "camera";
     double effectiveTemp = 6500.0;
     double effectiveTint = 0.0;
@@ -106,6 +108,8 @@ struct ParsedAdjustments {
     std::optional<Json> spotHeal;
     int masterRecipeSettingsVersion = 3;
     std::optional<std::string> masterRecipeId;
+    std::optional<RecipeOverlayValues> recipeOverlay;
+    bool fromOriginal = false;
     std::string filmId;
 
     std::unordered_set<std::string> explicitInputs;

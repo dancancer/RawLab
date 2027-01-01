@@ -85,6 +85,7 @@ final class TiffAndColorSpaceTests: XCTestCase {
     func testCanonicalEditRecipeSchema24ForTiffAndColorSpace() throws {
         var settings = Adjustments()
         settings.processing = .v4
+        settings.exposureMode = .preview
         settings.exposure = 0.25
 
         let defaultJSON = try settings.sdrSessionStateJSON()

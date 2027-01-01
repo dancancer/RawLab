@@ -455,6 +455,29 @@ int main() {
             "expected 1/2 DCT scaling (600x600) for 1200x1200 JPEG, got decodedPixels=" +
             std::to_string(texturedDiag.lastJpegDecodedPixels));
 
+        // 同一会话里切到新基准要重新匹配；切回来，旧编辑的亮度一点不变。
+        const auto darkPath = tmp.path / "dark-preview.dng";
+        writeSyntheticDngWithJpeg(darkPath, 512, 512, 40, 265, 90);
+        const std::string darkPathStr = darkPath.string();
+        auto darkSession = makePreviewSession();
+        for (const auto wb : {SONY2FUJI_WB_CAMERA, SONY2FUJI_WB_TEMPERATURE}) {
+            auto request = makeRequest(darkPathStr.c_str());
+            request.wb_mode = wb;
+            const auto exposureFor = [&](sony2fuji_raw_exposure_mode mode) {
+                require(sony2fuji_session_set_raw_exposure_mode(darkSession.get(), mode) == SONY2FUJI_STATUS_OK, "set exposure mode");
+                renderPreview(darkSession.get(), request);
+                float ev = 0, meta = 0;
+                require(sony2fuji_session_get_raw_exposure(darkSession.get(), &ev, &meta) == SONY2FUJI_STATUS_OK, "get exposure");
+                return ev;
+            };
+            const float before = exposureFor(SONY2FUJI_EXPOSURE_PREVIEW);
+            const float display = exposureFor(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
+            // 灰度 40 的画面被影调曲线压暗约 0.86 EV，新基准要把它补回来。
+            require(std::abs(display - before - 0.86f) < 0.05f, "display match did not compensate the tone curve");
+            require(std::abs(exposureFor(SONY2FUJI_EXPOSURE_PREVIEW) - before) < 1e-4f, "saved edits must keep the old preview baseline");
+        }
+        require(sony2fuji::previewExposureDiagnostics(darkSession.get()).thumbnailOpens == 1, "switching preview baselines re-opened the photo");
+
         auto session = makePreviewSession();
         const std::string pathA = sampleA.string();
         const std::string pathB = sampleB.string();

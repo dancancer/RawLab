@@ -93,12 +93,14 @@ struct IOSResetScenarioTests {
             builtins[file] = URL(fileURLWithPath: file).deletingPathExtension().lastPathComponent
         }
         var initialSettings = RawSettings.default
+        // 共享场景按默认不降噪的版本 4 写成；版本 5 的 RAW 会重置到默认彩色降噪。
+        initialSettings.processing = .v4
         if kind == "hdr" { initialSettings.hdr = HDRSettings() }
         let context = IOSAdjustmentTransferContext(identifier: "scenario-target", isRaw: kind == "sdr_raw",
             sourceIsHDR: kind == "hdr", availableLookIDs: availableLooks, builtinLookIDs: builtins,
             cameraTemperature: kind == "sdr_raw" ? asShot?[0] : nil,
             cameraTint: kind == "sdr_raw" ? asShot?[1] : nil,
-            defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor,
+            defaultExposureMode: kind == "sdr_raw" ? .previewDisplay : .sensor,
             validateLensRequest: lensValid ? { _ in } : nil)
         var seeded = state(initialSettings)
         if let seedObj = targetSpec["seed_payload"], !(seedObj is NSNull) {
@@ -110,7 +112,7 @@ struct IOSResetScenarioTests {
 
         let scope = resetScope(scenario["scope"] as! [String: Any])
         let resetContext = EditorAdjustmentContext(isRaw: kind == "sdr_raw",
-            defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor,
+            defaultExposureMode: kind == "sdr_raw" ? .previewDisplay : .sensor,
             cameraTemperature: asShot?[0], cameraTint: asShot?[1], analogAvailable: true)
         let expect = scenario["expect"] as! [String: Any]
         let expectValuesRaw = expect["values"] as! [String: Any]

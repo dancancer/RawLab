@@ -101,7 +101,8 @@ internal static class AgentRecipeChecks
                 !state.BwMixer.IsDefault || !state.SharpenV2.IsDefault || !state.RenderFilmOptics.IsDefault ||
                 state.RenderAtmosphere.Texture!=0 || state.RenderEffects.GrainToneCurve!=GrainToneCurve.Legacy ||
                 state.RenderEffects.GrainFormatPreset!=GrainFormatPreset.Custom || state.Lens.HasDefringeSettings;
-            var expectedSchema=hasV14 ? 20 : state.RenderCurve.HasFreeEndpointX ? 18 :
+            var hasV21Analog = state.RenderOpticalDiffusion().HasValue || state.RenderFilmEmulsion().HasValue;
+            var expectedSchema=state.ExposureMode==3 ? 29 : hasV21Analog ? 21 : hasV14 ? 20 : state.RenderCurve.HasFreeEndpointX ? 18 :
                 (state.RenderCurve.HasV2Extensions || state.RenderGrading.HasV2Extensions) ? 17 : 5;
             check(root.GetProperty("schema_version").GetInt32()==expectedSchema && root.GetProperty("input").GetProperty("type").GetString()=="raw",$"Agent emits explicit RAW v{expectedSchema}: "+name);
             var processing=root.GetProperty("processing");
@@ -132,13 +133,15 @@ internal static class AgentRecipeChecks
             var camera=engine.Render(input,new Adjustments{ExposureMode=state.ExposureMode},null,32,statistics:false,clipping:false)!.WhiteBalance;
             check(camera.HasValue && camera!=(2000,-150),"Independent neutral target WB is available and differs from captured source WB: "+name);
             using var json=JsonDocument.Parse(text);var wb=json.RootElement.GetProperty("edits").GetProperty("white_balance");
-            var offset=state[Parameter.Tint]*state[Parameter.Strength];
+            var tintDelta = state.IsOverlayRecipeActive ? state.RecipeOverlay!.Tint : state[Parameter.Tint];
+            var offset=tintDelta*state[Parameter.Strength];
             if(state.CameraWhiteBalance && offset==0)
                 check(wb.GetProperty("mode").GetString()=="camera","Zero recipe tint keeps target camera WB: "+name);
             else
             {
                 var expectedTemperature=state.CameraWhiteBalance ? camera!.Value.Temperature : state[Parameter.Temperature];
-                var expectedTint=Math.Clamp(camera!.Value.Tint+offset,-150,150);
+                var baseTint = state.IsOverlayRecipeActive && !state.CameraWhiteBalance ? state[Parameter.Tint] : camera!.Value.Tint;
+                var expectedTint=Math.Clamp(baseTint+offset,-150,150);
                 check(wb.GetProperty("mode").GetString()=="temperature" &&
                     Math.Abs(wb.GetProperty("temperature_kelvin").GetDouble()-expectedTemperature)<.1 &&
                     Math.Abs(wb.GetProperty("tint").GetDouble()-expectedTint)<.001,

@@ -1,5 +1,6 @@
 package com.rawlab.android.adjustments
 
+import com.rawlab.android.settings.asNewRaw
 import com.rawlab.android.R
 import com.rawlab.android.editor.ui.summaryGroupStringResources
 import com.rawlab.android.editor.ui.summaryStringResources
@@ -96,6 +97,19 @@ class AdjustmentSummaryTest {
                     AdjustmentField.CHROMA_DENOISE to AdjustmentValue.Number(0.0),
                     AdjustmentField.WAVELET_DENOISE to wavelet(true, "detail"),
                     AdjustmentField.LENS_PROFILE to AdjustmentValue.Text("__rawlab_manual_selection_required__"),
+                ),
+            ),
+            AdjustmentPayload(
+                AdjustmentSource("raw", true, 4),
+                mapOf(
+                    AdjustmentField.EXPOSURE_MODE to AdjustmentValue.Text("preview_display"),
+                    AdjustmentField.WAVELET_DENOISE to AdjustmentValue.Object(mapOf(
+                        "enabled" to AdjustmentValue.Boolean(true),
+                        "luma" to AdjustmentValue.Number(AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultLuma),
+                        "chroma" to AdjustmentValue.Number(AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultChroma),
+                        "coarse" to AdjustmentValue.Number(AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultCoarse),
+                        "preset" to AdjustmentValue.Text("custom"),
+                    )),
                 ),
             ),
             AdjustmentPayload(
@@ -253,7 +267,7 @@ class AdjustmentSummaryTest {
 
     @Test fun previewCaptureIsReadOnlyAndRejectsUnsavedChanges() {
         val context = AdjustmentTransferContext("raw", true)
-        val saved = EditSettings(exposure = 0.7f)
+        val saved = EditSettings(exposure = 0.7f).asNewRaw()
         val preview = AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, saved, saved, context)
         assertEquals(setOf(AdjustmentField.EXPOSURE), preview.fields)
         assertEquals(0.7, preview[AdjustmentField.EXPOSURE]!!.number!!, 0.00001)
@@ -262,7 +276,7 @@ class AdjustmentSummaryTest {
         }
         assertEquals(AdjustmentFailure.DRAFT, draft.reason)
         val empty = assertThrows(AdjustmentTransferException::class.java) {
-            AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, EditSettings(), EditSettings(), context)
+            AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, EditSettings().asNewRaw(), EditSettings().asNewRaw(), context)
         }
         assertEquals(AdjustmentFailure.EMPTY_SCOPE, empty.reason)
         assertEquals(0.7f, saved.exposure)

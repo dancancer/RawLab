@@ -4,6 +4,7 @@
 #include "base/demosaic_counter.h"
 #include "base/cpu_executor.h"
 #include "base/scene_exposure.h"
+#include "sony2fuji/processing_version.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -103,6 +104,12 @@ void RawLabLibRaw::interpolateBayer(void* context) {
     } catch (...) {
         throw LIBRAW_EXCEPTION_DECODE_RAW;
     }
+}
+
+void RawLabLibRaw::rememberActiveArea(void* context) {
+    auto* self = static_cast<RawLabLibRaw*>(static_cast<LibRaw*>(context));
+    const auto& sizes = self->imgdata.sizes;
+    self->activeArea_ = {sizes.left_margin, sizes.top_margin, sizes.width, sizes.height};
 }
 
 void RawLabLibRaw::reportProgress(int step, int steps) {
@@ -282,6 +289,7 @@ void RAWProcessor::Impl::invalidateState() {
     sdkStage3_ = false;
     usedDngSdk_ = false;
     lensReport_ = {};
+    gainMap_.reset();
     outputSpace_ = ColorSpace::sRGB;
     bayerMetadata_ = {}; bayerMetadataReady_ = false; bayerDaylightWB_ = {};
     cfaMetadata_ = {}; cfaMetadataReady_ = false; cfaDaylightWB_ = {};
@@ -510,12 +518,59 @@ ErrorCode RAWProcessor::Impl::estimatePreviewExposure(const RAWProcessOptions& o
         }
         cameraMatrix = profileMatrix;
     }
-    LensCorrectionTransform correction(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
-        options.lensCorrection, width, height, channels);
+    const auto correction = cameraCorrection(options, width, height, channels,
+        {data.color.pre_mul[0] / green, 1.0f, data.color.pre_mul[2] / green});
     float previewEV = 0.0f;
     outBaselineEV = measureBaselineEV(data.image, width, height, channels, cameraMatrix, scale,
         correction, nullptr, options, &previewEV);
     return ErrorCode::Success;
+}
+
+void RAWProcessor::Impl::snapshotGainMap() {
+    gainMap_.reset();
+    const auto& data = rawProcessor_->imgdata;
+    if (!data.idata.dng_version || data.idata.is_foveon || data.rawdata.ioparams.fuji_width) return;
+    // SDK 执行 Stage2 后图像已裁到 ActiveArea，边距从零算起。
+    const bool stage2 = (data.process_warnings & LIBRAW_WARN_DNG_STAGE2_APPLIED) != 0;
+    const auto& active = rawProcessor_->activeArea();
+    const int activeLeft = stage2 ? 0 : active.left, activeTop = stage2 ? 0 : active.top;
+    DngGainLayout layout;
+    layout.activeWidth = active.width;
+    layout.activeHeight = active.height;
+    layout.left = data.sizes.left_margin - activeLeft;
+    layout.top = data.sizes.top_margin - activeTop;
+    layout.width = data.sizes.width;
+    layout.height = data.sizes.height;
+    layout.colors = data.idata.colors;
+    layout.mosaic = data.idata.filters != 0;
+    if (data.idata.colors == 3 && data.idata.filters > 1000) {
+        for (int slot = 0; slot < 4; ++slot) {
+            // COLOR 的行列从当前边距算起，换算只看奇偶。
+            const int color = rawProcessor_->COLOR((slot / 2 + layout.top) & 1, (slot + layout.left) & 1);
+            layout.bayer[slot] = color == 3 ? 1 : color;
+        }
+    }
+    const auto bytes = [&](int list, bool alreadyApplied) {
+        const auto& raw = data.color.dng_levels.rawopcodes[list];
+        return alreadyApplied ? DngOpcodeBytes{} : DngOpcodeBytes{raw.data, raw.len};
+    };
+    // 缩小版 RAW 由 SDK 执行列表 2 时没有标志，所以只要用过 SDK 就不再乘一次。
+    gainMap_ = DngGainMap::parse(bytes(1, stage2 || usedDngSdk_), bytes(2, sdkStage3_), layout);
+}
+
+std::shared_ptr<const DngGainMap> RAWProcessor::Impl::gainMapFor(const RAWProcessOptions& options) const {
+    return usesDngGainMap(int64_t(options.processingVersion)) ? gainMap_ : nullptr;
+}
+
+CameraCorrection RAWProcessor::Impl::cameraCorrection(
+    const RAWProcessOptions& options, int width, int height, int channels, const std::array<float, 3>& wbUsed
+) const {
+    auto gainMap = gainMapFor(options);
+    // 非方形像素会被 LibRaw 拉伸，尺寸对不上时位置无从换算，按没有校正处理。
+    if (gainMap && !(width == gainMap->width() && height == gainMap->height()) &&
+        !(width == (gainMap->width() + 1) / 2 && height == (gainMap->height() + 1) / 2)) gainMap.reset();
+    return CameraCorrection(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_), options.lensCorrection,
+        width, height, channels, std::move(gainMap), wbUsed);
 }
 
 float RAWProcessor::Impl::measureBaselineEV(
@@ -525,7 +580,7 @@ float RAWProcessor::Impl::measureBaselineEV(
     int channels,
     const float (*cameraMatrix)[4],
     float scale,
-    const LensCorrectionTransform& correction,
+    const CameraCorrection& correction,
     const RAWBayerOverride* replacement,
     const RAWProcessOptions& options,
     float* outPreviewEV
@@ -536,6 +591,7 @@ float RAWProcessor::Impl::measureBaselineEV(
         auto* previewCache = currentPreviewExposureCache();
         auto preview = previewCache ? previewCache->getOrLoad(filepath_) : localPreviewCache_.getOrLoad(filepath_);
         if (!preview.empty()) {
+            // 文件自带的校正只该提亮四角。相机预览未必校正过四角，把增益算进来会让整张变暗。
             std::vector<float> luminance;
             luminance.reserve(128 * 128);
             alignas(16) float coordinates[6];
@@ -544,11 +600,12 @@ float RAWProcessor::Impl::measureBaselineEV(
                 const int col = (2 * x + 1) * width / 256;
                 if (correction.hasGeometry()) correction.map(col, row, 1, 1, coordinates);
                 const auto p = sampleProcessedRGB(image, width, height, channels, cameraMatrix, scale,
-                    correction, replacement, row, col, correction.hasGeometry() ? coordinates : nullptr);
+                    correction, replacement, /*applyFileGains=*/false, row, col, correction.hasGeometry() ? coordinates : nullptr);
                 luminance.push_back(std::max(0.0f, .2126f * p.r + .7152f * p.g + .0722f * p.b));
             }
             bool matched = false;
-            const float matchedEV = estimatePreviewExposureEV(std::move(luminance), std::move(preview), &matched);
+            const auto estimate = options.matchPreviewAfterDisplay ? estimatePreviewDisplayExposureEV : estimatePreviewExposureEV;
+            const float matchedEV = estimate(std::move(luminance), std::move(preview), &matched);
             if (outPreviewEV) *outPreviewEV = matchedEV;
             if (matched) baseline = matchedEV;
         }

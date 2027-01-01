@@ -151,7 +151,7 @@ void applyPreparedColorAndWb(
             }
             if (tintVal.isDouble()) {
                 outState.params.wbTint = static_cast<float>(std::clamp(tintVal.toDouble(), -150.0, 150.0));
-            } else if (outState.lookKind == QStringLiteral("recipe")) {
+            } else if (outState.lookKind == QStringLiteral("recipe") && !outState.hasActiveRecipeOverlay()) {
                 outState.params.wbTint = 0.0f;
             } else {
                 outState.params.wbTint = asShotWb.has_value()
@@ -329,6 +329,12 @@ void applyPreparedStateToDarkroom(
             if (const MasterRecipeInfo* mr = catalog.findMasterRecipe(id)) {
                 if (lookWasTransferred) {
                     outState.masterRecipeSettingsVersion = srcRecipe.value(QStringLiteral("settings_version")).toInt(mr->settingsVersion);
+                    if (srcRecipe.value(QStringLiteral("recipe_overlay")).isObject()) {
+                        const auto ov = RecipeOverlayState::fromJson(srcRecipe.value(QStringLiteral("recipe_overlay")).toObject());
+                        outState.recipeOverlay = (ov.has_value() && ov->validFor(id)) ? ov : std::nullopt;
+                    } else {
+                        outState.recipeOverlay.reset();
+                    }
                 }
                 const int effVer = outState.masterRecipeSettingsVersion > 0 ? outState.masterRecipeSettingsVersion : mr->settingsVersion;
                 const QString lutFile = (effVer < 5 && !mr->legacyLutFileName.isEmpty())
@@ -338,8 +344,11 @@ void applyPreparedStateToDarkroom(
                 } else {
                     outState.params.lookPath.clear();
                 }
+            } else if (lookWasTransferred) {
+                outState.recipeOverlay.reset();
             }
         } else if (kind == QStringLiteral("recipe_lut") && !id.isEmpty()) {
+            outState.recipeOverlay.reset();
             QString lutLookup = id;
             if (const MasterRecipeInfo* mr = catalog.findMasterRecipe(id)) {
                 const int srcVer = payloadObj.value(QStringLiteral("source")).toObject()
@@ -372,6 +381,7 @@ void applyPreparedStateToDarkroom(
                 outState.params.lookPath.clear();
             }
         } else if (kind == QStringLiteral("builtin") && !id.isEmpty()) {
+            outState.recipeOverlay.reset();
             if (const BundledLookInfo* bl = catalog.findBundledLook(id)) {
                 outState.lookKind = QStringLiteral("builtin");
                 outState.lookId = bl->id;
@@ -382,6 +392,7 @@ void applyPreparedStateToDarkroom(
                 outState.params.lookPath.clear();
             }
         } else {
+            outState.recipeOverlay.reset();
             outState.lookKind = QStringLiteral("neutral");
             outState.lookId.clear();
             outState.params.lookPath.clear();
@@ -404,8 +415,10 @@ void applyPreparedStateToDarkroom(
         outState.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR);
     } else if (expMode == QStringLiteral("scene")) {
         outState.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SCENE);
-    } else {
+    } else if (expMode == QStringLiteral("preview")) {
         outState.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+    } else {
+        outState.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
     }
     outState.params.contrast = static_cast<float>(std::clamp(num("light.contrast", 1.0) - 1.0, -1.0, 1.0));
     outState.params.highlights = static_cast<float>(std::clamp(-num("light.highlights", 0.0), -1.0, 1.0));
@@ -464,7 +477,7 @@ bool AdjustmentTransferBridge::prepareAndApplyTransfer(
     targetDoc.insert(QStringLiteral("kind"), targetIsRaster ? QStringLiteral("sdr_raster") : QStringLiteral("sdr_raw"));
     targetDoc.insert(QStringLiteral("platform"), QStringLiteral("macos"));
     targetDoc.insert(QStringLiteral("processing_version"),
-                     static_cast<int>(std::clamp<uint32_t>(targetState.params.processingVersion, 1u, 4u)));
+                     static_cast<int>(std::clamp<uint32_t>(targetState.params.processingVersion, 1u, kMaxProcessingVersion)));
     targetDoc.insert(QStringLiteral("supports_raw_denoise"), !targetIsRaster && !targetIsX3f);
     // AI 接管降噪时，核心会跳过复制来的普通降噪参数，不覆盖目标照片已保留的值。
     targetDoc.insert(QStringLiteral("ai_denoise_enabled"), !targetIsRaster && targetState.params.aiDenoiseEnabled);

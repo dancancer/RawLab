@@ -76,11 +76,11 @@ class HDRResetTest {
     }
 
     @Test fun modifiedAllIgnoresDormantModeAndIsIdempotent() {
-        val dormant = EditSettings().withHDRMode(true, false, cameraRaw = true)
+        val dormant = EditSettings().asNewRaw().withHDRMode(true, false, cameraRaw = true)
             .withHDRMode(false, false, cameraRaw = true)
         assertNotNull(dormant.hdr)
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, dormant, rawContext))
-        val edited = proRawHdr(EditSettings()).withHDRMode(false, false, cameraRaw = true, proRAW = true)
+        val edited = proRawHdr(EditSettings().asNewRaw()).withHDRMode(false, false, cameraRaw = true, proRAW = true)
         assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, edited, rawContext))
         assertFalse(EditedPhotoPreviewKey.isEdited(edited, PhotoInputKind.RAW, isX3f = false))
         val sdrEdited = edited.copy(exposure = 1f)

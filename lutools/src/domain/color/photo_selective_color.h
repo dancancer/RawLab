@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace sony2fuji {
 
@@ -41,6 +42,18 @@ struct SelectiveColorOptions {
 
     bool operator==(const SelectiveColorOptions& other) const {
         return method == other.method && bands == other.bands;
+    }
+
+    uint64_t hash() const noexcept {
+        uint64_t h = (14695981039346656037ull ^ static_cast<uint32_t>(method)) * 1099511628211ull;
+        auto mixF = [&](float f) noexcept {
+            uint32_t b = 0; std::memcpy(&b, &f, sizeof(b));
+            h = (h ^ b) * 1099511628211ull;
+        };
+        for (const auto& band : bands) {
+            mixF(band.cyan); mixF(band.magenta); mixF(band.yellow); mixF(band.black);
+        }
+        return h;
     }
 };
 

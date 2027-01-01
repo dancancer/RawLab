@@ -558,7 +558,8 @@ public final class MacEditPersistence: @unchecked Sendable {
     @discardableResult
     public func ensurePreAgentBaselineSnapshot(
         for identity: OriginalFileIdentity,
-        options: PreAgentAutoSnapshotOptions
+        options: PreAgentAutoSnapshotOptions,
+        unsavedState: PhotoEditState? = nil
     ) throws -> EditSnapshotEntry {
         guard let sqlStore else { throw EditSnapshotError.storeUnavailable }
         return try core.performSync {
@@ -566,7 +567,7 @@ public final class MacEditPersistence: @unchecked Sendable {
                 let preState = try? rawCoreSnapshot(identity: identity, sqlStore: sqlStore).state
                 let entry = try createOrReusePreAgentSnapshotLocked(
                     photoKey: identity.path,
-                    preEditState: preState,
+                    preEditState: preState ?? unsavedState,
                     options: options,
                     sqlStore: sqlStore
                 )

@@ -136,13 +136,30 @@ if(NOT IOS AND NOT ANDROID)
     rawlab_add_test(
         NAME basic_controls_v3
         SOURCES tests/basic_controls_v3_tests.cpp
-            src/domain/tone/photo_basic_controls_v3.cpp src/domain/effects/photo_atmosphere.cpp src/backends/cpu_hwy/simd_hwy.cpp
+            src/domain/tone/photo_basic_controls_v3.cpp src/domain/effects/photo_atmosphere.cpp src/domain/effects/photo_dehaze_v5.cpp src/domain/effects/photo_clarity_v5.cpp src/domain/effects/photo_texture_v5.cpp src/backends/cpu_hwy/simd_hwy.cpp
         LIBRARIES ${tone_libs}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
         NAME auto_adjust
         SOURCES tests/color/auto_adjust_tests.cpp
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME display_v5_exposure_wb
+        SOURCES tests/color/display_v5_exposure_wb_tests.cpp
+        INCLUDES src third_party
+        DEFINES SONY2FUJI_DISPLAY_V5_WB_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/../Shared/fixtures/display-v5-wb-scale-v1.json"
+        LIBRARIES sony2fuji_core
+        COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME display_v5_10b
+        SOURCES tests/color/display_v5_10b_tests.cpp
+        INCLUDES src
         LIBRARIES sony2fuji_core
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
@@ -160,7 +177,7 @@ if(NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME atmosphere
-        SOURCES tests/atmosphere_tests.cpp src/domain/effects/photo_atmosphere.cpp src/backends/cpu_hwy/simd_hwy.cpp
+        SOURCES tests/atmosphere_tests.cpp src/domain/effects/photo_atmosphere.cpp src/domain/effects/photo_dehaze_v5.cpp src/domain/effects/photo_clarity_v5.cpp src/domain/effects/photo_texture_v5.cpp src/backends/cpu_hwy/simd_hwy.cpp
         INCLUDES third_party
         DEFINES SONY2FUJI_ATMOSPHERE_REFERENCE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/atmosphere-v1-reference.json"
         LIBRARIES ${tone_libs}

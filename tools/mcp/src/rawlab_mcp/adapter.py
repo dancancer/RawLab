@@ -15,6 +15,7 @@ from . import catalog
 from .bsh_guidance import enrich_bsh_diagnosis
 from .config import ServerConfig, default_data_dir
 from .errors import AdapterError
+from .gui_sync import NEW_PHOTO_PROCESSING_VERSION
 from .ipc_client import IpcClientError, IpcTakeoverClient
 
 
@@ -31,7 +32,7 @@ _WORKER_COMMANDS = {
     "probe_input_profile", "list_dng_profiles",
     "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete",
 }
-RECIPE_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28}
+RECIPE_VERSIONS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29}
 MIN_NATIVE_STATUS = 1
 MAX_NATIVE_STATUS = 9
 VALID_ERROR_CODES = frozenset({
@@ -604,7 +605,7 @@ class CliAdapter:
         name,
         values,
         is_raw=None,
-        processing_version=3,
+        processing_version=NEW_PHOTO_PROCESSING_VERSION,
         overwrite=False,
         recipe_context=None,
         hdr_processing_version=None,
@@ -637,6 +638,7 @@ class CliAdapter:
         adjustments,
         film_id="",
         master_recipe_id=None,
+        from_original=False,
         source_kind="agent_mcp",
         source_note=None,
         source_timestamp_ms=None,
@@ -659,6 +661,7 @@ class CliAdapter:
                 is_raster=is_raster,
                 film_id=film_id,
                 master_recipe_id=master_recipe_id,
+                from_original=from_original,
                 source_kind=source_kind,
                 source_note=source_note,
                 source_timestamp_ms=source_timestamp_ms,
@@ -1120,7 +1123,7 @@ class CliAdapter:
             source_meta = payload.get("source") if isinstance(payload.get("source"), dict) else {}
             resolved_is_raw = bool(source_meta.get("is_raw", False)) if is_raw is None else is_raw
             resolved_processing_version = (
-                int(source_meta.get("processing_version", 3))
+                int(source_meta.get("processing_version", 5))
                 if processing_version is None
                 else processing_version
             )

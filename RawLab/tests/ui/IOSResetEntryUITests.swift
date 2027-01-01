@@ -166,6 +166,7 @@ private struct ResetControlHostView: View {
         let viewModel = RawEditorViewModel(url: dummyURL)
         let hostModel = ResetControlHostModel()
         var neutral = RawSettings.default
+        neutral.waveletNoiseReduction = .newRawDefault()
         neutral.temperature = 5500
         neutral.tint = 0
         hostModel.settings = neutral

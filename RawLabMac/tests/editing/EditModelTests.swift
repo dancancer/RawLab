@@ -187,7 +187,8 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         editor.file = root.appendingPathComponent("detail.ARW")
         editor.settings = Adjustments()
         editor.updatingMetadata = false
-        try check(editor.settings.processing == .v4 && editor.settings.rawDetail, "a fresh RAW edit is v4 with detail on")
+        try check(editor.settings.processing == .v5 && editor.settings.rawDetail, "a fresh RAW edit is v5 with detail on")
+        editor.settings.processing = .v4
         try check(!editor.showsRawDetailToggle && !editor.canToggleRawDetail, "unknown CFA before first decode hides RAW detail toggle")
         editor.rawSourceSupportsDetail = false
         try check(!editor.showsRawDetailToggle && !editor.canToggleRawDetail, "unsupported CFA (ProRAW/LinearRaw) hides RAW detail toggle")
@@ -204,7 +205,14 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         editor.settings.aiDenoiseEnabled = false
         editor.settings.processing = .v3
         try check(!editor.showsRawDetailToggle && editor.settings.rawDetail, "v3 hides the toggle and resets detail to on")
+        editor.settings.processing = .v5
+        try check(editor.showsRawDetailToggle && editor.canToggleRawDetail && editor.showsCaptureSharpeningControls && !editor.showsCaptureSharpeningLegacyNotice,
+                  "v5 Bayer/X-Trans RAW keeps RAW detail and capture sharpening enabled")
+        editor.setRawDetail(false)
+        try check(!editor.settings.rawDetail, "v5 allows turning RAW detail off")
         editor.settings.processing = .v4
+        try check(!editor.settings.rawDetail, "switching v5 -> v4 preserves RAW detail off")
+        editor.setRawDetail(true)
         editor.settings.hdr = HDRSettings()
         editor.settings.hdr?.mode = .hdr
         try check(editor.settings.isHDREditing && !editor.showsProcessingVersionPicker && !editor.showsRawDetailToggle,
@@ -276,8 +284,8 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let editor = makeEditor()
         editor.open(input)
         try waitForRender(editor, "never-edited real RAW")
-        try check(editor.settings.processing == .v4 && editor.settings.rawDetail && editor.showsRawDetailToggle,
-                  "a never-edited RAW opens as processing v4 with RAW detail on")
+        try check(editor.settings.processing == .v5 && editor.settings.rawDetail && editor.showsRawDetailToggle,
+                  "a never-edited RAW opens as processing v5 with RAW detail on")
         try check(!editor.dirty && !editor.isAdjustmentModified(.tool(.captureSharpening)) && editor.captureSharpeningReport != nil,
                   "a never-edited RAW opens clean with factory auto capture sharpening and populates live report")
         let onPixels = pixels(editor.result!.image)
@@ -286,10 +294,10 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(editor, "RAW detail off")
         try check(pixels(editor.result!.image) != onPixels && editor.neutral!.image === onNeutral,
                   "turning capture sharpening off re-renders the result while keeping the SDR neutral reference cached")
-        try check(editor.saveEdits(), "v4 with RAW detail off saves")
+        try check(editor.saveEdits(), "v5 with RAW detail off saves")
         editor.settings.processing = .v3
-        try check(editor.settings.rawDetail, "leaving v4 resets RAW detail in the same mutation")
-        try waitForRender(editor, "v4 detail off switched to v3")
+        try check(editor.settings.rawDetail, "leaving v5 for v3 resets RAW detail in the same mutation")
+        try waitForRender(editor, "v5 detail off switched to v3")
         let output = root.appendingPathComponent("detail-v3-export.jpg")
         _ = try RenderEngine().render(input, settings: editor.settings, lut: nil, edge: nil, output: output,
                                       exportLongEdge: 512, exportFormat: .jpeg)
@@ -834,11 +842,11 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         model.setMasterRecipePreviewPanelVisible(true)
         model.scheduleMasterRecipePreviews(immediate: true)
         let recipePreviewDeadline = Date().addingTimeInterval(30)
-        while model.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < recipePreviewDeadline {
+        while model.masterRecipePreviews.count < MasterRecipe.selectableRecipes.count && Date() < recipePreviewDeadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        try check(model.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
-                  "live master recipe previews render all 14 thumbnails off UI thread before reclaim")
+        try check(model.masterRecipePreviews.count == MasterRecipe.selectableRecipes.count,
+                  "live master recipe previews render all 13 selectable thumbnails off UI thread before reclaim")
         try check(livePreviewObservation.fired,
                   "liveMasterRecipePreview must subscribe to @Observable masterRecipePreviews on initial mount when cache.key is nil")
         try check(model.liveMasterRecipePreview(for: MasterRecipe.hamadaDaylightV2.id) != nil,
@@ -867,11 +875,11 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try waitForRender(model, "rotated render while panel closed")
         model.setMasterRecipePreviewPanelVisible(true)
         let rebuildDeadline = Date().addingTimeInterval(30)
-        while model.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < rebuildDeadline {
+        while model.masterRecipePreviews.count < MasterRecipe.selectableRecipes.count && Date() < rebuildDeadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.01))
         }
-        try check(model.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
-                  "reopening panel after closed-panel rotation renders fresh 14 thumbnails")
+        try check(model.masterRecipePreviews.count == MasterRecipe.selectableRecipes.count,
+                  "reopening panel after closed-panel rotation renders fresh 13 selectable thumbnails")
 
         let beforeQueue = model.queue.sync {
             (hasOriginal: model.originalCache != nil,
@@ -1130,23 +1138,39 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         try check(model.commitReset(keepFilm) && model.selectedFilmID == lut.path &&
                   model.editState(settings: model.settings).filmID == "builtin:reset.cube",
                   "ordinary reset preserves UI film ID while persistence keeps storage ID")
-        model.selectMasterRecipe(.hamadaDaylightV2)
+        let legacyHamadaData = try JSONEncoder().encode(MasterRecipe.hamadaDaylightV2)
+        var legacyHamadaRow = try JSONSerialization.jsonObject(with: legacyHamadaData) as! [String: Any]
+        legacyHamadaRow["settingsVersion"] = 5
+        legacyHamadaRow.removeValue(forKey: "opticalDiffusion")
+        legacyHamadaRow.removeValue(forKey: "filmEmulsion")
+        let legacyHamada = try JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: legacyHamadaRow))
+        model.selectMasterRecipe(legacyHamada)
         model.settings.strength = 0.5
         let refinedTone = model.settings.renderToneSettings
         let refinedCurve = model.settings.renderCurveSettings
         let conversions = model.resetConversions(try prepared(.tool(.recipe)))
         try check(conversions.contains(L10n.text("曲线")) && conversions.contains(L10n.text("颜色分级")),
-                  "recipe reset reports modern materialized controls")
+                  "legacy recipe reset reports modern materialized controls")
         model.selectFilm(lut.path)
         try check(model.settings.masterRecipeID == nil && model.selectedFilmID == lut.path &&
                   model.settings.toneSettings == refinedTone && model.settings.curveSettings == refinedCurve,
-                  "direct film selection uses the same lossless recipe conversion")
-        model.selectMasterRecipe(.hamadaDaylightV2)
+                  "direct film selection uses the same lossless recipe conversion for legacy records")
+        model.selectMasterRecipe(legacyHamada)
         model.settings.exposure = 4; model.settings.strength = 2
         let beforeBlockedSelection = model.settings
         model.selectFilm(lut.path)
         try check(model.settings == beforeBlockedSelection && model.selectedFilmID.isEmpty && model.resetBlockedMessage != nil,
-                  "unrepresentable film selection keeps the original edit and reports the block")
+                  "unrepresentable legacy film selection keeps the original edit and reports the block")
+        model.settings = Adjustments(); model.settings.exposure = 0.45
+        model.selectMasterRecipe(.hamadaDaylightV2)
+        model.settings.strength = 0.5
+        try check(model.resetConversions(try prepared(.tool(.recipe))).isEmpty,
+                  "v6 recipe cancel does not materialize style controls")
+        model.selectFilm(lut.path)
+        try check(model.settings.masterRecipeID == nil && model.settings.recipeOverlay == nil &&
+                  model.selectedFilmID == lut.path && model.settings.exposure == 0.45 &&
+                  model.settings.toneSettings.isIdentity && model.settings.curveSettings.isIdentity,
+                  "v6 film selection clears recipe overlay and style controls while preserving base exposure")
         model.selectMasterRecipe(.hamadaDaylightV2)
         let looks = try prepared(.group(.looks))
         let beforeLooks = model.scheduler.latest!.id
@@ -1844,28 +1868,34 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         selection.selectedFilmID = "PROVIA"
         let hamada = MasterRecipe.hamadaDaylightV2
         selection.selectMasterRecipe(hamada)
-        try check(selection.settings.masterRecipeID == hamada.id && selection.selectedFilmID.isEmpty,
-                  "selecting a recipe clears film selection without clearing the recipe")
-        try check(selection.settings.exposure == hamada.exposureDelta && selection.settings.shadows == hamada.shadowsDelta / 100 &&
-                  selection.settings.highlights == -hamada.highlightsDelta / 100 && selection.settings.contrast == 1 + hamada.contrastDelta / 100 &&
-                  selection.settings.saturation == 1 + hamada.saturationDelta / 100 && selection.settings.tint == hamada.tintDelta,
-                  "applying a recipe overwrites its six adjustment fields")
-        try check(selection.settings.temperature == 8000 && selection.settings.sharpening == 0.75 &&
+        try check(selection.settings.masterRecipeID == hamada.id && selection.selectedFilmID.isEmpty &&
+                  selection.settings.recipeOverlay == hamada.overlay,
+                  "selecting a v6 recipe writes recipeOverlay and clears film selection")
+        try check(selection.settings.exposure == 2 && selection.settings.shadows == -0.6 &&
+                  selection.settings.highlights == 0.8 && selection.settings.contrast == 1 + hamada.contrastDelta / 100 &&
+                  selection.settings.saturation == 1 + hamada.saturationDelta / 100 &&
+                  selection.settings.temperature == 8000 && selection.settings.tint == 100,
+                  "applying a v6 recipe preserves all five base values while applying style controls")
+        try check(selection.settings.sharpening == 0.75 &&
                   selection.settings.vignetteAmount == -35 &&
                   selection.settings.grainAmount == (hamada.grain?.amount ?? 0),
-                  "applying a v5 recipe preserves unrelated adjustments and vignette while applying recipe grain")
+                  "applying a v6 recipe preserves unrelated adjustments and vignette while applying recipe grain")
         selection.settings.exposure = 1
         selection.selectMasterRecipe(hamada)
-        try check(selection.settings.exposure == hamada.exposureDelta && selection.settings.masterRecipeID == hamada.id,
-                  "explicitly reapplying the same recipe overwrites manual changes")
+        try check(selection.settings.exposure == 1 && selection.settings.masterRecipeID == hamada.id &&
+                  selection.settings.recipeOverlay == hamada.overlay,
+                  "reapplying the same v6 recipe preserves manual base exposure")
         selection.selectMasterRecipe(.takashiYasuiZen)
         try check(selection.settings.masterRecipeID == MasterRecipe.takashiYasuiZen.id &&
-                  selection.settings.exposure == MasterRecipe.takashiYasuiZen.exposureDelta,
-                  "selecting a different recipe applies its deltas")
+                  selection.settings.recipeOverlay == MasterRecipe.takashiYasuiZen.overlay &&
+                  selection.settings.exposure == 1 &&
+                  selection.settings.contrast == 1 + MasterRecipe.takashiYasuiZen.contrastDelta / 100,
+                  "switching v6 recipe updates overlay and style controls without accumulating exposure")
         selection.selectMasterRecipe(hamada)
         try check(selection.settings.masterRecipeID == hamada.id &&
-                  selection.settings.exposure == hamada.exposureDelta,
-                  "switching back to a recipe applies its deltas")
+                  selection.settings.recipeOverlay == hamada.overlay &&
+                  selection.settings.exposure == 1,
+                  "switching back to a v6 recipe restores its overlay without changing base exposure")
         selection.settings.resolveWhiteBalance(WhiteBalance(temperature: 5300, tint: 8))
         selection.selectedFilmID = ""
         try check(selection.settings.masterRecipeID == nil, "selecting neutral clears an active recipe")
@@ -1937,13 +1967,14 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         let restoredPreset = model()
         restoredPreset.open(a)
         try check(restoredPreset.settings.masterRecipeID == MasterRecipe.hamadaDaylightV2.id &&
-                  restoredPreset.settings.exposure == 0.6 && restoredPreset.settings.shadows == MasterRecipe.hamadaDaylightV2.shadowsDelta / 100 &&
-                  restoredPreset.settings.tint == MasterRecipe.hamadaDaylightV2.tintDelta && restoredPreset.settings.hslSettings.value(.hue, channel: 0) == 37 &&
+                  restoredPreset.settings.recipeOverlay == MasterRecipe.hamadaDaylightV2.overlay &&
+                  restoredPreset.settings.exposure == 0.6 && restoredPreset.settings.shadows == 0 &&
+                  restoredPreset.settings.tint == 0 && restoredPreset.settings.hslSettings.value(.hue, channel: 0) == 37 &&
                   restoredPreset.settings.renderHSLSettings.value(.hue, channel: 0) == 18.5 &&
                   restoredPreset.selectedFilmID.isEmpty,
-                  "restoring a preset keeps later manual edits instead of reapplying preset defaults")
+                  "restoring a v6 recipe keeps later manual edits and recipeOverlay instead of reapplying preset defaults")
         let blocked = root.appendingPathComponent("blocked")
-        for recipe in MasterRecipe.allRecipes {
+        for recipe in MasterRecipe.selectableRecipes {
             let recipePhoto = root.appendingPathComponent("catalog-\(recipe.id).ARW")
             try Data([1]).write(to: recipePhoto)
             let catalogModel = model()
@@ -1951,19 +1982,22 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             catalogModel.selectedFilmID = "PROVIA"
             catalogModel.selectMasterRecipe(recipe)
             try check(catalogModel.settings.masterRecipeID == recipe.id && catalogModel.selectedFilmID.isEmpty &&
-                      catalogModel.settings.tint == recipe.tintDelta &&
+                      catalogModel.settings.recipeOverlay == recipe.overlay &&
+                      catalogModel.settings.tint == 0 &&
                       catalogModel.settings.contrast == 1 + recipe.contrastDelta / 100 &&
                       catalogModel.settings.hslSettings == recipe.hsl,
-                      "\(recipe.id): EditorModel applies the catalog entry and clears film")
+                      "\(recipe.id): EditorModel applies the v6 catalog entry, writes recipeOverlay, and clears film")
             catalogModel.settings.exposure = 0.63
             catalogModel.settings.setHSL(.saturation, channel: 4, value: -37)
             try check(catalogModel.saveEdits(), "\(recipe.id): recipe saves")
             let restored = model()
             restored.open(recipePhoto)
-            try check(restored.settings.masterRecipeID == recipe.id && restored.settings.exposure == 0.63 &&
+            try check(restored.settings.masterRecipeID == recipe.id &&
+                      restored.settings.recipeOverlay == recipe.overlay &&
+                      restored.settings.exposure == 0.63 &&
                       restored.settings.saturation == 1 + recipe.saturationDelta / 100 &&
                       restored.settings.hslSettings.value(.saturation, channel: 4) == -37,
-                      "\(recipe.id): editor restoration preserves the recipe and manual change")
+                      "\(recipe.id): editor restoration preserves the v6 recipe, overlay, and manual change")
         }
         try Data().write(to: blocked)
         let failing = EditorModel(lookDirectory: root.appendingPathComponent("looks"),
@@ -2082,34 +2116,59 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             let decodesBeforeThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
             live.setMasterRecipePreviewPanelVisible(true)
             let previewDeadline = Date().addingTimeInterval(30)
-            while live.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < previewDeadline {
+            while live.masterRecipePreviews.count < MasterRecipe.selectableRecipes.count && Date() < previewDeadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             }
             let decodesAfterThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
-            try check(live.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
-                      "live master recipe previews render all 14 thumbnails off UI thread")
+            try check(live.masterRecipePreviews.count == MasterRecipe.selectableRecipes.count,
+                      "live master recipe previews render all 13 selectable thumbnails off UI thread")
             try check(decodesAfterThumbnails == decodesBeforeThumbnails,
-                      "14 live master recipe thumbnails must reuse warm RAW cache with 0 extra RAW decodes (got \(decodesAfterThumbnails - decodesBeforeThumbnails))")
+                      "13 live master recipe thumbnails must reuse warm RAW cache with 0 extra RAW decodes (got \(decodesAfterThumbnails - decodesBeforeThumbnails))")
             let cachedHamada = live.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id]
             live.selectMasterRecipe(.takashiYasuiZen)
             live.settings.strength = 0.5
             live.scheduleMasterRecipePreviews(immediate: true)
             try check(live.masterRecipePreviews[MasterRecipe.hamadaDaylightV2.id] === cachedHamada,
                       "switching recipe and strength keeps warm live recipe preview cache")
+            // 验证“从原片套用”作为单步撤销/重做，以及停用配方 cinestill_800t 不可新套。
+            try check(live.canApplyRecipeFromOriginal, "apply from original enables while prior base exposure/WB remain modified")
+            live.applyCurrentRecipeFromOriginal()
+            try check(!live.canApplyRecipeFromOriginal, "apply from original is disabled once base values return to original")
+            live.settings.exposure = 0.8
+            live.settings.highlights = -0.25
+            live.settings.shadows = 0.2
+            try check(live.saveEdits(), "save modified base values before apply from original")
+            try check(live.canApplyRecipeFromOriginal, "apply from original enables when base values are non-default")
+            live.applyCurrentRecipeFromOriginal()
+            try check(live.settings.exposure == 0 && live.settings.highlights == 0 && live.settings.shadows == 0 &&
+                      live.settings.masterRecipeID == MasterRecipe.takashiYasuiZen.id && !live.canApplyRecipeFromOriginal,
+                      "applyCurrentRecipeFromOriginal clears base values and reapplies current v6 recipe")
+            live.undoAdjustment()
+            try check(abs(live.settings.exposure - 0.8) < 1e-6 && abs(live.settings.highlights - (-0.25)) < 1e-6 &&
+                      abs(live.settings.shadows - 0.2) < 1e-6 && live.settings.masterRecipeID == MasterRecipe.takashiYasuiZen.id,
+                      "single undo restores all five base values after applyCurrentRecipeFromOriginal")
+            live.redoAdjustment()
+            try check(live.settings.exposure == 0 && live.settings.highlights == 0 && live.settings.shadows == 0,
+                      "single redo reapplies applyCurrentRecipeFromOriginal")
+            if let retired = MasterRecipe.recipe(for: "cinestill_800t") {
+                live.selectMasterRecipe(retired)
+                try check(live.settings.masterRecipeID == MasterRecipe.takashiYasuiZen.id,
+                          "selecting retired cinestill_800t is ignored on Mac EditorModel")
+            }
             live.settings.rotateGeometry(clockwise: true)
             live.schedule(forceExact: true)
             try Self.waitForRender(live, "rotated exact preview before live recipe thumbnails")
             let decodesBeforeRotatedThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
             live.scheduleMasterRecipePreviews(immediate: true)
             let rotatedPreviewDeadline = Date().addingTimeInterval(30)
-            while live.masterRecipePreviews.count < MasterRecipe.allRecipes.count && Date() < rotatedPreviewDeadline {
+            while live.masterRecipePreviews.count < MasterRecipe.selectableRecipes.count && Date() < rotatedPreviewDeadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             }
             let decodesAfterRotatedThumbnails = live.queue.sync { live.engine?.rawDecodeCount ?? 0 }
-            try check(live.masterRecipePreviews.count == MasterRecipe.allRecipes.count,
-                      "rotated RAW renders all 14 live master recipe thumbnails")
+            try check(live.masterRecipePreviews.count == MasterRecipe.selectableRecipes.count,
+                      "rotated RAW renders all 13 selectable live master recipe thumbnails")
             try check(decodesAfterRotatedThumbnails == decodesBeforeRotatedThumbnails,
-                      "rotated RAW 14 live master recipe thumbnails must incur 0 extra RAW decodes (got \(decodesAfterRotatedThumbnails - decodesBeforeRotatedThumbnails))")
+                      "rotated RAW 13 live master recipe thumbnails must incur 0 extra RAW decodes (got \(decodesAfterRotatedThumbnails - decodesBeforeRotatedThumbnails))")
             live.reclaimPreviewCaches()
             try check(live.masterRecipePreviews.isEmpty,
                       "memory pressure reclaim immediately clears live master recipe previews to static fallback")
@@ -2353,10 +2412,13 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
         do {
             let rootDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             let bayerDng = rootDir.appendingPathComponent("lutools/tests/fixtures/bayer-demosaic.dng")
+            let lensXml = rootDir.appendingPathComponent("lutools/tests/fixtures/lenses.xml")
+            let analogDir = rootDir.appendingPathComponent("Shared/AnalogAssets")
             let wbRoot = FileManager.default.temporaryDirectory.appendingPathComponent("rawlab-raster-wb-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: wbRoot, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: wbRoot) }
             try runRasterWhiteBalanceChecks(root: wbRoot, bayerDNG: bayerDng)
+            try runMasterRecipePreviewChecks(root: wbRoot, bayerDNG: bayerDng, lensDB: lensXml, analogAssetsDir: analogDir)
         }
     }
 }

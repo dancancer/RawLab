@@ -11,7 +11,7 @@ public struct BatchSettingRow: Equatable, Sendable {
 }
 
 public enum BatchSettingsSummary {
-    public static func headline(_ settings: RawSettings) -> [BatchSettingRow] {
+    public static func headline(_ settings: RawSettings, isRaw: Bool) -> [BatchSettingRow] {
         if settings.isHDREditing {
             return [row("HDR 编辑", L10n.text("开启")),
                     BatchSettingRow(title: AdjustmentKind.exposure.title, value: AdjustmentKind.exposure.displayValue(settings.hdr!.exposure)),
@@ -22,11 +22,11 @@ public enum BatchSettingsSummary {
                             value: AdjustmentKind.exposure.displayValue(settings.exposure)),
             row("曝光基准", settings.exposureMode.title),
             BatchSettingRow(title: "HSL", value: L10n.text(settings.hslSettings.isIdentity ? "未调整" : "已调整")),
-            row("白平衡", L10n.text(settings.whiteBalanceMode == .camera ? "拍摄时设置" : "自定义"))
+            row("白平衡", L10n.text(!isRaw ? "相对白平衡" : (settings.whiteBalanceMode == .camera ? "拍摄时设置" : "自定义")))
         ]
     }
 
-    public static func details(_ settings: RawSettings) -> [BatchSettingRow] {
+    public static func details(_ settings: RawSettings, isRaw: Bool) -> [BatchSettingRow] {
         if settings.isHDREditing {
             return [AdjustmentKind.highlights, .shadows, .contrast, .saturation, .temperature, .tint].map {
                 BatchSettingRow(title: $0.title, value: $0.displayValue($0.value(from: settings)))
@@ -45,7 +45,7 @@ public enum BatchSettingsSummary {
             BatchSettingRow(title: L10n.text("颜色分级") + " · " + zone.title,
                             value: String(format: "%.1f° · %.1f%%", locale: L10n.locale, settings.gradingSettings[zone].hue, settings.gradingSettings[zone].saturation))
         }
-        return tools + curve + grading + hsl(settings.hslSettings) + geometry(settings.geometrySettings) + whiteBalance(settings) + denoise(settings.denoise)
+        return tools + curve + grading + hsl(settings.hslSettings) + geometry(settings.geometrySettings) + whiteBalance(settings, isRaw: isRaw) + denoise(settings.denoise)
             + effects.map { row($0.key, effectValue(settings.effectSettings, $0.parameter)) } + lens(settings.lensSettings)
     }
 
@@ -67,9 +67,22 @@ public enum BatchSettingsSummary {
          row("垂直透视", String(format: "%+.2f", locale: L10n.locale, value.perspectiveVertical))]
     }
 
-    private static func whiteBalance(_ settings: RawSettings) -> [BatchSettingRow] {
+    private static func whiteBalance(_ settings: RawSettings, isRaw: Bool) -> [BatchSettingRow] {
+        let recipe = settings.hasLegacyRecipeTint
+        if !isRaw {
+            if DisplayV5RelativeWhiteBalance.usesRelativeSlider(settings: settings, isRaw: false) {
+                let temp = DisplayV5RelativeWhiteBalance.formattedSlider(
+                    DisplayV5RelativeWhiteBalance.sliderFromKelvin(settings.temperature), locale: L10n.locale)
+                let tint = DisplayV5RelativeWhiteBalance.formattedSlider(
+                    DisplayV5RelativeWhiteBalance.clampedTint(settings.tint), locale: L10n.locale)
+                return [row("色温", temp), row(recipe ? "色调偏移" : "色调", tint)]
+            }
+            return [
+                row("色温", AdjustmentKind.temperature.displayValue(settings.temperature)),
+                row(recipe ? "色调偏移" : "色调", AdjustmentKind.tint.formatted(settings.tint))
+            ]
+        }
         let perPhoto = settings.whiteBalanceMode == .camera
-        let recipe = settings.masterRecipeID != nil
         return [
             row("色温", perPhoto ? L10n.text("按每张照片") : AdjustmentKind.temperature.displayValue(settings.temperature)),
             row(recipe ? "色调偏移" : "色调",

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -14,44 +15,25 @@ using platform::StoreError;
 namespace {
 
 std::string inferRenditionFromRecordJson(const std::optional<std::string>& recordJson) {
-    if (!recordJson.has_value() || recordJson->empty()) {
-        return "sdr";
-    }
+    if (!recordJson.has_value() || recordJson->empty()) return "sdr";
     try {
         const Json doc = Json::parse(*recordJson);
-        if (!doc.is_object()) {
-            return "sdr";
-        }
-        const Json* settingsPtr = nullptr;
+        if (!doc.is_object()) return "sdr";
+        auto isHdrObj = [](const Json& obj, const char* k, const char* mk) {
+            return obj.contains(k) && obj.at(k).is_object() &&
+                   obj.at(k).contains(mk) && obj.at(k).at(mk).is_string() &&
+                   obj.at(k).at(mk).get<std::string>() == "hdr";
+        };
         if (doc.contains("Settings") && doc.at("Settings").is_object()) {
             const Json& ws = doc.at("Settings");
-            if (ws.contains("Hdr") && ws.at("Hdr").is_object()) {
-                const Json& hdr = ws.at("Hdr");
-                if (hdr.contains("Mode") && hdr.at("Mode").is_string() && hdr.at("Mode").get<std::string>() == "hdr") {
-                    return "hdr";
-                }
-            }
-            if (ws.contains("hdr") && ws.at("hdr").is_object()) {
-                const Json& hdr = ws.at("hdr");
-                if (hdr.contains("mode") && hdr.at("mode").is_string() && hdr.at("mode").get<std::string>() == "hdr") {
-                    return "hdr";
-                }
-            }
+            if (isHdrObj(ws, "Hdr", "Mode") || isHdrObj(ws, "hdr", "mode")) return "hdr";
         }
-        if (doc.contains("state") && doc.at("state").is_object() &&
-            doc.at("state").contains("settings") && doc.at("state").at("settings").is_object()) {
-            settingsPtr = &doc.at("state").at("settings");
-        } else if (doc.contains("settings") && doc.at("settings").is_object()) {
-            settingsPtr = &doc.at("settings");
-        }
-        if (settingsPtr && settingsPtr->contains("hdr") && settingsPtr->at("hdr").is_object()) {
-            const Json& hdr = settingsPtr->at("hdr");
-            if (hdr.contains("mode") && hdr.at("mode").is_string() && hdr.at("mode").get<std::string>() == "hdr") {
-                return "hdr";
-            }
-        }
-    } catch (...) {
-    }
+        const Json* settingsPtr = (doc.contains("state") && doc.at("state").is_object() &&
+            doc.at("state").contains("settings") && doc.at("state").at("settings").is_object())
+            ? &doc.at("state").at("settings")
+            : ((doc.contains("settings") && doc.at("settings").is_object()) ? &doc.at("settings") : nullptr);
+        if (settingsPtr && isHdrObj(*settingsPtr, "hdr", "mode")) return "hdr";
+    } catch (...) {}
     return "sdr";
 }
 
@@ -116,8 +98,8 @@ ParsedSnapshotCreateReq parseSnapshotCreateRequest(
     out.canonicalPayload = canonicalizeAndValidateSnapshotPayload(rawPayload, out.rendition, platform == StorePlatform::IOS);
 
     if (req.contains("schema_version") && !req.at("schema_version").is_null()) {
-        if (!isStrictIntJson(req.at("schema_version"), out.schemaVersion) || out.schemaVersion < 1 || out.schemaVersion > 28) {
-            throw StoreError(2, "invalid_argument", "Snapshot schema_version must be an integer in 1..28");
+        if (!isStrictIntJson(req.at("schema_version"), out.schemaVersion) || out.schemaVersion < 1 || out.schemaVersion > 29) {
+            throw StoreError(2, "invalid_argument", "Snapshot schema_version must be an integer in 1..29");
         }
     } else if (out.canonicalPayload.at("settings").contains("schemaVersion")) {
         out.schemaVersion = out.canonicalPayload.at("settings").at("schemaVersion").get<int64_t>();
@@ -187,11 +169,15 @@ std::string buildCorruptSnapshotFallbackBlob(
 
 void quarantineSingleSnapshotRow(sqlite3* editsDb, int64_t rowid, const std::string& fallbackBlob) {
     SqliteStmt upSt(editsDb,
-        "UPDATE edit_snapshots "
-        "SET is_unusable = 1, raw_unusable_blob = COALESCE(raw_unusable_blob, ?2) "
-        "WHERE rowid = ?1;");
+        "UPDATE edit_snapshots SET is_unusable = 1, raw_unusable_blob = COALESCE(raw_unusable_blob, ?2) WHERE rowid = ?1;");
     upSt.bindInt64(1, rowid);
     upSt.bindText(2, fallbackBlob);
+    upSt.stepDone(editsDb);
+}
+
+void clearSnapshotQuarantineRow(sqlite3* editsDb, int64_t rowid) {
+    SqliteStmt upSt(editsDb, "UPDATE edit_snapshots SET is_unusable = 0, raw_unusable_blob = NULL WHERE rowid = ?1;");
+    upSt.bindInt64(1, rowid);
     upSt.stepDone(editsDb);
 }
 
@@ -223,6 +209,59 @@ SnapshotRow readSnapshotRowCommon(const SqliteStmt& st) {
     row.updatedAt = st.colInt64(9);
     row.isUnusable = st.colInt(10) != 0;
     return row;
+}
+
+bool selectSnapshotRowByIdLocked(sqlite3* editsDb, const std::string& snapshotId, SnapshotRow& outRow) {
+    SqliteStmt st(editsDb,
+        "SELECT rowid, snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, "
+        "created_at, updated_at, is_unusable FROM edit_snapshots WHERE snapshot_id = ?1 LIMIT 1;");
+    st.bindText(1, snapshotId);
+    if (!st.stepRow(editsDb)) return false;
+    outRow = readSnapshotRowCommon(st);
+    return true;
+}
+
+bool hasActiveSnapshotNameConflictLocked(sqlite3* editsDb, const SnapshotRow& row) {
+    SqliteStmt dupSt(editsDb,
+        "SELECT 1 FROM edit_snapshots WHERE lookup_key = ?1 AND rendition = ?2 AND name = ?3 "
+        "AND is_unusable = 0 AND rowid != ?4 LIMIT 1;");
+    dupSt.bindText(1, row.lKey);
+    dupSt.bindText(2, row.rend);
+    dupSt.bindText(3, row.name);
+    dupSt.bindInt64(4, row.rowid);
+    return dupSt.stepRow(editsDb);
+}
+
+enum class SnapshotRowDecision { Healthy, Recover, Quarantine };
+
+struct EvaluatedSnapshotRow {
+    SnapshotRowDecision decision = SnapshotRowDecision::Quarantine;
+    Json parsedPayload;
+    std::string reason;
+};
+
+EvaluatedSnapshotRow evaluateSnapshotRowLocked(
+    sqlite3* editsDb,
+    const SnapshotRow& row,
+    const std::string& expectedLookup,
+    std::unordered_set<std::string>* claimedActiveKeys = nullptr) {
+    EvaluatedSnapshotRow eval;
+    if (!validateSnapshotRow(row.sid, row.pKey, row.lKey, expectedLookup, row.rend, row.name, row.schemaVer,
+                             row.payloadRaw, row.createdAt, row.updatedAt, eval.parsedPayload, eval.reason)) {
+        return eval;
+    }
+    if (!row.isUnusable) {
+        eval.decision = SnapshotRowDecision::Healthy;
+        return eval;
+    }
+    const std::string nameKey = row.lKey + '\0' + row.rend + '\0' + row.name;
+    const bool dupInBatch = claimedActiveKeys && !claimedActiveKeys->insert(nameKey).second;
+    if (dupInBatch || hasActiveSnapshotNameConflictLocked(editsDb, row)) {
+        eval.reason = "quarantined";
+        return eval;
+    }
+    eval.decision = SnapshotRowDecision::Recover;
+    return eval;
 }
 
 }
@@ -347,6 +386,8 @@ std::string EditStoreSqlite::ensureAutoSnapshotInTxLocked(
         rawPayload = Json::parse(*preEditRecordJson);
     } else if (rendition == "hdr") {
         rawPayload = Json{{"settings", Json{{"schemaVersion", 25}, {"hdr", Json{{"mode", "hdr"}, {"hdr_processing_version", 1}}}}}};
+    } else if (!options.newPhotoRecordJson.empty()) {
+        rawPayload = Json::parse(options.newPhotoRecordJson);
     } else {
         rawPayload = Json{{"settings", Json{{"schemaVersion", 25}}}};
     }
@@ -519,7 +560,9 @@ std::string EditStoreSqlite::listEditSnapshotsJson(const std::string& photoKey, 
             int64_t rowid = 0;
             std::string rawBlob;
         };
+        std::vector<int64_t> toRecover;
         std::vector<PendingQuarantine> toQuarantine;
+        std::unordered_set<std::string> claimedActiveKeys;
 
         const char* sql = rendition.empty()
             ? "SELECT rowid, snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, "
@@ -540,16 +583,16 @@ std::string EditStoreSqlite::listEditSnapshotsJson(const std::string& photoKey, 
                 const bool hasRawBlob = !st.colIsNull(11);
                 const std::string existingRawBlob = hasRawBlob ? st.colText(11) : "";
                 const std::string expectedLookup = row.pKey.empty() ? std::string() : makeLookupKey(row.pKey, platform_);
-
-                Json parsedPayload;
-                std::string reason;
-                if (validateSnapshotRow(row.sid, row.pKey, row.lKey, expectedLookup, row.rend, row.name, row.schemaVer,
-                                        row.payloadRaw, row.createdAt, row.updatedAt, row.isUnusable, parsedPayload, reason)) {
+                const EvaluatedSnapshotRow eval = evaluateSnapshotRowLocked(editsDb_, row, expectedLookup, &claimedActiveKeys);
+                if (eval.decision != SnapshotRowDecision::Quarantine) {
+                    if (eval.decision == SnapshotRowDecision::Recover) {
+                        toRecover.push_back(row.rowid);
+                    }
                     healthy.push_back(snapshotEntryToJson(
-                        row.sid, row.pKey, row.rend, row.name, row.schemaVer, parsedPayload, row.createdAt, row.updatedAt));
+                        row.sid, row.pKey, row.rend, row.name, row.schemaVer, eval.parsedPayload, row.createdAt, row.updatedAt));
                 } else {
                     const std::string fallbackBlob = buildCorruptSnapshotFallbackBlob(
-                        reason, row.sid, row.pKey, row.lKey, row.name, row.schemaVer, row.createdAt, row.updatedAt, row.payloadRaw);
+                        eval.reason, row.sid, row.pKey, row.lKey, row.name, row.schemaVer, row.createdAt, row.updatedAt, row.payloadRaw);
                     const std::string effectiveRawBlob = hasRawBlob ? existingRawBlob : fallbackBlob;
                     if (!row.isUnusable) {
                         toQuarantine.push_back(PendingQuarantine{row.rowid, fallbackBlob});
@@ -559,18 +602,17 @@ std::string EditStoreSqlite::listEditSnapshotsJson(const std::string& photoKey, 
                         {"photo_key", sanitizeUtf8StringField(row.pKey)},
                         {"rendition", sanitizeUtf8StringField(row.rend)},
                         {"name", sanitizeUtf8StringField(row.name)},
-                        {"reason", reason},
+                        {"reason", eval.reason},
                         {"raw_unusable_blob", safeRawUnusableBlobForJson(effectiveRawBlob)},
                     });
                 }
             }
         }
 
-        if (!toQuarantine.empty()) {
+        if (!toRecover.empty() || !toQuarantine.empty()) {
             SqliteTx tx(editsDb_);
-            for (const auto& item : toQuarantine) {
-                quarantineSingleSnapshotRow(editsDb_, item.rowid, item.rawBlob);
-            }
+            for (const int64_t rid : toRecover) clearSnapshotQuarantineRow(editsDb_, rid);
+            for (const auto& item : toQuarantine) quarantineSingleSnapshotRow(editsDb_, item.rowid, item.rawBlob);
             quarantineSeq = bumpNotifySeqInTxLocked(editsDb_);
             tx.commit();
         }
@@ -591,9 +633,7 @@ std::string EditStoreSqlite::listEditSnapshotsJson(const std::string& photoKey, 
 }
 
 bool EditStoreSqlite::getEditSnapshotJson(const std::string& snapshotId, std::string& outSnapshotJson) {
-    if (snapshotId.empty()) {
-        throw StoreError(2, "invalid_argument", "snapshot_id cannot be empty");
-    }
+    if (snapshotId.empty()) throw StoreError(2, "invalid_argument", "snapshot_id cannot be empty");
     requireValidUtf8(snapshotId, "snapshot_id");
 
     std::lock_guard<std::mutex> lk(editsMutex_);
@@ -608,34 +648,28 @@ bool EditStoreSqlite::getEditSnapshotJson(const std::string& snapshotId, std::st
         foundCorrupt = false;
         quarantineSeq.reset();
 
-        SqliteStmt st(editsDb_,
-            "SELECT rowid, snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, "
-            "created_at, updated_at, is_unusable "
-            "FROM edit_snapshots WHERE snapshot_id = ?1 LIMIT 1;");
-        st.bindText(1, snapshotId);
-        if (!st.stepRow(editsDb_)) {
-            if (!isCanonicalUuidLower(snapshotId)) {
-                throw StoreError(2, "invalid_argument", "snapshot_id must be a lowercase UUIDv4");
-            }
+        SnapshotRow row;
+        if (!selectSnapshotRowByIdLocked(editsDb_, snapshotId, row)) {
+            if (!isCanonicalUuidLower(snapshotId)) throw StoreError(2, "invalid_argument", "snapshot_id must be a lowercase UUIDv4");
             return;
         }
-
-        const SnapshotRow row = readSnapshotRowCommon(st);
         const std::string expectedLookup = row.pKey.empty() ? std::string() : makeLookupKey(row.pKey, platform_);
-
-        Json parsedPayload;
-        std::string reason;
-        if (validateSnapshotRow(row.sid, row.pKey, row.lKey, expectedLookup, row.rend, row.name, row.schemaVer,
-                                row.payloadRaw, row.createdAt, row.updatedAt, row.isUnusable, parsedPayload, reason)) {
+        const EvaluatedSnapshotRow eval = evaluateSnapshotRowLocked(editsDb_, row, expectedLookup);
+        if (eval.decision != SnapshotRowDecision::Quarantine) {
+            if (eval.decision == SnapshotRowDecision::Recover) {
+                SqliteTx tx(editsDb_);
+                clearSnapshotQuarantineRow(editsDb_, row.rowid);
+                quarantineSeq = bumpNotifySeqInTxLocked(editsDb_);
+                tx.commit();
+            }
             outSnapshotJson = dumpCompactJson(snapshotEntryToJson(
-                row.sid, row.pKey, row.rend, row.name, row.schemaVer, parsedPayload, row.createdAt, row.updatedAt));
+                row.sid, row.pKey, row.rend, row.name, row.schemaVer, eval.parsedPayload, row.createdAt, row.updatedAt));
             foundHealthy = true;
             return;
         }
-
         if (!row.isUnusable) {
             const std::string fallbackBlob = buildCorruptSnapshotFallbackBlob(
-                reason, row.sid, row.pKey, row.lKey, row.name, row.schemaVer, row.createdAt, row.updatedAt, row.payloadRaw);
+                eval.reason, row.sid, row.pKey, row.lKey, row.name, row.schemaVer, row.createdAt, row.updatedAt, row.payloadRaw);
             SqliteTx tx(editsDb_);
             quarantineSingleSnapshotRow(editsDb_, row.rowid, fallbackBlob);
             quarantineSeq = bumpNotifySeqInTxLocked(editsDb_);
@@ -644,12 +678,8 @@ bool EditStoreSqlite::getEditSnapshotJson(const std::string& snapshotId, std::st
         foundCorrupt = true;
     });
 
-    if (quarantineSeq.has_value()) {
-        writeNotifyFileLocked(editsNotifyPath_, *quarantineSeq);
-    }
-    if (foundCorrupt) {
-        throw StoreError(3, "io_error", "Snapshot is corrupt and quarantined");
-    }
+    if (quarantineSeq.has_value()) writeNotifyFileLocked(editsNotifyPath_, *quarantineSeq);
+    if (foundCorrupt) throw StoreError(3, "io_error", "Snapshot is corrupt and quarantined");
     return foundHealthy;
 }
 
@@ -657,9 +687,7 @@ std::string EditStoreSqlite::renameEditSnapshotJson(
     const std::string& snapshotId,
     const std::string& newName,
     const PresetCallbacks& callbacks) {
-    if (snapshotId.empty()) {
-        throw StoreError(2, "invalid_argument", "snapshot_id cannot be empty");
-    }
+    if (snapshotId.empty()) throw StoreError(2, "invalid_argument", "snapshot_id cannot be empty");
     requireValidUtf8(snapshotId, "snapshot_id");
     const std::string normalizedName = platform::normalizePresetNameUtf8(newName);
     if (normalizedName.empty() || hasControlChars(normalizedName)) {
@@ -679,27 +707,17 @@ std::string EditStoreSqlite::renameEditSnapshotJson(
         foundCorrupt = false;
         writeSeq = 0;
 
-        SqliteStmt st(editsDb_,
-            "SELECT rowid, snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, "
-            "created_at, updated_at, is_unusable "
-            "FROM edit_snapshots WHERE snapshot_id = ?1 LIMIT 1;");
-        st.bindText(1, snapshotId);
-        if (!st.stepRow(editsDb_)) {
-            if (!isCanonicalUuidLower(snapshotId)) {
-                throw StoreError(2, "invalid_argument", "snapshot_id must be a lowercase UUIDv4");
-            }
+        SnapshotRow row;
+        if (!selectSnapshotRowByIdLocked(editsDb_, snapshotId, row)) {
+            if (!isCanonicalUuidLower(snapshotId)) throw StoreError(2, "invalid_argument", "snapshot_id must be a lowercase UUIDv4");
             throw StoreError(2, "invalid_argument", "Snapshot not found: " + snapshotId);
         }
-
-        const SnapshotRow row = readSnapshotRowCommon(st);
         const std::string expectedLookup = row.pKey.empty() ? std::string() : makeLookupKey(row.pKey, platform_);
-        Json parsedPayload;
-        std::string reason;
-        if (!validateSnapshotRow(row.sid, row.pKey, row.lKey, expectedLookup, row.rend, row.name, row.schemaVer,
-                                 row.payloadRaw, row.createdAt, row.updatedAt, row.isUnusable, parsedPayload, reason)) {
+        const EvaluatedSnapshotRow eval = evaluateSnapshotRowLocked(editsDb_, row, expectedLookup);
+        if (eval.decision == SnapshotRowDecision::Quarantine) {
             if (!row.isUnusable) {
                 const std::string fallbackBlob = buildCorruptSnapshotFallbackBlob(
-                    reason, row.sid, row.pKey, row.lKey, row.name, row.schemaVer, row.createdAt, row.updatedAt, row.payloadRaw);
+                    eval.reason, row.sid, row.pKey, row.lKey, row.name, row.schemaVer, row.createdAt, row.updatedAt, row.payloadRaw);
                 SqliteTx tx(editsDb_);
                 quarantineSingleSnapshotRow(editsDb_, row.rowid, fallbackBlob);
                 quarantineSeq = bumpNotifySeqInTxLocked(editsDb_);
@@ -708,11 +726,10 @@ std::string EditStoreSqlite::renameEditSnapshotJson(
             foundCorrupt = true;
             return;
         }
-
         {
             SqliteStmt dupSt(editsDb_,
-                "SELECT 1 FROM edit_snapshots "
-                "WHERE lookup_key = ?1 AND rendition = ?2 AND name = ?3 AND is_unusable = 0 AND snapshot_id != ?4 LIMIT 1;");
+                "SELECT 1 FROM edit_snapshots WHERE lookup_key = ?1 AND rendition = ?2 AND name = ?3 "
+                "AND is_unusable = 0 AND snapshot_id != ?4 LIMIT 1;");
             dupSt.bindText(1, row.lKey);
             dupSt.bindText(2, row.rend);
             dupSt.bindText(3, normalizedName);
@@ -722,13 +739,12 @@ std::string EditStoreSqlite::renameEditSnapshotJson(
                     "Snapshot '" + normalizedName + "' already exists for this photo and rendition");
             }
         }
-
         const int64_t nowMs = callbacks.clockMillis ? callbacks.clockMillis() : platform::currentUnixMillis();
         const int64_t newUpdatedAt = std::max<int64_t>(nowMs, row.updatedAt + 1);
         {
             SqliteTx tx(editsDb_);
             SqliteStmt updSt(editsDb_,
-                "UPDATE edit_snapshots SET name = ?1, updated_at = ?2 WHERE snapshot_id = ?3;");
+                "UPDATE edit_snapshots SET name = ?1, updated_at = ?2, is_unusable = 0, raw_unusable_blob = NULL WHERE snapshot_id = ?3;");
             updSt.bindText(1, normalizedName);
             updSt.bindInt64(2, newUpdatedAt);
             updSt.bindText(3, row.sid);
@@ -736,27 +752,18 @@ std::string EditStoreSqlite::renameEditSnapshotJson(
             writeSeq = bumpNotifySeqInTxLocked(editsDb_);
             tx.commit();
         }
-
         outJson = dumpCompactJson(snapshotEntryToJson(
-            row.sid, row.pKey, row.rend, normalizedName, row.schemaVer, parsedPayload, row.createdAt, newUpdatedAt));
+            row.sid, row.pKey, row.rend, normalizedName, row.schemaVer, eval.parsedPayload, row.createdAt, newUpdatedAt));
     });
 
-    if (quarantineSeq.has_value()) {
-        writeNotifyFileLocked(editsNotifyPath_, *quarantineSeq);
-    }
-    if (foundCorrupt) {
-        throw StoreError(3, "io_error", "Snapshot is corrupt and quarantined");
-    }
-    if (writeSeq > 0) {
-        writeNotifyFileLocked(editsNotifyPath_, writeSeq);
-    }
+    if (quarantineSeq.has_value()) writeNotifyFileLocked(editsNotifyPath_, *quarantineSeq);
+    if (foundCorrupt) throw StoreError(3, "io_error", "Snapshot is corrupt and quarantined");
+    if (writeSeq > 0) writeNotifyFileLocked(editsNotifyPath_, writeSeq);
     return outJson;
 }
 
 bool EditStoreSqlite::deleteEditSnapshot(const std::string& snapshotId) {
-    if (snapshotId.empty()) {
-        throw StoreError(2, "invalid_argument", "snapshot_id cannot be empty");
-    }
+    if (snapshotId.empty()) throw StoreError(2, "invalid_argument", "snapshot_id cannot be empty");
     requireValidUtf8(snapshotId, "snapshot_id");
 
     std::lock_guard<std::mutex> lk(editsMutex_);
@@ -773,9 +780,7 @@ bool EditStoreSqlite::deleteEditSnapshot(const std::string& snapshotId) {
             deleted = findSt.stepRow(editsDb_);
         }
         if (!deleted) {
-            if (!isCanonicalUuidLower(snapshotId)) {
-                throw StoreError(2, "invalid_argument", "snapshot_id must be a lowercase UUIDv4");
-            }
+            if (!isCanonicalUuidLower(snapshotId)) throw StoreError(2, "invalid_argument", "snapshot_id must be a lowercase UUIDv4");
             return;
         }
         SqliteTx tx(editsDb_);
@@ -785,9 +790,7 @@ bool EditStoreSqlite::deleteEditSnapshot(const std::string& snapshotId) {
         seq = bumpNotifySeqInTxLocked(editsDb_);
         tx.commit();
     });
-    if (seq > 0) {
-        writeNotifyFileLocked(editsNotifyPath_, seq);
-    }
+    if (seq > 0) writeNotifyFileLocked(editsNotifyPath_, seq);
     return deleted;
 }
 

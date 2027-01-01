@@ -282,7 +282,7 @@ public partial class MainWindow
     private void ExposureModeChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
-        documentController.Settings.ExposureMode = ExposureMode.SelectedIndex;
+        documentController.Settings.ExposureMode = ExposureModeOrder.ModeForDisplayIndex(ExposureMode.SelectedIndex);
         MarkEdited();
         Schedule();
     }
@@ -303,13 +303,14 @@ public partial class MainWindow
     {
         if (!documentController.Ready || documentController.Syncing || documentController.Exporting ||
             canvasController.Transform.Active || inspectorController.PendingAllReset != null ||
-            documentController.File == null || ProcessingVersion.SelectedIndex is < 0 or > 3) return;
+            documentController.File == null || ProcessingVersion.SelectedIndex is < 0 or >= ProcessingIdentity.MaxSupportedVersion) return;
         var next = ProcessingVersion.SelectedIndex switch
         {
             0 => ProcessingIdentity.Legacy,
             1 => ProcessingIdentity.C5,
             2 => ProcessingIdentity.V3,
-            _ => ProcessingIdentity.V4
+            3 => ProcessingIdentity.V4,
+            _ => ProcessingIdentity.V5
         };
         if (documentController.Settings.Processing == next) return;
         documentController.Settings.Processing = next;

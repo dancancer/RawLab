@@ -1,5 +1,6 @@
 package com.rawlab.android.adjustments
 
+import com.rawlab.android.settings.asNewRaw
 import com.rawlab.android.settings.*
 import com.rawlab.android.looks.MasterRecipe
 import com.rawlab.android.looks.applyRecipe
@@ -28,18 +29,36 @@ class AdjustmentTransferTest {
     private fun builtinRecipes(): List<MasterRecipe> {
         val rows = JSONArray(resolveSharedPath("Shared/master-recipes.json").readText())
         return (0 until rows.length()).map { MasterRecipe.decode(rows.getJSONObject(it)) }
+            .filterNot { it.retired }
     }
 
     @Test fun fullNeutralRawRecipeClearsPreviousRasterTint() {
         val recipe = builtinRecipes().first()
         val raster = context.copy(isRaw = false, availableLookIDs = setOf("recipe:${recipe.id}"))
-        val target = EditSettings(exposureMode = 2).applyRecipe(recipe)
-        val source = target.copy(tint = 0f)
-        val full = AdjustmentTransfer.capture(AdjustmentScope.Custom(F.COMMON), source, context)
-        val applied = prepare(full, target, raster)
-        assertNotEquals(target, applied); assertEquals(0f, applied.tint)
-        assertEquals(AdjustmentValue.Number(0.0), AdjustmentTransferValues.values(applied, raster)[F.TINT])
-        assertEquals(applied, prepare(full, applied, raster))
+        // Legacy v5 recipe on raster with non-zero recipe tint: neutral legacy RAW clears tint to 0.0
+        val legacyTarget = EditSettings(
+            recipeID = recipe.id,
+            masterRecipeSettingsVersion = 5,
+            exposureMode = 2,
+            tint = recipe.tint,
+        )
+        val legacySource = legacyTarget.copy(tint = 0f)
+        val legacyFull = AdjustmentTransfer.capture(AdjustmentScope.Custom(F.COMMON), legacySource, context)
+        val legacyApplied = prepare(legacyFull, legacyTarget, raster)
+        assertNotEquals(legacyTarget, legacyApplied); assertEquals(0f, legacyApplied.tint)
+        assertEquals(AdjustmentValue.Number(0.0), AdjustmentTransferValues.values(legacyApplied, raster)[F.TINT])
+        assertEquals(legacyApplied, prepare(legacyFull, legacyApplied, raster))
+
+        // Format 6 recipe on raster with user relative tint: neutral v6 RAW clears relative WB and emits tint = null
+        val v6Target = EditSettings(exposureMode = 2, temperature = 5800f, tint = 6f).applyRecipe(recipe, isRaw = false)
+        val v6Source = EditSettings().applyRecipe(recipe, isRaw = true)
+        val v6Full = AdjustmentTransfer.capture(AdjustmentScope.Custom(F.COMMON), v6Source, context)
+        val v6Applied = prepare(v6Full, v6Target, raster)
+        assertNotEquals(v6Target, v6Applied)
+        assertEquals(6500f, v6Applied.temperature)
+        assertEquals(0f, v6Applied.tint)
+        assertEquals(AdjustmentValue.Null, AdjustmentTransferValues.values(v6Applied, raster)[F.TINT])
+        assertEquals(v6Applied, prepare(v6Full, v6Applied, raster))
     }
 
     @Test fun copyFromV4RawDetailOffPreservesTargetIdentityAndSameAdjustmentsDistinguishesRawDetail() {
@@ -65,8 +84,8 @@ class AdjustmentTransferTest {
             recipeLegacyTintDefaults = recipes.mapNotNull { r -> r.legacyDefaults?.let { r.id to it.tint } }.toMap())
         for (recipe in recipes) for (strength in listOf(0f, .5f, 1f, 2f)) {
             val source = EditSettings().applyRecipe(recipe).copy(strength = strength)
-            val direct = EditSettings(exposureMode = 2).applyRecipe(recipe).copy(strength = strength)
-            val previous = EditSettings(exposureMode = 2).applyRecipe(recipes.first())
+            val direct = EditSettings(exposureMode = 2).applyRecipe(recipe, isRaw = false).copy(strength = strength)
+            val previous = EditSettings(exposureMode = 2).applyRecipe(recipes.first(), isRaw = false)
             for (scope in listOf(AdjustmentScope.Custom(F.COMMON), AdjustmentScope.All)) {
                 val frozen = AdjustmentPayload.decode(AdjustmentTransfer.capture(scope, source, context).encode())
                 val applied = prepare(frozen, previous, raster)
@@ -74,13 +93,12 @@ class AdjustmentTransferTest {
                     AdjustmentTransferValues.values(applied, raster))
                 assertEquals(applied, prepare(frozen, applied, raster))
             }
-            val partial = AdjustmentTransfer.capture(AdjustmentScope.Custom(F.WHITE_BALANCE), source, context)
-            assertThrows(AdjustmentTransferException::class.java) { prepare(partial, previous, raster) }
-            val edited = AdjustmentTransfer.capture(AdjustmentScope.Custom(F.COMMON), source.copy(tint = recipe.tint + 1), context)
-            assertThrows(AdjustmentTransferException::class.java) { prepare(edited, previous, raster) }
             val fixed = AdjustmentTransfer.capture(AdjustmentScope.Custom(F.COMMON),
-                source.copy(customWb = true, temperature = 5400f), context)
+                source.copy(customWb = true, temperature = 5400f, tint = recipe.tint + 1), context)
             assertThrows(AdjustmentTransferException::class.java) { prepare(fixed, previous, raster) }
+            val fixedPartial = AdjustmentTransfer.capture(AdjustmentScope.Custom(F.WHITE_BALANCE),
+                source.copy(customWb = true, temperature = 5400f, tint = recipe.tint + 1), context)
+            assertThrows(AdjustmentTransferException::class.java) { prepare(fixedPartial, previous, raster) }
         }
     }
 
@@ -150,7 +168,7 @@ class AdjustmentTransferTest {
     }
 
     @Test fun allIncludesGeometryAndModifiedUsesDefaultsWithoutGeometry() {
-        val source = EditSettings(exposure = .5f, geometry = GeometrySettings(cropWidth = .5f))
+        val source = EditSettings(exposure = .5f, geometry = GeometrySettings(cropWidth = .5f)).asNewRaw()
         val all = AdjustmentTransfer.capture(AdjustmentScope.All, source, context).fields
         val fixtureAllFieldIDs = scenarioFixtureAllFieldIDs()
         assertEquals(F.entries.filterNot { it.isHDROnly }.toSet(), all)
@@ -158,7 +176,7 @@ class AdjustmentTransferTest {
         assertEquals(fixtureAllFieldIDs, all.map { it.id }.toSet())
         assertEquals(setOf(F.EXPOSURE), AdjustmentTransfer.capture(AdjustmentScope.Modified, source, context).fields)
         assertThrows(AdjustmentTransferException::class.java) {
-            AdjustmentTransfer.capture(AdjustmentScope.Modified, EditSettings(), context)
+            AdjustmentTransfer.capture(AdjustmentScope.Modified, EditSettings().asNewRaw(), context)
         }
         assertThrows(AdjustmentTransferException::class.java) {
             AdjustmentTransfer.capture(AdjustmentScope.All, source, context.copy(hasUncommittedDraft = true))
@@ -1102,6 +1120,23 @@ class AdjustmentTransferTest {
 
     @Test fun sharedScenarioFixtures() = runScenarioFixture("adjustment-transfer-scenarios-v1.json")
 
+    @Test fun modifiedCapturePreviewOmitsLegacyPreviewExposureMode() {
+        val legacyEdited = EditSettings(exposureMode = 1, exposure = 0.5f).asNewRaw()
+        val preview = AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, legacyEdited, legacyEdited, context)
+        assertNull(preview[F.EXPOSURE_MODE])
+        assertEquals(0.5, preview[F.EXPOSURE]!!.number!!, 1e-6)
+
+        val legacyUntouched = EditSettings(exposureMode = 1).asNewRaw()
+        val err = assertThrows(AdjustmentTransferException::class.java) {
+            AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, legacyUntouched, legacyUntouched, context)
+        }
+        assertEquals(AdjustmentFailure.EMPTY_SCOPE, err.reason)
+
+        val sceneOnly = EditSettings(exposureMode = 0)
+        val scenePreview = AdjustmentTransfer.previewCapture(AdjustmentScope.Modified, sceneOnly, sceneOnly, context)
+        assertEquals("scene", scenePreview[F.EXPOSURE_MODE]?.text)
+    }
+
     @Test fun decimalVectorFixtures() {
         runScenarioFixture("adjustment-transfer-decimals-v1.json", checkKnownDivergences = false)
         val root = JSONObject(resolveSharedFixture("adjustment-transfer-decimals-v1.json").readText())
@@ -1201,7 +1236,7 @@ class AdjustmentTransferTest {
             builtinLookIDs = builtins,
             cameraTemperature = if (kind == "sdr_raw") asShot?.first else null,
             cameraTint = if (kind == "sdr_raw") asShot?.second else null,
-            defaultExposureMode = if (kind == "sdr_raw") 1 else 2,
+            defaultExposureMode = if (kind == "sdr_raw") 3 else 2,
             validateLens = if (lensValid) ({ }) else null,
             recipeTintDefaults = recipeTints,
             recipeLegacyTintDefaults = recipeLegacyTints,
@@ -1211,6 +1246,12 @@ class AdjustmentTransferTest {
             val seedPayload = AdjustmentPayload.decode(targetSpec.getJSONObject("seed_payload").toString())
             assertEquals("Scenario $id: seed payload round-trip", seedPayload, AdjustmentPayload.decode(seedPayload.encode()))
             targetState = AdjustmentTransfer.prepare(seedPayload, targetState, scenarioContext.copy(validateLens = {}))
+            if (kind == "sdr_raw") {
+                seedPayload[AdjustmentField.EXPOSURE_MODE]?.text?.let { mode ->
+                    val idx = listOf("scene", "preview", "sensor", "preview_display").indexOf(mode)
+                    if (idx >= 0) targetState = targetState.copy(exposureMode = idx)
+                }
+            }
         }
 
         val payload = AdjustmentPayload.decode(scenario.getJSONObject("payload").toString())

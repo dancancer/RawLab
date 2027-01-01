@@ -8,6 +8,7 @@ import com.rawlab.android.photo.HDRSourceInfo
 import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.HDRCameraDevelopmentSettings
 import com.rawlab.android.settings.HDRSettings
+import com.rawlab.android.settings.ProcessingIdentity
 import java.io.File
 import java.lang.ref.PhantomReference
 import java.lang.ref.ReferenceQueue
@@ -17,6 +18,9 @@ internal fun interface HDRProgressListener {
     fun onProgress(permille: Int)
 }
 
+internal fun clampCameraRawProcessingVersion(processingVersion: Int): Int =
+    processingVersion.coerceIn(1, ProcessingIdentity.MAX_SUPPORTED_VERSION)
+
 internal object NativeHDRBridge {
     init { System.loadLibrary("rawlab-jni") }
 
@@ -24,7 +28,7 @@ internal object NativeHDRBridge {
     fun probeLook(file: File): String = nativeProbeLook(file.absolutePath)
     fun probeCameraProfile(file: File): String = nativeProbeCameraProfile(file.absolutePath)
     fun probeCameraRaw(file: File, processingVersion: Int = 3): HDRSourceInfo? =
-        nativeProbeCameraRaw(file.absolutePath, processingVersion.coerceIn(1, 4))?.copy(
+        nativeProbeCameraRaw(file.absolutePath, clampCameraRawProcessingVersion(processingVersion))?.copy(
             cameraStamp = HDRSourceInfo.CameraStamp(file.length(), file.lastModified()),
         )
 
@@ -37,7 +41,7 @@ internal object NativeHDRBridge {
     }
 
     fun cameraFraming(file: File, info: HDRSourceInfo, processingVersion: Int): HDRSourceInfo {
-        val effectiveVersion = processingVersion.coerceIn(1, 4)
+        val effectiveVersion = clampCameraRawProcessingVersion(processingVersion)
         if (!info.isCameraRaw || info.isProRAW || info.cameraProcessingVersion == effectiveVersion) return info
         val result = requireNotNull(probeCameraRaw(file, effectiveVersion)) { "Camera RAW is unavailable" }
         require(!result.isProRAW && (info.cameraStamp == null || result.cameraStamp == info.cameraStamp)) { "HDR source changed" }

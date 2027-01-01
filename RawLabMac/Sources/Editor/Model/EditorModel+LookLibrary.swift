@@ -8,12 +8,33 @@ typealias MacXmpLookPrompt = (URL, XmpEnhancedProfileConversion, @escaping (Bool
 typealias MacXmpParametricRoutePrompt = (URL, XmpInspectionResult, @escaping (Bool) -> Void) -> Void
 
 extension EditorModel {
+    var canApplyRecipeFromOriginal: Bool {
+        guard file != nil, geometryDraft == nil, !exporting, !isAgentTakeoverLocked else { return false }
+        return settings.canApplyRecipeFromOriginal(isRaw: adjustmentContext.isRaw)
+    }
+
+    func applyCurrentRecipeFromOriginal() {
+        guard canApplyRecipeFromOriginal else { return }
+        let previous = settings
+        updatingMetadata = true
+        let applied = settings.applyCurrentRecipeFromOriginal(isRaw: adjustmentContext.isRaw)
+        if applied { selectedFilmID = "" }
+        updatingMetadata = false
+        guard applied else { return }
+        edited(from: previous)
+    }
+
     func selectMasterRecipe(_ recipe: MasterRecipe?) {
-        guard geometryDraft == nil,!settings.isHDREditing else { return }
+        guard geometryDraft == nil, !settings.isHDREditing else { return }
         guard recipe != nil || settings.masterRecipeID != nil else { return }
+        if let recipe, recipe.isRetired { return }
+        let previous = settings
         updatingMetadata = true
         if let recipe {
-            settings.applyMasterRecipe(recipe)
+            guard settings.applyMasterRecipe(recipe, fromOriginal: false, isRaw: adjustmentContext.isRaw) else {
+                updatingMetadata = false
+                return
+            }
             selectedFilmID = ""
         } else {
             guard settings.clearMasterRecipe(isRaw: adjustmentContext.isRaw) else {
@@ -23,7 +44,7 @@ extension EditorModel {
             }
         }
         updatingMetadata = false
-        edited()
+        edited(from: previous)
     }
 
     var readableLookBrowserIDs: Set<String> {
@@ -65,6 +86,7 @@ extension EditorModel {
             if !next.clearMasterRecipe(isRaw: adjustmentContext.isRaw) {
                 next.masterRecipeID = nil
                 next.masterRecipeSettingsVersion = 3
+                next.recipeOverlay = nil
             }
         }
         next.lutID = nil

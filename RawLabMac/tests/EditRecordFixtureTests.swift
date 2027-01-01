@@ -263,7 +263,7 @@ struct Harness {
         var settings = Adjustments()
         if let procObj = metadata["processing"] as? [String: Any] {
             let ver = procObj["version"] as? Int ?? 3
-            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : ver == 3 ? .v3 : .v4
+            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : ver == 3 ? .v3 : ver == 4 ? .v4 : .v5
         }
         if let rd = metadata["raw_detail"] as? Bool {
             settings.rawDetail = rd
@@ -297,7 +297,7 @@ struct Harness {
         if let v = num(sdrValues["looks.strength"]) { settings.strength = v }
         if let v = num(sdrValues["light.exposure"]) { settings.exposure = v }
         if let em = sdrValues["light.exposure_mode"] as? String {
-            settings.exposureMode = em == "scene" ? .scene : em == "sensor" ? .sensor : .preview
+            settings.exposureMode = ExposureMode(rawValue: em) ?? .previewDisplay
         }
         if let v = num(sdrValues["light.contrast"]) { settings.contrast = v }
         if let v = num(sdrValues["light.highlights"]) { settings.highlights = v }
@@ -616,7 +616,7 @@ struct Harness {
         if let v = num(sdrValues["looks.strength"]) { verify(approx(s.strength, v), "looks.strength") }
         if let v = num(sdrValues["light.exposure"]) { verify(approx(s.exposure, v), "light.exposure") }
         if let em = sdrValues["light.exposure_mode"] as? String {
-            let actualEm = s.exposureMode == .scene ? "scene" : s.exposureMode == .preview ? "preview" : "sensor"
+            let actualEm = s.exposureMode.rawValue
             verify(actualEm == em, "light.exposure_mode")
         }
         if let v = num(sdrValues["light.contrast"]) { verify(approx(s.contrast, v), "light.contrast") }
@@ -1173,7 +1173,7 @@ struct Harness {
 
                     eval(id) {
                         let loadedBefore = try MacEditPersistence(directory: dir).state(for: url)!
-                        let ctx = MacEditorAdjustmentContext(isRaw: isRaw, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
+                        let ctx = MacEditorAdjustmentContext(isRaw: isRaw, defaultExposureMode: .previewDisplay, neutralFilmID: "", analogAvailable: true)
                         guard case .candidate(let resetState) = MacEditorAdjustmentRules.prepareReset(scope: .all, snapshot: loadedBefore, context: ctx) else {
                             throw ExpectationMismatch.mismatch("\(id): expected reset candidate")
                         }
@@ -1186,7 +1186,7 @@ struct Harness {
                         try check(approx(after.settings.hdr?.exposure ?? -99, -0.5), "\(id): dormant HDR exposure preserved")
 
                         let loadedAIBefore = try MacEditPersistence(directory: dirAI).state(for: urlAI)!
-                        let aiCtx = MacEditorAdjustmentContext(isRaw: aiIsRaw, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
+                        let aiCtx = MacEditorAdjustmentContext(isRaw: aiIsRaw, defaultExposureMode: .previewDisplay, neutralFilmID: "", analogAvailable: true)
                         guard case .candidate(let resetAIState) = MacEditorAdjustmentRules.prepareReset(scope: .all, snapshot: loadedAIBefore, context: aiCtx) else {
                             throw ExpectationMismatch.mismatch("\(id): expected reset candidate for camera-AI record")
                         }

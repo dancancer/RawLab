@@ -293,14 +293,14 @@ bool writeJsonFile(const QString& path, const QJsonObject& obj) {
 // 由核心命令行写入照片编辑，与自动修图、其他代理写入的记录相同。
 bool writeEditWithCoreCli(
     const QTemporaryDir& tmp, const QString& dataDir, const QString& photo, bool isRaster,
-    const QJsonObject& masks, QString& outError
+    const QJsonObject& masks, QString& outError, int processingVersion = 4
 ) {
     const QString request = tmp.filePath(QStringLiteral("sync.json"));
     return writeJsonFile(request, QJsonObject{
                {QStringLiteral("data_dir"), dataDir}, {QStringLiteral("photo_path"), photo},
                {QStringLiteral("is_raster"), isRaster},
                {QStringLiteral("adjustments"), QJsonObject{
-                   {QStringLiteral("processing_version"), 4}, {QStringLiteral("local_masks"), masks}}}}) &&
+                   {QStringLiteral("processing_version"), processingVersion}, {QStringLiteral("local_masks"), masks}}}}) &&
            runCoreCli({QStringLiteral("--sync-photo-edit"), QStringLiteral("--request"), request, QStringLiteral("--json")}, outError);
 }
 
@@ -1116,6 +1116,7 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     const QJsonObject raster = rasterObject(3, 2, QStringLiteral("eJxjcGj4L6AAAAaDAfA="));
     const QJsonObject wire = rasterMasks(raster);
     rawlab::SdrDevelopParams p{};
+    p.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
     p.localMasks = rawlab::LocalMaskStackState::fromJson(wire);
     QCOMPARE(p.localMasks.toJson(), wire);
     QJsonObject anonymous = raster;
@@ -1129,6 +1130,7 @@ void LocalMasksSpotHealTests::testRasterMaskWireFormatAndSchema() {
     QCOMPARE(firstRaster(part.toJson()).value(QStringLiteral("rect")).toArray(), area);
 
     rawlab::SdrDevelopParams plain{};
+    plain.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
     plain.localMasks = buildRichLocalMaskStack();
     rawlab::CatalogRepository catalog;
     for (bool isRaster : {false, true}) {
@@ -1253,7 +1255,7 @@ void LocalMasksSpotHealTests::testRasterMaskFromCoreCliSurvivesStoreRoundTrips()
     // 只剩图像蒙版的照片，删掉蒙版后不留下空记录；中途换过蒙版（版本 27）也一样。
     const QString other = createSyntheticTestPng(tmp.filePath(QStringLiteral("b.png")));
     for (const bool viaOtherMask : {false, true}) {
-        QVERIFY2(writeEditWithCoreCli(tmp, dataDir, other, true, rasterMasks(raster), err), qPrintable(err));
+        QVERIFY2(writeEditWithCoreCli(tmp, dataDir, other, true, rasterMasks(raster), err, static_cast<int>(rawlab::kDefaultProcessingVersion)), qPrintable(err));
         QVERIFY(store.loadPhotoEdit(other, catalog, st, &err, true));
         if (viaOtherMask) {
             st.params.localMasks = buildRichLocalMaskStack();
@@ -1264,6 +1266,14 @@ void LocalMasksSpotHealTests::testRasterMaskFromCoreCliSurvivesStoreRoundTrips()
         QVERIFY2(store.savePhotoEdit(other, st, true, &err), qPrintable(err));
         QVERIFY(!store.loadPhotoEdit(other, catalog, st, &err, true));
     }
+
+    // 用旧版本调过的照片清空后仍留着版本，否则会悄悄换成新照片的默认版本。
+    QVERIFY2(writeEditWithCoreCli(tmp, dataDir, other, true, rasterMasks(raster), err), qPrintable(err));
+    QVERIFY(store.loadPhotoEdit(other, catalog, st, &err, true));
+    st.params.localMasks.layers.clear();
+    QVERIFY2(store.savePhotoEdit(other, st, true, &err), qPrintable(err));
+    QVERIFY(store.loadPhotoEdit(other, catalog, st, &err, true));
+    QCOMPARE(st.params.processingVersion, 4u);
 }
 
 void LocalMasksSpotHealTests::testRasterMaskPixelsMatchCore() {

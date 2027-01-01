@@ -131,7 +131,8 @@ public struct AdjustmentTransferSummary {
         case .exposureMode:
             switch value.string {
             case "scene": return text("场景")
-            case "preview": return text("预览")
+            case "preview": return text("匹配内嵌预览（旧版）")
+            case "preview_display": return text("匹配内嵌预览")
             case "sensor": return text("传感器基准")
             default: return value.string ?? ""
             }
@@ -146,8 +147,16 @@ public struct AdjustmentTransferSummary {
         case .hdrTint:
             return number(value.number ?? 0, signed: true) + "（" + text("相对白平衡") + "）"
         case .whiteBalanceMode: return whiteBalanceModeText(value.string)
-        case .temperature: return whiteBalanceValue(value, unit: " K")
-        case .tint: return whiteBalanceValue(value, unit: "", signed: true)
+        case .temperature:
+            if usesDisplayV5RelativeWbSummary {
+                return displayV5RelativeTemperatureValue(value)
+            }
+            return whiteBalanceValue(value, unit: " K")
+        case .tint:
+            if usesDisplayV5RelativeWbSummary {
+                return displayV5RelativeTintValue(value)
+            }
+            return whiteBalanceValue(value, unit: "", signed: true)
         case .curve: return curveText(value)
         case .curveApplyToLuminosity, .bwEnabled, .sharpeningLuminanceV2: return text((value.boolean ?? false) ? "开启" : "停用")
         case .curveParametric: return parametricCurveText(value)
@@ -245,6 +254,32 @@ public struct AdjustmentTransferSummary {
         }
     }
 
+    private var usesDisplayV5RelativeWbSummary: Bool {
+        payload[.whiteBalanceMode]?.string == "relative"
+            && DisplayV5RelativeWhiteBalance.usesRelativeSlider(
+                isRaw: payload.source.isRaw,
+                isHDREditing: payload.source.isHDR,
+                processingVersion: payload.source.processingVersion
+            )
+    }
+
+    private func displayV5RelativeTemperatureValue(_ value: AdjustmentTransferValue) -> String {
+        if value == .null {
+            return text("不适用")
+        }
+        guard let kelvin = value.number else { return "" }
+        let slider = DisplayV5RelativeWhiteBalance.sliderFromKelvin(kelvin)
+        return number(slider.rounded(), signed: true)
+    }
+
+    private func displayV5RelativeTintValue(_ value: AdjustmentTransferValue) -> String {
+        if value == .null {
+            return text("不适用")
+        }
+        guard let tint = value.number else { return "" }
+        return number(DisplayV5RelativeWhiteBalance.clampedTint(tint), signed: true)
+    }
+
     private func whiteBalanceValue(_ value: AdjustmentTransferValue,
                                    unit: String,
                                    signed: Bool = false) -> String {
@@ -317,11 +352,15 @@ public struct AdjustmentTransferSummary {
             return value == .null ? text("默认降噪设置") : text("无效的降噪参数")
         }
         let presetText: String
-        switch preset {
-        case "detail": presetText = text("细节优先")
-        case "clean": presetText = text("去噪优先")
-        case "custom": presetText = text("自定义")
-        default: presetText = preset
+        if WaveletDenoiseSettings.isLightPreset(luma: luma, chroma: chroma, coarse: coarse) {
+            presetText = text("轻微")
+        } else {
+            switch preset {
+            case "detail": presetText = text("细节优先")
+            case "clean": presetText = text("去噪优先")
+            case "custom": presetText = text("自定义")
+            default: presetText = preset
+            }
         }
         return text(enabled ? "开启" : "停用") + " · " +
             text("亮度降噪") + " " + number(luma) + " · " +

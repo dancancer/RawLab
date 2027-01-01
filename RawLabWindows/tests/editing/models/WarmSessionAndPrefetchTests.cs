@@ -182,6 +182,22 @@ public sealed class WarmSessionAndPrefetchTests
         var customExposureMode = new Adjustments { ExposureMode = 0 };
         Assert.True(RenderEngine.RawCacheDiffersFromNeutral("photo.ARW", customExposureMode, NeutralReference.Settings("photo.ARW", customExposureMode)));
 
+        var legacyPreview = new Adjustments { ExposureMode = 1 };
+        legacyPreview.Set(Parameter.Exposure, 0.5);
+        var legacyPreviewNeutral = NeutralReference.Settings("photo.ARW", legacyPreview);
+        Assert.Equal(1, legacyPreviewNeutral.ExposureMode);
+        Assert.False(RenderEngine.RawCacheDiffersFromNeutral("photo.ARW", legacyPreview, legacyPreviewNeutral));
+
+        var sensorExposureMode = new Adjustments { ExposureMode = 2 };
+        Assert.Equal(3, NeutralReference.Settings("photo.ARW", sensorExposureMode).ExposureMode);
+        Assert.True(RenderEngine.RawCacheDiffersFromNeutral("photo.ARW", sensorExposureMode, NeutralReference.Settings("photo.ARW", sensorExposureMode)));
+
+        var sourceId = new OriginalIdentity("photo.ARW", 12, 34, 56);
+        var defaultKey = PreviewRenderCoordinator.CreateNeutralReferenceKey(sourceId, "photo.ARW", defaults, 2000);
+        var legacyKey = PreviewRenderCoordinator.CreateNeutralReferenceKey(sourceId, "photo.ARW", legacyPreview, 2000);
+        Assert.NotEqual(defaultKey, legacyKey);
+        Assert.False(NeutralReference.Matches(defaultKey, sourceId, legacyPreview.Processing, legacyPreview.Geometry, legacyPreview.Lens, 2000, exposureMode: 1));
+
         var aiDenoise = new Adjustments { AIDenoiseEnabled = true };
         Assert.True(RenderEngine.RawCacheDiffersFromNeutral("photo.ARW", aiDenoise, NeutralReference.Settings("photo.ARW", aiDenoise)));
 
@@ -274,7 +290,8 @@ public sealed class WarmSessionAndPrefetchTests
         var rawId = Identity(rawPath);
 
         var legacyDefault = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.Default };
-        var autoDefault = new Adjustments { CaptureSharpening = CaptureSharpeningSettings.AutoDefault };
+        var autoDefault = NewPhoto.Raw();
+        autoDefault.CaptureSharpening = CaptureSharpeningSettings.AutoDefault;
         var manualCs = new Adjustments
         {
             CaptureSharpening = new CaptureSharpeningSettings(

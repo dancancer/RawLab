@@ -51,12 +51,28 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
             settings.photoEffects = fx.isDefault ? nil : fx
         }
     }
-    if strength != 0 {
+    if recipe.version >= 6 {
+        settings.opticalDiffusion = recipe.opticalDiffusion?.scaled(by: strength)
+        if settings.opticalDiffusion?.isDefault == true { settings.opticalDiffusion = nil }
+        settings.filmEmulsion = recipe.filmEmulsion?.scaled(by: strength)
+        if settings.filmEmulsion?.isDefault == true { settings.filmEmulsion = nil }
+    }
+    if recipe.tintDelta * strength != 0 {
         settings.whiteBalanceMode = .custom
         settings.temperature = camera.temperature
         settings.tint = min(150, max(-150, camera.tint + recipe.tintDelta * strength))
     }
     return settings
+}
+
+private func legacyV5Version(of recipe: MasterRecipe) throws -> MasterRecipe {
+    let data = try JSONEncoder().encode(recipe)
+    var row = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    row["settingsVersion"] = 5
+    row.removeValue(forKey: "opticalDiffusion")
+    row.removeValue(forKey: "filmEmulsion")
+    row.removeValue(forKey: "retired")
+    return try JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: row))
 }
 
 @main struct MasterRecipeRenderTests {
@@ -65,7 +81,7 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
         try Data([0x46, 0x4F, 0x56, 0x62, 0, 0, 0, 0]).write(to: x3fURL)
         let x3fEngine = try RenderEngine(gpuMode: SONY2FUJI_GPU_OFF)
         var x3fSettings = Adjustments()
-        x3fSettings.applyMasterRecipe(.hamadaDaylightV2)
+        x3fSettings.applyMasterRecipe(try legacyV5Version(of: .hamadaDaylightV2))
         x3fSettings.x3fMode = .normal
         x3fSettings.set(.tint, to: 20)
         x3fSettings.strength = 0.5
@@ -109,13 +125,16 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
         guard let camera = try engine.render(input, settings: Adjustments(), lut: nil, edge: 128)?.asShotWhiteBalance else {
             throw RenderError.failed("Removal fixture needs calibrated white balance")
         }
-        for recipe in MasterRecipe.allRecipes {
+        for recipe in MasterRecipe.selectableRecipes {
             for strength in [0.0, 0.5, 2.0] {
-                var state = Adjustments(); state.applyMasterRecipe(recipe)
-                state.resolveWhiteBalance(camera); state.strength = strength
-                if recipe.id == MasterRecipe.allRecipes[0].id { state.clarity = 12; state.dehaze = -6 }
+                var base = Adjustments()
+                base.resolveWhiteBalance(camera)
+                if recipe.id == MasterRecipe.selectableRecipes[0].id { base.exposure = 0.35; base.clarity = 12; base.dehaze = -6 }
+                var state = base
+                state.applyMasterRecipe(recipe)
+                state.strength = strength
                 let expected = try engine.render(input, settings: state, lut: nil, edge: 128)!
-                if recipe.id == MasterRecipe.allRecipes[0].id && strength == 0.5 {
+                if recipe.id == MasterRecipe.selectableRecipes[0].id && strength == 0.5 {
                     let automatic = try RenderEngine(gpuMode: SONY2FUJI_GPU_AUTO)
                     let autoFrame = try automatic.render(input, settings: state, lut: nil, edge: 128)!
                     let autoDelta = zip(pixels(autoFrame), pixels(expected)).map { abs(Int($0) - Int($1)) }.max() ?? 0
@@ -138,10 +157,25 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
                     try check(forcedMessage == forceGpuUnsupportedMessage,
                               "Unsupported steep curve reports Force GPU UNSUPPORTED prompt")
                 }
-                try check(state.clearMasterRecipe(), "\(recipe.id) \(strength): direct removal is representable")
+                try check(state.clearMasterRecipe(), "\(recipe.id) \(strength): v6 clearMasterRecipe succeeds")
+                try check(state.exposure == base.exposure && state.highlights == base.highlights &&
+                          state.shadows == base.shadows && state.recipeOverlay == nil && state.masterRecipeID == nil,
+                          "\(recipe.id) \(strength): v6 clearMasterRecipe preserves user base edits and clears overlay")
+                var neutralBase = base; neutralBase.atmosphere = nil
+                let expectedBase = try engine.render(input, settings: neutralBase, lut: nil, edge: 128)!
                 let actual = try engine.render(input, settings: state, lut: nil, edge: 128)!
-                try check(pixels(actual) == pixels(expected), "\(recipe.id) \(strength): direct removal preserves adjustment pixels")
+                try check(pixels(actual) == pixels(expectedBase), "\(recipe.id) \(strength): v6 clearMasterRecipe restores base pixels")
             }
+        }
+        // 旧版 v5 配方取消时仍保持原有无损写回语义。
+        let legacyV5 = try legacyV5Version(of: .hamadaDaylightV2)
+        for strength in [0.0, 0.5, 2.0] {
+            var state = Adjustments(); state.applyMasterRecipe(legacyV5)
+            state.resolveWhiteBalance(camera); state.strength = strength
+            let expected = try engine.render(input, settings: state, lut: nil, edge: 128)!
+            try check(state.clearMasterRecipe(), "legacy v5 \(strength): direct removal is representable")
+            let actual = try engine.render(input, settings: state, lut: nil, edge: 128)!
+            try check(pixels(actual) == pixels(expected), "legacy v5 \(strength): direct removal preserves adjustment pixels")
         }
     }
 
@@ -274,7 +308,7 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
             try check(pixels(clearedHSL) == pixels(reference),
                       "\(input.lastPathComponent): subsequent neutral render clears prior HSL")
             var recipeOutputs = Set<Data>()
-            for recipe in MasterRecipe.allRecipes {
+            for recipe in MasterRecipe.selectableRecipes {
                 try check(recipe.isLookAvailable(), "\(recipe.id): look available")
                 let lut = recipe.lutURL()
                 guard let legacyLut = recipe.legacyLutURL() else {
@@ -326,9 +360,12 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
                 let cold = try coldEngine.render(input, settings: saved, lut: lut, edge: 128)!
                 try check(pixels(cold) == pixels(correct), "\(label): cold preview resolves target as-shot WB")
                 var custom = saved
+                custom.resolveWhiteBalance(camera)
                 custom.set(.temperature, to: 8000)
                 var customExpected = expected
+                customExpected.whiteBalanceMode = .custom
                 customExpected.temperature = 8000
+                if recipe.tintDelta == 0 { customExpected.tint = camera.tint }
                 let customReference = try cpu.render(input, settings: customExpected, lut: lut, edge: 128)!
                 let customRecipe = try cpu.render(input, settings: custom, lut: lut, edge: 128)!
                 try check(pixels(customRecipe) == pixels(customReference), "\(label): custom temperature is retained")
@@ -367,9 +404,20 @@ private func manualSettings(_ recipe: MasterRecipe, camera: WhiteBalance, streng
                 _ = try cpu.render(input, settings: saved, lut: lut, edge: 128)
                 print("PASS: \(label): maximum user tint at 200% renders")
             }
-            try check(recipeOutputs.count == MasterRecipe.allRecipes.count, "\(input.lastPathComponent): all 14 recipe outputs differ")
+            try check(recipeOutputs.count == MasterRecipe.selectableRecipes.count, "\(input.lastPathComponent): all 13 selectable recipe outputs differ")
+            // 停用配方 cinestill_800t：已保存的旧记录照常渲染，画面零变化。
+            if let retired = MasterRecipe.recipe(for: "cinestill_800t") {
+                var legacySaved = Adjustments()
+                legacySaved.applyMasterRecipe(try legacyV5Version(of: retired))
+                legacySaved.resolveWhiteBalance(camera)
+                let legacyExpected = manualSettings(retired, camera: camera, strength: 1.0)
+                let legacyCorrect = try cpu.render(input, settings: legacyExpected, lut: retired.lutURL(), edge: 128)!
+                let legacyActual = try cpu.render(input, settings: legacySaved, lut: retired.lutURL(), edge: 128)!
+                try check(pixels(legacyActual) == pixels(legacyCorrect),
+                          "\(input.lastPathComponent): legacy retired cinestill_800t record renders identically")
+            }
             try check(try OriginalFileIdentity(input) == original, "\(input.lastPathComponent): original RAW unchanged")
         }
-        print("PASS: All \(MasterRecipe.allRecipes.count) recipes verified on \(inputs.count) RAW fixtures")
+        print("PASS: All \(MasterRecipe.selectableRecipes.count) selectable recipes + retired legacy compatibility verified on \(inputs.count) RAW fixtures")
     }
 }

@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"Supresión de artefactos gruesos"</string>
     <string name="denoise_custom">"Personalizado"</string>
     <string name="denoise_detail">"Prioridad al detalle"</string>
+    <string name="denoise_light">"Leve"</string>
     <string name="denoise_luma">"Reducción de ruido de luminancia"</string>
     <string name="diagnostics_clear">"Borrar registros"</string>
     <string name="diagnostics_cleared">"Se borraron los registros de diagnóstico locales."</string>
@@ -286,6 +287,7 @@
     <string name="exposure">"Exposición"</string>
     <string name="exposure_basis">"Referencia de exposición"</string>
     <string name="exposure_preview">"Coincidir con la vista previa incrustada"</string>
+    <string name="exposure_preview_legacy">"Coincidir con la vista previa incrustada (anterior)"</string>
     <string name="exposure_scene">"Revelado estándar"</string>
     <string name="exposure_sensor">"Referencia del sensor"</string>
     <string name="film">"Película"</string>
@@ -510,9 +512,9 @@
     <string name="recipe_subtitle_hamada_daylight_v2">"Cielo azul japonés · luz diurna en clave alta"</string>
     <string name="recipe_subtitle_ivan_ivanchenko_twilight">"Crepúsculo · transición de colores adyacentes"</string>
     <string name="recipe_subtitle_iwona_fairy_tale">"Óleo de cuento de hadas · brillo de ensueño"</string>
-    <string name="recipe_subtitle_jungraphy_neon">"Ciudad de neón · cian frío y rosa púrpura"</string>
+    <string name="recipe_subtitle_jungraphy_neon">"Noche lluviosa en Tokio · cian eléctrico y naranja intenso"</string>
     <string name="recipe_subtitle_luizclas_portrait">"Luz dorada cálida · retrato con textura"</string>
-    <string name="recipe_subtitle_rkrkrk_cyberpunk">"Cyberpunk · contraste extremo"</string>
+    <string name="recipe_subtitle_rkrkrk_cyberpunk">"Urbano frío · azul acero y carmesí"</string>
     <string name="recipe_subtitle_samalive_vintage">"Vintage cálido · película urbana"</string>
     <string name="recipe_subtitle_takahiro_sakai_blue">"Claridad aérea · azul suave"</string>
     <string name="recipe_subtitle_takashi_yasui_zen">"Zen minimalista · fotografía callejera japonesa"</string>

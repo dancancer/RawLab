@@ -1,3 +1,4 @@
+import CSony2Fuji
 import Foundation
 import RawLabKit
 
@@ -19,5 +20,6 @@ public enum RawLabNativeBootstrap {
         RawLabCoreBackends.aiModelPackage = CoreAIModelPackageBackendImpl()
         RawLabCoreBackends.xmpImport = CoreXmpImportBackendImpl()
         RawLabCoreBackends.fileDetect = CoreFileDetectBackendImpl()
+        RawLabCoreBackends.waveletDenoiseAvailableProvider = { sony2fuji_wavelet_denoise_available() != 0 }
     }
 }

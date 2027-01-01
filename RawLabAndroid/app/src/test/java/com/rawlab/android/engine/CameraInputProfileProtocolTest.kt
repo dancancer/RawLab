@@ -50,7 +50,7 @@ class CameraInputProfileProtocolTest {
 
     @Test
     fun canonicalEditRecipeUsesSchemaV25NormalizesX3fModeAndPreservesNonWp4() {
-        val baseline = EditSettings(processing = ProcessingIdentity.V4, x3fMode = X3fMode.NORMAL)
+        val baseline = EditSettings(processing = ProcessingIdentity.V4, x3fMode = X3fMode.NORMAL, exposureMode = 1)
         val baselineJson = JSONObject(baseline.toSdrSessionStateJson(isRaster = false))
         assertEquals(17, baselineJson.getInt("schema_version"))
         assertEquals("normal-v1", baselineJson.getString("x3f_mode"))

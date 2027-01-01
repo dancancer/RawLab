@@ -132,6 +132,7 @@ const char* exposureName(sony2fuji_raw_exposure_mode mode) {
         case SONY2FUJI_EXPOSURE_SCENE: return "scene";
         case SONY2FUJI_EXPOSURE_PREVIEW: return "preview";
         case SONY2FUJI_EXPOSURE_SENSOR: return "sensor";
+        case SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY: return "preview_display";
     }
     throw std::invalid_argument("Invalid exposure mode");
 }
@@ -1095,7 +1096,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
         recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
         recipe.schemaVersion != 23 && recipe.schemaVersion != 24 && recipe.schemaVersion != 25 &&
-        recipe.schemaVersion != 26 && recipe.schemaVersion != 27 && recipe.schemaVersion != 28 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
+        recipe.schemaVersion != 26 && recipe.schemaVersion != 27 && recipe.schemaVersion != 28 && recipe.schemaVersion != 29 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
     if (!v14Check.calibration.valid() || !v14Check.pointColor.valid() ||
@@ -1135,8 +1136,8 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (requiresV25) {
         if (recipe.schemaVersion < 25)
             throw std::invalid_argument("edits.input_profile requires schema_version 25");
-        if (recipe.processingVersion != SONY2FUJI_PROCESSING_FRONTEND_V4)
-            throw std::invalid_argument("edits.input_profile requires processing version 4");
+        if (!usesFrontEndV4(static_cast<int64_t>(recipe.processingVersion)))
+            throw std::invalid_argument("edits.input_profile requires processing version >= 4");
         if (recipe.rasterInput)
             throw std::invalid_argument("edits.input_profile requires a raw input");
         if (recipe.x3fMode == SONY2FUJI_X3F_NORMAL)
@@ -1165,13 +1166,16 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     const bool requiresV28 = hasRasterMask(recipe.localMasks);
     if (requiresV28 && recipe.schemaVersion < kRasterMaskSchemaVersion)
         throw std::invalid_argument("edits.local_masks raster components require schema_version 28");
-    const uint32_t emittedSchema = requiresV28 ? kRasterMaskSchemaVersion : csDecision.requiresV27 ? 27u : (requiresV26 ? 26u : (requiresV25 ? 25u : (requiresV24 ? 24u : (csDecision.emitSimpleRawDetailOff ? 23u : activeV16
+    const bool requiresV29 = recipe.exposureMode == SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY;
+    if (requiresV29 && recipe.schemaVersion < kPreviewDisplaySchemaVersion)
+        throw std::invalid_argument("edits.exposure.mode preview_display requires schema_version 29");
+    const uint32_t emittedSchema = requiresV29 ? kPreviewDisplaySchemaVersion : requiresV28 ? kRasterMaskSchemaVersion : csDecision.requiresV27 ? 27u : (requiresV26 ? 26u : (requiresV25 ? 25u : (requiresV24 ? 24u : (csDecision.emitSimpleRawDetailOff ? 23u : activeV16
         ? 22u
         : (activeAnalog
             ? 21u
             : (activeV14
                 ? 20u
-                : ((recipe.schemaVersion >= 20 && recipe.schemaVersion <= 28)
+                : ((recipe.schemaVersion >= 20 && recipe.schemaVersion <= 29)
                     ? (anyFreeEndpointX(recipe) ? 18u : 17u)
                     : recipe.schemaVersion)))))));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
@@ -1188,7 +1192,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (!allowV12 && (recipe.curveApplyToLuminosity || !isDefaultParametricCurve(recipe.parametricCurve) ||
         recipe.outputSharpening != SONY2FUJI_OUTPUT_SHARPENING_OFF))
         throw std::invalid_argument("SDR v0.12 fields require schema_version 17");
-    if (!validProcessingVersion(static_cast<ProcessingVersion>(recipe.processingVersion)))
+    if (!validProcessingVersion(static_cast<int64_t>(recipe.processingVersion)))
         throw std::invalid_argument("Unsupported processing.version");
     if (recipe.schemaVersion < 5 && recipe.processingVersion != SONY2FUJI_PROCESSING_LEGACY)
         throw std::invalid_argument("processing.version requires schema_version 5");

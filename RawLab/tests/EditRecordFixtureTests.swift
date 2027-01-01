@@ -274,7 +274,7 @@ struct Harness {
         var settings = RawSettings.default
         if let procObj = metadata["processing"] as? [String: Any] {
             let ver = procObj["version"] as? Int ?? 3
-            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : ver == 3 ? .v3 : .v4
+            settings.processing = ver == 1 ? .legacy : ver == 2 ? .c5 : ver == 3 ? .v3 : ver == 4 ? .v4 : .v5
         }
         if let rd = metadata["raw_detail"] as? Bool {
             settings.rawDetail = rd
@@ -305,7 +305,7 @@ struct Harness {
         if let v = num(sdrValues["looks.strength"]) { settings.lutStrength = v }
         if let v = num(sdrValues["light.exposure"]) { settings.exposure = v }
         if let em = sdrValues["light.exposure_mode"] as? String {
-            settings.exposureMode = em == "scene" ? .scene : em == "sensor" ? .sensor : .preview
+            settings.exposureMode = ExposureMode(rawValue: em) ?? .previewDisplay
         }
         if let v = num(sdrValues["light.contrast"]) { settings.contrast = v }
         if let v = num(sdrValues["light.highlights"]) { settings.highlights = v }
@@ -601,7 +601,7 @@ struct Harness {
         if let v = num(sdrValues["looks.strength"]) { verify(approx(s.lutStrength, v), "looks.strength") }
         if let v = num(sdrValues["light.exposure"]) { verify(approx(s.exposure, v), "light.exposure") }
         if let em = sdrValues["light.exposure_mode"] as? String {
-            let actualEm = s.exposureMode == .scene ? "scene" : s.exposureMode == .preview ? "preview" : "sensor"
+            let actualEm = s.exposureMode.rawValue
             verify(actualEm == em, "light.exposure_mode")
         }
         if let v = num(sdrValues["light.contrast"]) { verify(approx(s.contrast, v), "light.contrast") }
@@ -1105,7 +1105,7 @@ struct Harness {
                     let url = try touchPhoto(tempRoot, name: "c-rst-\(id).ARW")
                     try store.save(url, state: built)
                     eval(id) {
-                        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5400, cameraTint: -4, analogAvailable: true)
+                        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, cameraTemperature: 5400, cameraTint: -4, analogAvailable: true)
                         let resetRes = EditorAdjustmentRules.prepareReset(.all, snapshot: built, context: ctx)
                         guard case .candidate(let resetState, _) = resetRes else {
                             throw ExpectationMismatch.mismatch("\(id): expected .candidate from prepareReset(.all)")

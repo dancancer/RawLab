@@ -2,6 +2,7 @@
 
 #include "domain/effects/chroma_denoise.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
+#include "domain/recipe/master_recipe_overlay.h"
 #include "domain/recipe/params_binary_tlv.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
@@ -18,8 +19,7 @@ namespace sony2fuji {
 RenderStatus Pipeline::setProcessingVersion(ProcessingVersion version) {
     if (!validProcessingVersion(version)) return RenderStatus::InvalidArgument;
     if (state_->processingVersion != version) {
-        fieldCaches_->dehazeAnalysis = {};
-        fieldCaches_->clarityField = {};
+        fieldCaches_->dehazeAnalysis = {}; fieldCaches_->clarityField = {}; fieldCaches_->maskClarityField = {}; fieldCaches_->textureV5Field = {}; fieldCaches_->localMaskCache.reset(); fieldCaches_->waveletCache.clearRoi();
     }
     state_->processingVersion = version;
     state_->waveletDenoise.processingVersion = version;
@@ -55,7 +55,7 @@ RenderStatus Pipeline::resolveRecipeWhiteBalance(const RecipeWbRequest& request,
     if (request.inputPath.empty() ||
         !validProcessingVersion(request.processingVersion) ||
         (request.x3fMode != X3fMode::Legacy && request.x3fMode != X3fMode::Normal) ||
-        (request.exposureMode < RawExposureMode::Scene || request.exposureMode > RawExposureMode::Sensor) ||
+        (request.exposureMode < RawExposureMode::Scene || request.exposureMode > RawExposureMode::PreviewDisplay) ||
         !std::isfinite(request.recipeStrength) ||
         !std::isfinite(request.temperature) ||
         !std::isfinite(request.tint)) {
@@ -465,8 +465,7 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
 
         std::lock_guard<std::mutex> lock(stateMutex_);
         if (state_->processingVersion != state.processingVersion) {
-            fieldCaches_->dehazeAnalysis = {};
-            fieldCaches_->clarityField = {};
+            fieldCaches_->dehazeAnalysis = {}; fieldCaches_->clarityField = {}; fieldCaches_->maskClarityField = {}; fieldCaches_->textureV5Field = {}; fieldCaches_->localMaskCache.reset(); fieldCaches_->waveletCache.clearRoi();
         }
         const CaptureSharpeningConfig effCs = resolveEffectiveCaptureSharpening(state.rawDetail, state.captureSharpening);
         state_->processingVersion = state.processingVersion;
@@ -508,15 +507,9 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         state_->outputSharpening = state.outputSharpening;
         state_->tiffCompression = state.tiffCompression;
         state_->exportColorSpace = state.exportColorSpace;
-        if (state.rasterInput && state.whiteBalanceMode == RenderWhiteBalanceMode::Relative) {
-            state_->rasterRelativeWbActive = true;
-            state_->rasterRelativeTemp = state.temperatureKelvin;
-            state_->rasterRelativeTint = state.tint;
-        } else {
-            state_->rasterRelativeWbActive = false;
-            state_->rasterRelativeTemp = 6500.0f;
-            state_->rasterRelativeTint = 0.0f;
-        }
+        resolveMasterRecipeRasterWb(
+            state.rasterInput, state.whiteBalanceMode, state.temperatureKelvin, state.tint, state.masterRecipe,
+            state_->rasterRelativeWbActive, state_->rasterRelativeTemp, state_->rasterRelativeTint);
         state_->geometry = validated.geometry;
         fieldCaches_->geometryWidth = fieldCaches_->geometryHeight = 0;
         state_->lensCorrection = std::move(lens);
@@ -688,8 +681,7 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
             }
         }
         if (state_->processingVersion != candidate.processingVersion) {
-            fieldCaches_->dehazeAnalysis = {};
-            fieldCaches_->clarityField = {};
+            fieldCaches_->dehazeAnalysis = {}; fieldCaches_->clarityField = {}; fieldCaches_->maskClarityField = {}; fieldCaches_->textureV5Field = {}; fieldCaches_->localMaskCache.reset(); fieldCaches_->waveletCache.clearRoi();
         }
         const CaptureSharpeningConfig effCs = resolveEffectiveCaptureSharpening(candidate.rawDetail, candidate.captureSharpening);
         state_->processingVersion = candidate.processingVersion;
@@ -729,9 +721,9 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         state_->outputSharpening = candidate.outputSharpening;
         state_->tiffCompression = candidate.tiffCompression;
         state_->exportColorSpace = candidate.exportColorSpace;
-        state_->rasterRelativeWbActive = candidate.rasterInput && candidate.whiteBalanceMode == RenderWhiteBalanceMode::Relative;
-        state_->rasterRelativeTemp = state_->rasterRelativeWbActive ? candidate.temperatureKelvin : 6500.0f;
-        state_->rasterRelativeTint = state_->rasterRelativeWbActive ? candidate.tint : 0.0f;
+        resolveMasterRecipeRasterWb(
+            candidate.rasterInput, candidate.whiteBalanceMode, candidate.temperatureKelvin, candidate.tint, candidate.masterRecipe,
+            state_->rasterRelativeWbActive, state_->rasterRelativeTemp, state_->rasterRelativeTint);
         state_->geometry = validated.geometry;
         fieldCaches_->geometryWidth = fieldCaches_->geometryHeight = 0;
         state_->lensCorrection = std::move(lens);

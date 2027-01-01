@@ -1,6 +1,7 @@
 #include "AgentParameterMapper.h"
 #include "AgentMaskMapper.h"
 #include "Bridge/LocalizedText.h"
+#include "Bridge/Recipes/MasterRecipeHelpers.h"
 #include "Generated/AdjustmentFieldSpec.g.h"
 
 #include <QJsonArray>
@@ -106,11 +107,19 @@ void applyGradingWheelObj(
     wheel = wheel.normalized();
 }
 
-void applyLookReference(const QJsonValue& val, DarkroomState& state, const CatalogRepository& catalog) {
+void applyLookReference(
+    const QJsonValue& val,
+    DarkroomState& state,
+    const CatalogRepository& catalog,
+    bool isRaster,
+    std::optional<std::pair<double, double>> asShotWb
+) {
     if (val.isNull()) {
+        clearMasterRecipeFromState(state, isRaster, asShotWb);
         state.lookKind = QStringLiteral("neutral");
         state.lookId.clear();
         state.params.lookPath.clear();
+        state.params.lookStrength = 1.0f;
         return;
     }
     QString kind;
@@ -127,30 +136,39 @@ void applyLookReference(const QJsonValue& val, DarkroomState& state, const Catal
     }
 
     if (kind == QStringLiteral("neutral") || id.isEmpty()) {
+        clearMasterRecipeFromState(state, isRaster, asShotWb);
         state.lookKind = QStringLiteral("neutral");
         state.lookId.clear();
         state.params.lookPath.clear();
+        state.params.lookStrength = 1.0f;
         return;
     }
     if (kind == QStringLiteral("recipe")) {
         const MasterRecipeInfo* mr = catalog.findMasterRecipe(id);
         if (!mr) throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("Unknown master recipe: %1").arg(id));
-        state.lookKind = QStringLiteral("recipe");
-        state.lookId = mr->id;
-        state.masterRecipeSettingsVersion = mr->settingsVersion;
-        state.params.lookPath.clear();
+        if (mr->retired) {
+            throw AgentRpcException(
+                AgentRpcErrorCode::InvalidParams,
+                QStringLiteral("Master recipe '%1' is retired and cannot be newly applied").arg(id)
+            );
+        }
+        if (state.lookKind == QStringLiteral("recipe") && state.lookId == mr->id && state.hasActiveRecipeOverlay()) {
+            return;
+        }
+        applyMasterRecipeToState(state, *mr, isRaster, asShotWb);
         return;
     }
     const BundledLookInfo* look = catalog.findBundledLook(id);
     if (!look || !look->available) {
         throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("Unknown or unavailable look: %1").arg(id));
     }
+    clearMasterRecipeFromState(state, isRaster, asShotWb);
     state.lookKind = QStringLiteral("builtin");
     state.lookId = look->id;
     state.params.lookPath = look->lutPath.toStdString();
 }
 
-void buildStateMaps(const DarkroomState& state, QJsonObject& ui, QJsonObject& proto) {
+void buildStateMaps(const DarkroomState& state, bool isRaster, QJsonObject& ui, QJsonObject& proto) {
     const auto& p = state.params;
     QJsonObject lookRef;
     lookRef.insert(QStringLiteral("kind"), state.lookKind);
@@ -163,7 +181,9 @@ void buildStateMaps(const DarkroomState& state, QJsonObject& ui, QJsonObject& pr
     ui.insert(QStringLiteral("light.exposure"), static_cast<double>(p.exposureEv));
     proto.insert(QStringLiteral("light.exposure"), static_cast<double>(p.exposureEv));
     const QString expMode = (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SCENE)) ? QStringLiteral("scene")
-        : (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR) ? QStringLiteral("sensor") : QStringLiteral("preview"));
+        : (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR) ? QStringLiteral("sensor")
+           : (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW) ? QStringLiteral("preview")
+              : QStringLiteral("preview_display")));
     ui.insert(QStringLiteral("light.exposure_mode"), expMode);
     proto.insert(QStringLiteral("light.exposure_mode"), expMode);
 
@@ -184,9 +204,15 @@ void buildStateMaps(const DarkroomState& state, QJsonObject& ui, QJsonObject& pr
     ui.insert(QStringLiteral("light.curve.parametric"), p.toneCurve.parametric.toJson());
     proto.insert(QStringLiteral("light.curve.parametric"), p.toneCurve.parametric.toJson());
 
-    const QString wbMode = (p.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE))
-        ? (p.rasterInput ? QStringLiteral("relative") : QStringLiteral("temperature"))
-        : (p.rasterInput ? QStringLiteral("none") : QStringLiteral("camera"));
+    const bool isLegacyRecipe = (state.lookKind == QStringLiteral("recipe") &&
+                                 !state.lookId.isEmpty() && !state.hasActiveRecipeOverlay());
+    const bool rasterRelativeWb = isRaster && !isLegacyRecipe &&
+        (std::abs(p.wbTempKelvin - 6500.0f) > 1e-3f || std::abs(p.wbTint) > 1e-3f);
+    const QString wbMode = isRaster
+        ? (rasterRelativeWb ? QStringLiteral("relative") : QStringLiteral("none"))
+        : ((p.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE))
+            ? QStringLiteral("temperature")
+            : QStringLiteral("camera"));
     ui.insert(QStringLiteral("color.white_balance.mode"), wbMode);
     proto.insert(QStringLiteral("color.white_balance.mode"), wbMode);
     ui.insert(QStringLiteral("color.white_balance.temperature_kelvin"), static_cast<double>(p.wbTempKelvin));
@@ -266,6 +292,7 @@ void applySingleAgentField(
     bool diff,
     bool proto,
     bool isRaster,
+    std::optional<std::pair<double, double>> asShotWb,
     const QString& windowId,
     QStringList& clamped
 ) {
@@ -308,6 +335,7 @@ void applySingleAgentField(
         if (s == QStringLiteral("scene")) candidate.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SCENE);
         else if (s == QStringLiteral("sensor")) candidate.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR);
         else if (s == QStringLiteral("preview")) candidate.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+        else if (s == QStringLiteral("preview_display")) candidate.params.exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
         else throw AgentRpcException(AgentRpcErrorCode::InvalidParams, QStringLiteral("Invalid light.exposure_mode"));
     } else if (key == QStringLiteral("light.contrast")) applyUnit100(candidate.params.contrast, true, false);
     else if (key == QStringLiteral("light.highlights")) applyUnit100(candidate.params.highlights, false, true);
@@ -338,7 +366,7 @@ void applySingleAgentField(
     } else if (key == QStringLiteral("color.white_balance.tint")) {
         applyDirectRange(candidate.params.wbTint, -150.0, 150.0);
         if (!isRaster) candidate.params.wbMode = static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE);
-    } else if (key == QStringLiteral("looks.reference")) applyLookReference(val, candidate, catalog);
+    } else if (key == QStringLiteral("looks.reference")) applyLookReference(val, candidate, catalog, isRaster, asShotWb);
     else if (key == QStringLiteral("looks.strength")) {
         const double num = requireFiniteNumber(val, key, clamped);
         const double uiVal = proto ? (num * 100.0) : num;
@@ -481,7 +509,7 @@ QJsonObject AgentParameterMapper::snapshotStatePayload(
 ) {
     QJsonObject stateUi;
     QJsonObject stateProto;
-    buildStateMaps(state, stateUi, stateProto);
+    buildStateMaps(state, !isRaw || state.params.rasterInput, stateUi, stateProto);
 
     const QJsonValue photoPath = activePhotoPath.isEmpty() ? QJsonValue::Null : QJsonValue(activePhotoPath);
     QJsonObject out;
@@ -493,6 +521,10 @@ QJsonObject AgentParameterMapper::snapshotStatePayload(
     out.insert(QStringLiteral("is_raw"), isRaw);
     out.insert(QStringLiteral("look_kind"), state.lookKind);
     out.insert(QStringLiteral("look_id"), state.lookId.isEmpty() ? QJsonValue::Null : QJsonValue(state.lookId));
+    out.insert(
+        QStringLiteral("recipe_overlay"),
+        state.hasActiveRecipeOverlay() ? QJsonValue(state.recipeOverlay->toJson()) : QJsonValue::Null
+    );
     out.insert(QStringLiteral("takeover_locked"), takeoverLocked);
     out.insert(
         QStringLiteral("active_session_id"),
@@ -547,32 +579,37 @@ AgentApplyResult AgentParameterMapper::applyChanges(
 
     DarkroomState candidate = inOutState;
     if (isReplace) {
-        // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、AI 降噪与处理身份。
+        // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正、降噪与处理身份。
+        DarkroomState source = inOutState;
+        if (source.hasActiveRecipeOverlay()) {
+            clearMasterRecipeFromState(source, isRaster, asShotWb);
+        }
         DarkroomState neutral;
-        neutral.params.processingVersion = inOutState.params.processingVersion;
-        neutral.params.exposureMode = inOutState.params.exposureMode;
-        neutral.params.x3fMode = inOutState.params.x3fMode;
-        neutral.params.rawDetail = inOutState.params.rawDetail;
+        neutral.params.processingVersion = source.params.processingVersion;
+        neutral.params.exposureMode = source.params.exposureMode;
+        neutral.params.x3fMode = source.params.x3fMode;
+        neutral.params.rawDetail = source.params.rawDetail;
         neutral.params.rasterInput = isRaster;
-        neutral.params.x3fInput = inOutState.params.x3fInput;
-        neutral.params.captureSharpening = inOutState.params.captureSharpening;
-        neutral.params.exportColorSpace = inOutState.params.exportColorSpace;
-        neutral.params.tiffCompression = inOutState.params.tiffCompression;
-        neutral.params.outputSharpening = inOutState.params.outputSharpening;
-        neutral.params.outputLongEdge = inOutState.params.outputLongEdge;
-        neutral.params.aiDenoiseEnabled = inOutState.params.aiDenoiseEnabled;
-        neutral.params.aiDenoiseStrength = inOutState.params.aiDenoiseStrength;
-        neutral.params.aiDenoiseQuality = inOutState.params.aiDenoiseQuality;
-        neutral.params.geometry = inOutState.params.geometry;
-        neutral.params.lensCorrection = inOutState.params.lensCorrection;
-        neutral.params.localMasks = inOutState.params.localMasks;
-        neutral.params.spotHeal = inOutState.params.spotHeal;
-        neutral.opticalDiffusion = inOutState.opticalDiffusion;
-        neutral.filmEmulsion = inOutState.filmEmulsion;
-        neutral.preservedWrapper = inOutState.preservedWrapper;
-        neutral.preservedState = inOutState.preservedState;
-        neutral.preservedSettings = inOutState.preservedSettings;
-        neutral.preservedUnknownSlices = inOutState.preservedUnknownSlices;
+        neutral.params.x3fInput = source.params.x3fInput;
+        neutral.params.captureSharpening = source.params.captureSharpening;
+        neutral.params.exportColorSpace = source.params.exportColorSpace;
+        neutral.params.tiffCompression = source.params.tiffCompression;
+        neutral.params.outputSharpening = source.params.outputSharpening;
+        neutral.params.outputLongEdge = source.params.outputLongEdge;
+        neutral.params.waveletDenoise = source.params.waveletDenoise;
+        neutral.params.aiDenoiseEnabled = source.params.aiDenoiseEnabled;
+        neutral.params.aiDenoiseStrength = source.params.aiDenoiseStrength;
+        neutral.params.aiDenoiseQuality = source.params.aiDenoiseQuality;
+        neutral.params.geometry = source.params.geometry;
+        neutral.params.lensCorrection = source.params.lensCorrection;
+        neutral.params.localMasks = source.params.localMasks;
+        neutral.params.spotHeal = source.params.spotHeal;
+        neutral.opticalDiffusion = source.opticalDiffusion;
+        neutral.filmEmulsion = source.filmEmulsion;
+        neutral.preservedWrapper = source.preservedWrapper;
+        neutral.preservedState = source.preservedState;
+        neutral.preservedSettings = source.preservedSettings;
+        neutral.preservedUnknownSlices = source.preservedUnknownSlices;
         if (!isRaster && asShotWb.has_value()) {
             neutral.params.wbTempKelvin = static_cast<float>(asShotWb->first);
             neutral.params.wbTint = static_cast<float>(asShotWb->second);
@@ -604,11 +641,12 @@ AgentApplyResult AgentParameterMapper::applyChanges(
         const QString key = normalizeFieldAlias(rawKey);
         if (key == QStringLiteral("local.masks")) continue;
         if (isRaster && candidate.lookKind == QStringLiteral("recipe") &&
+            !candidate.hasActiveRecipeOverlay() &&
             key.startsWith(QStringLiteral("color.white_balance."))) {
             clamped.append(key);
             continue;
         }
-        applySingleAgentField(key, rawChanges.value(rawKey), candidate, catalog, diff, proto, isRaster, windowId, clamped);
+        applySingleAgentField(key, rawChanges.value(rawKey), candidate, catalog, diff, proto, isRaster, asShotWb, windowId, clamped);
         applied.append(key);
     }
 

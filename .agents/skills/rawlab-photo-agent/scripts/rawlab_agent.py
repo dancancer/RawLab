@@ -42,12 +42,13 @@ from agent_discovery import (  # noqa: E402
 from agent_png_bsh import analyze_png, decode_png, parse_sample_arg  # noqa: E402
 from agent_serializers import (  # noqa: E402
     atomic_write_bytes,
+    recipe_schema_version,
     to_edit_json,
     to_mac_photo_edit_state,
     to_preset_values,
     to_sync_adjustments,
 )
-from agent_spec_norm import _has_v25_features, norm_from_edit_recipe, normalize_spec  # noqa: E402
+from agent_spec_norm import norm_from_edit_recipe, normalize_spec, use_pre_v5_start  # noqa: E402
 
 __all__ = [
     "AgentError", "CATALOG_PATH", "SKILL_ROOT", "analyze_png", "atomic_write_bytes",
@@ -71,10 +72,30 @@ def _norm_from_args(args: argparse.Namespace, catalog: dict[str, Any], look_dirs
     return normalize_spec({}, input_path, look_dirs, catalog)
 
 
-def _select_schema_version(norm: dict[str, Any], cap_info: dict[str, Any]) -> int:
-    if int(cap_info.get("max_edit_schema_version") or 0) >= 25 and _has_v25_features(norm):
-        return 25
-    return 7 if norm["is_x3f"] else 5
+def _compile_recipe(norm: dict[str, Any], cli_path: str, cap_info: dict[str, Any], work_dir: str, **output: Any) -> dict[str, Any]:
+    if "wavelet" not in norm["stated"] and not ((cap_info["raw"] or {}).get("optional_features") or {}).get("wavelet_denoise"):
+        norm["denoise"]["wavelet"]["enabled"] = False
+
+    def compiled() -> dict[str, Any]:
+        allow_v25 = int(cap_info.get("max_edit_schema_version") or 0) >= 25
+        return to_edit_json(norm, schema_version=recipe_schema_version(norm, allow_v25), **output)
+
+    doc = compiled()
+    if "processing_version" in norm["stated"]:
+        return doc
+    # Capabilities do not list SDR processing versions, so ask the CLI itself.
+    probe = Path(work_dir) / "probe.json"
+    probe.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    if run_cli_json(cli_path, ["--recipe", str(probe), "--print-recipe", "--json"], allow_error=True).get("ok"):
+        return doc
+    use_pre_v5_start(norm)
+    return compiled()
+
+
+def _use_start_of_direct_json_writer(norm: dict[str, Any], cli_path: str | None, cap_info: dict[str, Any], command: str) -> None:
+    # A CLI without the native store command belongs to an app that cannot read version 5 records.
+    if cli_path and command not in cap_info["commands"] and "processing_version" not in norm["stated"]:
+        use_pre_v5_start(norm)
 
 
 def _run_native_analyze(
@@ -112,7 +133,7 @@ def cmd_doctor(args: argparse.Namespace) -> dict[str, Any]:
             "output_formats": caps.get("output_formats"),
         } if caps else None,
         "look_dirs": [str(d) for d in look_dirs], "discovered_lut_files_count": len(discovered_luts),
-        "master_recipes_count": len(catalog["master_recipes"]), "fuji_looks_count": len(catalog["fuji_flog2_looks"]),
+        "master_recipes_count": sum(1 for r in catalog["master_recipes"] if not r.get("retired")), "fuji_looks_count": len(catalog["fuji_flog2_looks"]),
         "bundled_looks_count": len(catalog["bundled_looks"]), "hdr_looks_count": len(catalog.get("hdr_looks", [])),
         "data_dir": str(data_dir), "presets_file_exists": (data_dir / "Presets" / "presets.json").is_file(),
         "edits_file_exists": (data_dir / "Edits" / "edits.json").is_file(), "edits_db_exists": (data_dir / "Edits" / "edits.db").is_file(),
@@ -144,7 +165,7 @@ def cmd_diagnose(args: argparse.Namespace) -> dict[str, Any]:
             with open(args.recipe, "r", encoding="utf-8") as fh:
                 recipe_doc = json.load(fh)
         else:
-            recipe_doc = to_edit_json(norm, output_path=os.path.join(recipe_dir, "unused.jpg"), schema_version=_select_schema_version(norm, cap_info))
+            recipe_doc = _compile_recipe(norm, cli_path, cap_info, recipe_dir, output_path=os.path.join(recipe_dir, "unused.jpg"))
         Path(recipe_path).write_text(json.dumps(recipe_doc, ensure_ascii=False, indent=2), encoding="utf-8")
         if "analyze" in cap_info["commands"]:
             payload = (_run_native_analyze(cli_path, recipe_path, sample_args, preview_out if args.preview_out else None, int(args.long_edge), args.lens_database)).get("result") or {}
@@ -182,7 +203,7 @@ def cmd_render(args: argparse.Namespace) -> dict[str, Any]:
             if args.export_out:
                 recipe_doc.setdefault("output", {}).update({"path": export_out, "format": fmt})
         else:
-            recipe_doc = to_edit_json(norm, output_path=export_out, fmt=fmt, jpeg_quality=int(args.jpeg_quality), long_edge=int(args.export_long_edge) if args.export_long_edge else None, schema_version=_select_schema_version(norm, cap_info))
+            recipe_doc = _compile_recipe(norm, cli_path, cap_info, temp_dir, output_path=export_out, fmt=fmt, jpeg_quality=int(args.jpeg_quality), long_edge=int(args.export_long_edge) if args.export_long_edge else None)
         recipe_path = os.path.abspath(args.recipe_out) if args.recipe_out else os.path.join(temp_dir, "recipe.json")
         Path(recipe_path).parent.mkdir(parents=True, exist_ok=True)
         Path(recipe_path).write_text(json.dumps(recipe_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -224,9 +245,19 @@ def cmd_sync_preset(args: argparse.Namespace) -> dict[str, Any]:
         raise AgentError("empty_name", "Preset name cannot be empty.")
     norm = _norm_from_args(args, catalog, look_dirs)
     cap_info = probe_cli_capabilities(cli_path)
+    _use_start_of_direct_json_writer(norm, cli_path, cap_info, "save_preset")
     values, notes = to_preset_values(norm, include_geometry=bool(args.include_geometry))
     if cli_path and "save_preset" in cap_info["commands"] and not getattr(args, "legacy_json_write", False):
-        req = {"data_dir": str(data_dir), "name": name, "values": values, "is_raw": bool(norm["input_type"] == "raw"), "processing_version": int(norm["processing_version"]), "overwrite": bool(args.overwrite)}
+        req = {"data_dir": str(data_dir), "name": name, "values": values, "is_raw": bool(norm["input_type"] == "raw"), "overwrite": bool(args.overwrite)}
+        if "processing_version" in norm["stated"]:
+            req["processing_version"] = int(norm["processing_version"])
+        if norm.get("master_recipe_id") and isinstance(norm.get("recipe_overlay"), dict):
+            req["recipe_context"] = {
+                "id": norm["master_recipe_id"],
+                "strength": round(norm["strength_pct"] / 100.0, 6),
+                "settings_version": int(norm.get("master_recipe_settings_version") or 6),
+                "recipe_overlay": norm["recipe_overlay"],
+            }
         with tempfile.TemporaryDirectory(prefix="rawlab_preset_") as td:
             req_path = Path(td) / "request.json"
             req_path.write_text(json.dumps(req, ensure_ascii=False), encoding="utf-8")
@@ -293,7 +324,10 @@ def cmd_sync_edit(args: argparse.Namespace) -> dict[str, Any]:
     cap_info = probe_cli_capabilities(cli_path)
     norm = _norm_from_args(args, catalog, look_dirs)
     if cli_path and "sync_photo_edit" in cap_info["commands"] and not getattr(args, "legacy_json_write", False):
-        req: dict[str, Any] = {"data_dir": str(data_dir), "photo_path": os.path.abspath(os.path.expanduser(args.photo)), "adjustments": to_sync_adjustments(norm), "is_raster": bool(norm["input_type"] == "raster"), "film_id": norm["film_id"], "master_recipe_id": None, "source_kind": getattr(args, "source_kind", None) or "agent_cli"}
+        master_id = norm.get("master_recipe_id")
+        req: dict[str, Any] = {"data_dir": str(data_dir), "photo_path": os.path.abspath(os.path.expanduser(args.photo)), "adjustments": to_sync_adjustments(norm), "is_raster": bool(norm["input_type"] == "raster"), "film_id": "" if master_id else norm["film_id"], "master_recipe_id": master_id, "source_kind": getattr(args, "source_kind", None) or "agent_cli"}
+        if norm.get("from_original") or getattr(args, "from_original", False):
+            req["from_original"] = True
         for key in ("source_note", "snapshot_session_id", "snapshot_name"):
             if getattr(args, key, None):
                 req[key] = getattr(args, key)
@@ -307,7 +341,8 @@ def cmd_sync_edit(args: argparse.Namespace) -> dict[str, Any]:
             return out
     if sys.platform != "darwin":
         raise AgentError("platform_unsupported", "Direct edits.json sync targets macOS RawLab.")
-    identity, state = _swift_identity_for_file(args.photo), to_mac_photo_edit_state(norm)
+    _use_start_of_direct_json_writer(norm, cli_path, cap_info, "sync_photo_edit")
+    identity = _swift_identity_for_file(args.photo)
     edits_dir = data_dir / "Edits"
     edits_dir.mkdir(parents=True, exist_ok=True)
     edits_file = edits_dir / "edits.json"
@@ -319,6 +354,8 @@ def cmd_sync_edit(args: argparse.Namespace) -> dict[str, Any]:
                 raise AgentError("corrupt_edits", f"Unsupported or corrupt edits.json at {edits_file}")
             records = registry["records"]
             had = identity["path"] in records
+            saved = ((records.get(identity["path"]) or {}).get("state") or {}).get("settings")
+            state = to_mac_photo_edit_state(norm, saved if isinstance(saved, dict) else None)
             records[identity["path"]] = {"identity": identity, "state": state}
             out_reg: dict[str, Any] = {"records": records, "version": 1}
             if registry.get("processingMigrations") is not None:
@@ -407,6 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
     edt_p.add_argument("--no-auto-snapshot", dest="auto_snapshot", action="store_false")
     edt_p.add_argument("--snapshot-session-id")
     edt_p.add_argument("--snapshot-name")
+    edt_p.add_argument("--from-original", action="store_true", help="Reset 5 base adjustments to photo defaults before applying recipe")
     edt_p.add_argument("--legacy-json-write", action="store_true")
     tk_p = sub.add_parser("takeover", help="Invoke live desktop window takeover IPC")
     _add_common_discovery_args(tk_p)

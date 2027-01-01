@@ -804,6 +804,35 @@ int main(int argc, char** argv) {
     checkPass(near(estimatePreviewExposureEV({},preview),0) &&
           near(estimatePreviewExposureEV(source,std::vector<float>(100,0)),0) &&
           near(estimatePreviewExposureEV(source,std::vector<float>(100,1)),0), "Missing/black/clipped preview leaves sensor baseline");
+    {
+        // 渲染出来的明暗要和内嵌预览一致，而不是曲线之前一致。
+        std::vector<float> scene(4096), camera(4096);
+        const auto rendered=[&](float ev, size_t i) { return neutralDisplayLinear(scene[i]*std::exp2(ev)); };
+        const auto median=[](std::vector<float> v) { std::sort(v.begin(),v.end()); return v[v.size()/2]; };
+        for (const float stops : {-3.0f,-1.0f,0.0f,1.5f}) {
+            for (size_t i=0;i<scene.size();++i) {
+                scene[i]=.01f*std::exp2(4.0f*static_cast<float>(i)/scene.size());
+                camera[i]=neutralDisplayLinear(scene[i]*std::exp2(stops));
+            }
+            bool matched=false;
+            const float ev=estimatePreviewDisplayExposureEV(scene,camera,&matched);
+            checkPass(matched && std::abs(ev-stops)<.02f, "Display match recovers the exposure that produced the camera preview");
+        }
+        for (size_t i=0;i<scene.size();++i) camera[i]=scene[i]*.5f;
+        const float cameraMedian=median(camera);
+        std::vector<float> before(4096), after(4096);
+        const float oldEv=estimatePreviewExposureEV(scene,camera), newEv=estimatePreviewDisplayExposureEV(scene,camera);
+        for (size_t i=0;i<scene.size();++i) { before[i]=rendered(oldEv,i); after[i]=rendered(newEv,i); }
+        checkPass(median(before)<cameraMedian*.75f && std::abs(std::log2(median(after)/cameraMedian))<std::abs(std::log2(median(before)/cameraMedian))/3,
+            "A dark photo is no longer darker than its camera preview");
+        // 大片黑、一小块亮：不能为了对齐黑的部分把亮的部分冲白。
+        for (size_t i=0;i<scene.size();++i) { scene[i]=i%10 ? .002f : .3f; camera[i]=i%10 ? .001f : .35f; }
+        checkPass(neutralDisplayLinear(.3f*std::exp2(estimatePreviewDisplayExposureEV(scene,camera)))<.5f,
+            "Lights in a night scene stay close to the camera preview");
+        checkPass(estimatePreviewDisplayExposureEV({},camera)==0 &&
+            estimatePreviewDisplayExposureEV(scene,std::vector<float>(100,0))==0 &&
+            estimatePreviewDisplayExposureEV(scene,std::vector<float>(100,1))==0, "Display match needs a usable preview");
+    }
     checkPass(loadPreviewLuminance("/missing-rawtools-exposure.raw").empty(), "Unreadable preview is optional");
     const auto dir = std::filesystem::temp_directory_path() / ("rawtools-tests-" + std::to_string(getpid()));
     std::filesystem::create_directories(dir);

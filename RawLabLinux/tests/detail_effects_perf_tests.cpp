@@ -3,6 +3,7 @@
 #include "../Bridge/DevelopController.h"
 #include "../Bridge/EditStoreBridge.h"
 #include "../Bridge/Rfb1Encoder.h"
+#include "../Bridge/Workflow/AdjustmentTransferBridge.h"
 #include "../Viewport/RawViewportItem.h"
 #include "../Workspace/WorkspaceFolderModel.h"
 #include "sony2fuji_c.h"
@@ -289,6 +290,8 @@ private slots:
         QCOMPARE(ctrl.captureSharpeningEnabled(), true);
         QCOMPARE(ctrl.captureSharpeningRadiusMode(), QStringLiteral("manual"));
         QVERIFY(std::abs(ctrl.captureSharpeningRadius() - 0.74) < 1e-4);
+        QCOMPARE(ctrl.processingVersion(), 5);
+        QCOMPARE(ctrl.waveletEnabled(), rawlab::WaveletDenoiseState::baseline(5u, false, false, false).enabled);
         QVERIFY(!ctrl.hasModifiedAdjustments());
         QVERIFY(ctrl.flushPendingSave());
         rawlab::EditStoreBridge cleanVerifyStore;
@@ -662,6 +665,219 @@ private slots:
             QVERIFY2(en != key, qPrintable(QStringLiteral("Untranslated key in en_US: %1").arg(key)));
         }
         QLocale::setDefault(QLocale::system());
+    }
+
+    void testProcessingV5WireRecipeAndPersistence() {
+        static_assert(rawlab::kDefaultProcessingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_BASIC_V5));
+        static_assert(rawlab::kUnversionedRecordProcessingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4));
+        static_assert(rawlab::kMaxProcessingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_BASIC_V5));
+        static_assert(rawlab::supportsRawFrontEndV4(4u));
+        static_assert(rawlab::supportsRawFrontEndV4(5u));
+        static_assert(!rawlab::supportsRawFrontEndV4(3u));
+
+        rawlab::SdrDevelopParams defaults{};
+        QCOMPARE(defaults.processingVersion, 5u);
+
+        // 默认版本变了，已有记录不能跟着变：没写版本号的按 4，写了的按原值。
+        const rawlab::CatalogRepository emptyCatalog;
+        const auto recordVersion = [&](const QByteArray& settingsJson) {
+            const QJsonObject record{{QStringLiteral("state"), QJsonObject{
+                {QStringLiteral("filmID"), QString()},
+                {QStringLiteral("settings"), QJsonDocument::fromJson(settingsJson).object()}}}};
+            rawlab::DarkroomState parsed{};
+            rawlab::EditStoreBridge::parseRecordJsonIntoState(record, emptyCatalog, parsed);
+            return parsed.params.processingVersion;
+        };
+        QCOMPARE(recordVersion(R"({"exposure":0.5})"), 4u);
+        QCOMPARE(recordVersion(R"({"exposure":0.5,"processing":{"family":"rawlab"}})"), 4u);
+        for (uint32_t version = 1u; version <= 5u; ++version) {
+            QCOMPARE(recordVersion(QByteArray(R"({"processing":{"family":"rawlab","version":)") +
+                                   QByteArray::number(version) + "}}"), version);
+        }
+
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dngPath = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        QVERIFY(QFileInfo::exists(dngPath));
+
+        rawlab::SdrDevelopParams v5Params{};
+        v5Params.processingVersion = 5u;
+        v5Params.captureSharpening = rawlab::CaptureSharpeningSettings::autoDefault();
+        v5Params.captureSharpening.radiusMode = rawlab::CaptureSharpeningRadiusMode::Manual;
+        v5Params.captureSharpening.radius = 0.92;
+        v5Params.rawDetail = true;
+
+        const auto snapV5 = rawlab::encodeFullSnapshot(v5Params);
+        uint32_t pv = 0u, schema = 0u;
+        QVERIFY(rfb1FindTag(snapV5, static_cast<uint16_t>(rawlab::Rfb1Tag::ProcessingVersion), &pv));
+        QCOMPARE(pv, 5u);
+        QVERIFY(rfb1FindTag(snapV5, static_cast<uint16_t>(rawlab::Rfb1Tag::SchemaVersion), &schema));
+        QCOMPARE(schema, 27u);
+
+        rawlab::DarkroomState state{};
+        state.params = v5Params;
+        rawlab::CatalogRepository catalog;
+        const QByteArray recipeUtf8 = QByteArray::fromStdString(
+            rawlab::buildSessionEditStateJson(state, catalog, false, dngPath, nullptr));
+        const QJsonObject recipeObj = QJsonDocument::fromJson(recipeUtf8).object();
+        QCOMPARE(recipeObj.value(QStringLiteral("processing")).toObject().value(QStringLiteral("version")).toInt(), 5);
+        QVERIFY(recipeObj.value(QStringLiteral("edits")).toObject().contains(QStringLiteral("capture_sharpening")));
+
+        rawlab::EditStoreBridge store;
+        store.setDataDir(tempDir.path());
+        QString err;
+        QVERIFY2(store.savePhotoEdit(dngPath, state, false, &err), qPrintable(err));
+        rawlab::DarkroomState loaded{};
+        QVERIFY(store.loadPhotoEdit(dngPath, catalog, loaded));
+        QCOMPARE(loaded.params.processingVersion, 5u);
+        QCOMPARE(loaded.params.captureSharpening.radiusMode, rawlab::CaptureSharpeningRadiusMode::Manual);
+    }
+
+    void testNewRawDefaultColorNoiseBaselineResetAndLegacyRoundtrip() {
+        const auto legacy = rawlab::WaveletDenoiseState::legacyDefault();
+        QVERIFY(!legacy.enabled);
+        QCOMPARE(legacy.luma, 0.0f);
+        QCOMPARE(legacy.chroma, 46.0f);
+        QCOMPARE(legacy.coarse, 50.0f);
+
+        const auto newRaw = rawlab::WaveletDenoiseState::newRawDefault(true);
+        QVERIFY(newRaw.enabled);
+        QCOMPARE(newRaw.luma, 0.0f);
+        QCOMPARE(newRaw.chroma, 10.0f);
+        QCOMPARE(newRaw.coarse, 0.0f);
+        QCOMPARE(rawlab::WaveletDenoiseState::newRawDefault(false), legacy);
+
+        // Version 1..4 NEVER get default wavelet denoise.
+        for (uint32_t v = 1u; v <= 4u; ++v) {
+            QCOMPARE(rawlab::WaveletDenoiseState::baseline(v, false, false, false, true), legacy);
+        }
+
+        // Version 5 ordinary SDR RAW gets (true, 0, 10, 0); raster, X3F, HDR, and unavailable builds stay off.
+        QCOMPARE(rawlab::WaveletDenoiseState::baseline(5u, false, false, false, true), newRaw);
+        QCOMPARE(rawlab::WaveletDenoiseState::baseline(5u, true, false, false, true), legacy);
+        QCOMPARE(rawlab::WaveletDenoiseState::baseline(5u, false, true, false, true), legacy);
+        QCOMPARE(rawlab::WaveletDenoiseState::baseline(5u, false, false, true, true), legacy);
+        QCOMPARE(rawlab::WaveletDenoiseState::baseline(5u, false, false, false, false), legacy);
+
+        // Neutrality follows processingVersion: untouched v5 RAW is neutral; v5 detail->OFF (false,0,46,50) is NOT neutral.
+        rawlab::DarkroomState untouchedV5{};
+        untouchedV5.params.processingVersion = 5u;
+        untouchedV5.params.waveletDenoise = newRaw;
+        QVERIFY(untouchedV5.isNeutral());
+
+        rawlab::DarkroomState v5DetailOff = untouchedV5;
+        v5DetailOff.params.waveletDenoise = legacy;
+        QVERIFY(!v5DetailOff.isNeutral());
+        v5DetailOff.params.exposureEv = 0.5f;
+        v5DetailOff.params.exposureEv = 0.0f;
+        QVERIFY(!v5DetailOff.isNeutral());
+
+        // v4 -> v5 upgrade keeps existing OFF value; switching back to v4 treats OFF as neutral.
+        rawlab::DarkroomState v4Off{};
+        v4Off.params.processingVersion = 4u;
+        v4Off.params.waveletDenoise = legacy;
+        QVERIFY(v4Off.isNeutral());
+        v4Off.params.processingVersion = 5u;
+        QCOMPARE(v4Off.params.waveletDenoise, legacy);
+        QVERIFY(!v4Off.isNeutral());
+        v4Off.params.processingVersion = 4u;
+        QVERIFY(v4Off.isNeutral());
+
+        // v5 edit store persistence writes all 4 wavelet fields even when OFF (false,0,46,50) and reopens OFF.
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dngPath = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        QVERIFY(QFileInfo::exists(dngPath));
+        rawlab::CatalogRepository catalog;
+        rawlab::EditStoreBridge store;
+        store.setDataDir(tempDir.path());
+        QString err;
+        QVERIFY2(store.savePhotoEdit(dngPath, v5DetailOff, false, &err), qPrintable(err));
+        rawlab::DarkroomState reloaded{};
+        QVERIFY(store.loadPhotoEdit(dngPath, catalog, reloaded));
+        QCOMPARE(reloaded.params.processingVersion, 5u);
+        QCOMPARE(reloaded.params.waveletDenoise, legacy);
+
+        // 按模块复制与其他四端一致：降噪总是照实带过去，包括关闭状态和默认值，JPG 和 X3F 也照写。
+        auto pasteDetail = [&](const rawlab::DarkroomState& source, rawlab::DarkroomState target, bool raster, bool x3f) {
+            QJsonObject payload;
+            rawlab::DarkroomState next{};
+            bool changed = false;
+            const QString targetName = raster ? QStringLiteral("t.jpg") : x3f ? QStringLiteral("t.x3f") : QStringLiteral("t.dng");
+            const bool ok = rawlab::AdjustmentTransferBridge::captureTransferPayload(
+                    source, catalog, false, dngPath, rawlab::TransferModuleScope::copyDefault(), payload, &err) &&
+                rawlab::AdjustmentTransferBridge::prepareAndApplyTransfer(
+                    payload, target, catalog, raster, x3f, targetName, std::nullopt, next, changed, &err);
+            if (!ok) qWarning("%s", qPrintable(err));
+            return std::make_pair(ok && changed, next.params.waveletDenoise);
+        };
+        const rawlab::WaveletDenoiseState strong{true, 40.0f, 72.0f, 100.0f};
+
+        rawlab::DarkroomState v4Source{};
+        v4Source.params.processingVersion = 4u;
+        v4Source.params.waveletDenoise = legacy;
+        rawlab::DarkroomState denoisedTarget = v4Source;
+        denoisedTarget.params.waveletDenoise = strong;
+        QCOMPARE(pasteDetail(v4Source, denoisedTarget, false, false), std::make_pair(true, legacy));
+        denoisedTarget.params.processingVersion = 5u;
+        QCOMPARE(pasteDetail(untouchedV5, denoisedTarget, false, false), std::make_pair(true, newRaw));
+        QCOMPARE(pasteDetail(v5DetailOff, denoisedTarget, false, false), std::make_pair(true, legacy));
+
+        rawlab::DarkroomState strongSource = untouchedV5;
+        strongSource.params.waveletDenoise = strong;
+        rawlab::DarkroomState jpgTarget{};
+        jpgTarget.params.rasterInput = true;
+        QCOMPARE(pasteDetail(strongSource, jpgTarget, true, false), std::make_pair(true, strong));
+        rawlab::DarkroomState x3fTarget{};
+        x3fTarget.params.x3fInput = true;
+        QCOMPARE(pasteDetail(strongSource, x3fTarget, false, true), std::make_pair(true, strong));
+    }
+
+    void testLightDenoiseDisplayPresetWireCustom() {
+        rawlab::WaveletDenoiseState wav{};
+        wav.applyPreset(QStringLiteral("light"));
+        QVERIFY(wav.enabled);
+        QCOMPARE(wav.luma, 0.0f);
+        QCOMPARE(wav.chroma, 10.0f);
+        QCOMPARE(wav.coarse, 0.0f);
+        QCOMPARE(wav.displayPresetName(), QStringLiteral("light"));
+        // Wire/serialized preset name MUST stay "custom".
+        QCOMPARE(wav.presetName(), QStringLiteral("custom"));
+
+        // Persisted edit store record and transfer payload keep preset="custom"; reload still displays "light".
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dngPath = fixturePath(QStringLiteral("bayer-demosaic.dng"));
+        QVERIFY(QFileInfo::exists(dngPath));
+        rawlab::CatalogRepository catalog;
+        rawlab::DarkroomState state{};
+        state.params.processingVersion = 4u;
+        state.params.waveletDenoise = wav;
+        rawlab::EditStoreBridge store;
+        store.setDataDir(tempDir.path());
+        QString err;
+        QVERIFY2(store.savePhotoEdit(dngPath, state, false, &err), qPrintable(err));
+        rawlab::DarkroomState reloaded{};
+        QVERIFY(store.loadPhotoEdit(dngPath, catalog, reloaded));
+        QCOMPARE(reloaded.params.waveletDenoise.presetName(), QStringLiteral("custom"));
+        QCOMPARE(reloaded.params.waveletDenoise.displayPresetName(), QStringLiteral("light"));
+
+        QJsonObject payload;
+        QVERIFY2(rawlab::AdjustmentTransferBridge::captureTransferPayload(
+            state, catalog, false, dngPath, rawlab::TransferModuleScope::copyDefault(), payload, &err), qPrintable(err));
+        QCOMPARE(payload.value(QStringLiteral("values")).toObject().value(QStringLiteral("detail.denoise.wavelet")).toObject().value(QStringLiteral("preset")).toString(),
+                 QStringLiteral("custom"));
+
+        // Tweaking any slider turns displayPresetName into "custom"; detail and clean stay unchanged.
+        auto t1 = wav; t1.luma = 1.0f; QCOMPARE(t1.displayPresetName(), QStringLiteral("custom"));
+        auto t2 = wav; t2.chroma = 11.0f; QCOMPARE(t2.displayPresetName(), QStringLiteral("custom"));
+        auto t3 = wav; t3.coarse = 1.0f; QCOMPARE(t3.displayPresetName(), QStringLiteral("custom"));
+        rawlab::WaveletDenoiseState d{}; d.applyPreset(QStringLiteral("detail"));
+        QCOMPARE(d.displayPresetName(), QStringLiteral("detail"));
+        QCOMPARE(d.presetName(), QStringLiteral("detail"));
+        rawlab::WaveletDenoiseState c{}; c.applyPreset(QStringLiteral("clean"));
+        QCOMPARE(c.displayPresetName(), QStringLiteral("clean"));
+        QCOMPARE(c.presetName(), QStringLiteral("clean"));
     }
 };
 

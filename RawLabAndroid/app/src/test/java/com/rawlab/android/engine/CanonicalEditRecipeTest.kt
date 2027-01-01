@@ -118,6 +118,7 @@ class CanonicalEditRecipeTest {
     @Test
     fun v012ExtensionsSerializeToCanonicalV17Json() {
         val settings = EditSettings(
+            exposureMode = 1,
             colorGrading = ColorGradingSettings(
                 shadows = ColorGradingWheel(200f, 30f, -10f),
                 global = ColorGradingWheel(45f, 15f, 8f),
@@ -147,6 +148,7 @@ class CanonicalEditRecipeTest {
     @Test
     fun unpinnedCurveEndpointsPromoteSchemaVersionTo17WhilePinnedStaysLegacy() {
         val pinned = EditSettings(
+            exposureMode = 1,
             curve = ToneCurveSettings(
                 mode = ToneCurveMode.CUSTOM,
                 points = listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.5, 0.6), ToneCurvePoint(1.0, 1.0)),
@@ -156,6 +158,7 @@ class CanonicalEditRecipeTest {
         assertEquals(5, JSONObject(pinned.toCanonicalRecipeJson(isRaster = true)).getInt("schema_version"))
 
         val unpinnedMaster = EditSettings(
+            exposureMode = 1,
             curve = ToneCurveSettings(
                 mode = ToneCurveMode.CUSTOM,
                 points = listOf(ToneCurvePoint(0.0, 0.2), ToneCurvePoint(1.0, 0.8)),
@@ -165,6 +168,7 @@ class CanonicalEditRecipeTest {
         assertEquals(17, JSONObject(unpinnedMaster.toCanonicalRecipeJson(isRaster = true)).getInt("schema_version"))
 
         val unpinnedChannel = EditSettings(
+            exposureMode = 1,
             curve = ToneCurveSettings(
                 channels = ToneCurveChannels(
                     red = ToneCurveShape(ToneCurveMode.CUSTOM, listOf(ToneCurvePoint(0.0, 0.1), ToneCurvePoint(1.0, 1.0))),
@@ -174,6 +178,7 @@ class CanonicalEditRecipeTest {
         assertEquals(17, JSONObject(unpinnedChannel.toCanonicalRecipeJson(isRaster = false)).getInt("schema_version"))
 
         val freeXMaster = EditSettings(
+            exposureMode = 1,
             curve = ToneCurveSettings(
                 mode = ToneCurveMode.CUSTOM,
                 points = listOf(ToneCurvePoint(0.15, 0.0), ToneCurvePoint(0.85, 1.0)),
@@ -182,6 +187,7 @@ class CanonicalEditRecipeTest {
         assertEquals(18, JSONObject(freeXMaster.toCanonicalRecipeJson(isRaster = false)).getInt("schema_version"))
         assertEquals(18, JSONObject(freeXMaster.toCanonicalRecipeJson(isRaster = true)).getInt("schema_version"))
         val freeXChannel = EditSettings(
+            exposureMode = 1,
             curve = ToneCurveSettings(
                 channels = ToneCurveChannels(
                     blue = ToneCurveShape(ToneCurveMode.CUSTOM, listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(0.9, 1.0))),
@@ -241,7 +247,7 @@ class CanonicalEditRecipeTest {
 
     @Test
     fun v014FeaturesPromoteToSchemaVersion20AndDefaultsStayLegacy() {
-        val neutralRaw = JSONObject(EditSettings().toCanonicalRecipeJson(isRaster = false))
+        val neutralRaw = JSONObject(EditSettings(exposureMode = 1).toCanonicalRecipeJson(isRaster = false))
         assertEquals(7, neutralRaw.getInt("schema_version"))
         val neutralEdits = neutralRaw.getJSONObject("edits")
         assertFalse(neutralEdits.getJSONObject("color").has("calibration"))
@@ -286,6 +292,7 @@ class CanonicalEditRecipeTest {
         val diffJson = """{"enabled":true,"family":"Shadow-Retaining Mist","preset":"Light 1/4","intensity":0.85}"""
         val filmJson = """{"enabled":true,"stock":"Portra 160","format":"120","strength":0.9}"""
         val withAnalog = EditSettings(
+            exposureMode = 1,
             opticalDiffusionJson = diffJson,
             filmEmulsionJson = filmJson,
         )
@@ -329,7 +336,7 @@ class CanonicalEditRecipeTest {
 
     @Test
     fun tiffAndWideGamutOptionsPromoteToSchema24WhileDngForcesSrgb() {
-        val base = EditSettings()
+        val base = EditSettings(exposureMode = 1)
 
         val tiffRoot = JSONObject(
             base.toCanonicalRecipeJson(
@@ -402,6 +409,7 @@ class CanonicalEditRecipeTest {
         validateWithOutputPath(tiffRoot, "out.tif")
         validateWithOutputPath(jpegProPhoto, "out.jpg")
         val v25Settings = EditSettings(
+            exposureMode = 1,
             processing = ProcessingIdentity.V4,
             inputProfile = CameraInputProfileSettings(
                 source = CameraInputProfileSource.DNG_EMBEDDED,
@@ -423,5 +431,38 @@ class CanonicalEditRecipeTest {
         assertEquals("lzw", v25Out.getString("tiff_compression"))
         assertEquals("prophoto_rgb", v25Out.getString("color_space"))
         validateWithOutputPath(v25Coexistence, "out.tif")
+    }
+
+    @Test
+    fun previewDisplayExposureModeEmitsSchema29AndTlv3WhileLegacyPreviewStaysUnchanged() {
+        val defaultRaw = EditSettings()
+        assertEquals(3, defaultRaw.exposureMode)
+        val rawRecipe = JSONObject(defaultRaw.toCanonicalRecipeJson(isRaster = false))
+        assertEquals(29, rawRecipe.getInt("schema_version"))
+        assertEquals("preview_display", rawRecipe.getJSONObject("edits").getJSONObject("exposure").getString("mode"))
+        val rawForValidation = JSONObject(rawRecipe.toString())
+        rawForValidation.getJSONObject("input").put("path", "test.dng")
+        rawForValidation.put("output", JSONObject().put("path", "out.jpg").put("format", "jpeg"))
+        CanonicalEditRecipe.validateRecipeJson(rawForValidation.toString())
+
+        val tlvState = ParamsCanonicalState.fromSdr(defaultRaw, isRaster = false)
+        val expRec = requireNotNull(tlvState.records[TlvTag.EXPOSURE_MODE])
+        val expVal = java.nio.ByteBuffer.wrap(expRec.payload).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+        assertEquals(3, expVal)
+
+        val rasterRecipe = JSONObject(defaultRaw.toCanonicalRecipeJson(isRaster = true))
+        assertEquals(5, rasterRecipe.getInt("schema_version"))
+        assertEquals("sensor", rasterRecipe.getJSONObject("edits").getJSONObject("exposure").getString("mode"))
+
+        val legacyPreview = EditSettings(exposureMode = 1)
+        val legacyRecipe = JSONObject(legacyPreview.toCanonicalRecipeJson(isRaster = false))
+        assertEquals(7, legacyRecipe.getInt("schema_version"))
+        assertEquals("preview", legacyRecipe.getJSONObject("edits").getJSONObject("exposure").getString("mode"))
+
+        assertEquals(listOf(0, 3, 2, 1), com.rawlab.android.settings.ExposureModeOrder.displayToMode.toList())
+        for (i in 0..3) {
+            val mode = com.rawlab.android.settings.ExposureModeOrder.modeForDisplayIndex(i)
+            assertEquals(i, com.rawlab.android.settings.ExposureModeOrder.displayIndexForMode(mode))
+        }
     }
 }

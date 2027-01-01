@@ -109,6 +109,9 @@ import com.rawlab.android.settings.withHDRDenoise
 import com.rawlab.android.ui.ToolIcon
 import com.rawlab.android.ui.assetBitmap
 import com.rawlab.android.looks.applyRecipe
+import com.rawlab.android.looks.applyRecipeFromOriginal
+import com.rawlab.android.looks.selectable
+import com.rawlab.android.settings.hasNonOriginalRecipeBase
 import com.rawlab.android.looks.LookBrowserCategory
 import com.rawlab.android.looks.browseLooks
 import com.rawlab.android.settings.HDRLookSettings
@@ -174,6 +177,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     val x3fInput = state.photo?.isX3f == true
     val normalX3f = x3fInput && edits.x3fMode == X3fMode.NORMAL
     val recipes = remember(context) { MasterRecipe.load(context) }
+    val selectableRecipes = remember(recipes) { recipes.selectable() }
     val bundledFilms = remember(context) { Film.all + BundledLooks.load(context) }
     var lookCategory by rememberSaveable { mutableStateOf(LookBrowserCategory.ALL) }
     var lookQuery by rememberSaveable { mutableStateOf("") }
@@ -194,7 +198,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     val groupList = rememberLazyListState()
     val parameterScroll = rememberScrollState()
     val parameterSession = listOf(state.photo?.identity, state.photo?.file?.absolutePath, tool, tool == 17 && perspective, tool == 17 && rotation,
-        quickPresetsVisible, edits.isHDREditing)
+        quickPresetsVisible, edits.isHDREditing, edits.processing.version)
     LaunchedEffect(quickPresetsVisible) { parameterScroll.scrollTo(0) }
     val displayLook = if (edits.isHDREditing) edits.hdr!!.lookSettings.name ?: stringResource(R.string.neutral_look)
     else recipes.firstOrNull { it.id == edits.recipeID }?.localizedName
@@ -386,17 +390,22 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 NumericControl(R.string.exposure, edits.exposure, if (edits.isHDREditing) -4f..4f else -5f..5f, "EV", parameterEnabled,
                     { value, dragging -> editParameter(edits.copy(exposure = value), dragging) }, { editParameter(edits.copy(exposure = 0f), false) })
                 var modeMenu by remember { mutableStateOf(false) }
-                val modes = listOf(R.string.exposure_scene, R.string.exposure_preview, R.string.exposure_sensor)
+                val modes = listOf(
+                    R.string.exposure_scene,
+                    R.string.exposure_preview,
+                    R.string.exposure_sensor,
+                    R.string.exposure_preview_legacy,
+                )
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     TextButton(onClick = { modeMenu = true }, enabled = parameterEnabled && rawInput && !normalX3f,
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant)) {
-                        Text(stringResource(modes[edits.exposureMode]), style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(modes[com.rawlab.android.settings.ExposureModeOrder.displayIndexForMode(edits.exposureMode)]), style = MaterialTheme.typography.labelMedium)
                     }
                     DropdownMenu(expanded = modeMenu, onDismissRequest = { modeMenu = false }) {
                         modes.forEachIndexed { index, title ->
                             DropdownMenuItem(text = { Text(stringResource(title)) }, onClick = {
-                                modeMenu = false; editParameter(edits.copy(exposureMode = index), false)
+                                modeMenu = false; editParameter(edits.copy(exposureMode = com.rawlab.android.settings.ExposureModeOrder.modeForDisplayIndex(index)), false)
                             })
                         }
                     }
@@ -421,43 +430,16 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 edits.isHDREditing, hslTarget = hslTarget)
             7 -> NumericControl(R.string.saturation, (edits.saturation - 1f) * 100, -100f..100f, "%", parameterEnabled,
                 { value, dragging -> editParameter(edits.copy(saturation = 1f + value / 100), dragging) }, { editParameter(edits.copy(saturation = 1f), false) })
-            8 -> {
-                if (!calibrated) Text(stringResource(R.string.wb_unavailable), Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
-                else Column {
-                    if (!rawInput && !edits.isHDREditing) {
-                        Text(
-                            stringResource(R.string.adjustment_summary_relative_white_balance),
-                            Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("wb-relative-note"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (!edits.isHDREditing) {
-                        WbProbeControls(wbProbe, parameterEnabled)
-                    }
-                    NumericControl(R.string.temperature, edits.temperature, 2000f..50000f, "K", parameterEnabled,
-                        { value, dragging ->
-                            val nextCustomWb = if (rawInput || edits.isHDREditing) true else false
-                            editParameter(edits.copy(customWb = nextCustomWb, temperature = value), dragging)
-                        },
-                        {
-                            val nextCustomWb = if (rawInput || edits.isHDREditing) edits.recipeID == null && edits.tint != neutralTint else false
-                            editParameter(edits.copy(temperature = neutralTemperature, customWb = nextCustomWb), false)
-                        }, reciprocal = true, defaultValue = neutralTemperature)
-                    NumericControl(R.string.tint, edits.tint, -150f..150f, "", parameterEnabled,
-                        { value, dragging ->
-                            val nextCustomWb = if (rawInput || edits.isHDREditing) {
-                                if (edits.recipeID == null) true else edits.customWb
-                            } else false
-                            editParameter(edits.copy(customWb = nextCustomWb, tint = value), dragging)
-                        },
-                        {
-                            val nextTint = if (edits.recipeID == null || !rawInput) neutralTint else 0f
-                            val nextCustomWb = if (rawInput || edits.isHDREditing) edits.customWb && edits.temperature != neutralTemperature else false
-                            editParameter(edits.copy(tint = nextTint, customWb = nextCustomWb), false)
-                        }, defaultValue = if (edits.recipeID == null || !rawInput) neutralTint else 0f)
-                }
-            }
+            8 -> WhiteBalanceToolControls(
+                edits = edits,
+                calibrated = calibrated,
+                rawInput = rawInput,
+                neutralTemperature = neutralTemperature,
+                neutralTint = neutralTint,
+                parameterEnabled = parameterEnabled,
+                wbProbe = wbProbe,
+                editParameter = editParameter,
+            )
             11 -> if (edits.isHDREditing) {
                 NumericControl(R.string.denoise, requireNotNull(edits.hdr).detailSettings.denoise * 100, 0f..100f, "%", parameterEnabled,
                     { value, dragging -> editParameter(edits.withHDRDenoise(value / 100), dragging) }, { resetParameter(EditorResetScope.Tool(11)) })
@@ -524,8 +506,25 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 if (ownsDraft()) onDraftEdit(edits.copy(geometry = value), dragging)
             }
             }
-            15 -> MasterRecipePicker(recipes, edits.recipeID, parameterEnabled, masterRecipePreviews) { recipe ->
-                if (recipe == null) selectFilm("neutral") else editParameter(edits.applyRecipe(recipe), false)
+            15 -> {
+                val activeSelectable = selectableRecipes.firstOrNull { it.id == edits.recipeID }
+                val shotTemp = if (rawInput) state.preview?.temperature?.takeIf { it.isFinite() } else null
+                val shotTint = if (rawInput) state.preview?.tint?.takeIf { it.isFinite() } else null
+                val canApplyFromOriginal = parameterEnabled && activeSelectable != null &&
+                    edits.hasNonOriginalRecipeBase(if (rawInput) PhotoInputKind.RAW else PhotoInputKind.RASTER, shotTemp, shotTint)
+                MasterRecipePicker(
+                    recipes = selectableRecipes,
+                    selected = edits.recipeID,
+                    enabled = parameterEnabled,
+                    previews = masterRecipePreviews,
+                    applyFromOriginalEnabled = canApplyFromOriginal,
+                    onApplyFromOriginal = {
+                        activeSelectable?.let { editParameter(edits.applyRecipeFromOriginal(it, shotTemp, shotTint, rawInput), false) }
+                    },
+                    onSelect = { recipe ->
+                        if (recipe == null) selectFilm("neutral") else editParameter(edits.applyRecipe(recipe, rawInput), false)
+                    },
+                )
             }
             18 -> NumericControl(R.string.black_point, edits.editingBlackPoint, -100f..100f, "%", parameterEnabled,
                 { value, dragging -> editParameter(edits.withEditingBlackPoint(value), dragging) }, { editParameter(edits.withEditingBlackPoint(0f), false) })
@@ -673,7 +672,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                         1 to R.string.processing_version_v1,
                         2 to R.string.processing_version_v2,
                         3 to R.string.processing_version_v3,
-                        4 to R.string.processing_version_v4,
+                        4 to R.string.processing_version_v4, 5 to R.string.processing_version_v5,
                     ).forEach { (version, labelRes) ->
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 48.dp)
@@ -735,50 +734,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
             text = { Text(stringResource(R.string.look_remove_body)) },
             confirmButton = { TextButton(onClick = { onDeleteLook(id); deleteLookId = null }) { Text(stringResource(R.string.confirm)) } },
             dismissButton = { TextButton(onClick = { deleteLookId = null }) { Text(stringResource(R.string.cancel)) } })
-    }
-}
-
-@Composable
-internal fun MasterRecipePicker(
-    recipes: List<MasterRecipe>,
-    selected: String?,
-    enabled: Boolean,
-    previews: Map<String, Bitmap> = emptyMap(),
-    onSelect: (MasterRecipe?) -> Unit,
-) {
-    val list = rememberLazyListState()
-    LazyRow(state = list, modifier = Modifier.fillMaxWidth().testTag("master-recipe-choices"),
-        contentPadding = PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(listOf<MasterRecipe?>(null) + recipes, key = { it?.id ?: "neutral" }) { recipe ->
-            Column(Modifier.width(112.dp).selectable(selected == recipe?.id, enabled = enabled,
-                role = Role.RadioButton, onClick = { onSelect(recipe) }), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    Modifier.size(64.dp)
-                        .clipToBounds()
-                        .border(1.dp, if (selected == recipe?.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val staticArtwork = recipe?.let { assetBitmap("MasterRecipeIcons/${it.id}.png", 64.dp) }
-                    val livePreview = recipe?.id?.let(previews::get)?.takeUnless { it.isRecycled }
-                    val artwork = livePreview ?: staticArtwork
-                    if (artwork != null) Image(
-                        artwork.asImageBitmap(),
-                        null,
-                        Modifier.fillMaxSize().clipToBounds().testTag("recipe-artwork-${recipe?.id}"),
-                        contentScale = ContentScale.Crop,
-                    )
-                    else Icon(AppIcons.Outlined.Layers, null, Modifier.size(32.dp), tint = if (selected == recipe?.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (selected == recipe?.id) Icon(Icons.Outlined.CheckCircle, null,
-                        Modifier.align(Alignment.TopEnd).size(20.dp).background(MaterialTheme.colorScheme.surface, CircleShape)
-                            .testTag("recipe-selected-${recipe?.id ?: "neutral"}"), tint = MaterialTheme.colorScheme.primary)
-                }
-                Text(recipe?.localizedName ?: stringResource(R.string.no_recipe), Modifier.heightIn(min = 22.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (selected == recipe?.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                Text(recipe?.localizedSubtitle ?: AppStrings.text(R.string.neutral_direct_output), Modifier.heightIn(min = 36.dp),
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
     }
 }
 

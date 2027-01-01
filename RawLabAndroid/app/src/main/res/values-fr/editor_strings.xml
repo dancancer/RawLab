@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"Le fichier de profil caméra est trop volumineux (limite de 128 Mo)."</string>
     <string name="camera_input_profile_error_triple_illuminant">"Les profils caméra à triple illuminant (DNG 1.6) ne sont pas encore pris en charge."</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"Le profil caméra utilise un illuminant d\'étalonnage non pris en charge."</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"Les profils d\'entrée caméra nécessitent la version de traitement v4."</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"Les profils d\'entrée caméra nécessitent la version de traitement v4 ou ultérieure."</string>
     <string name="camera_input_profile_error_unsupported_source">"Les profils d\'entrée caméra ne sont pas pris en charge pour cette photo (RAW standard 3 canaux uniquement)."</string>
     <string name="camera_input_profile_error_unsupported_stages">"Le profil caméra contient des étapes de traitement non prises en charge."</string>
     <string name="camera_input_profile_error_validation_failed">"La validation du profil caméra a échoué."</string>
@@ -694,8 +694,11 @@
     <string name="processing_version_v2">"Traitement v2"</string>
     <string name="processing_version_v3">"Traitement v3"</string>
     <string name="processing_version_v4">"Traitement v4"</string>
+    <string name="processing_version_v5">"Traitement v5"</string>
     <string name="raw_detail_optimization">"Optimisation des détails RAW"</string>
     <string name="raw_detail_optimization_description">"Restaure les détails perdus par l’objectif et le capteur pour rendre les zones nettes plus précises."</string>
+    <string name="recipe_apply_from_original">"Appliquer depuis l’original"</string>
+    <string name="recipe_apply_from_original_hint">"Réinitialiser Exposition, Température, Teinte, Hautes lumières et Ombres sur l’original, puis appliquer la recette actuelle"</string>
     <string name="reference_choose_external_image">"Choisir une image de référence externe"</string>
     <string name="reference_exit_view">"Quitter la vue de référence"</string>
     <string name="reference_external_with_name">"Référence externe · %1$s"</string>
@@ -911,6 +914,7 @@
     <string name="transfer_no_history">"Aucun historique de modification."</string>
     <string name="transfer_notice_ignored_post_rgb">"Réduction du bruit RVB post-rendu ignorée"</string>
     <string name="transfer_notice_ignored_raw_denoise">"Réduction du bruit RAW héritée (FBDD) ignorée"</string>
+    <string name="transfer_notice_ignored_relative_wb">"Balance des blancs relative (non-RAW) ignorée"</string>
     <string name="transfer_notice_processing_version">"Version de traitement différente de la source ; la version de traitement de la photo actuelle est conservée"</string>
     <string name="transfer_paste">"Coller les réglages"</string>
     <string name="transfer_preflight">"Vérifier les photos"</string>
@@ -971,6 +975,7 @@
     <string name="xmp_route_to_presets_button">"Importer dans Mes préréglages…"</string>
     <string name="xmp_skipped_adaptive_proprietary">"Les paramètres Adobe adaptatifs ou propriétaires ne peuvent pas être mappés et ont été ignorés."</string>
     <string name="xmp_skipped_camera_profile">"Les profils d\'appareil Adobe reposent sur un rendu propriétaire et ne sont pas mappés par RawLab."</string>
+    <string name="xmp_skipped_conflicting_relative_wb">"Décalages relatifs de balance des blancs ignorés car une balance des blancs RAW en température est également présente."</string>
     <string name="xmp_skipped_geometry_or_denoise">"Les réglages géométriques tels que le recadrage et la perspective ne sont pas transférés avec les préréglages XMP."</string>
     <string name="xmp_skipped_incomplete_wb">"Métadonnées de balance des blancs incomplètes ; impossible d\'établir une balance en Kelvin."</string>
     <string name="xmp_skipped_invalid_value">"Valeur invalide ou hors limites ; ignorée."</string>

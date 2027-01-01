@@ -153,7 +153,7 @@ extension Sony2FujiProcessor {
     ) throws -> (path: String?, include: Bool) {
         guard !isRaster,
               !settings.isHDREditing,
-              settings.processing.version == 4,
+              settings.processing.supportsRawFrontEndV4,
               let profile = settings.inputProfile,
               profile.isValid else {
             return (nil, false)

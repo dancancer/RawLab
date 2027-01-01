@@ -36,6 +36,7 @@ bool statesEffectivelyEqual(const DarkroomState& a, const DarkroomState& b, bool
            a.lookKind == b.lookKind &&
            a.lookId == b.lookId &&
            a.masterRecipeSettingsVersion == b.masterRecipeSettingsVersion &&
+           a.recipeOverlay == b.recipeOverlay &&
            a.opticalDiffusion.toJson(false) == b.opticalDiffusion.toJson(false) &&
            a.filmEmulsion.toJson(false) == b.filmEmulsion.toJson(false);
 }
@@ -64,10 +65,20 @@ void DevelopController::initWorkspaceAndWatcher() {
     workspaceModel_.loadWorkspace();
     storeWatcher_ = std::make_unique<ExternalStoreWatcher>(this);
     storeWatcher_->setDataDir(editStore_.dataDir());
-    connect(storeWatcher_.get(), &ExternalStoreWatcher::externalEditsChanged,
-            this, &DevelopController::handleExternalEditsSignal);
-    connect(storeWatcher_.get(), &ExternalStoreWatcher::externalPresetsChanged,
-            this, &DevelopController::handleExternalPresetsSignal);
+    connect(storeWatcher_.get(), &ExternalStoreWatcher::externalEditsChanged, this, [this]() {
+        if (handledSaveEpoch_ != queuedSaveEpoch_) {
+            // 等自己的保存在界面线程登记完再看磁盘。只等保存线程写完不够：结果还排在事件队列里时，
+            // lastCommittedState_ 仍是上一次的内容，自己刚写的会被当成别的程序改的。
+            deferredExternalEditsCheck_ = true;
+            return;
+        }
+        evaluateExternalEditsChange();
+    });
+    connect(storeWatcher_.get(), &ExternalStoreWatcher::externalPresetsChanged, this, [this]() {
+        catalog_.reload();
+        if (workflow_) workflow_->reloadPresets();
+        emit catalogChanged();
+    });
     syncFolderViewFieldsFromWorkspace();
 }
 
@@ -189,12 +200,6 @@ void DevelopController::toggleWorkspaceFolderExpanded(const QString& dirPath) {
     emit folderChanged();
 }
 
-void DevelopController::scanDirectoryEntries(const QString& dirPath) {
-    (void)workspaceModel_.selectFolder(dirPath);
-    syncFolderViewFieldsFromWorkspace();
-    emit folderChanged();
-}
-
 void DevelopController::syncParentFolderForFile(const QString& filePath) {
     const QFileInfo info(filePath);
     if (!info.exists() || !info.isFile()) {
@@ -237,22 +242,6 @@ void DevelopController::setAutoSaveTimerEnabled(bool enabled) {
     }
 }
 
-void DevelopController::handleExternalEditsSignal() {
-    if (handledSaveEpoch_ != queuedSaveEpoch_) {
-        // 等自己的保存在界面线程登记完再看磁盘。只等保存线程写完不够：结果还排在事件队列里时，
-        // lastCommittedState_ 仍是上一次的内容，自己刚写的会被当成别的程序改的。
-        deferredExternalEditsCheck_ = true;
-        return;
-    }
-    evaluateExternalEditsChange();
-}
-
-void DevelopController::handleExternalPresetsSignal() {
-    catalog_.reload();
-    if (workflow_) workflow_->reloadPresets();
-    emit catalogChanged();
-}
-
 void DevelopController::evaluateExternalEditsChange() {
     deferredExternalEditsCheck_ = false;
     if (workspaceModel_.refreshEditedState()) {
@@ -273,6 +262,7 @@ void DevelopController::evaluateExternalEditsChange() {
             diskState.params.captureSharpening = openBaselineCaptureSharpening_;
             diskState.params.rawDetail = openBaselineCaptureSharpening_.enabled;
         }
+        diskState.params.waveletDenoise = WaveletDenoiseState::baseline(diskState.params.processingVersion, isRasterPhoto_, isX3fPhoto_, false);
         if (!isRasterPhoto_ && hasAsShotWb_) {
             diskState.params.wbTempKelvin = asShotTempKelvin_;
             diskState.params.wbTint = asShotTint_;
@@ -282,7 +272,7 @@ void DevelopController::evaluateExternalEditsChange() {
         diskState.params.dropAiForNormalX3f();
         if (!isRasterPhoto_ && hasAsShotWb_ &&
             diskState.params.wbMode == 0u &&
-            diskState.lookKind != QStringLiteral("recipe")) {
+            !(diskState.lookKind == QStringLiteral("recipe") && !diskState.hasActiveRecipeOverlay())) {
             diskState.params.wbTempKelvin = asShotTempKelvin_;
             diskState.params.wbTint = asShotTint_;
         }
@@ -382,7 +372,8 @@ void DevelopController::acceptExternalReload() {
     if (loaded) {
         onDisk.params.x3fInput = isX3fPhoto_;
         onDisk.params.dropAiForNormalX3f();
-        if (!isRasterPhoto_ && hasAsShotWb_ && onDisk.params.wbMode == 0u && onDisk.lookKind != QStringLiteral("recipe")) {
+        if (!isRasterPhoto_ && hasAsShotWb_ && onDisk.params.wbMode == 0u &&
+            !(onDisk.lookKind == QStringLiteral("recipe") && !onDisk.hasActiveRecipeOverlay())) {
             onDisk.params.wbTempKelvin = asShotTempKelvin_;
             onDisk.params.wbTint = asShotTint_;
         }

@@ -614,7 +614,8 @@ struct AdjustmentDock: View {
         if tool == .toneCurve {
             let source = model.sourceRevision
             let hdr = model.settings.isHDREditing
-            let toneCurveSpec = AdjustmentParameter.toneCurve.spec(for: model.settings)
+            let isRaw = model.file.map { !RenderEngine.isRasterInput($0) } ?? true
+            let toneCurveSpec = AdjustmentParameter.toneCurve.spec(for: model.settings, isRaw: isRaw)
             MacToneCurveControls(settings: Binding(get: { model.settings.editingCurveSettings }, set: { model.promoteActiveAdjustmentTool(.toneCurve); model.settings.editingCurveSettings = $0 }),
                 legacy: Binding(get: { toneCurveSpec.displayValue(AdjustmentParameter.toneCurve.value(from: model.settings)) },
                                 set: { model.promoteActiveAdjustmentTool(.toneCurve); model.settings.set(.toneCurve, to: toneCurveSpec.modelValue($0)) }),
@@ -752,7 +753,7 @@ struct AdjustmentDock: View {
         let isRaster = model.file.map(RenderEngine.isRasterInput) == true
         let isRaw = !isRaster && !model.settings.isHDREditing
         let isCalibratedRaw = !isRaw || model.settings.asShotWhiteBalance != nil
-        let rasterRecipeLocked = isRaster && !model.settings.isHDREditing && model.settings.masterRecipeID != nil
+        let rasterRecipeLocked = isRaster && !model.settings.isHDREditing && model.settings.hasLegacyRecipeTint
         return VStack(spacing: 4) {
             if model.settings.isHDREditing || isRaster {
                 Text(L10n.text("相对白平衡")).font(.caption).foregroundStyle(.secondary)
@@ -816,15 +817,17 @@ struct AdjustmentDock: View {
     }
 
     private func parameterRow(_ parameter: AdjustmentParameter, title: String? = nil, showsTicks: Bool = false) -> some View {
-        AdjustmentRow(parameter: parameter, value: Binding(
+        let isRaster = model.file.map(RenderEngine.isRasterInput) == true
+        let activeSpec = parameter.spec(for: model.settings, isRaw: !isRaster)
+        return AdjustmentRow(parameter: parameter, value: Binding(
             get: { parameter.value(from: model.settings) },
             set: { newValue in
                 if let tool = Self.tool(for: parameter) {
                     model.promoteActiveAdjustmentTool(tool)
                 }
-                if parameter.isWhiteBalance, model.file.map(RenderEngine.isRasterInput) == true, !model.settings.isHDREditing {
+                if parameter.isWhiteBalance, isRaster, !model.settings.isHDREditing {
                     guard newValue.isFinite else { return }
-                    let range = parameter.spec(for: model.settings).range
+                    let range = parameter.spec(for: model.settings, isRaw: false).range
                     let clamped = min(max(newValue, range.lowerBound), range.upperBound)
                     if parameter == .temperature { model.settings.temperature = clamped }
                     else if parameter == .tint { model.settings.tint = clamped }
@@ -835,10 +838,10 @@ struct AdjustmentDock: View {
                     model.settings.set(parameter, to: newValue)
                 }
             }
-        ), showsTicks: showsTicks, specOverride: parameter.spec(for: model.settings), onEditingChanged: model.setInteracting,
+        ), showsTicks: showsTicks, specOverride: activeSpec, onEditingChanged: model.setInteracting,
         onAuto: parameter == .exposure ? model.autoExposure : nil,
         autoBusy: model.autoExposing, compact: true, titleOverride: title)
-        .id("\(parameter.rawValue).\(resetVersion)")
+        .id("\(parameter.rawValue).\(resetVersion).\(model.settings.processing.version)")
         .disabled(model.result == nil)
     }
 

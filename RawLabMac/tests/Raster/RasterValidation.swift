@@ -117,7 +117,8 @@ func expectCLIFailure(_ cli: URL, recipe: URL, _ label: String) throws {
     try check(process.terminationStatus != 0, "\(label): CLI rejects the protected alias")
 }
 
-func inspectRasterRecipe(_ data: Data, input: URL, label: String, expectedSchemaVersion: Int = 5) throws -> [String: Any] {
+func inspectRasterRecipe(_ data: Data, input: URL, label: String, expectedSchemaVersion: Int = 5,
+                         expectedWhiteBalanceMode: String = "none") throws -> [String: Any] {
     guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
         throw fail("\(label): agent recipe is not an object")
     }
@@ -133,8 +134,8 @@ func inspectRasterRecipe(_ data: Data, input: URL, label: String, expectedSchema
     let edits = try dictionary(root["edits"], "edits")
     let exposure = try dictionary(edits["exposure"], "edits.exposure")
     let wb = try dictionary(edits["white_balance"], "edits.white_balance")
-    try check(exposure["mode"] as? String == "sensor" && wb["mode"] as? String == "none",
-              "\(label): raster recipe uses sensor exposure identity and no WB")
+    try check(exposure["mode"] as? String == "sensor" && wb["mode"] as? String == expectedWhiteBalanceMode,
+              "\(label): raster recipe uses sensor exposure identity and \(expectedWhiteBalanceMode) WB")
     _ = try dictionary(edits["tone"], "edits.tone")
     _ = try dictionary(edits["detail"], "edits.detail")
     _ = try dictionary(edits["hsl"], "edits.hsl")

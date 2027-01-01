@@ -10,16 +10,18 @@
 #include "backends/gpu/common/photo_color_grading_shader.h"
 #include "backends/gpu/common/photo_tone_curve_shader.h"
 #include "backends/gpu/common/photo_color_science_shader.h"
+#include "backends/gpu/common/local_masks/photo_display_v5_shader.h"
 #include "backends/gpu/common/photo_gamut_shader.h"
 #include "backends/gpu/common/photo_spot_heal_shader.h"
 #include "backends/gpu/common/photo_local_masks_shader.h"
 #include "backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
+#include "backends/gpu/common/local_masks/photo_resize_v5_shader.h"
 
 namespace sony2fuji {
 inline const std::string kPhotoComputeShader = std::string(R"glsl(#version 310 es
 precision highp float;
 precision highp int;
-)glsl") + toneControlsShader("vec3") + colorGradingShader("vec3") + toneCurveShader("vec3") + photoLogShader(ShaderDialect::Glsl) + colorScienceShader(ShaderDialect::Glsl) + photoGamutShader(ShaderDialect::Glsl) + R"glsl(
+)glsl") + toneControlsShader("vec3", ShaderDialect::Glsl) + colorGradingShader("vec3") + toneCurveShader("vec3") + photoLogShader(ShaderDialect::Glsl) + colorScienceShader(ShaderDialect::Glsl) + photoGamutShader(ShaderDialect::Glsl) + displayV5ExposureShader(ShaderDialect::Glsl) + R"glsl(
 layout(local_size_x = 128) in;
 layout(std430, binding = 0) readonly buffer Source { float src[]; };
 layout(std430, binding = 1) writeonly buffer Destination { float dst[]; };
@@ -43,6 +45,10 @@ uniform int lutSize;
 uniform mat3 toSrgb;
 uniform mat3 toFGamut;
 uniform vec3 exposureWB;
+uniform int displayV5ExpActive;
+uniform vec3 displayV5MatRow0;
+uniform vec3 displayV5MatRow1;
+uniform vec3 displayV5MatRow2;
 uniform float strength;
 uniform vec3 domainMin;
 uniform vec3 domainMax;
@@ -72,6 +78,11 @@ uniform vec4 hslHue[2];
 uniform vec4 hslSaturation[2];
 uniform vec4 hslLightness[2];
 uniform int basicV3;
+uniform vec3 contrastV5;
+uniform vec3 basicToneV5S;
+uniform vec4 basicToneV5H;
+uniform vec4 vibranceV5A;
+uniform vec4 vibranceV5B;
 uniform int basicToneActive;
 uniform uvec2 basicFieldSize;
 uniform vec4 basicTone;
@@ -258,10 +269,14 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         return targetGamut != 0u ? glConvertDisplaySrgbToTarget(inputColor, targetGamut) : inputColor;
     }
     if (evalPhase != 2 && evalPhase != 3 && evalPhase != 5) {
-        vec3 linear = csApplyCalibration((toSrgb * inputColor) * exposureWB);
+        vec3 sceneColor = toSrgb * inputColor;
+        vec3 linear = csApplyCalibration(displayV5ExpActive != 0
+            ? dv5ApplyDisplayV5ExpWb(sceneColor, displayV5MatRow0, displayV5MatRow1, displayV5MatRow2)
+            : (sceneColor * exposureWB));
         if (basicToneActive != 0) {
             vec2 si = sampleBasicToneField(coord, coordSize);
-            linear *= tcBasicToneV3Gain(tcLuminance(linear), si.x, si.y, basicTone.x, basicTone.y);
+            linear = contrastV5.x != 0.0 ? tcApplyBasicToneV5(linear, si.x, si.y, basicToneV5S.x, basicToneV5S.y, basicToneV5S.z, basicToneV5H.x, basicToneV5H.y, basicToneV5H.z, basicToneV5H.w, curveFlags.z != 0u)
+                : (linear * tcBasicToneV3Gain(tcLuminance(linear), si.x, si.y, basicTone.x, basicTone.y));
         }
         if (evalPhase == 1) return linear;
         inputColor = linear;
@@ -342,7 +357,9 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
     pixel.r = customToneCurve(pixel.r, int(curveCounts.y), 32);
     pixel.g = customToneCurve(pixel.g, int(curveCounts.z), 64);
     pixel.b = customToneCurve(pixel.b, int(curveCounts.w), 96);
-    if (basicV3 != 0 && tone.x != 1.0) {
+    if (contrastV5.x != 0.0 && tone.x != 1.0) {
+        pixel = tcBasicContrastV5Color(pixel, contrastV5.y, contrastV5.z, targetGamut);
+    } else if (basicV3 != 0 && tone.x != 1.0) {
         pixel = vec3(tcBasicContrastV3(pixel.r, tone.x - 1.0), tcBasicContrastV3(pixel.g, tone.x - 1.0), tcBasicContrastV3(pixel.b, tone.x - 1.0));
     }
     if ((basicV3 == 0 && tone.x != 1.0) || tone.y != 1.0) {
@@ -350,7 +367,9 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         float luminance = dot(pixel, lumaC);
         pixel = vec3(luminance) + (pixel - luminance) * tone.y;
     }
-    vec3 vibranced = basicV3 != 0 ? tcBasicVibranceV3(pixel, toneControls.z) : tcVibrance(pixel, toneControls.z);
+    vec3 vibranced = contrastV5.x != 0.0
+        ? tcBasicVibranceV5(pixel, toneControls.z, vibranceV5A, vibranceV5B, targetGamut)
+        : (basicV3 != 0 ? tcBasicVibranceV3(pixel, toneControls.z) : tcVibrance(pixel, toneControls.z));
     vec3 colored = csApplySelectiveColor(csApplyPointColor(applyHsl(vibranced)));
     return cgApply(colored,
         colorGrading[0].xyz, colorGrading[0].w,
@@ -359,7 +378,12 @@ vec3 evaluate(vec3 inputColor, uvec2 coord, uvec2 coordSize) {
         colorGrading[3].xyz, colorGrading[3].w,
         colorGradingMix.x, colorGradingMix.y);
 }
+)glsl" + photoResizeV5ShaderBody("", "vec3", "", "",
+        "readPixel(uvec2(uint(clamp(ix, 0, int(srcW) - 1)), uint(clamp(iy, 0, int(srcH) - 1))))") + R"glsl(
 vec3 resizeLinear(uvec2 xy) {
+    if (contrastV5.x != 0.0 && (destinationSize.x < sourceSize.x || destinationSize.y < sourceSize.y)) {
+        return resizeAreaV5(xy.x, xy.y, sourceSize.x, sourceSize.y, destinationSize.x, destinationSize.y);
+    }
     vec2 scale = vec2(destinationSize.x == 1u ? 0.0 : float(sourceSize.x - 1u) / float(destinationSize.x - 1u),
         destinationSize.y == 1u ? 0.0 : float(sourceSize.y - 1u) / float(destinationSize.y - 1u));
     vec2 p = min(vec2(xy) * scale, vec2(sourceSize - 1u));
@@ -468,6 +492,7 @@ float spReadWeight(uint idx) {
     return lane == 0u ? wv.x : (lane == 1u ? wv.y : (lane == 2u ? wv.z : wv.w));
 }
 
+#define SP_V5_UNIFIED 1
 #define SP_FN
 #define SP_V3 vec3
 #define SP_V3C(x, y, z) vec3((x), (y), (z))
@@ -527,6 +552,7 @@ void main() {
     vec3 outCol;
     uint st = bandInfo.w;
     if (st == 0u) outCol = spDefringePixel(x, y);
+    else if (st == 9u || ((st == 1u || st == 2u) && (spFlags.x & 2u) != 0u)) outCol = spBasicV5PostPixel(x, y, st);
     else if (st == 1u) outCol = spDehazePixel(x, y);
     else if (st == 2u) outCol = spClarityPixel(x, y);
     else if (st == 3u) outCol = spTextureBlurHPixel(x, y);
@@ -564,10 +590,14 @@ float bfPixelLogLuma(uint x, uint y) {
     uint w = bfDims.x;
     uint off = (y * w + x) * 3u;
     vec3 p = vec3(srcPixels[off], srcPixels[off + 1u], srcPixels[off + 2u]);
-    if (bfFlags.z != 0u) {
+    if ((bfFlags.z & 1u) != 0u) {
         p = vec3(dot(bfRow0.xyz, p), dot(bfRow1.xyz, p), dot(bfRow2.xyz, p)) * bfWb.xyz;
     }
     float lum = p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y);
+    if ((bfFlags.z & 2u) != 0u) {
+        float safeY = (lum > 0.0 && lum <= 3.4e38) ? lum : 0.0;
+        return safeY <= 0.0 ? -20.81518939 : (safeY <= 1.0 ? clamp(0.666666667 * log2(max((4.420054201 * safeY * 0.994556582) / (1.0 - safeY * 0.994556582), 1e-20)), -20.81518939, 6.43830728) : (log2(safeY) + 6.43830728));
+    }
     float safe = (abs(lum) <= 3.4e38) ? max(lum, 1e-7) : 1e-7;
     return log2(safe / 0.1845);
 }
@@ -640,7 +670,7 @@ void main() {
         float meanI = sumI * inv;
         float meanII = sumII * inv;
         float variance = max(0.0, meanII - meanI * meanI);
-        float slope = variance / (variance + 0.25);
+        float slope = variance / (variance + bfRow0.w);
         float intercept = meanI * (1.0 - slope);
         fieldA[gid * 2u] = slope;
         fieldA[gid * 2u + 1u] = intercept;
@@ -686,7 +716,7 @@ void main() {
 }
 )glsl";
 
-inline const char* kPhotoAtmoShader = R"glsl(#version 310 es
+inline const std::string kPhotoAtmoShader = std::string(R"glsl(#version 310 es
 precision highp float;
 precision highp int;
 layout(local_size_x = 128) in;
@@ -698,8 +728,8 @@ layout(std430, binding = 3) buffer AtmoBuf3 { uint buf3[]; };
 
 layout(std140, binding = 0) uniform AtmoParams {
     uvec4 atDims;     // srcW, srcH, aw, ah
-    uvec4 atCfg;      // radius, stage, versionV3, topCount
-    uvec4 atExtra;    // airOffset, clearCount, pad0, pad1
+    uvec4 atCfg;      // radius, stage, versionFlags(bit0=v3, bit1=v5, bit2=max), topCount
+    uvec4 atExtra;    // airOffset, clearCount, targetGamut, pad1
     vec4 atScalars;   // eps, minTrans, pad0, pad1
 };
 
@@ -707,20 +737,10 @@ shared uint gsHist[2048];
 shared vec4 gsAirAbove[128];
 shared vec4 gsAirEq[128];
 
-float atSrgbDecode(float c) {
-    float x = clamp(c, 0.0, 1.0);
-    return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
-}
-
-float atLuma(vec3 p) {
-    return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y);
-}
-
-float atSmooth(float x) {
-    float t = clamp(x, 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
+float atSrgbDecode(float c) { float x = clamp(c, 0.0, 1.0); return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4); }
+float atLuma(vec3 p) { return p.y + 0.2126 * (p.x - p.y) + 0.0722 * (p.z - p.y); }
+float atSmooth(float x) { float t = clamp(x, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+)glsl") + photoAtmoV5ProPhotoShader("", "vec3", "vec3") + photoAtmoClarityV5HelpersShader("", "vec3", "vec3") + photoAtmoTexV5HelpersShader("", "vec3", "vec3") + R"glsl(
 void main() {
     uint gid = gl_GlobalInvocationID.x;
     uint lid = gl_LocalInvocationID.x;
@@ -732,34 +752,29 @@ void main() {
     // Stage 0: downsample src (buf0) -> Analysis vec4(r,g,b,luma) (buf1) + minRGB (buf2)
     if (stage == 0u) {
         if (gid >= plane) return;
-        uint srcW = atDims.x;
-        uint srcH = atDims.y;
-        uint x = gid % aw;
-        uint y = gid / aw;
-        float sx = float(srcW) / float(aw);
-        float sy = float(srcH) / float(ah);
-        float invArea = 1.0 / (sx * sy);
-        float left = float(x) * sx;
-        float right = float(x + 1u) * sx;
-        float top = float(y) * sy;
-        float bottom = float(y + 1u) * sy;
-        int iy0 = int(floor(top));
-        int iy1 = min(int(srcH), int(ceil(bottom)));
-        int ix0 = int(floor(left));
-        int ix1 = min(int(srcW), int(ceil(right)));
-        vec3 sum = vec3(0.0);
+        uint srcW = atDims.x, srcH = atDims.y, x = gid % aw, y = gid / aw;
+        float sx = float(srcW) / float(aw), sy = float(srcH) / float(ah), invArea = 1.0 / (sx * sy);
+        float left = float(x) * sx, right = float(x + 1u) * sx, top = float(y) * sy, bottom = float(y + 1u) * sy;
+        int iy0 = int(floor(top)), iy1 = min(int(srcH), int(ceil(bottom))), ix0 = int(floor(left)), ix1 = min(int(srcW), int(ceil(right)));
+        bool isClV5 = (atCfg.z & 4u) != 0u;
+        vec3 sum = vec3(0.0); float accL = 0.0, accE = 0.0;
         for (int iy = iy0; iy < iy1; ++iy) {
-            float wy = min(bottom, float(iy + 1)) - max(top, float(iy));
-            uint rowBase = uint(iy) * srcW;
+            float wy = min(bottom, float(iy + 1)) - max(top, float(iy)); uint rowBase = uint(iy) * srcW;
             for (int ix = ix0; ix < ix1; ++ix) {
-                float wx = min(right, float(ix + 1)) - max(left, float(ix));
-                uint off = (rowBase + uint(ix)) * 3u;
-                vec3 p = vec3(atSrgbDecode(buf0[off]), atSrgbDecode(buf0[off + 1u]), atSrgbDecode(buf0[off + 2u]));
-                sum += p * (wx * wy);
+                float w = (min(right, float(ix + 1)) - max(left, float(ix))) * wy; uint off = (rowBase + uint(ix)) * 3u;
+                vec3 px = vec3(buf0[off], buf0[off + 1u], buf0[off + 2u]);
+                if (isClV5) { float yv = atmoClarityV5Luma(vec3(atmoTexV5Decode(px.x), atmoTexV5Decode(px.y), atmoTexV5Decode(px.z)), atExtra.z); accL += w * atmoClarityV5LogL(yv); accE += w * atmoEncodeSrgb(clamp(yv, 0.0, 1.0)); }
+                else sum += vec3(atSrgbDecode(px.x), atSrgbDecode(px.y), atSrgbDecode(px.z)) * w;
             }
         }
-        vec3 lin = sum * invArea;
-        uint outOff = gid * 4u;
+        if (isClV5) { buf1[gid] = accL * invArea; buf1[plane + gid] = accE * invArea; return; }
+        vec3 lin = sum * invArea; uint outOff = gid * 4u;
+        if ((atCfg.z & 2u) != 0u) {
+            vec3 pp = atmoToEncodedProPhoto(lin, atExtra.z);
+            buf1[outOff] = pp.x; buf1[outOff + 1u] = pp.y; buf1[outOff + 2u] = pp.z;
+            buf1[outOff + 3u] = 0.288 * pp.x + 0.712 * pp.y;
+            buf2[gid] = min(pp.x, min(pp.y, pp.z)); return;
+        }
         buf1[outOff] = lin.x;
         buf1[outOff + 1u] = lin.y;
         buf1[outOff + 2u] = lin.z;
@@ -768,35 +783,27 @@ void main() {
         return;
     }
 
-    // Stage 1: minH (buf2 -> buf3 as floatBits)
+    // Stage 1: minH/maxH (buf2 -> buf3 as floatBits)
     if (stage == 1u) {
         if (gid >= plane) return;
-        uint x = gid % aw;
-        uint y = gid / aw;
-        int r = int(atCfg.x);
-        int startX = max(0, int(x) - r);
-        int endX = min(int(aw) - 1, int(x) + r);
+        uint x = gid % aw, y = gid / aw;
+        int r = int(atCfg.x), startX = max(0, int(x) - r), endX = min(int(aw) - 1, int(x) + r);
         uint rowBase = y * aw;
         float mv = buf2[rowBase + uint(startX)];
-        for (int ix = startX + 1; ix <= endX; ++ix) {
-            mv = min(mv, buf2[rowBase + uint(ix)]);
-        }
+        bool isMax = (atCfg.z & 4u) != 0u;
+        for (int ix = startX + 1; ix <= endX; ++ix) mv = isMax ? max(mv, buf2[rowBase + uint(ix)]) : min(mv, buf2[rowBase + uint(ix)]);
         buf3[gid] = floatBitsToUint(mv);
         return;
     }
 
-    // Stage 2: minV (buf3 as floatBits -> buf2)
+    // Stage 2: minV/maxV (buf3 as floatBits -> buf2)
     if (stage == 2u) {
         if (gid >= plane) return;
-        uint x = gid % aw;
-        uint y = gid / aw;
-        int r = int(atCfg.x);
-        int startY = max(0, int(y) - r);
-        int endY = min(int(ah) - 1, int(y) + r);
+        uint x = gid % aw, y = gid / aw;
+        int r = int(atCfg.x), startY = max(0, int(y) - r), endY = min(int(ah) - 1, int(y) + r);
         float mv = uintBitsToFloat(buf3[uint(startY) * aw + x]);
-        for (int iy = startY + 1; iy <= endY; ++iy) {
-            mv = min(mv, uintBitsToFloat(buf3[uint(iy) * aw + x]));
-        }
+        bool isMax = (atCfg.z & 4u) != 0u;
+        for (int iy = startY + 1; iy <= endY; ++iy) mv = isMax ? max(mv, uintBitsToFloat(buf3[uint(iy) * aw + x])) : min(mv, uintBitsToFloat(buf3[uint(iy) * aw + x]));
         buf2[gid] = mv;
         return;
     }
@@ -863,7 +870,7 @@ void main() {
                 uint idx = gsHist[0];
                 vec3 air = vec3(buf1[idx * 4u], buf1[idx * 4u + 1u], buf1[idx * 4u + 2u]);
                 float gray = atLuma(air);
-                vec3 airlight = clamp(vec3(0.85 * gray) + 0.15 * air, vec3(0.1), vec3(0.95));
+                vec3 airlight = ((atCfg.z & 2u) != 0u) ? max(air, vec3(0.05)) : clamp(vec3(0.85 * gray) + 0.15 * air, vec3(0.1), vec3(0.95));
                 uint ao = atExtra.x;
                 buf3[ao] = floatBitsToUint(airlight.x);
                 buf3[ao + 1u] = floatBitsToUint(airlight.y);
@@ -887,12 +894,15 @@ void main() {
         barrier();
         int threshBin = int(gsHist[0]);
         barrier();
-        float lo = max(0.0, (float(threshBin) - 0.5) / 2047.0);
+        // Version 5 only, older versions keep their pixels. Start one bin lower: an edge rounded above the values
+        // in its bin would leave a flat bright picture with no pixel to take the airlight from.
+        bool isV5 = (atCfg.z & 2u) != 0u;
+        float lo = max(0.0, (float(isV5 ? max(threshBin, 1) - 1 : threshBin) - 0.5) / 2047.0);
         float hi = min(1.0, (float(threshBin) + 0.5) / 2047.0);
         float threshVal = lo;
         uint needEqFinal = 0u;
         for (int it = 0; it < 20; ++it) {
-            float mid = 0.5 * (lo + hi);
+            float mid = (isV5 && it == 19) ? lo : 0.5 * (lo + hi);
             uint cg = 0u;
             uint ce = 0u;
             for (uint i = lid; i < plane; i += 128u) {
@@ -960,9 +970,11 @@ void main() {
             vec4 totEq = gsAirEq[0];
             float needEq = max(0.0, float(topCount) - totAbove.w);
             float eqScale = totEq.w > 0.0 ? min(1.0, needEq / totEq.w) : 0.0;
-            vec3 air = (totAbove.xyz + totEq.xyz * eqScale) / float(topCount);
+            // Near black the search can end just below many equal values; average over all of them then.
+            float airCount = isV5 ? max(float(topCount), totAbove.w) : float(topCount);
+            vec3 air = (totAbove.xyz + totEq.xyz * eqScale) / airCount;
             float gray = atLuma(air);
-            vec3 airlight = clamp(vec3(0.85 * gray) + 0.15 * air, vec3(0.1), vec3(0.95));
+            vec3 airlight = ((atCfg.z & 2u) != 0u) ? max(air, vec3(0.05)) : clamp(vec3(0.85 * gray) + 0.15 * air, vec3(0.1), vec3(0.95));
             uint ao = atExtra.x;
             buf3[ao] = floatBitsToUint(airlight.x);
             buf3[ao + 1u] = floatBitsToUint(airlight.y);
@@ -996,7 +1008,7 @@ void main() {
         for (int ix = startX; ix <= endX; ++ix) {
             uint idx = rowBase + uint(ix);
             float I = buf1[idx * 4u + 3u];
-            float P = clamp(1.0 - 0.85 * buf2[idx], minTrans, 1.0);
+            float P = ((atCfg.z & 2u) != 0u) ? buf2[idx] : clamp(1.0 - 0.85 * buf2[idx], minTrans, 1.0);
             sum += vec4(I, I * I, P, I * P);
         }
         vec4 m = sum / float(endX - startX + 1);
@@ -1174,6 +1186,7 @@ void main() {
         buf3[plane + gid] = floatBitsToUint(res);
         return;
     }
+)glsl" + photoTextureV5GlesAtmoStages() + R"glsl(
 }
 )glsl";
 
@@ -2750,6 +2763,7 @@ layout(std430, binding = 1) writeonly buffer LmDst { float lmDst[]; };
 layout(std430, binding = 2) buffer LmDesc { uint lmDesc[]; };
 layout(std430, binding = 3) readonly buffer LmAux { float lmAux[]; };
 layout(std430, binding = 4) buffer LmPrefix { float lmPrefix[]; };
+layout(std430, binding = 5) readonly buffer LmBasicField { float lmBasicField[]; };
 layout(std140, binding = 0) uniform LocalMaskCb {
     uvec4 lmDims;     // width, height, layerIndex, passMode
     uvec4 lmDispatch; // blurKind, blurRadius, totalPoints, baseIndex
@@ -2757,16 +2771,12 @@ layout(std140, binding = 0) uniform LocalMaskCb {
 };
 
 vec3 lmLoadSrc(int x, int y, uint w, uint h) {
-    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
-    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
-    uint idx = (cy * w + cx) * 3u;
-    return vec3(lmSrc[idx], lmSrc[idx + 1u], lmSrc[idx + 2u]);
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1)), cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    uint idx = (cy * w + cx) * 3u; return vec3(lmSrc[idx], lmSrc[idx + 1u], lmSrc[idx + 2u]);
 }
 vec3 lmLoadAux(int x, int y, uint w, uint h) {
-    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
-    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
-    uint idx = (cy * w + cx) * 3u;
-    return vec3(lmAux[idx], lmAux[idx + 1u], lmAux[idx + 2u]);
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1)), cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    uint idx = (cy * w + cx) * 3u; return vec3(lmAux[idx], lmAux[idx + 1u], lmAux[idx + 2u]);
 }
 
 #define LM_FN
@@ -2784,7 +2794,11 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_SRC_LOAD(ix, iy) lmLoadSrc((ix), (iy), lmDims.x, lmDims.y)
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
 #define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
-)glsl") + photoLocalMasksShaderBody() + R"glsl(
+#define LM_BASIC_FIELD_SI(idx) vec2(lmBasicField[(idx) * 2u], lmBasicField[(idx) * 2u + 1u])
+#define LM_SAVED_WEIGHT_LOAD(idx) lmPrefix[(idx)]
+)glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl, false) + R"glsl(
+#undef LM_SAVED_WEIGHT_LOAD
+#undef LM_BASIC_FIELD_SI
 #undef LM_FN
 #undef LM_V2
 #undef LM_V3
@@ -2815,10 +2829,9 @@ void main() {
     if (gid >= count) return;
     int x = int(gid % lmDims.x), y = int(gid / lmDims.x);
     vec3 outCol = vec3(0.0);
-    if (passMode == 0u) outCol = lmNonSpatialLayerPixel(x, y, lmDims.x, lmDims.y, lmDims.z);
-    else if (passMode == 1u) outCol = lmPrepSrgbPixel(x, y, lmDims.z);
-    else if (passMode == 4u) outCol = lmDenoise5x5Pixel(x, y, lmDims.z);
-    else outCol = lmSpatialBlendPixel(x, y, lmDims.x, lmDims.y, lmDims.z);
+    if (passMode == 4u) outCol = lmDenoise5x5Pixel(x, y, lmDims.z);
+    else outCol = lmCombinedLayerPixel(x, y, lmDims.x, lmDims.y, lmDims.z, passMode);
+    if (passMode == 9u) { lmDst[lmDispatch.y + gid] = outCol.x; return; }
     uint outOff = gid * 3u;
     lmDst[outOff] = outCol.x; lmDst[outOff + 1u] = outCol.y; lmDst[outOff + 2u] = outCol.z;
 }
@@ -2840,16 +2853,12 @@ layout(std140, binding = 0) uniform LocalMaskCb {
 };
 
 vec3 lmLoadSrc(int x, int y, uint w, uint h) {
-    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
-    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
-    uint idx = (cy * w + cx) * 3u;
-    return vec3(lmSrc[idx], lmSrc[idx + 1u], lmSrc[idx + 2u]);
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1)), cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    uint idx = (cy * w + cx) * 3u; return vec3(lmSrc[idx], lmSrc[idx + 1u], lmSrc[idx + 2u]);
 }
 vec3 lmLoadAux(int x, int y, uint w, uint h) {
-    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1));
-    uint cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
-    uint idx = (cy * w + cx) * 3u;
-    return vec3(lmAux[idx], lmAux[idx + 1u], lmAux[idx + 2u]);
+    uint cx = uint(clamp(x, 0, int(max(w, 1u)) - 1)), cy = uint(clamp(y, 0, int(max(h, 1u)) - 1));
+    uint idx = (cy * w + cx) * 3u; return vec3(lmAux[idx], lmAux[idx + 1u], lmAux[idx + 2u]);
 }
 
 #define LM_FN
@@ -2866,10 +2875,14 @@ vec3 lmLoadAux(int x, int y, uint w, uint h) {
 #define LM_CTX_ARG
 #define LM_SRC_LOAD(ix, iy) lmLoadSrc((ix), (iy), lmDims.x, lmDims.y)
 #define LM_AUX_LOAD(ix, iy) lmLoadAux((ix), (iy), lmDims.x, lmDims.y)
-#define LM_PREFIX_LOAD(idx) 0.0
+#define LM_PREFIX_LOAD(idx) lmPrefix[(idx)]
+#define LM_BASIC_FIELD_SI(idx) vec2(0.0, 0.0)
+#define LM_SAVED_WEIGHT_LOAD(idx) 0.0
 #define LM_PREFIX_LOAD_RW(idx) lmPrefix[(idx)]
 #define LM_PREFIX_STORE_RW(idx, val) lmPrefix[(idx)] = (val)
-)glsl") + photoLocalMasksShaderBody() + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
+)glsl") + photoLocalMasksShaderBody(ShaderDialect::Glsl, true) + photoLocalMasksBrushPrefixShaderBody() + R"glsl(
+#undef LM_SAVED_WEIGHT_LOAD
+#undef LM_BASIC_FIELD_SI
 #undef LM_PREFIX_STORE_RW
 #undef LM_PREFIX_LOAD_RW
 #undef LM_PREFIX_LOAD
@@ -2893,7 +2906,7 @@ void main() {
     uint count = lmDims.x * lmDims.y;
     if (gid >= count) return;
     int x = int(gid % lmDims.x), y = int(gid / lmDims.x);
-    vec3 outCol = (lmDims.w == 2u) ? lmBlurHPixel(x, y, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x) : lmBlurVApplyPixel(x, y, lmDims.z, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x);
+    vec3 outCol = (lmDims.w == 2u) ? lmBlurHPixel(x, y, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x) : ((lmDims.w == 12u) ? lmCombinedLayerPixel(x, y, lmDims.x, lmDims.y, 0u, 12u) : lmBlurVApplyPixel(x, y, lmDims.z, lmDispatch.x, int(lmDispatch.y), lmBlurCfg.x));
     uint outOff = gid * 3u;
     lmDst[outOff] = outCol.x; lmDst[outOff + 1u] = outCol.y; lmDst[outOff + 2u] = outCol.z;
 }

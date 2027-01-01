@@ -65,7 +65,7 @@ RenderStatus Pipeline::finishGeometry(
     const auto transformed = applyGeometry(image, state_->geometry);
     if (transformed != ErrorCode::Success) return mapErrorCode(transformed);
     if (width != static_cast<uint32_t>(image.width) || height != static_cast<uint32_t>(image.height)) {
-        image = resizeBilinear(image, width, height);
+        image = resizeForVersion(image, width, height, params.processingVersion);
     }
     return RenderStatus::Ok;
 }

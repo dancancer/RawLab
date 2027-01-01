@@ -135,6 +135,7 @@ struct MacAgentTests {
     @MainActor
     static func runAllTests() async throws {
         try await testAgentRasterWhiteBalanceRealRender()
+        try testAgentReplaceClearsActiveV6RecipeEffectsAndKeepsUserAnalog()
         try await testUnknownLookIsNamedAsLeftOut()
         try await testAgentEditsLandOnTheirPhoto()
         try await testPhotoSwitchedWhileThePromptWaits()
@@ -275,6 +276,28 @@ struct MacAgentTests {
               "diff mode preserves signed negative threshold delta (75 - 8 = 67)")
         check(deltaClampReport.clampedOrScrubbedFields.contains("effects.bloom.threshold"),
               "diff mode still clamps genuine out-of-range threshold values (>98)")
+
+        let expSanitized = AgentV25ParameterMapper.sanitizeAndClampChanges(
+            ["light.exposure_mode": "preview_display"],
+            isHDREditing: false
+        )
+        check(expSanitized["light.exposure_mode"]?.stringValue == "preview_display",
+              "accepts preview_display exposure mode without scrubbing")
+        var agentExpSettings = Adjustments()
+        var agentExpFilm = ""
+        let initialSnap = AgentV25ParameterMapper.snapshotUIState(
+            from: agentExpSettings, filmID: agentExpFilm, activePhotoPath: nil, windowID: "w", isRaw: true
+        )
+        check((initialSnap["state_ui"]?.objectValue?["light.exposure_mode"]?.stringValue) == "preview_display",
+              "default Agent snapshot emits preview_display")
+        _ = try? AgentV25ParameterMapper.applyChanges(
+            ["light.exposure_mode": "preview"], to: &agentExpSettings, filmID: &agentExpFilm, films: []
+        )
+        check(agentExpSettings.exposureMode == .preview, "Agent applyChanges switches to legacy preview")
+        _ = try? AgentV25ParameterMapper.applyChanges(
+            ["light.exposure_mode": "preview_display"], to: &agentExpSettings, filmID: &agentExpFilm, films: []
+        )
+        check(agentExpSettings.exposureMode == .previewDisplay, "Agent applyChanges preserves preview_display")
     }
 
     static func testDarkroomSkillAndV25AdvancedMapper() throws {
@@ -1747,6 +1770,16 @@ struct MacAgentTests {
         check(settings.lensCorrection == originalLens, "replace without lens fields preserves lens correction")
         check(settings.aiDenoiseEnabled && abs(settings.aiDenoiseStrength - 65.0) < 1e-6,
               "replace preserves AI denoise settings")
+        var newRaw = Adjustments()
+        newRaw.waveletNoiseReduction = WaveletDenoiseSettings.newRawDefault(waveletAvailable: true)
+        newRaw.contrast = 1.3
+        _ = try AgentV25ParameterMapper.applyChanges(["light.exposure": 0.4], to: &newRaw, filmID: &filmID, films: [], mode: "replace", units: "ui")
+        check(newRaw.contrast == 1 && newRaw.waveletNoiseReduction == .newRawDefault(waveletAvailable: true),
+              "replace keeps the default colour noise reduction of a new RAW")
+        var picture = Adjustments()
+        picture.exposureMode = .sensor
+        _ = try AgentV25ParameterMapper.applyChanges(["light.exposure": 0.4], to: &picture, filmID: &filmID, films: [], mode: "replace", units: "ui", isRaster: true)
+        check(picture.exposureMode == .sensor, "replace keeps the exposure basis of an ordinary picture")
 
         // Named geometry field updates only that field while preserving remaining geometry, masks, and heal spots.
         _ = try AgentV25ParameterMapper.applyChanges(

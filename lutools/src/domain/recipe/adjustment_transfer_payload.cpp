@@ -338,9 +338,16 @@ Json buildHdrRecipeTransferPayload(const EditRecipe& recipe) {
     };
 }
 
+const char* waveletTransferPresetName(float luma, float chroma, float coarse) noexcept {
+    if (luma == 0.0f && chroma == 46.0f && coarse == 50.0f) return "detail";
+    if (luma == 10.0f && chroma == 72.0f && coarse == 100.0f) return "clean";
+    return "custom";
+}
+
 Json buildSdrTransferValuesJson(const EditRecipe& recipe, bool isRaw) {
     const char* expMode = recipe.exposureMode == SONY2FUJI_EXPOSURE_SCENE ? "scene"
-        : recipe.exposureMode == SONY2FUJI_EXPOSURE_SENSOR ? "sensor" : "preview";
+        : recipe.exposureMode == SONY2FUJI_EXPOSURE_SENSOR ? "sensor"
+        : recipe.exposureMode == SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY ? "preview_display" : "preview";
     Json lookRef = {{"kind", "neutral"}, {"id", nullptr}};
     if (!recipe.lookPath.empty()) {
         const auto fname = std::filesystem::u8path(recipe.lookPath).filename().u8string();
@@ -348,10 +355,8 @@ Json buildSdrTransferValuesJson(const EditRecipe& recipe, bool isRaw) {
             lookRef = {{"kind", "builtin"}, {"id", fname}};
         }
     }
-    const char* waveletPreset = "detail";
-    if (recipe.wavelet.enabled && recipe.wavelet.chroma == 72.0f && recipe.wavelet.coarse == 100.0f) {
-        waveletPreset = "clean";
-    }
+    const char* waveletPreset = waveletTransferPresetName(
+        recipe.wavelet.luma, recipe.wavelet.chroma, recipe.wavelet.coarse);
     Json values = {
         {"looks.reference", std::move(lookRef)},
         {"looks.strength", recipe.lookStrength},
@@ -546,9 +551,9 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
     appendSdrV21TransferValues(values, recipe);
 
     const int procVer = static_cast<int>(recipe.processingVersion);
-    if (procVer < 1 || procVer > 4) {
+    if (!validProcessingVersion(procVer)) {
         throw transfer::TransferError(transfer::TransferErrorReason::UnsupportedVersion,
-            "Transfer payloads support processing versions 1-4");
+            "Transfer payloads support processing versions 1-5");
     }
     Json payload = {
         {"payload_version", 1},
@@ -689,7 +694,12 @@ Json captureTransferJson(const Json& requestDoc) {
             if (!isHdr && fieldGroup(fid) == "geometry") continue;
             if (isHdr && (detail::isHdrGeometryField(fid) || !neutral.contains(fid))) continue;
             const Json cur = values.contains(fid) ? values.at(fid) : neutral.at(fid);
-            if (!detail::jsonNumbersEqual(cur, neutral.at(fid))) {
+            const bool samePreviewBaseline =
+                !isHdr && isRaw && fid == "light.exposure_mode" &&
+                cur.is_string() && neutral.at(fid).is_string() &&
+                (cur.get<std::string>() == "preview" || cur.get<std::string>() == "preview_display") &&
+                (neutral.at(fid).get<std::string>() == "preview" || neutral.at(fid).get<std::string>() == "preview_display");
+            if (!samePreviewBaseline && !detail::jsonNumbersEqual(cur, neutral.at(fid))) {
                 selected[fid] = cur;
             }
         }
@@ -715,12 +725,12 @@ Json captureTransferJson(const Json& requestDoc) {
     out.source.processingVersion = procVer;
     if (isHdr) out.source.hdrProcessingVersion = requestDoc.value("hdr_processing_version", 10);
     if (requestDoc.contains("recipe") && !requestDoc.at("recipe").is_null()) {
-        const auto& rc = requestDoc.at("recipe");
-        out.source.recipe = RecipeContext{
-            rc.at("id").get<std::string>(),
-            rc.at("strength").get<double>(),
-            static_cast<int>(rc.at("settings_version").get<int64_t>())
-        };
+        try {
+            store::validateRecipeContext(requestDoc.at("recipe"));
+            out.source.recipe = detail::parseRecipeContextFromJson(requestDoc.at("recipe"));
+        } catch (const platform::StoreError& err) {
+            throw TransferError(TransferErrorReason::InvalidPayload, err.what());
+        }
     }
     out.values = std::move(selected);
     auto readOptBool = [&](const char* k) -> bool {

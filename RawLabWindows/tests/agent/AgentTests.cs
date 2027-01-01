@@ -1048,6 +1048,17 @@ public sealed class AgentTests
             units: "ui");
         Assert.Equal(geoBeforeReplace, settings.Geometry);
 
+        // Mode replace keeps the default colour noise reduction of a new RAW and an old photo's processing version.
+        var oldPhoto = new Adjustments { Processing = ProcessingIdentity.V4, Denoise = DenoiseSettings.NewRawDefault(waveletAvailable: true) };
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["light.exposure"] = 0.25 }, oldPhoto, ref filmId, mode: "replace", units: "ui");
+        Assert.Equal(DenoiseSettings.NewRawDefault(waveletAvailable: true), oldPhoto.Denoise);
+        Assert.Equal(ProcessingIdentity.V4, oldPhoto.Processing);
+        var picture = new Adjustments { ExposureMode = 2 };
+        AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["light.exposure"] = 0.25 }, picture, ref filmId, mode: "replace", units: "ui", isRaster: true);
+        Assert.Equal(2, picture.ExposureMode);
+
         // Protocol units round-trip.
         AgentV25ParameterMapper.ApplyChanges(
             new Dictionary<string, object?>
@@ -1290,8 +1301,9 @@ public sealed class AgentTests
             var settings = new Adjustments();
             string? film = null;
             AgentV25ParameterMapper.ApplyChanges(keys.ToDictionary(k => k, k => k == "light.exposure" ? (object?)0.5 : recipe.Id), settings, ref film, films: [], mode: mode);
-            Assert.Equal(mode == "diff" ? recipe.ExposureDelta + 0.5 : 0.5, settings[Parameter.Exposure], 6);
+            Assert.Equal(0.5, settings[Parameter.Exposure], 6);
             Assert.Equal(recipe.Id, settings.MasterRecipeID);
+            Assert.Equal(RecipeOverlay.FromRecipe(recipe), settings.RecipeOverlay);
         }
     }
 
@@ -1410,14 +1422,13 @@ public sealed class AgentTests
             }
         }
 
-        // 大师配方锁定普通照片白平衡：进 leftOut，不进 applied，不改动白平衡。
-        var locked = new Adjustments();
-        locked.ApplyMasterRecipe(MasterRecipe.All[0]);
-        locked.SetRelativeWhiteBalance(6500.0, 0.0);
+        // 旧版大师配方（无 RecipeOverlay）仍锁定普通照片白平衡：进 leftOut，不进 applied，不改动白平衡。
+        var legacyLocked = Adjustments.FromSnapshot(new Adjustments().Capture() with { MasterRecipeID = MasterRecipe.All[0].Id, MasterRecipeSettingsVersion = 5 });
+        legacyLocked.SetRelativeWhiteBalance(6500.0, 0.0);
         var lockedLeftOut = new List<string>();
         var lockedApplied = AgentV25ParameterMapper.ApplyChanges(
             new Dictionary<string, object?> { ["color.white_balance.temperature_kelvin"] = 4000.0, ["color.white_balance.tint"] = 18.0, ["color.white_balance.mode"] = "camera", ["light.exposure"] = 0.2 },
-            locked, ref film, mode: "diff", units: "ui", leftOut: lockedLeftOut, isRaster: true);
+            legacyLocked, ref film, mode: "diff", units: "ui", leftOut: lockedLeftOut, isRaster: true);
         Assert.DoesNotContain("color.white_balance.temperature_kelvin", lockedApplied);
         Assert.DoesNotContain("color.white_balance.tint", lockedApplied);
         Assert.DoesNotContain("color.white_balance.mode", lockedApplied);
@@ -1425,8 +1436,22 @@ public sealed class AgentTests
         Assert.Contains("color.white_balance.tint", lockedLeftOut);
         Assert.Contains("color.white_balance.mode", lockedLeftOut);
         Assert.Contains("light.exposure", lockedApplied);
-        Assert.Equal(6500.0, locked[Parameter.Temperature], 2);
-        Assert.Equal(0.0, locked[Parameter.Tint], 2);
+        Assert.Equal(6500.0, legacyLocked[Parameter.Temperature], 2);
+        Assert.Equal(0.0, legacyLocked[Parameter.Tint], 2);
+
+        // v6 大师配方不再锁定普通照片白平衡：色温、色调正常生效并保留 RecipeOverlay。
+        var unlockedV6 = new Adjustments();
+        unlockedV6.ApplyMasterRecipe(MasterRecipe.All[0], isRaw: false);
+        var v6LeftOut = new List<string>();
+        var v6Applied = AgentV25ParameterMapper.ApplyChanges(
+            new Dictionary<string, object?> { ["color.white_balance.temperature_kelvin"] = 4800.0, ["color.white_balance.tint"] = 14.0, ["light.exposure"] = 0.2 },
+            unlockedV6, ref film, mode: "absolute", units: "ui", leftOut: v6LeftOut, isRaster: true);
+        Assert.Contains("color.white_balance.temperature_kelvin", v6Applied);
+        Assert.Contains("color.white_balance.tint", v6Applied);
+        Assert.Empty(v6LeftOut);
+        Assert.Equal(4800.0, unlockedV6[Parameter.Temperature], 2);
+        Assert.Equal(14.0, unlockedV6[Parameter.Tint], 2);
+        Assert.True(unlockedV6.IsOverlayRecipeActive);
 
         // RAW 与 HDR 保持原行为。
         var rawPhoto = new Adjustments();

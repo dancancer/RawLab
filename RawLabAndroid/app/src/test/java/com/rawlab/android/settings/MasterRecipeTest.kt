@@ -4,6 +4,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import com.rawlab.android.looks.MasterRecipe
 import com.rawlab.android.looks.applyRecipe
+import com.rawlab.android.looks.findById
+import com.rawlab.android.looks.selectable
 
 class MasterRecipeTest {
     @Test fun refinedCatalogAppliesAndPersistsEditableControls() {
@@ -41,7 +43,7 @@ class MasterRecipeTest {
         val old = SettingsCodec.decode("v3:$legacy")
         assertEquals(3, old.masterRecipeSettingsVersion); assertEquals(old.blackPoint, old.renderBlackPoint)
         assertEquals(old.curve, old.renderCurve); assertEquals(old.colorGrading, old.renderColorGrading)
-        legacy.getJSONObject("settings").put("masterRecipeSettingsVersion", 6)
+        legacy.getJSONObject("settings").put("masterRecipeSettingsVersion", 7)
         assertThrows(IllegalArgumentException::class.java) { SettingsCodec.decode("v3:$legacy") }
         val flat = ToneCurveSettings(ToneCurveMode.CUSTOM, listOf(ToneCurvePoint(0.0, 0.0),
             ToneCurvePoint(.2, .8), ToneCurvePoint(.4, .8), ToneCurvePoint(1.0, 1.0)))
@@ -93,19 +95,30 @@ class MasterRecipeTest {
         assertEquals(film.hsl, film.copy(strength = 0f).renderHsl)
     }
 
-    @Test fun bundledCatalogDecodesAllFourteenV5WhiteBoxRecipes() {
+    @Test fun bundledCatalogDecodesAllFourteenRecipesWithThirteenSelectableV6AndOneRetired() {
         val rows = org.json.JSONArray(java.io.File("../../Shared/master-recipes.json").readText())
         val recipes = (0 until rows.length()).map { MasterRecipe.decode(rows.getJSONObject(it)) }
         assertEquals(14, recipes.size)
         assertEquals(14, recipes.map { it.id }.distinct().size)
-        for (recipe in recipes) {
-            assertEquals("${recipe.id} must be v5", 5, recipe.settingsVersion)
-            assertNull("${recipe.id} v5 lutFileName must be null", recipe.lutFileName)
+        val selectable = recipes.selectable()
+        assertEquals(13, selectable.size)
+        assertFalse(selectable.any { it.id == "cinestill_800t" })
+        val retired = requireNotNull(recipes.findById("cinestill_800t"))
+        assertTrue(retired.retired)
+        assertEquals(5, retired.settingsVersion)
+        assertNull(retired.lutFileName)
+        assertEquals("cinestill_800t.cube", retired.legacyLutFileName)
+        assertNotNull(retired.legacyDefaults)
+        for (recipe in selectable) {
+            assertFalse("${recipe.id} must not be retired", recipe.retired)
+            assertEquals("${recipe.id} must be v6", 6, recipe.settingsVersion)
+            assertNull("${recipe.id} v6 lutFileName must be null", recipe.lutFileName)
             assertFalse("${recipe.id} legacyLutFileName must be non-empty", recipe.legacyLutFileName.isNullOrEmpty())
+            assertNull(recipe.lutFileNameForVersion(6))
             assertNull(recipe.lutFileNameForVersion(5))
             assertEquals(recipe.legacyLutFileName, recipe.lutFileNameForVersion(4))
             assertEquals(recipe.legacyLutFileName, recipe.legacyLutFileNameResolved())
-            assertTrue(recipe.isLookAvailable(5) { false })
+            assertTrue(recipe.isLookAvailable(6) { false })
             assertTrue(recipe.isLookAvailable(4) { it == recipe.legacyLutFileName })
             assertFalse(recipe.isLookAvailable(4) { false })
             assertNotNull("${recipe.id} should decode legacyDefaults", recipe.legacyDefaults)
@@ -119,9 +132,9 @@ class MasterRecipeTest {
         val invalidV5NonNullLut = org.json.JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText())
             .put("lutFileName", "takashi_yasui_zen.cube")
         assertThrows(IllegalArgumentException::class.java) { MasterRecipe.decode(invalidV5NonNullLut) }
-        val invalidV6 = org.json.JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText())
-            .put("settingsVersion", 6)
-        assertThrows(IllegalArgumentException::class.java) { MasterRecipe.decode(invalidV6) }
+        val invalidV7 = org.json.JSONObject(java.io.File("../../Shared/fixtures/master-recipe-v5.json").readText())
+            .put("settingsVersion", 7)
+        assertThrows(IllegalArgumentException::class.java) { MasterRecipe.decode(invalidV7) }
     }
 
     @Test fun v5FixtureAppliesPreservesVignetteAndIndependentControlsAndScalesAllV5Groups() {

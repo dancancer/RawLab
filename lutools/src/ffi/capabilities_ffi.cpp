@@ -3,6 +3,7 @@
 #include "base/cpu_executor.h"
 #include "codecs/hdr/jpeg_mpf.h"
 #include "domain/color/photo_point_color.h"
+#include "domain/effects/wavelet_denoise.h"
 #include "pipeline/sdr/gpu_capabilities.h"
 
 #include <algorithm>
@@ -197,7 +198,7 @@ const char* sony2fuji_session_x3f_error(const sony2fuji_session* handle) {
 
 sony2fuji_status sony2fuji_session_set_raw_exposure_mode(sony2fuji_session* handle, sony2fuji_raw_exposure_mode mode) {
     SessionLease lease;
-    if (!SessionLease::acquire(handle, lease) || mode < SONY2FUJI_EXPOSURE_SCENE || mode > SONY2FUJI_EXPOSURE_SENSOR) {
+    if (!SessionLease::acquire(handle, lease) || mode < SONY2FUJI_EXPOSURE_SCENE || mode > SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY) {
         return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     }
     lease.raw()->pipeline.setRawExposureMode(static_cast<sony2fuji::RawExposureMode>(mode));
@@ -291,6 +292,10 @@ sony2fuji_status sony2fuji_session_set_chroma_denoise(sony2fuji_session* handle,
     SessionLease lease;
     if (!SessionLease::acquire(handle, lease)) return SONY2FUJI_STATUS_INVALID_ARGUMENT;
     return toFfiStatus(lease.raw()->pipeline.setChromaDenoise(mode));
+}
+
+int32_t sony2fuji_wavelet_denoise_available(void) {
+    return sony2fuji::waveletDenoiseAvailable() ? 1 : 0;
 }
 
 sony2fuji_status sony2fuji_session_set_wavelet_denoise(sony2fuji_session* handle, const sony2fuji_wavelet_denoise_config* config) {
@@ -485,7 +490,8 @@ sony2fuji_status sony2fuji_gpu_query_surface_caps(
     std::memset(out_caps, 0, structSize);
     out_caps->version = SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION;
     out_caps->struct_size = structSize;
-    if (gpu_mode == static_cast<uint32_t>(SONY2FUJI_GPU_OFF)) {
+    if (sony2fuji::Pipeline::resolveEffectiveGpuMode(
+            toCoreGpuMode(static_cast<sony2fuji_gpu_mode>(gpu_mode))) == sony2fuji::GpuMode::Off) {
         return SONY2FUJI_STATUS_OK;
     }
     const auto caps = sony2fuji::queryPhotoGpuSurfaceCaps();

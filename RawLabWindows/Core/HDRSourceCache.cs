@@ -120,7 +120,7 @@ internal static class HDRSourceCache
         bool rawDetail = true,
         bool deferSdr = false, CaptureSharpeningSettings? captureSharpening = null)
     {
-        var effectiveCs = info.IsCameraRaw && !info.IsProRAW && info.CameraProcessingVersion == 4 ? CaptureSharpeningSettings.ResolveEffective(rawDetail, captureSharpening) : CaptureSharpeningSettings.Default;
+        var effectiveCs = info.IsCameraRaw && !info.IsProRAW && ProcessingIdentity.HasRawFrontEndV4(info.CameraProcessingVersion) ? CaptureSharpeningSettings.ResolveEffective(rawDetail, captureSharpening) : CaptureSharpeningSettings.Default;
         if (final)
         {
             Clear();

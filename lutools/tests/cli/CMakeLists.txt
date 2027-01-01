@@ -14,6 +14,10 @@ if(NOT IOS AND NOT ANDROID)
         if(NOT "${SONY2FUJI_TEST_RAW}" STREQUAL "")
             list(APPEND CLI_RAW_ARGS --raw "${SONY2FUJI_TEST_RAW}")
         endif()
+        set(CLI_AI_MODEL_ARGS)
+        if(NOT "${RAWLAB_DUALDN_TEST_PACKAGE}" STREQUAL "")
+            list(APPEND CLI_AI_MODEL_ARGS --ai-model-dir "${RAWLAB_DUALDN_TEST_PACKAGE}")
+        endif()
         rawlab_add_test(
             NAME geometry_cli
             COMMAND ${Python3_EXECUTABLE}
@@ -50,6 +54,7 @@ if(NOT IOS AND NOT ANDROID)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_agent_commands.py"
                 --cli $<TARGET_FILE:sony2fuji_cli>
                 ${CLI_RAW_ARGS}
+                ${CLI_AI_MODEL_ARGS}
             SKIP_RETURN_CODE 77
             LABELS cli ci_macos_arm64 ci_macos_x86_64 ci_windows
         )

@@ -74,13 +74,14 @@ class DevelopController : public QObject {
     Q_PROPERTY(double vibrance READ vibrance NOTIFY adjustmentsChanged)
     Q_PROPERTY(double saturation READ saturation NOTIFY adjustmentsChanged)
     Q_PROPERTY(int wbMode READ wbMode NOTIFY adjustmentsChanged)
-    Q_PROPERTY(double wbTempKelvin READ wbTempKelvin NOTIFY adjustmentsChanged)
-    Q_PROPERTY(double wbTint READ wbTint NOTIFY adjustmentsChanged)
+    Q_PROPERTY(QVariantMap wbDisplayState READ wbDisplayState NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool hasAsShotWb READ hasAsShotWb NOTIFY frameInfoChanged)
     Q_PROPERTY(QString lookKind READ lookKind NOTIFY adjustmentsChanged)
     Q_PROPERTY(QString lookId READ lookId NOTIFY adjustmentsChanged)
     Q_PROPERTY(double lookStrength READ lookStrength NOTIFY adjustmentsChanged)
     Q_PROPERTY(QString activeLookTitle READ activeLookTitle NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool canApplyRecipeFromOriginal READ canApplyRecipeFromOriginal NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool rasterRecipeWbLocked READ rasterRecipeWbLocked NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantList bundledLooks READ bundledLooks NOTIFY catalogChanged)
     Q_PROPERTY(QVariantList masterRecipes READ masterRecipes NOTIFY catalogChanged)
     Q_PROPERTY(bool lutAssetsAvailable READ lutAssetsAvailable NOTIFY catalogChanged)
@@ -89,6 +90,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(QVariantMap analogDiffusion READ analogDiffusion NOTIFY adjustmentsChanged)
     Q_PROPERTY(QVariantMap analogFilm READ analogFilm NOTIFY adjustmentsChanged)
     Q_PROPERTY(int processingVersion READ processingVersion NOTIFY adjustmentsChanged)
+    Q_PROPERTY(bool supportsRawFrontEndV4 READ supportsRawFrontEndV4 NOTIFY adjustmentsChanged)
     Q_PROPERTY(bool rawDetail READ rawDetail NOTIFY adjustmentsChanged)
     Q_PROPERTY(int exposureMode READ exposureMode NOTIFY adjustmentsChanged)
     Q_PROPERTY(int x3fMode READ x3fMode NOTIFY adjustmentsChanged)
@@ -273,11 +275,11 @@ public:
     int wbMode() const noexcept { return static_cast<int>(state_.params.wbMode); }
     double wbTempKelvin() const noexcept { return state_.params.wbTempKelvin; }
     double wbTint() const noexcept { return state_.params.wbTint; }
+    QVariantMap wbDisplayState() const;
     bool hasAsShotWb() const noexcept { return hasAsShotWb_; }
-    QString lookKind() const { return state_.lookKind; }
-    QString lookId() const { return state_.lookId; }
-    double lookStrength() const noexcept { return state_.params.lookStrength; }
-    QString activeLookTitle() const;
+    QString lookKind() const { return state_.lookKind; } QString lookId() const { return state_.lookId; }
+    double lookStrength() const noexcept { return state_.params.lookStrength; } QString activeLookTitle() const;
+    bool canApplyRecipeFromOriginal() const noexcept; bool rasterRecipeWbLocked() const noexcept;
     QVariantList bundledLooks() const { return catalog_.bundledLooksVariant(); }
     QVariantList masterRecipes() const { return catalog_.masterRecipesVariant(); }
     bool lutAssetsAvailable() const noexcept { return catalog_.lutAssetsAvailable(); }
@@ -286,6 +288,7 @@ public:
     QVariantMap analogDiffusion() const { return state_.opticalDiffusion.toVariantMap(); }
     QVariantMap analogFilm() const { return state_.filmEmulsion.toVariantMap(); }
     int processingVersion() const noexcept { return static_cast<int>(state_.params.processingVersion); }
+    bool supportsRawFrontEndV4() const noexcept { return rawlab::supportsRawFrontEndV4(state_.params.processingVersion); }
     bool rawDetail() const noexcept { return state_.params.rawDetail; }
     int exposureMode() const noexcept { return static_cast<int>(state_.params.exposureMode); }
     int x3fMode() const noexcept { return static_cast<int>(state_.params.x3fMode); }
@@ -347,7 +350,7 @@ public:
     int rawNoiseReduction() const noexcept { return state_.params.rawNoiseReduction; }
     int chromaDenoise() const noexcept { return state_.params.chromaDenoise; }
     bool waveletEnabled() const noexcept { return state_.params.waveletDenoise.enabled; }
-    QString waveletPreset() const { return state_.params.waveletDenoise.presetName(); }
+    QString waveletPreset() const { return state_.params.waveletDenoise.displayPresetName(); }
     double waveletLuma() const noexcept { return state_.params.waveletDenoise.luma; }
     double waveletChroma() const noexcept { return state_.params.waveletDenoise.chroma; }
     double waveletCoarse() const noexcept { return state_.params.waveletDenoise.coarse; }
@@ -446,12 +449,12 @@ public:
     Q_INVOKABLE void setVibrance(double value, bool interactive = false);
     Q_INVOKABLE void setSaturation(double value, bool interactive = false);
     Q_INVOKABLE void setWbMode(int mode);
-    Q_INVOKABLE void setWbTempKelvin(double kelvin, bool interactive = false);
-    Q_INVOKABLE void setWbTint(double tint, bool interactive = false);
-
-    Q_INVOKABLE void setNeutralLook();
-    Q_INVOKABLE void applyBundledLook(const QString& lookId);
-    Q_INVOKABLE void applyMasterRecipe(const QString& recipeId);
+    void setWbTempKelvin(double kelvin, bool interactive = false);
+    void setWbTint(double tint, bool interactive = false);
+    Q_INVOKABLE void setWbTempDisplayValue(double value, bool interactive = false);
+    Q_INVOKABLE void setWbTintDisplayValue(double value, bool interactive = false);
+    Q_INVOKABLE void setNeutralLook(); Q_INVOKABLE void applyBundledLook(const QString& lookId);
+    Q_INVOKABLE void applyMasterRecipe(const QString& recipeId); Q_INVOKABLE void applyCurrentRecipeFromOriginal();
     Q_INVOKABLE void setLookStrength(double value, bool interactive = false);
     Q_INVOKABLE void updateAnalogOpticalDiffusion(const QVariantMap& patch, bool interactive = false);
     Q_INVOKABLE void updateAnalogFilmEmulsion(const QVariantMap& patch, bool interactive = false);
@@ -667,8 +670,6 @@ private:
     bool flushPendingSaveInternal(bool emitSignals); bool refuseUnreadEditsSave(bool emitSignals);
     void initWorkspaceAndWatcher();
     void syncFolderViewFieldsFromWorkspace();
-    void handleExternalEditsSignal();
-    void handleExternalPresetsSignal();
     void evaluateExternalEditsChange();
     void applyExternalStateToEditor(const DarkroomState& diskState, bool notifySynced);
     void handleAsyncSaveCompleted(uint64_t epoch, const QString& photoPath, bool ok, bool skipped,
@@ -683,7 +684,6 @@ private:
     void syncViewportTransform();
     void recoverFromDmabufFallback();
     void syncHistogramFromFrame(const std::shared_ptr<const RenderedFrame>& frame);
-    void scanDirectoryEntries(const QString& dirPath);
     void syncParentFolderForFile(const QString& filePath);
     void clearRecipeAdjustmentsIfNeeded();
     void applyUnitSlider(float& field, double value, bool interactive, const QString& labelKey, const QString& gestureKey);

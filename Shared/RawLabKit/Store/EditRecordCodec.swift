@@ -102,9 +102,10 @@ internal enum EditRecordCodec {
         "rawNoiseReduction", "chromaNoiseReduction", "waveletNoiseReduction",
         "aiDenoiseEnabled", "aiDenoiseBlend", "aiDenoiseMode", "hdrCameraAI", "photoEffects", "hsl",
         "lensCorrection", "geometry", "localMasks", "spotHeal",
-        "supportsRawNoiseReduction", "masterRecipeID", "masterRecipeSettingsVersion",
+        "supportsRawNoiseReduction", "masterRecipeID", "masterRecipeSettingsVersion", "recipeOverlay",
         "lutID", "lutStrength", "denoise", "displayChromaDenoise",
-        "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics"
+        "cameraCalibration", "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
+        "opticalDiffusion", "filmEmulsion"
     ]
 
     static func mergingUnknownFields(from existingData: Data?, into encodedData: Data, hasIdentityWrapper: Bool) -> Data {
@@ -164,7 +165,7 @@ internal enum EditRecordCodec {
         } else if let rawData,
                   let root = (try? JSONSerialization.jsonObject(with: rawData)) as? [String: Any],
                   let settingsDict = root["settings"] as? [String: Any] {
-            if let mode = settingsDict["exposureMode"] as? Int, !(0...2).contains(mode) { throw EditPersistenceError.corruptStore }
+            if let mode = settingsDict["exposureMode"] as? Int, !(0...3).contains(mode) { throw EditPersistenceError.corruptStore }
             if let chroma = settingsDict["displayChromaDenoise"] as? Int, !(0...2).contains(chroma) { throw EditPersistenceError.corruptStore }
             if let effects = settingsDict["photoEffects"] as? [String: Any] {
                 for p in PhotoEffectParameter.allCases where (effects[p.rawValue] as? Double).map({ !$0.isFinite || !p.range.contains($0) }) == true {

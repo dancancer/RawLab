@@ -82,7 +82,9 @@ class BundledAssetBytesTests(unittest.TestCase):
         self.assertEqual(bundled_snapshot["bundled_looks"], repo_bundled)
 
         listed = catalog.list_looks(category="all")
-        self.assertEqual(listed["counts"]["master_recipe"], len(repo_master))
+        active_master = [r for r in repo_master if not r.get("retired")]
+        self.assertEqual(listed["counts"]["master_recipe"], len(active_master))
+        self.assertEqual(len(active_master), 13)
         self.assertEqual(listed["counts"]["bundled"], len(repo_bundled))
         self.assertEqual(listed["counts"]["fuji_flog2"], 16)
         self.assertEqual(listed["counts"]["hdr"], 1)

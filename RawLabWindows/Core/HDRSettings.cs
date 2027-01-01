@@ -428,8 +428,8 @@ public sealed record HDRSettings
         GeometrySettings? geometry = null)
     {
         var camera = development ?? new();
-        var clampedVersion = Math.Clamp(processingVersion, 1, 4);
-        var effectiveCs = clampedVersion == 4
+        var clampedVersion = Math.Clamp(processingVersion, 1, ProcessingIdentity.MaxSupportedVersion);
+        var effectiveCs = ProcessingIdentity.HasRawFrontEndV4(clampedVersion)
             ? CaptureSharpeningSettings.ResolveEffective(rawDetail, captureSharpening)
             : CaptureSharpeningSettings.Default;
         effectiveCs.Validate();
@@ -451,8 +451,8 @@ public sealed record HDRSettings
                 : null,
             use_ai = useAi,
             processing_version = clampedVersion,
-            raw_detail = clampedVersion == 4 && effectiveCs.IsLegacyV4SimpleOff ? "off" : null,
-            capture_sharpening = clampedVersion == 4 && effectiveCs.RequiresSchemaV27 ? effectiveCs.ToCanonicalPayloadObject() : null
+            raw_detail = ProcessingIdentity.HasRawFrontEndV4(clampedVersion) && effectiveCs.IsLegacyV4SimpleOff ? "off" : null,
+            capture_sharpening = ProcessingIdentity.HasRawFrontEndV4(clampedVersion) && effectiveCs.RequiresSchemaV27 ? effectiveCs.ToCanonicalPayloadObject() : null
         };
         if (geometry == null)
             return JsonSerializer.Serialize(new { camera_development = cameraDev }, CanonicalStateJsonOptions);

@@ -38,6 +38,7 @@ public:
     void releaseWorkspace() noexcept;
     uint64_t sourceUploadCount() const noexcept;
     uint64_t readbackCount() const noexcept;
+    uint64_t textureV5FieldBuilds() const noexcept;
     bool lastRenderResident() const noexcept;
     GpuExecutionReport lastExecutionReport() const noexcept;
     size_t sourceCacheBytes() const noexcept;
@@ -62,5 +63,8 @@ private:
 
 bool glesSupportsHardwareBufferSurface() noexcept;
 bool glesSupportsLinuxDmabufSurface() noexcept;
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+bool glesIsSoftwareRenderer() noexcept;
+#endif
 
 }

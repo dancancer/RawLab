@@ -27,11 +27,20 @@ internal static class MasterRecipeChecks
                 current.Set(Parameter.Strength, strength);
                 var manual = new Adjustments(); manual.ResolveWhiteBalance(camera);
                 manual.Set(Parameter.Strength, strength);
-                foreach (var parameter in new[] { Parameter.Exposure, Parameter.Highlights, Parameter.Shadows })
-                    manual.Set(parameter, current[parameter] * strength);
+                var overlay = current.RecipeOverlay;
+                if (overlay != null) {
+                    manual.Set(Parameter.Exposure, Math.Clamp(current[Parameter.Exposure] + overlay.Exposure * strength, -5, 5));
+                    manual.Set(Parameter.Highlights, Math.Clamp(current[Parameter.Highlights] + overlay.Highlights * strength, -1, 1));
+                    manual.Set(Parameter.Shadows, Math.Clamp(current[Parameter.Shadows] + overlay.Shadows * strength, -1, 1));
+                    if (strength != 0 && overlay.Tint != 0)
+                        manual.Set(Parameter.Tint, Math.Clamp(camera.Tint + overlay.Tint * strength, -150, 150));
+                } else {
+                    foreach (var parameter in new[] { Parameter.Exposure, Parameter.Highlights, Parameter.Shadows })
+                        manual.Set(parameter, current[parameter] * strength);
+                    if (strength != 0) manual.Set(Parameter.Tint, Math.Clamp(camera.Tint + current[Parameter.Tint] * strength, -150, 150));
+                }
                 foreach (var parameter in new[] { Parameter.Contrast, Parameter.Saturation })
                     manual.Set(parameter, 1.0 + (current[parameter] - 1.0) * strength);
-                if (strength != 0) manual.Set(Parameter.Tint, Math.Clamp(camera.Tint + current[Parameter.Tint] * strength, -150, 150));
                 manual.Hsl = current.RenderHsl;
                 manual.ToneControls = current.RenderToneControls;
                 manual.Atmosphere = current.RenderAtmosphere;
@@ -41,6 +50,8 @@ internal static class MasterRecipeChecks
                 manual.SelectiveColor = current.RenderSelectiveColor;
                 manual.FilmOptics = current.RenderFilmOptics;
                 manual.Effects = current.RenderEffects;
+                manual.OpticalDiffusionJson = current.RenderOpticalDiffusion()?.GetRawText();
+                manual.FilmEmulsionJson = current.RenderFilmEmulsion()?.GetRawText();
                 var actual = Pixels(cpu.Render(raw, current, lut, 256, statistics: false, clipping: false)!.Image);
                 var expected = Pixels(cpu.Render(raw, manual, lut, 256, statistics: false, clipping: false)!.Image);
                 Check(actual.SequenceEqual(expected), recipe.Id + " " + strength + " explicit manual parity");
@@ -54,6 +65,6 @@ internal static class MasterRecipeChecks
                 }
             }
         }
-        Console.WriteLine("PASS all fourteen Windows master recipes on actual RAW");
+        Console.WriteLine("PASS all thirteen Windows master recipes on actual RAW");
     }
 }

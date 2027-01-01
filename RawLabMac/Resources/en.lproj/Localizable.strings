@@ -183,6 +183,8 @@
 "不采集照片、预览、文件名、路径、EXIF 或 AI 内容。关闭后停止新采集，已发出的请求无法撤回。" = "Photos, previews, filenames, paths, EXIF, and AI content are not collected. Turning it off stops new collection; requests already sent cannot be withdrawn.";
 "不限" = "Unlimited";
 "专业示波器" = "Scopes";
+"东京雨夜 · 电青炽橘" = "Tokyo rainy night · electric cyan & fiery orange";
+"东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Tokyo rainy-night neon with solid high contrast, cool electric-cyan tones, and fiery orange-red lights";
 "中性" = "Neutral";
 "中性显影" = "Neutral Development";
 "中性显影与调整后对比" = "Compare Neutral Development and Edits";
@@ -227,6 +229,7 @@
 "仍需假设：%@" = "Assumptions remain: %@";
 "从侧栏移除此目录" = "Remove Folder from Sidebar";
 "从列表移除" = "Remove from list";
+"从原片套用" = "Apply from Original";
 "从照片库选择" = "Choose from photo library";
 "以下为配方逻辑值；强度为 %@。部分范围会按此强度换算。" = "These are recipe logical values; strength is %@. Some fields are scaled by this strength.";
 "以下模型各自沿用原作者的许可；其中 DualDn 仅限非商业用途，不适用 RawLab 的 GPL 许可。" = "Each model keeps its original authors’ license; DualDn is for noncommercial use only and is not covered by RawLab’s GPL license.";
@@ -245,6 +248,7 @@
 "估算文件大小" = "Estimated file size";
 "位置与尺寸" = "Position and size";
 "低" = "Low";
+"低饱和冷钢蓝基底配克制猩红点睛，硬朗反差与细密城市纹理" = "Low-saturation steel-blue base with restrained crimson accents, crisp contrast, and fine urban texture";
 "低饱和度保护" = "Low Saturation Protect";
 "作者的小红书主页" = "Author on Xiaohongshu (RED)";
 "使用 RawLab 中性显影作为基础，不代表还原了相机的标准风格。" = "Uses RawLab neutral rendering as the base. This does not reproduce the camera’s Standard style.";
@@ -270,6 +274,7 @@
 "保存结果待确认" = "Save Result Needs Confirmation";
 "保存预设" = "Save Preset";
 "保护强度" = "Protection Strength";
+"保暗黑柔物理空气柔雾与无颗粒 Gold 200 奶油暖光油画，通透粉桃肤色、清澈蓝天与清晰眼眸字迹，零颗粒" = "Shadow-retaining optical mist with grainless Gold 200 creamy warm painterly glow, translucent peach skin, clear blue skies, and sharp eyes and fine detail";
 "保留任务" = "Keep task";
 "保留当前手动草稿" = "Keep Current Manual Draft";
 "保留损坏文件并重建更新设置。重启后会检查数据，自动更新保持关闭。" = "Keep the damaged file and rebuild update settings. Data will be checked after restarting; automatic updates stay off.";
@@ -341,6 +346,7 @@
 "内置 B→S→H 影调与色彩知识库，可按场景切换流派或挂载本地 Markdown 技能文件指导调色。" = "Built-in B→S→H tone and color knowledge base. Switch scene profiles or attach a local Markdown skill file to guide grading.";
 "冲印暗房调色 (Lab)" = "Lab Print Color";
 "冷暖反差黑白" = "Warm/Cool B&W";
+"冷硬都市 · 钢蓝猩红" = "Hard urban · steel blue & crimson";
 "减去" = "Subtract";
 "减少边缘彩色条纹" = "Reduce Color Fringing";
 "几何" = "Geometry";
@@ -375,6 +381,7 @@
 "包含相机与镜头序列号" = "Include Camera & Lens Serial Numbers";
 "化学边缘锐度 (Acutance)" = "Chemical Acutance";
 "匹配内嵌预览" = "Match embedded preview";
+"匹配内嵌预览（旧版）" = "Match embedded preview (legacy)";
 "匹配照片" = "Matches Photo";
 "半径" = "Radius";
 "单张微调" = "Fine-tune photo";
@@ -434,6 +441,7 @@
 "史诗自然 · 雾气冷青" = "Epic nature · misty cool cyan";
 "同名快照已存在，请使用其他名称。" = "A snapshot with this name already exists. Use another name.";
 "同名预设已存在，请使用其他名称。" = "A preset with this name already exists. Use another name.";
+"同时包含 RAW 色温白平衡，已忽略相对白平衡增量。" = "Skipped relative white balance offsets because RAW Temperature white balance is also present.";
 "同步历史…" = "Sync history…";
 "同步所选照片" = "Sync selected photos";
 "同步调整范围" = "Adjustments to sync";
@@ -480,6 +488,7 @@
 "处理 v2" = "Processing v2";
 "处理 v3" = "Processing v3";
 "处理 v4" = "Processing v4";
+"处理 v5" = "Processing v5";
 "处理失败：%@" = "Processing failed: %@";
 "处理版本" = "Processing version";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Processing version differs from the source; the current photo's processing version is kept";
@@ -638,6 +647,7 @@
 "已忽略旧版 RAW 降噪（FBDD）" = "Legacy RAW denoise (FBDD) ignored";
 "已忽略渲染后 RGB 降噪" = "Post-render RGB denoise ignored";
 "已忽略目标不支持的普通降噪设置" = "Standard denoise settings unsupported by the target were ignored";
+"已忽略非 RAW 相对白平衡" = "Non-RAW relative white balance ignored";
 "已恢复上次调整" = "Previous Adjustments Restored";
 "已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。" = "Replaces legacy Look color rendering while active; disabling restores your previous Look.";
 "已撤销" = "Undone";
@@ -698,7 +708,6 @@
 "强制 GPU" = "Force GPU";
 "强度" = "Intensity";
 "强度为 0，其他参数会保留。" = "Intensity is 0. Other settings are retained.";
-"强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光" = "Strong light-dark contrast, deep cool-cyan shadows, restrained blacks and warm accent light";
 "当前" = "Active";
 "当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。" = "This DNG has non-identity camera calibration and does not support camera input profiles yet.";
 "当前 SDR 调整包含 HDR 暂不支持的工具。请先重置这些工具，再启用 HDR。" = "The SDR edits use tools that HDR does not support yet. Reset those tools before enabling HDR.";
@@ -768,6 +777,7 @@
 "找不到 HDR 相机配置，请重新导入。" = "The HDR camera profile is missing. Import it again.";
 "找不到对应的图像蒙版，已保留当前照片中的蒙版。" = "The referenced image mask could not be found, so the photo’s current masks were kept.";
 "找不到已导入的相机输入配置文件，请重新导入。" = "The imported camera input profile is missing. Please re-import it.";
+"把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方" = "Reset Exposure, Temperature, Tint, Highlights, and Shadows to the original photo, then apply the current recipe";
 "拆分点" = "Split Points";
 "拉直" = "Straighten";
 "拍摄参数" = "Capture Settings";
@@ -923,7 +933,6 @@
 "无配方" = "No Recipe";
 "日志体积超出云端单次上限，请使用「保存到设备」导出诊断包。" = "The log exceeds the single-upload size limit. Use Save to Device to export the diagnostic package.";
 "日系清透" = "Airy Film";
-"日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光" = "Japanese luminous skin, airy transparent blue-cyan, open shadows and soft highlights";
 "日系青空" = "Japanese Airy";
 "日系青空 · 高调日光" = "Japanese blue sky · high-key daylight";
 "旧版" = "Legacy";
@@ -1279,7 +1288,7 @@
 "相机校准" = "Camera Calibration";
 "相机白平衡（按目标照片）" = "Camera white balance (per target photo)";
 "相机输入配置" = "Camera Input Profile";
-"相机输入配置仅支持处理版本 v4。" = "Camera input profiles require Processing v4.";
+"相机输入配置仅支持处理版本 v4 及以上。" = "Camera input profiles require Processing v4 or later.";
 "相机输入配置文件内容已变更或校验失败，请重新导入。" = "The camera input profile file was modified or failed checksum verification. Please re-import it.";
 "相机输入配置缺失，当前已回退为内嵌矩阵，原编辑记录保持不变。" = "Camera input profile is missing. Rendering with the embedded matrix; your saved edit record is preserved.";
 "相机配置文件包含不支持的标准光源。" = "The camera profile uses an unsupported calibration illuminant.";
@@ -1293,6 +1302,7 @@
 "相机配置文件过大（上限 128 MB）。" = "The camera profile file is too large (128 MB limit).";
 "省略自动黑位" = "Omit automatic black rendering";
 "矢量示波器" = "Vectorscope";
+"硬朗明暗切割，克制冷青暗部与中性深黑托底，深邃青蓝天、暗橄榄绿与醇厚点睛朱红" = "Crisp light-and-shadow separation, restrained cool-cyan shadows on neutral deep blacks, deep cyan-blue skies, dark olive greens, and rich vermilion accents";
 "确定" = "OK";
 "确定删除已下载的 AI 降噪模型？" = "Remove downloaded AI denoise models?";
 "确认上传缩放预览图到云端 VLM？" = "Upload Downscaled Preview to Cloud VLM?";
@@ -1312,7 +1322,6 @@
 "空气清透 · 少女淡蓝" = "Airy clarity · soft blue";
 "立即重启安装" = "Restart and install now";
 "童话油画 · 梦幻微光" = "Fairy-tale oil painting · dreamy glow";
-"童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光" = "Fairy-tale picture-book oil painting, deep quiet shadows, enveloping warm-gold light and diffuse glow";
 "端点固定" = "Endpoints are fixed";
 "笔画：%d / %d" = "Strokes: %d / %d";
 "第三方开源声明" = "Third-Party Notices";
@@ -1341,6 +1350,7 @@
 "红原色饱和度" = "Red Primary Saturation";
 "红色" = "Reds";
 "约 ~%@" = "Approx. ~%@";
+"纯数码零颗粒清透水光肌，实黑锐利发丝眼眸、极净冷白高光、透明苏打晴蓝与清爽浅薄荷绿" = "Clean grain-free luminous skin, crisp true-black hair and eyes, pure cool-white highlights, airy soda-blue skies, and fresh light mint greens";
 "纯预览" = "Preview";
 "纹理" = "Texture";
 "纽约电影 · 戏剧光影" = "New York cinema · dramatic light";
@@ -1407,7 +1417,6 @@
 "自定义技能文件" = "Custom Skill File";
 "自由" = "Free";
 "自适应或专有 Adobe 参数无法映射，已忽略。" = "Adaptive or proprietary Adobe parameters cannot be mapped and were skipped.";
-"致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞" = "Dense urban texture, bold S-curve, saturated orange-cyan and purple-gold clash";
 "色度降噪" = "Chroma noise reduction";
 "色彩" = "Color";
 "色彩密度" = "Color Density";
@@ -1531,7 +1540,6 @@
 "负片欠曝增强" = "Negative Shadow Boost";
 "负片非对称" = "Negative Asymmetric";
 "贴着物体拖一个框，把它整个圈进去。也可以直接点物体。" = "Drag a box closely around the whole object. Or click the object.";
-"赛博朋克 · 极致反差" = "Cyberpunk · extreme contrast";
 "跟随系统" = "Follow system";
 "跳过" = "Skip";
 "跳过以上目标后重试" = "Skip Listed Photos and Retry";
@@ -1541,6 +1549,7 @@
 "软件更新" = "Software Update";
 "软件更新…" = "Software Update…";
 "轻度" = "Mild";
+"轻微" = "Light";
 "轻微提亮暗部，温和低饱和清透色调" = "Gently lift shadows with clean, softly desaturated airy tones";
 "载入照片后可用" = "Available after loading photos";
 "输入 API Key（不会写入明文配置或日志）" = "Enter API Key (never written to plaintext config or logs)";
@@ -1700,7 +1709,6 @@
 "隐私与诊断" = "Privacy & Diagnostics";
 "隐藏照片信息" = "Hide Photo Information";
 "零写入实时预览" = "Zero-Write Live Preview";
-"霓虹都市 · 冷青粉紫" = "Neon city · cool cyan and pink-purple";
 "青" = "Cyan";
 "青色" = "Cyans";
 "青色 (C)" = "Cyan (C)";
@@ -1742,7 +1750,6 @@
 "饱和度范围" = "Saturation Range";
 "饱和度阈值" = "Saturation Threshold";
 "饱和度：从灰色到彩色。" = "Saturation: from gray to color.";
-"首尔都市霓虹夜景，冷青基底与粉紫高光对撞，雨夜路面反射倒影" = "Seoul neon city nightscape, cool cyan base against pink-purple highlights and wet-road reflections";
 "首次向云端模型发送预览前将弹窗请求明确授权" = "Explicit confirmation required before first cloud preview upload";
 "高" = "High";
 "高光" = "Highlights";

@@ -22,7 +22,8 @@ static void cacheChecks() {
     for (const auto version : {ProcessingVersion::Legacy, ProcessingVersion::Legacy, ProcessingVersion::C5V2,
                                ProcessingVersion::C5V2, ProcessingVersion::BasicV3,
                                ProcessingVersion::BasicV3, ProcessingVersion::FrontEndV4,
-                               ProcessingVersion::FrontEndV4, ProcessingVersion::C5V2, ProcessingVersion::Legacy}) {
+                               ProcessingVersion::FrontEndV4, ProcessingVersion::BasicV5,
+                               ProcessingVersion::BasicV5, ProcessingVersion::C5V2, ProcessingVersion::Legacy}) {
         options.processingVersion = version;
         auto cached = processingReferenceFixture();
         auto fresh = cached;
@@ -33,13 +34,14 @@ static void cacheChecks() {
         require(applyWaveletDenoise(fresh, options) == ErrorCode::Success, "fresh filtering");
         require(std::memcmp(cached.pixels.data(), fresh.pixels.data(), fresh.pixels.size() * sizeof(RGB)) == 0,
                 "version switches equal fresh filtering");
-        if (version == ProcessingVersion::BasicV3 || version == ProcessingVersion::FrontEndV4) {
+        if (version == ProcessingVersion::BasicV3 || version == ProcessingVersion::FrontEndV4 ||
+            version == ProcessingVersion::BasicV5) {
             auto v2 = processingReferenceFixture();
             auto v2Options = options;
             v2Options.processingVersion = ProcessingVersion::C5V2;
             require(applyWaveletDenoise(v2, v2Options) == ErrorCode::Success, "v2 comparison filtering");
             require(std::memcmp(cached.pixels.data(), v2.pixels.data(), v2.pixels.size() * sizeof(RGB)) == 0,
-                    "v3 and v4 retain v2 C5 pixels");
+                    "v3, v4 and v5 retain v2 C5 pixels");
         }
         previous = version;
         first = false;
@@ -54,21 +56,45 @@ static void cacheChecks() {
 
 static void identityChecks() {
     const auto v4 = ProcessingVersion::FrontEndV4;
+    const auto v5 = ProcessingVersion::BasicV5;
     require(static_cast<int>(v4) == 4, "front end v4 identity is 4");
-    require(validProcessingVersion(ProcessingVersion(4)), "version 4 is valid");
-    require(!validProcessingVersion(ProcessingVersion(0)) && !validProcessingVersion(ProcessingVersion(5)),
-            "versions 0 and 5 stay invalid");
-    require(usesBasicV3Controls(v4) && usesBasicV3Controls(ProcessingVersion::BasicV3),
-            "v3 and v4 use basic controls v3");
+    require(static_cast<int>(v5) == 5, "basic v5 identity is 5");
+    require(validProcessingVersion(ProcessingVersion(4)) && validProcessingVersion(ProcessingVersion(5)),
+            "versions 4 and 5 are valid");
+    require(!validProcessingVersion(ProcessingVersion(0)) && !validProcessingVersion(ProcessingVersion(6)),
+            "versions 0 and 6 stay invalid");
+    require(validProcessingVersion(int64_t{1}) && validProcessingVersion(int64_t{5}) &&
+                !validProcessingVersion(int64_t{0}) && !validProcessingVersion(int64_t{6}) &&
+                !validProcessingVersion(int64_t{4294967300LL}) && !validProcessingVersion(int64_t{4294967301LL}) &&
+                !validProcessingVersion(int64_t{-4294967291LL}),
+            "int64 overload rejects 32-bit wrapped processing versions");
+    require(usesFrontEndV4(int64_t{4}) && usesFrontEndV4(int64_t{5}) && !usesFrontEndV4(int64_t{3}) &&
+                !usesFrontEndV4(int64_t{4294967300LL}) && !usesFrontEndV4(int64_t{4294967301LL}),
+            "int64 usesFrontEndV4 rejects 32-bit wrapped versions");
+    require(usesBasicV3Controls(v5) && usesBasicV3Controls(v4) && usesBasicV3Controls(ProcessingVersion::BasicV3),
+            "v3, v4 and v5 use basic controls v3 set");
     require(!usesBasicV3Controls(ProcessingVersion::Legacy) && !usesBasicV3Controls(ProcessingVersion::C5V2),
             "v1 and v2 keep their own controls");
-    require(usesC5Denoise(v4) && usesC5Denoise(ProcessingVersion::C5V2) &&
+    require(usesBasicV5Controls(v5) && !usesBasicV5Controls(v4) && !usesBasicV5Controls(ProcessingVersion::BasicV3) &&
+                !usesBasicV5Controls(ProcessingVersion::C5V2) && !usesBasicV5Controls(ProcessingVersion::Legacy),
+            "only v5 uses basic controls v5");
+    require(usesFrontEndV4(v4) && usesFrontEndV4(v5) && !usesFrontEndV4(ProcessingVersion::BasicV3) &&
+                !usesFrontEndV4(ProcessingVersion::C5V2) && !usesFrontEndV4(ProcessingVersion::Legacy),
+            "v4 and v5 share the v4 RAW front end");
+    require(usesCaptureSharpening(v4) && usesCaptureSharpening(v5) && !usesCaptureSharpening(ProcessingVersion::BasicV3),
+            "v4 and v5 enable capture sharpening");
+    require(usesSceneGamutCompression(v4) && usesSceneGamutCompression(v5) &&
+                !usesSceneGamutCompression(ProcessingVersion::BasicV3),
+            "v4 and v5 enable scene gamut compression");
+    require(usesC5Denoise(v5) && usesC5Denoise(v4) && usesC5Denoise(ProcessingVersion::C5V2) &&
                 usesC5Denoise(ProcessingVersion::BasicV3) && !usesC5Denoise(ProcessingVersion::Legacy),
-            "v2, v3 and v4 use C5");
-    require(!usesLegacySonyCrop(v4) && !usesLegacySonyCrop(ProcessingVersion::BasicV3) &&
+            "v2, v3, v4 and v5 use C5");
+    require(!usesLegacySonyCrop(v5) && !usesLegacySonyCrop(v4) && !usesLegacySonyCrop(ProcessingVersion::BasicV3) &&
                 usesLegacySonyCrop(ProcessingVersion::Legacy) && usesLegacySonyCrop(ProcessingVersion::C5V2),
-            "v4 keeps the modern Sony crop");
-    require(bayerDemosaicFor(v4) == BayerDemosaicMethod::DualAAHDVNG, "v4 selects the noise-adaptive AAHD/VNG blend");
+            "v4 and v5 keep the modern Sony crop");
+    require(bayerDemosaicFor(v4) == BayerDemosaicMethod::DualAAHDVNG &&
+                bayerDemosaicFor(v5) == BayerDemosaicMethod::DualAAHDVNG,
+            "v4 and v5 select the noise-adaptive AAHD/VNG blend");
     require(bayerDemosaicFor(ProcessingVersion::BasicV3) == BayerDemosaicMethod::VNG &&
                 bayerDemosaicFor(ProcessingVersion::C5V2) == BayerDemosaicMethod::VNG, "v2 and v3 keep VNG");
     require(bayerDemosaicFor(ProcessingVersion::Legacy) == BayerDemosaicMethod::Legacy,

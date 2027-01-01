@@ -7,6 +7,11 @@
 
 using namespace rawlab::jni;
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_rawlab_android_engine_NativeProcessor_nativeWaveletDenoiseAvailable(JNIEnv*, jclass) {
+    return sony2fuji_wavelet_denoise_available() != 0;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_rawlab_android_engine_NativeProcessor_nativeApplyParamsJson(
     JNIEnv* env, jobject, jlong id, jstring editStateJson) {

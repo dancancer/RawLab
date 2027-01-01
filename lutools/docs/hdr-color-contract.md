@@ -58,7 +58,7 @@ Mapped 1:1 from [`sony2fuji_hdr.h`](../include/sony2fuji/ffi/sony2fuji_hdr.h) an
 
 | Source | Ingress Implementation | Key Contract |
 | :--- | :--- | :--- |
-| **Bayer / Camera RAW** | `hdr_pipeline.cpp`, `CameraRawDevelopmentSpec` | Decodes with `ProcessingVersion` `1..4` (`raw_detail`, lens correction, optional WP4 DCP `camera_profile` under `v4`, optional hardware AI denoise); supports lazy SDR materialization via `sony2fuji_hdr_decode_camera_raw_lazy_json` + `sony2fuji_hdr_ensure_sdr` |
+| **Bayer / Camera RAW** | `hdr_pipeline.cpp`, `CameraRawDevelopmentSpec` | Decodes with `ProcessingVersion` `1..5` (`raw_detail`, lens correction, optional WP4 DCP `camera_profile` under `v4+`, optional hardware AI denoise); supports lazy SDR materialization via `sony2fuji_hdr_decode_camera_raw_lazy_json` + `sony2fuji_hdr_ensure_sdr` |
 | **Apple ProRAW (`Linear DNG`)** | `lutools/src/codecs/raw/proraw_source.cpp`, `hdr_image_portable.cpp` | Decodes Adobe/Apple Linear DNG (`SONY2FUJI_HDR_CONTAINER_PRORAW`) without CPU sRGB round-tripping prior to HDR plane synthesis; rejects non-ProRAW Bayer DNGs routed exclusively to ProRAW endpoints |
 | **GPU Execution** | `hdr_gpu_facade.cpp`, `backends/gpu/{metal,gles,d3d11}/*_hdr*` | Tile-banded GPU dispatch (`hdr_gpu_band_runners.h`) matching CPU output within numeric acceptance bounds (`AUTO` falls back to CPU on capability miss; `FORCE` fails explicitly) |
 

@@ -177,8 +177,8 @@ android {
         applicationId = "com.rawlab.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "0.19.2"
+        versionCode = 44
+        versionName = "0.20.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild {
@@ -264,7 +264,12 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/domain/color/color_converter.cpp"),
         File(repoRoot, "lutools/src/domain/color/photo_color.cpp"),
         File(repoRoot, "lutools/src/domain/tone/photo_tone_controls.cpp"),
+        File(repoRoot, "lutools/src/domain/tone/photo_basic_controls_v3.cpp"),
+        File(repoRoot, "lutools/src/domain/tone/photo_display_v5_exposure.cpp"),
         File(repoRoot, "lutools/src/domain/effects/photo_atmosphere.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/photo_dehaze_v5.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/photo_clarity_v5.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/photo_texture_v5.cpp"),
         File(repoRoot, "lutools/src/domain/color/photo_color_grading.cpp"),
         File(repoRoot, "lutools/src/domain/color/photo_calibration.cpp"),
         File(repoRoot, "lutools/src/domain/color/photo_point_color.cpp"),
@@ -273,6 +278,7 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/domain/effects/photo_sharpen_v2.cpp"),
         File(repoRoot, "lutools/src/domain/effects/photo_defringe.cpp"),
         File(repoRoot, "lutools/src/domain/effects/photo_local_masks.cpp"),
+        File(repoRoot, "lutools/src/domain/effects/photo_local_masks_models.cpp"),
         File(repoRoot, "lutools/src/domain/effects/photo_local_masks_brush_cache.cpp"),
         File(repoRoot, "lutools/src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp"),
         File(repoRoot, "lutools/src/domain/effects/photo_spot_heal.cpp"),
@@ -280,6 +286,7 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/domain/effects/photo_effects.cpp"),
         File(repoRoot, "lutools/src/domain/tone/photo_tone_curve.cpp"),
         File(repoRoot, "lutools/src/domain/recipe/capture_sharpening_recipe.cpp"),
+        File(repoRoot, "lutools/src/domain/recipe/master_recipe_overlay.cpp"),
         File(repoRoot, "lutools/src/domain/recipe/params_binary_tlv.cpp"),
         File(repoRoot, "lutools/src/domain/recipe/edit_recipe_json.cpp"),
         File(repoRoot, "lutools/src/domain/recipe/edit_recipe_params_convert.cpp"),

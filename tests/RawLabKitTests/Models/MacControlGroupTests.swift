@@ -4,7 +4,7 @@ import XCTest
 @testable import RawLabNativeTypes
 
 final class MacControlGroupTests: XCTestCase {
-    private let rawContext = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "neutral", analogAvailable: true)
+    private let rawContext = MacEditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, neutralFilmID: "neutral", analogAvailable: true)
 
     private func state(_ settings: Adjustments = Adjustments()) -> MacPhotoEditState {
         MacPhotoEditState(settings: settings, filmID: "neutral", masterRecipeID: settings.masterRecipeID)
@@ -114,7 +114,7 @@ final class MacControlGroupTests: XCTestCase {
         expected = source; expected.resetEffect(.vignetteAmount)
         XCTAssertTrue(vignette.settings == expected, "Vignette tool resets auxiliary fields while retaining grain")
         let denoise = try candidate(.tool(.denoise), state(source))
-        expected = source; expected.rawNoiseReduction = 0; expected.chromaNoiseReduction = 0; expected.waveletNoiseReduction = WaveletDenoiseSettings()
+        expected = source; expected.rawNoiseReduction = 0; expected.chromaNoiseReduction = 0; expected.waveletNoiseReduction = Adjustments.newRaw.waveletNoiseReduction
         XCTAssertTrue(denoise.settings == expected && denoise.settings.sharpening == 0.15, "Disabled denoise tool reset clears the complete object and preserves sharpening")
         XCTAssertTrue(MacEditorAdjustmentRules.prepareReset(scope: .tool(.recipe), snapshot: state(source), context: rawContext) == .unchanged, "Unselected recipe reset is NoChange")
         source.strength = 0.2
@@ -237,7 +237,7 @@ final class MacControlGroupTests: XCTestCase {
     func testEditorGroups() throws {
         XCTAssertTrue(EditorAdjustmentGroup.allCases.map(\.rawValue) == ["looks", "light", "color", "effects", "detail", "geometry", "hdrRendition"],
               "Editor group IDs are stable and independent of the old eight groups")
-        let neutral = state()
+        let neutral = state(.newRaw)
         XCTAssertTrue(EditorAdjustmentGroup.allCases.allSatisfy {
             !MacEditorAdjustmentRules.isModified(scope: .group($0), snapshot: neutral, context: rawContext)
         }, "Neutral RAW settings have no group markers")
@@ -264,7 +264,7 @@ final class MacControlGroupTests: XCTestCase {
         expected = source; expected.settings.geometry = nil; expected.settings.lensCorrection = nil
         XCTAssertTrue(geometry == expected, "Geometry reset includes the complete lens object")
         let detail = try candidate(.group(.detail), source)
-        expected = source; expected.settings.waveletNoiseReduction = WaveletDenoiseSettings()
+        expected = source; expected.settings.waveletNoiseReduction = Adjustments.newRaw.waveletNoiseReduction
         XCTAssertTrue(detail == expected, "Detail reset removes disabled custom denoise without touching other groups")
         let effects = try candidate(.group(.effects), source)
         expected = source; expected.settings.photoEffects = nil
@@ -311,10 +311,12 @@ final class MacControlGroupTests: XCTestCase {
     }
 
     func testRecipeReset() throws {
+        let fixtureV5URL = RawLabKitTestSupport.repoRoot.appendingPathComponent("Shared/fixtures/master-recipe-v5.json")
+        let v5Recipe = try JSONDecoder().decode(MasterRecipe.self, from: Data(contentsOf: fixtureV5URL))
         for strength in [0.0, 0.5, 1.0, 2.0] {
             var settings = Adjustments()
             settings.resolveWhiteBalance(WhiteBalance(temperature: 5300, tint: 8.2))
-            settings.applyMasterRecipe(.hamadaDaylightV2)
+            settings.applyMasterRecipe(v5Recipe)
             settings.hsl = MacHSLPrecision.setting(65.3, axis: .hue, channel: 0, in: settings.hslSettings)
             settings.strength = strength
             var source = state(settings); source.filmID = "recipe-film"
@@ -335,7 +337,7 @@ final class MacControlGroupTests: XCTestCase {
             XCTAssertTrue(coreValues(detached.settings) == coreValues(old), "Version two HSL is not scaled a second time at \(strength)")
         }
         var settings = Adjustments()
-        settings.applyMasterRecipe(.hamadaDaylightV2)
+        settings.applyMasterRecipe(v5Recipe)
         if case .blocked(.missingAsShotWhiteBalance) = MacEditorAdjustmentRules.prepareReset(scope: .group(.looks), snapshot: state(settings), context: rawContext) {
             XCTAssertTrue(true, "Missing RAW as-shot calibration blocks relative-tint materialization")
         } else { XCTFail("Missing RAW as-shot calibration blocks relative-tint materialization") }
@@ -354,7 +356,7 @@ final class MacControlGroupTests: XCTestCase {
               "Raster effective sensor mode does not mark untouched stored preview mode")
         var rgb = Adjustments()
         rgb.exposureMode = .scene
-        rgb.applyMasterRecipe(.hamadaDaylightV2)
+        rgb.applyMasterRecipe(v5Recipe)
         rgb.strength = 0.5
         let rgbResult = try candidate(.group(.looks), state(rgb), context: raster)
         XCTAssertTrue(coreValues(rgbResult.settings.resolvedForRaster) == coreValues(rgb.resolvedForRaster) &&
@@ -365,7 +367,7 @@ final class MacControlGroupTests: XCTestCase {
         XCTAssertTrue(coreValues(noCamera.settings) == coreValues(rgb), "Zero relative tint needs no invented RAW calibration")
 
         var customWithoutCamera = Adjustments()
-        customWithoutCamera.applyMasterRecipe(.hamadaDaylightV2)
+        customWithoutCamera.applyMasterRecipe(v5Recipe)
         customWithoutCamera.whiteBalanceMode = .custom
         customWithoutCamera.tint = 0
         if case .blocked(.missingAsShotWhiteBalance) = MacEditorAdjustmentRules.prepareReset(
@@ -390,14 +392,14 @@ final class MacControlGroupTests: XCTestCase {
               "Custom RAW white balance with camera calibration preserves non-look core values")
 
         var asShotWithoutCamera = Adjustments()
-        asShotWithoutCamera.applyMasterRecipe(.hamadaDaylightV2)
+        asShotWithoutCamera.applyMasterRecipe(v5Recipe)
         asShotWithoutCamera.tint = 0
         let asShotResult = try candidate(.group(.looks), state(asShotWithoutCamera))
         XCTAssertTrue(coreValues(asShotResult.settings) == coreValues(asShotWithoutCamera),
               "As-shot RAW white balance with zero relative tint needs no calibration")
 
         var futureSettings = rgb
-        futureSettings.setTransferRecipe(rgb.masterRecipeID, settingsVersion: 6)
+        futureSettings.setTransferRecipe(rgb.masterRecipeID, settingsVersion: 7)
         if case .blocked(.invalidSnapshot("masterRecipe")) = MacEditorAdjustmentRules.prepareReset(scope: .group(.looks), snapshot: state(futureSettings), context: rawContext) {
             XCTAssertTrue(true, "Unknown recipe settings versions are blocked without migration")
         } else { XCTFail("Unknown recipe settings versions are blocked without migration") }
@@ -411,8 +413,6 @@ final class MacControlGroupTests: XCTestCase {
               refinedDetached.atmosphereSettings == refined.renderAtmosphereSettings &&
               refinedDetached.gradingSettings == refined.renderGradingSettings && refinedDetached.curveSettings == refined.renderCurveSettings,
               "Looks reset bakes v4 refinements once while preserving their rendered effect")
-        let fixtureV5URL = RawLabKitTestSupport.repoRoot.appendingPathComponent("Shared/fixtures/master-recipe-v5.json")
-        let v5Recipe = try JSONDecoder().decode(MasterRecipe.self, from: Data(contentsOf: fixtureV5URL))
         var v5State = Adjustments()
         v5State.resolveWhiteBalance(WhiteBalance(temperature: 5300, tint: 8.2))
         v5State.setEffect(.vignetteAmount, to: -35)
@@ -433,7 +433,7 @@ final class MacControlGroupTests: XCTestCase {
 
         var coupled = Adjustments()
         coupled.resolveWhiteBalance(WhiteBalance(temperature: 5200, tint: 4))
-        coupled.applyMasterRecipe(.hamadaDaylightV2)
+        coupled.applyMasterRecipe(v5Recipe)
         coupled.strength = 0.5
         coupled.photoEffects = PhotoEffectsSettings(grainSize: 31)
         coupled.geometry = GeometrySettings()

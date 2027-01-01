@@ -282,7 +282,7 @@ public sealed class AdjustmentFieldsSpecTests
             Acutance: new AnalogAcutanceSettings(Enabled: true, Amount: 0.4, Radius: 1.5, Ringing: 0.2));
 
         var identity = new OriginalIdentity("analog-src.ARW", 1, 2, 3);
-        var srcSnap = new Adjustments().Capture() with {
+        var srcSnap = NewPhoto.Raw().Capture() with {
             OpticalDiffusion = diff.ToJsonElement(),
             FilmEmulsion = film.ToJsonElement()
         };
@@ -352,7 +352,7 @@ public sealed class AdjustmentFieldsSpecTests
                 strength = 0.85
             })
         });
-        var applied = AdjustmentTransfer.Prepare(omittedGrainPayload, new SavedEdit(identity, new Adjustments().Capture(), null), ctx);
+        var applied = AdjustmentTransfer.Prepare(omittedGrainPayload, new SavedEdit(identity, NewPhoto.Raw().Capture(), null), ctx);
         var appliedFilm = FilmEmulsionSettings.FromJson(applied.Settings.FilmEmulsion);
         Assert.True(appliedFilm.Enabled);
         Assert.Equal("Portra 400", appliedFilm.Stock);

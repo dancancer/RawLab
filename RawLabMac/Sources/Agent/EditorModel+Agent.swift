@@ -453,9 +453,11 @@ extension EditorModel: AgentWindowRpcHandler {
         }
         // 存档层按这个编号复用旧快照；同一会话再次接管要重新存，所以每次换一个。
         let opts = PreAgentAutoSnapshotOptions(sessionID: UUID().uuidString, snapshotName: candidateName)
-        let snapshot = try store.ensurePreAgentBaselineSnapshot(for: identity, options: opts)
+        // 照片还没有编辑记录时，窗口里现在的调整就是接管前的样子。
+        let snapshot = try store.ensurePreAgentBaselineSnapshot(
+            for: identity, options: opts, unsavedState: PhotoEditState(settings: settings, filmID: selectedFilmID))
         agentController.recordBaselineSnapshot(snapshot, forSession: sessionID)
-        return (snapshot, opts)
+        return (snapshot, PreAgentAutoSnapshotOptions(sessionID: opts.sessionID, snapshotName: opts.snapshotName, rendition: snapshot.rendition))
     }
 
     @MainActor

@@ -21,8 +21,8 @@ public enum BatchJournalVersionKey: String, CaseIterable, Sendable {
         switch self {
         case .job: return 3
         case .frozen, .frozenSettings, .hdrCameraDevelopment: return 1
-        case .processing: return ProcessingIdentity.current.version
-        case .masterRecipeSettings: return 5
+        case .processing: return ProcessingIdentity.maxSupportedVersion
+        case .masterRecipeSettings: return 6
         case .hdrProcessing: return 10
         case .hdrRecord: return 11
         }
@@ -304,7 +304,7 @@ public struct BatchSourceSnapshot: Codable, Equatable {
         if sourceKind == .raw, targetKind == .raster { var r = settings; r.whiteBalanceMode = .camera; r.resolveWhiteBalance(nil); r.temperature = 6500; r.tint = 0; r.lensCorrection = r.lensCorrection?.defringeOnly; return r }
         guard sourceKind == .raster, targetKind == .raw else { return settings }
         var r = settings; r.exposureMode = Adjustments.default.exposureMode; r.whiteBalanceMode = .camera; r.temperature = 6500
-        if r.masterRecipeID == nil { r.tint = 0 }; r.lensCorrection = r.lensCorrection?.defringeOnly; return r
+        if !r.hasLegacyRecipeTint { r.tint = 0 }; r.lensCorrection = r.lensCorrection?.defringeOnly; return r
     }
     public func settings(for target: BatchTarget, resolveX3fMode: BatchExportJob.X3fModeResolver = BatchExportJob.resolveX3fMode) throws -> Adjustments {
         var r = settings(for: target.sourceKind); if target.isX3f { r.selectX3fMode(try resolveX3fMode(target.identity, target.sourceURL)) }; return r
@@ -1111,7 +1111,7 @@ public struct MacBatchExportJob: Codable {
         if MacBatchExportEnvironment.isRasterInput(input) { return settings.resolvedForRaster }
         var resolved = settings
         if MacBatchExportEnvironment.isRasterInput(source), !MacBatchExportEnvironment.isRasterInput(input) {
-            let recipeTint = resolved.masterRecipe != nil ? resolved.tint : nil
+            let recipeTint = resolved.hasLegacyRecipeTint ? resolved.tint : nil
             resolved.exposureMode = Adjustments().exposureMode; resolved.resolveWhiteBalance(nil); resolved.resetWhiteBalance()
             if let recipeTint { resolved.tint = recipeTint }; resolved.rawNoiseReduction = 0; resolved.lensCorrection = resolved.lensCorrection?.defringeOnly
         }

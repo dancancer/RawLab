@@ -1,5 +1,6 @@
 #pragma once
 
+#include "domain/recipe/master_recipe_overlay.h"
 #include "nlohmann/json.hpp"
 #include "sony2fuji/edit_recipe.h"
 #include "sony2fuji/edit_recipe_transfer.h"
@@ -36,6 +37,7 @@ enum class TransferNotice {
     IgnoredRawDenoise,
     IgnoredPostRgbDenoise,
     IgnoredTargetDenoise,
+    IgnoredRelativeWhiteBalance,
     RetainedTargetProcessingVersion,
 };
 
@@ -60,7 +62,11 @@ struct RecipeContext {
     std::string id;
     double strength = 1.0;
     int settingsVersion = 4;
+    std::optional<RecipeOverlayValues> overlay;
 
+    bool stacksBase() const noexcept {
+        return settingsVersion >= 6 && overlay.has_value() && overlay->id == id;
+    }
     double refinementScale() const noexcept {
         return settingsVersion >= 4 ? strength : 1.0;
     }
@@ -68,7 +74,8 @@ struct RecipeContext {
         return settingsVersion >= 5 ? strength : 1.0;
     }
     bool operator==(const RecipeContext& o) const noexcept {
-        return id == o.id && strength == o.strength && settingsVersion == o.settingsVersion;
+        return id == o.id && strength == o.strength &&
+               settingsVersion == o.settingsVersion && overlay == o.overlay;
     }
 };
 

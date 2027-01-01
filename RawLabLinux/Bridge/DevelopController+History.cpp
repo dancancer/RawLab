@@ -1,4 +1,6 @@
 #include "DevelopController.h"
+#include "DisplayV5RelativeWhiteBalance.h"
+#include "Recipes/MasterRecipeHelpers.h"
 
 #include <algorithm>
 #include <cmath>
@@ -76,7 +78,7 @@ void DevelopController::undo() {
         return;
     }
     if (captureSharpeningMaskPreviewActive_ &&
-        (!supportsCaptureSharpening() || state_.params.processingVersion != 4u ||
+        (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion) ||
          !state_.params.captureSharpening.enabled)) {
         clearMaskPreviews(false);
     }
@@ -121,7 +123,7 @@ void DevelopController::redo() {
         return;
     }
     if (captureSharpeningMaskPreviewActive_ &&
-        (!supportsCaptureSharpening() || state_.params.processingVersion != 4u ||
+        (!supportsCaptureSharpening() || !rawlab::supportsRawFrontEndV4(state_.params.processingVersion) ||
          !state_.params.captureSharpening.enabled)) {
         clearMaskPreviews(false);
     }
@@ -229,10 +231,10 @@ void DevelopController::setWbMode(int mode) {
     }
     recordHistoryBefore(QStringLiteral("白平衡"), {}, false);
     state_.params.wbMode = nextMode;
-    const bool isRecipe = (state_.lookKind == QStringLiteral("recipe"));
+    const bool isLegacyRecipe = (state_.lookKind == QStringLiteral("recipe")) && !state_.hasActiveRecipeOverlay();
     if (nextMode == 0u) {
         state_.params.wbTempKelvin = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTempKelvin_ : 6500.0f;
-        if (isRecipe) {
+        if (isLegacyRecipe) {
             const MasterRecipeInfo* recipe = catalog_.findMasterRecipe(state_.lookId);
             state_.params.wbTint = (!isRasterPhoto_ && recipe != nullptr)
                 ? static_cast<float>(recipe->tintDelta)
@@ -244,7 +246,7 @@ void DevelopController::setWbMode(int mode) {
                std::abs(state_.params.wbTempKelvin - 6500.0f) < 1e-2f &&
                std::abs(state_.params.wbTint) < 1e-3f) {
         state_.params.wbTempKelvin = asShotTempKelvin_;
-        if (!isRecipe) {
+        if (!isLegacyRecipe) {
             state_.params.wbTint = asShotTint_;
         }
     }
@@ -270,7 +272,8 @@ void DevelopController::setWbTempKelvin(double kelvin, bool interactive) {
     recordHistoryBefore(QStringLiteral("色温"), gKey, interactive);
     if (switchingToCustom) {
         state_.params.wbMode = static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE);
-        if (hasAsShotWb_ && state_.lookKind != QStringLiteral("recipe")) {
+        const bool isLegacyRecipe = (state_.lookKind == QStringLiteral("recipe")) && !state_.hasActiveRecipeOverlay();
+        if (hasAsShotWb_ && !isLegacyRecipe) {
             state_.params.wbTint = asShotTint_;
         }
     }
@@ -310,30 +313,56 @@ void DevelopController::setWbTint(double tint, bool interactive) {
     }
 }
 
+QVariantMap DevelopController::wbDisplayState() const {
+    using namespace rawlab::display_v5_wb;
+    const bool relative = usesRelativeSlider(!isRasterPhoto_, false, static_cast<int>(state_.params.processingVersion));
+    QVariantMap m;
+    m.insert(QStringLiteral("relative"), relative);
+    m.insert(QStringLiteral("tempValue"), relative ? sliderFromKelvin(state_.params.wbTempKelvin) : static_cast<double>(state_.params.wbTempKelvin));
+    m.insert(QStringLiteral("tempMin"), relative ? kSliderMin : 2000.0);
+    m.insert(QStringLiteral("tempMax"), relative ? kSliderMax : 15000.0);
+    m.insert(QStringLiteral("tempStep"), relative ? 1.0 : 10.0);
+    m.insert(QStringLiteral("tempDefault"), relative ? 0.0 : 6500.0);
+    m.insert(QStringLiteral("tempUnit"), relative ? QString() : QStringLiteral("K"));
+    m.insert(QStringLiteral("tintValue"), relative ? clampedTint(state_.params.wbTint) : static_cast<double>(state_.params.wbTint));
+    m.insert(QStringLiteral("tintMin"), relative ? kSliderMin : -150.0);
+    m.insert(QStringLiteral("tintMax"), relative ? kSliderMax : 150.0);
+    return m;
+}
+
+void DevelopController::setWbTempDisplayValue(double value, bool interactive) {
+    const bool relative = rawlab::display_v5_wb::usesRelativeSlider(
+        !isRasterPhoto_, false, static_cast<int>(state_.params.processingVersion));
+    setWbTempKelvin(relative ? rawlab::display_v5_wb::kelvinFromSlider(value) : value, interactive);
+}
+
+void DevelopController::setWbTintDisplayValue(double value, bool interactive) {
+    const bool relative = rawlab::display_v5_wb::usesRelativeSlider(
+        !isRasterPhoto_, false, static_cast<int>(state_.params.processingVersion));
+    setWbTint(relative ? rawlab::display_v5_wb::clampedTint(value) : value, interactive);
+}
+
+bool DevelopController::canApplyRecipeFromOriginal() const noexcept {
+    if (!hasPhoto_ || state_.lookKind != QStringLiteral("recipe") || state_.lookId.isEmpty()) {
+        return false;
+    }
+    if (const MasterRecipeInfo* recipe = catalog_.findMasterRecipe(state_.lookId);
+        recipe != nullptr && recipe->retired) {
+        return false;
+    }
+    return hasNonOriginalBaseAdjustments(state_, isRasterPhoto_);
+}
+
+bool DevelopController::rasterRecipeWbLocked() const noexcept {
+    return isRasterPhoto_ && state_.lookKind == QStringLiteral("recipe") && !state_.hasActiveRecipeOverlay();
+}
+
 void DevelopController::clearRecipeAdjustmentsIfNeeded() {
-    if (state_.lookKind != QStringLiteral("recipe")) {
-        return;
+    std::optional<std::pair<double, double>> wb;
+    if (!isRasterPhoto_ && hasAsShotWb_) {
+        wb = std::make_pair(static_cast<double>(asShotTempKelvin_), static_cast<double>(asShotTint_));
     }
-    state_.params.exposureEv = 0.0f;
-    state_.params.contrast = 0.0f;
-    state_.params.highlights = 0.0f;
-    state_.params.shadows = 0.0f;
-    state_.params.sCurve = 0.0f;
-    state_.params.toneCurve = ToneCurveState{};
-    state_.params.blackPoint = 0.0f;
-    state_.params.whitePoint = 0.0f;
-    state_.params.vibrance = 0.0f;
-    state_.params.saturation = 0.0f;
-    state_.params.colorGrading = ColorGradingState{};
-    state_.params.hsl = HslState{};
-    state_.params.effects.resetAtmosphere();
-    state_.params.effects.resetGrain();
-    state_.params.effects.resetHalation();
-    state_.params.effects.resetBloom();
-    if (state_.params.wbMode == 0u) {
-        state_.params.wbTempKelvin = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTempKelvin_ : 6500.0f;
-        state_.params.wbTint = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTint_ : 0.0f;
-    }
+    clearMasterRecipeFromState(state_, isRasterPhoto_, wb);
 }
 
 void DevelopController::setNeutralLook() {
@@ -377,66 +406,44 @@ void DevelopController::applyBundledLook(const QString& lookId) {
 
 void DevelopController::applyMasterRecipe(const QString& recipeId) {
     const MasterRecipeInfo* recipe = catalog_.findMasterRecipe(recipeId);
-    if (recipe == nullptr || recipe->rawRecipe.isEmpty()) {
+    if (recipe == nullptr || recipe->retired || recipe->rawRecipe.isEmpty()) {
         setErrorMessage(trKey(QStringLiteral("外观不可用")));
         return;
     }
     recordHistoryBefore(QStringLiteral("外观"), {}, false);
-    state_.lookKind = QStringLiteral("recipe");
-    state_.lookId = recipe->id;
-    state_.masterRecipeSettingsVersion = recipe->settingsVersion;
-    state_.params.lookPath.clear();
-    state_.params.lookStrength = 1.0f;
-    state_.params.exposureEv = static_cast<float>(recipe->exposureDelta);
-    state_.params.shadows = static_cast<float>(recipe->shadowsDelta / 100.0);
-    state_.params.highlights = static_cast<float>(recipe->highlightsDelta / 100.0);
-    state_.params.contrast = static_cast<float>(recipe->contrastDelta / 100.0);
-    state_.params.saturation = static_cast<float>(recipe->saturationDelta / 100.0);
-    state_.params.sCurve = 0.0f;
-    state_.params.wbMode = 0u;
-    state_.params.wbTempKelvin = (!isRasterPhoto_ && hasAsShotWb_) ? asShotTempKelvin_ : 6500.0f;
-    state_.params.wbTint = isRasterPhoto_ ? 0.0f : static_cast<float>(recipe->tintDelta);
-    const QJsonObject tone = recipe->rawRecipe.value(QStringLiteral("tone")).toObject();
-    state_.params.blackPoint = static_cast<float>(tone.value(QStringLiteral("blackPoint")).toDouble(0.0) / 100.0);
-    state_.params.whitePoint = static_cast<float>(tone.value(QStringLiteral("whitePoint")).toDouble(0.0) / 100.0);
-    state_.params.vibrance = static_cast<float>(tone.value(QStringLiteral("vibrance")).toDouble(0.0) / 100.0);
-
-    if (recipe->settingsVersion >= 3 && recipe->rawRecipe.value(QStringLiteral("hsl")).isObject()) {
-        state_.params.hsl = HslState::fromStoreJson(recipe->rawRecipe.value(QStringLiteral("hsl")).toObject());
-    } else {
-        state_.params.hsl = HslState{};
+    std::optional<std::pair<double, double>> wb;
+    if (!isRasterPhoto_ && hasAsShotWb_) {
+        wb = std::make_pair(static_cast<double>(asShotTempKelvin_), static_cast<double>(asShotTint_));
     }
-    if (recipe->settingsVersion >= 4 && recipe->rawRecipe.value(QStringLiteral("grading")).isObject()) {
-        state_.params.colorGrading = ColorGradingState::fromStoreJson(recipe->rawRecipe.value(QStringLiteral("grading")).toObject());
-    } else {
-        state_.params.colorGrading = ColorGradingState{};
-    }
-    if (recipe->settingsVersion >= 4 && recipe->rawRecipe.value(QStringLiteral("curve")).isObject()) {
-        state_.params.toneCurve = ToneCurveState::fromStoreJson(recipe->rawRecipe.value(QStringLiteral("curve")).toObject());
-    } else {
-        state_.params.toneCurve = ToneCurveState{};
-    }
-
-    const QJsonObject atm = recipe->rawRecipe.value(QStringLiteral("atmosphere")).toObject();
-    state_.params.effects.clarity = static_cast<float>(atm.value(QStringLiteral("clarity")).toDouble(0.0));
-    state_.params.effects.dehaze = static_cast<float>(atm.value(QStringLiteral("dehaze")).toDouble(0.0));
-    state_.params.effects.texture = static_cast<float>(atm.value(QStringLiteral("texture")).toDouble(0.0));
-    const QJsonObject gr = recipe->rawRecipe.value(QStringLiteral("grain")).toObject();
-    state_.params.effects.grainAmount = static_cast<float>(gr.value(QStringLiteral("amount")).toDouble(0.0));
-    state_.params.effects.grainSize = static_cast<float>(gr.value(QStringLiteral("size")).toDouble(25.0));
-    state_.params.effects.grainRoughness = static_cast<float>(gr.value(QStringLiteral("roughness")).toDouble(50.0));
-    state_.params.effects.grainToneCurve = EffectsState::parseGrainToneCurve(gr.value(QStringLiteral("toneCurve")).toString());
-    state_.params.effects.grainFormatPreset = EffectsState::parseGrainFormatPreset(gr.value(QStringLiteral("formatPreset")).toString());
-    const QJsonObject fo = recipe->rawRecipe.value(QStringLiteral("filmOptics")).toObject();
-    state_.params.effects.halationAmount = static_cast<float>(fo.value(QStringLiteral("halationAmount")).toDouble(0.0));
-    state_.params.effects.halationThreshold = static_cast<float>(fo.value(QStringLiteral("halationThreshold")).toDouble(75.0));
-    state_.params.effects.halationRadius = static_cast<float>(fo.value(QStringLiteral("halationRadius")).toDouble(35.0));
-    state_.params.effects.halationHue = static_cast<float>(fo.value(QStringLiteral("halationHue")).toDouble(0.0));
-    state_.params.effects.bloomAmount = static_cast<float>(fo.value(QStringLiteral("bloomAmount")).toDouble(0.0));
-    state_.params.effects.bloomThreshold = static_cast<float>(fo.value(QStringLiteral("bloomThreshold")).toDouble(70.0));
-    state_.params.effects.bloomRadius = static_cast<float>(fo.value(QStringLiteral("bloomRadius")).toDouble(40.0));
+    applyMasterRecipeToState(state_, *recipe, isRasterPhoto_, wb);
 
     setErrorMessage({});
+    finalizeHistoryAfter();
+    emit adjustmentsChanged();
+    if (hasPhoto_) {
+        scheduleRender(false);
+        scheduleSave(false);
+    }
+}
+
+void DevelopController::applyCurrentRecipeFromOriginal() {
+    if (!hasPhoto_ || (agent_ && agent_->takeoverLocked()) || !canApplyRecipeFromOriginal()) {
+        return;
+    }
+    recordHistoryBefore(QStringLiteral("从原片套用"), {}, false);
+    std::optional<std::pair<double, double>> wb;
+    if (!isRasterPhoto_ && hasAsShotWb_) {
+        wb = std::make_pair(static_cast<double>(asShotTempKelvin_), static_cast<double>(asShotTint_));
+    }
+    resetBaseAdjustmentsToOriginal(state_, isRasterPhoto_, wb);
+    if (!state_.hasActiveRecipeOverlay()) {
+        if (const MasterRecipeInfo* recipe = catalog_.findMasterRecipe(state_.lookId);
+            recipe != nullptr && !recipe->rawRecipe.isEmpty()) {
+            const float keepStrength = state_.params.lookStrength;
+            applyMasterRecipeToState(state_, *recipe, isRasterPhoto_, wb);
+            state_.params.lookStrength = keepStrength;
+        }
+    }
     finalizeHistoryAfter();
     emit adjustmentsChanged();
     if (hasPhoto_) {
@@ -501,15 +508,16 @@ void DevelopController::updateAnalogFilmEmulsion(const QVariantMap& patch, bool 
 
 void DevelopController::setProcessingVersion(int version) {
     if (agent_ && agent_->takeoverLocked()) return;
-    const uint32_t clamped = static_cast<uint32_t>(std::clamp(version, 1, 4));
+    const uint32_t clamped = static_cast<uint32_t>(std::clamp(version, 1, static_cast<int>(kMaxProcessingVersion)));
     if (clamped == state_.params.processingVersion) return;
     recordHistoryBefore(QStringLiteral("处理版本"), {}, false);
+    const bool prevFrontEndV4 = rawlab::supportsRawFrontEndV4(state_.params.processingVersion);
     state_.params.processingVersion = clamped;
-    if (clamped != 4u) {
+    if (!rawlab::supportsRawFrontEndV4(clamped)) {
         state_.params.captureSharpening = CaptureSharpeningSettings::v4LegacyDefault();
         state_.params.rawDetail = true;
         clearMaskPreviews(true);
-    } else if (supportsCaptureSharpening()) {
+    } else if (!prevFrontEndV4 && supportsCaptureSharpening()) {
         state_.params.captureSharpening = openBaselineCaptureSharpening_;
         state_.params.rawDetail = openBaselineCaptureSharpening_.enabled;
     }
@@ -529,7 +537,7 @@ void DevelopController::setRawDetail(bool enabled) {
 
 void DevelopController::setExposureMode(int mode) {
     if (agent_ && agent_->takeoverLocked()) return;
-    const uint32_t clamped = static_cast<uint32_t>(std::clamp(mode, 0, 2));
+    const uint32_t clamped = static_cast<uint32_t>(std::clamp(mode, 0, 3));
     if (clamped == state_.params.exposureMode) return;
     recordHistoryBefore(QStringLiteral("曝光基准"), {}, false);
     state_.params.exposureMode = clamped;
@@ -567,13 +575,15 @@ void DevelopController::resetAdjustments() {
     reset.exposureMode = state_.params.exposureMode;
     reset.rasterInput = isRasterPhoto_;
     reset.x3fInput = isX3fPhoto_;
-    if (!isRasterPhoto_ && !isX3fPhoto_ && reset.processingVersion == 4u) {
+    if (!isRasterPhoto_ && !isX3fPhoto_ && rawlab::supportsRawFrontEndV4(reset.processingVersion)) {
         reset.captureSharpening = openBaselineCaptureSharpening_;
         reset.rawDetail = openBaselineCaptureSharpening_.enabled;
     }
+    reset.waveletDenoise = WaveletDenoiseState::baseline(reset.processingVersion, isRasterPhoto_, isX3fPhoto_, false);
     const bool alreadyReset = (reset == state_.params) &&
                               state_.lookKind == QStringLiteral("neutral") &&
                               state_.lookId.isEmpty() &&
+                              !state_.recipeOverlay.has_value() &&
                               state_.opticalDiffusion.isDefault() &&
                               state_.filmEmulsion.isDefault();
     if (alreadyReset) {
@@ -592,6 +602,7 @@ void DevelopController::resetAdjustments() {
     }
     state_.lookKind = QStringLiteral("neutral");
     state_.lookId.clear();
+    state_.recipeOverlay.reset();
     state_.opticalDiffusion = AnalogDiffusionState{};
     state_.filmEmulsion = AnalogFilmState{};
     finalizeHistoryAfter();

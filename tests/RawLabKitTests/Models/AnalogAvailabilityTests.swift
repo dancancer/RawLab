@@ -77,9 +77,9 @@ final class AnalogAvailabilityTests: XCTestCase {
     }
 
     func testLooksGroupDotIgnoresDisabledAnalogParametersWhenUnavailable() {
-        let snapshot = PhotoEditState(settings: analogSettings(enabled: false), filmID: "")
-        let ctxOn = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
-        let ctxOff = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: false)
+        let snapshot = PhotoEditState(settings: analogSettings(enabled: false).asNewRaw, filmID: "")
+        let ctxOn = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, neutralFilmID: "", analogAvailable: true)
+        let ctxOff = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, neutralFilmID: "", analogAvailable: false)
         XCTAssertFalse(snapshot.settings.isAnalogDefault)
         XCTAssertTrue(EditorAdjustmentRules.isModified(scope: .group(.looks), snapshot: snapshot, context: ctxOn))
         XCTAssertFalse(EditorAdjustmentRules.isModified(scope: .group(.looks), snapshot: snapshot, context: ctxOff))
@@ -100,7 +100,7 @@ final class AnalogAvailabilityTests: XCTestCase {
 
 extension AnalogAvailabilityTests {
     private func resetContext(_ available: Bool, strictWB: Bool) -> EditorAdjustmentContext {
-        EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, cameraTemperature: 5500, cameraTint: 0,
+        EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, cameraTemperature: 5500, cameraTint: 0,
                                 neutralFilmID: "", requireCameraWhiteBalanceForColorReset: strictWB, analogAvailable: available)
     }
 

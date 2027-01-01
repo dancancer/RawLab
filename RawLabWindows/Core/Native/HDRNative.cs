@@ -150,7 +150,7 @@ internal static class HDRNative
 
     internal static HDRProbeState ProbeCameraRaw(string path, out HDRSourceInfo? info, int processingVersion = 3)
     {
-        var effectiveVersion = Math.Clamp(processingVersion, 1, 4);
+        var effectiveVersion = Math.Clamp(processingVersion, 1, ProcessingIdentity.MaxSupportedVersion);
         var native = SourceInfo(); var diagnostic = Diagnostic();
         var status = Native.sony2fuji_hdr_probe_camera_raw_with_processing(path, effectiveVersion, ref native, ref diagnostic);
         if (status == StatusOk)

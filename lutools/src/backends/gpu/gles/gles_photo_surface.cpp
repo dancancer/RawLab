@@ -317,9 +317,8 @@ void GlesPhotoContext::computeSurfaceStatsFromWork9(uint32_t w, uint32_t h, GpuR
         throw GpuCapabilityLimitError("Surface stats clipping mask exceeds GLES SSBO limit");
     }
     ensureSurfaceStatsProgram();
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, statsHistBuf);
     const std::array<uint32_t, 770> zeros{};
-    glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(zeros.size() * sizeof(uint32_t)), zeros.data());
+    overwriteSsbo(statsHistBuf, zeros.data(), zeros.size() * sizeof(uint32_t));
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, statsClipBuf);
     if (statsClipCapacity != clipBytes) {
         statsClipCapacity = 0;
@@ -703,16 +702,19 @@ void GlesPhotoContext::writeSurfaceRgba8FromSsbo(int, uint32_t, uint32_t, const 
 #ifdef SONY2FUJI_GLES_HAS_SURFACE
 namespace {
 
-bool probeGlesPlatformSurfaceSupport() noexcept {
-    enum class SurfaceProbeState : uint8_t { Unprobed, Unsupported, Supported };
+struct GlesPlatformProbeResult {
+    bool dmabufSupported = false;
+    bool isSoftwareRenderer = false;
+};
+
+GlesPlatformProbeResult probeGlesPlatformSurfaceSupport() noexcept {
     static std::mutex probeMutex;
-    static std::atomic<SurfaceProbeState> cached{SurfaceProbeState::Unprobed};
-    auto state = cached.load(std::memory_order_acquire);
-    if (state != SurfaceProbeState::Unprobed) return state == SurfaceProbeState::Supported;
+    static std::atomic<bool> probed{false};
+    static GlesPlatformProbeResult cached{};
+    if (probed.load(std::memory_order_acquire)) return cached;
     std::lock_guard<std::mutex> lock(probeMutex);
-    state = cached.load(std::memory_order_relaxed);
-    if (state != SurfaceProbeState::Unprobed) return state == SurfaceProbeState::Supported;
-    bool supported = false;
+    if (probed.load(std::memory_order_relaxed)) return cached;
+    GlesPlatformProbeResult result{};
     try {
         EGLDisplay dpy = sharedDisplay();
         if (dpy != EGL_NO_DISPLAY && !glesDisplayUsesUnsupportedDriver(dpy)) {
@@ -741,11 +743,13 @@ bool probeGlesPlatformSurfaceSupport() noexcept {
             if (surfOk && ctx != EGL_NO_CONTEXT) {
                 EglContextBinding binding(dpy, surf, ctx);
                 if (binding.bound && !glesCurrentContextUsesUnsupportedDriver(dpy)) {
+                    const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+                    result.isSoftwareRenderer = (renderer != nullptr) && isSoftwareGpuRendererName(renderer);
                     GLint major = 0, minor = 0;
                     glGetIntegerv(GL_MAJOR_VERSION, &major);
                     glGetIntegerv(GL_MINOR_VERSION, &minor);
                     if (major > 3 || (major == 3 && minor >= 1)) {
-                        supported = probeGlesHwBufferExt(dpy).supported;
+                        result.dmabufSupported = probeGlesHwBufferExt(dpy).supported;
                     }
                 }
             }
@@ -753,11 +757,11 @@ bool probeGlesPlatformSurfaceSupport() noexcept {
             if (surf != EGL_NO_SURFACE) eglDestroySurface(dpy, surf);
         }
     } catch (...) {
-        supported = false;
+        result = {};
     }
-    cached.store(supported ? SurfaceProbeState::Supported : SurfaceProbeState::Unsupported,
-                 std::memory_order_release);
-    return supported;
+    cached = result;
+    probed.store(true, std::memory_order_release);
+    return result;
 }
 
 }
@@ -765,15 +769,21 @@ bool probeGlesPlatformSurfaceSupport() noexcept {
 
 bool glesSupportsLinuxDmabufSurface() noexcept {
 #if defined(__linux__) && !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
-    return probeGlesPlatformSurfaceSupport();
+    return probeGlesPlatformSurfaceSupport().dmabufSupported;
 #else
     return false;
 #endif
 }
 
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+bool glesIsSoftwareRenderer() noexcept {
+    return probeGlesPlatformSurfaceSupport().isSoftwareRenderer;
+}
+#endif
+
 bool glesSupportsHardwareBufferSurface() noexcept {
 #ifdef __ANDROID__
-    return probeGlesPlatformSurfaceSupport();
+    return probeGlesPlatformSurfaceSupport().dmabufSupported;
 #else
     return false;
 #endif

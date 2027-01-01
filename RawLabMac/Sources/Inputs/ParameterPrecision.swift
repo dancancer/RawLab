@@ -2,19 +2,20 @@ import Foundation
 
 /// Precision is expressed in the units shown in the editor, not engine units.
 public enum ParameterPrecision: Sendable {
-    case standard, exposure, temperature, cropPercent, curveCoordinate
+    case standard, exposure, temperature, relativeTemperature, cropPercent, curveCoordinate
 
     public var scale: Double {
         switch self {
         case .standard: return 10
         case .exposure, .cropPercent: return 100
         case .temperature: return 0.1
+        case .relativeTemperature: return 1
         case .curveCoordinate: return 1000
         }
     }
     public var normalStep: Double {
         switch self {
-        case .standard: return 1
+        case .standard, .relativeTemperature: return 1
         case .exposure, .cropPercent: return 0.1
         case .temperature: return 100
         case .curveCoordinate: return 0.01
@@ -38,11 +39,17 @@ public enum ParameterPrecision: Sendable {
     }
 
     public func text(_ value: Double, signed: Bool = false) -> String {
+        if self == .relativeTemperature {
+            let rounded = value.rounded()
+            let clean = rounded == 0 ? 0 : rounded
+            let ordinary = String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), clean)
+            return signed && clean > 0 ? "+" + ordinary : ordinary
+        }
         let clean = abs(value) < 0.005 ? 0 : value
         let decimals: Int
         switch self {
         case .exposure, .cropPercent, .curveCoordinate: decimals = 2
-        case .temperature: decimals = 0
+        case .temperature, .relativeTemperature: decimals = 0
         case .standard: decimals = abs(clean - clean.rounded()) < 0.0000001 ? 0 : 1
         }
         let ordinary = String(format: "%.*f", locale: Locale(identifier: "en_US_POSIX"), decimals, clean)

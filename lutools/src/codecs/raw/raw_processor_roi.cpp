@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <optional>
 #include <vector>
 
 namespace sony2fuji {
@@ -38,8 +37,11 @@ struct RoiParamsGuard {
     int userQual;
     int useCameraWb;
     int useAutoWb;
+    // 裁剪解码会把 imgdata.sizes 的边距挪到窗口处，不还原时下一次扫描原始样本会越界。
+    libraw_image_sizes_t sizes;
     ~RoiParamsGuard() {
         raw.free_image();
+        raw.imgdata.sizes = sizes;
         auto& p = raw.imgdata.params;
         std::copy_n(cropbox.data(), 4, p.cropbox);
         std::copy_n(userMul.data(), 4, p.user_mul);
@@ -206,7 +208,7 @@ std::vector<PixelROI> buildHighlightPixelRois(
 void blendHighlightRoiIntoOutput(
     const libraw_data_t& data,
     const PixelROI& roi,
-    const std::optional<LensCorrectionTransform>& lensTransform,
+    const CameraCorrection& correction,
     const float (*cameraMatrix)[4],
     const ColorConverter::Matrix3x3& targetMatrix,
     float gain,
@@ -219,8 +221,8 @@ void blendHighlightRoiIntoOutput(
     const float scale = 1.0f / (65535.0f * green);
     const int coreW = roi.coreRight - roi.coreLeft;
     const int coreH = roi.coreBottom - roi.coreTop;
-    const bool hasLensGeom = lensTransform && lensTransform->hasGeometry();
-    const bool hasLensVig = lensTransform && lensTransform->report().appliedVignetting;
+    const bool hasLensGeom = correction.hasGeometry();
+    const bool applyGains = correction.hasGains();
 
     parallelRowRanges(coreH, coreW, [&](int firstRelRow, int lastRelRow) {
         std::vector<float> coords;
@@ -228,29 +230,24 @@ void blendHighlightRoiIntoOutput(
         for (int relY = firstRelRow; relY < lastRelRow; ++relY) {
             const int sy = roi.coreTop + relY;
             if (hasLensGeom) {
-                lensTransform->map(roi.coreLeft, sy, coreW, 1, coords.data());
+                correction.map(roi.coreLeft, sy, coreW, 1, coords.data());
             }
             for (int relX = 0; relX < coreW; ++relX) {
                 const int sx = roi.coreLeft + relX;
-                float camera[3]{};
-                float lensGains[3] = {1.0f, 1.0f, 1.0f};
-                if (hasLensVig) {
-                    const float* cPtr = hasLensGeom ? (coords.data() + size_t(relX) * 6) : nullptr;
-                    lensGains[0] = lensTransform->gainAt(cPtr ? cPtr[0] : float(sx), cPtr ? cPtr[1] : float(sy));
-                    lensGains[1] = lensTransform->report().appliedTCA ? lensTransform->gainAt(cPtr[2], cPtr[3]) : lensGains[0];
-                    lensGains[2] = lensTransform->report().appliedTCA ? lensTransform->gainAt(cPtr[4], cPtr[5]) : lensGains[0];
-                }
-                if (hasLensGeom) {
-                    const float* cPtr = coords.data() + size_t(relX) * 6;
+                std::array<float, 3> camera{};
+                const float* cPtr = hasLensGeom ? coords.data() + size_t(relX) * 6 : nullptr;
+                if (cPtr) {
                     for (int c = 0; c < 3; ++c) {
                         camera[c] = sampleCameraChannel(&data.image[0][0], roi.roiW, roi.roiH, c,
-                            cPtr[c * 2] - float(roi.roiLeft), cPtr[c * 2 + 1] - float(roi.roiTop)) * lensGains[c];
+                            cPtr[c * 2] - float(roi.roiLeft), cPtr[c * 2 + 1] - float(roi.roiTop));
                     }
                 } else {
                     const auto& rawPx = data.image[size_t(sy - roi.roiTop) * size_t(roi.roiW) + size_t(sx - roi.roiLeft)];
-                    for (int c = 0; c < 3; ++c) {
-                        camera[c] = float(rawPx[c]) * lensGains[c];
-                    }
+                    for (int c = 0; c < 3; ++c) camera[c] = float(rawPx[c]);
+                }
+                if (applyGains) {
+                    const auto lensGains = correction.gains(sx, sy, cPtr, camera, scale);
+                    for (int c = 0; c < 3; ++c) camera[c] *= lensGains[c];
                 }
                 float rgb[3]{};
                 for (int dst = 0; dst < 3; ++dst) {
@@ -347,7 +344,9 @@ ErrorCode RAWProcessor::Impl::validateAndPrepareRoiMatrix(
 
     const float minBlack = *std::min_element(bayerMetadata_.black.begin(), bayerMetadata_.black.end());
     const float denom = std::max(1.0f, bayerMetadata_.white - minBlack);
-    const float vigBound = (options.lensCorrection.active() && lensReport_.appliedVignetting) ? 4.0f : 1.0f;
+    const auto gainMap = gainMapFor(options);
+    const float vigBound = gainMap ? gainMap->maximum() :
+        (options.lensCorrection.active() && lensReport_.appliedVignetting) ? 4.0f : 1.0f;
     safetyScale = matrixMaxRowSum * 1.35f * vigBound * gain / denom;
     return ErrorCode::Success;
 }
@@ -511,17 +510,14 @@ ErrorCode RAWProcessor::Impl::applyCameraAIHighlightProtectionROI(
     const std::array<float, 4> savedUserMul{params.user_mul[0], params.user_mul[1], params.user_mul[2], params.user_mul[3]};
     RoiParamsGuard roiGuard{
         *rawProcessor_, savedCropbox, savedUserMul,
-        params.half_size, params.fbdd_noiserd, params.user_qual, params.use_camera_wb, params.use_auto_wb
+        params.half_size, params.fbdd_noiserd, params.user_qual, params.use_camera_wb, params.use_auto_wb,
+        rawData.sizes
     };
 
     const ErrorCode idResult = ensureIdentificationMode(cameraWB, false);
     if (idResult != ErrorCode::Success) return idResult;
 
-    std::optional<LensCorrectionTransform> lensTransform;
-    if (options.lensCorrection.active()) {
-        lensTransform.emplace(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_),
-            options.lensCorrection, sensorW, sensorH, 3);
-    }
+    const auto correction = cameraCorrection(options, sensorW, sensorH, 3, lastDemosaicWbUsed_);
 
     const ColorSpace targetSpace = options.outputAdobe ? ColorSpace::AdobeRGB :
         (options.outputAces ? ColorSpace::ACES2065_1 : ColorSpace::sRGB);
@@ -566,7 +562,7 @@ ErrorCode RAWProcessor::Impl::applyCameraAIHighlightProtectionROI(
             return ErrorCode::ProcessingError;
         }
         blendHighlightRoiIntoOutput(
-            data, roi, lensTransform, cameraMatrix, targetMatrix, gain, sensorW, sensorH, flip, hdrOutput);
+            data, roi, correction, cameraMatrix, targetMatrix, gain, sensorW, sensorH, flip, hdrOutput);
         rawProcessor_->free_image();
     }
     return ErrorCode::Success;

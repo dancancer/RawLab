@@ -7,6 +7,7 @@
 
 #ifdef SONY2FUJI_ENABLE_METAL  // gpu-portability: metal-only .metallibarchive cache check
 #include <TargetConditionals.h>
+#include <mach/mach.h>
 #endif
 
 #include <algorithm>
@@ -95,6 +96,27 @@ void testMultiTileSeamParityAndCacheReuse() {
             sony2fuji::ErrorCode::Success && dOff.applied && !dOff.gpuUsed && dOff.analysisReused && dOff.coarseAnalysisReused,
             "CPU Off reuses GPU-populated C5 analysis cache");
     require(maxAbsDiff(cpu2, offAfterGpu) < 2e-6f, "CPU Off reusing GPU analysis matches fresh CPU");
+}
+
+// 超过 64 MiB 的图像在 GLES 和 D3D11 上逐块写同一个缓冲。显卡还在读时被覆盖的话，每次结果都不同，也和处理器对不上。
+void testTiledUploadIsStableOnLargeImages() {
+    const ImageData src = makeNoisyFixture(2600, 2200, 20261230);
+    const sony2fuji::WaveletDenoiseOptions options{true, 30.0f, 10.0f, 0.0f, sony2fuji::ProcessingVersion::C5V2};
+    ImageData cpu = src;
+    require(sony2fuji::applyWaveletDenoise(cpu, options, nullptr, sony2fuji::GpuMode::Off) ==
+            sony2fuji::ErrorCode::Success, "CPU reference for the large image");
+    float worst = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        sony2fuji::FilterExecutionContext context;
+        sony2fuji::ScopedFilterContext scope(&context);
+        ImageData gpu = src;
+        sony2fuji::WaveletDenoiseDiagnostics diag{};
+        require(sony2fuji::applyWaveletDenoise(gpu, options, &diag, sony2fuji::GpuMode::Force) ==
+                sony2fuji::ErrorCode::Success && diag.applied && diag.gpuUsed, "GPU C5 Force on the large image");
+        worst = std::max(worst, maxAbsDiff(cpu, gpu));
+    }
+    std::cout << "C5 GPU large image parity: worst of 4 runs=" << worst << "\n";
+    require(worst < 1e-5f, "every GPU run on the large image matches the CPU");
 }
 
 void testConcurrentScopedFilterContexts() {
@@ -220,6 +242,36 @@ void testMetalArchiveCache() {
     else unsetenv("RAWLAB_METAL_ARCHIVE_DIR");
     std::filesystem::remove_all(archiveDir, ec);
 }
+
+size_t memoryFootprint() {
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    require(task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS,
+            "read memory footprint");
+    return static_cast<size_t>(info.phys_footprint);
+}
+
+// 命令行批量导出没有外层自动回收池；每张照片用完后，整图大小的显卡缓冲必须真正释放。
+void testFullImageBuffersAreReleasedWithoutOuterPool() {
+    const ImageData src = makeNoisyFixture(3000, 2000, 20261229);
+    const size_t imageBytes = src.pixels.size() * sizeof(src.pixels[0]);
+    const sony2fuji::WaveletDenoiseOptions options{true, 0.0f, 10.0f, 0.0f, sony2fuji::ProcessingVersion::BasicV5};
+    const auto renderOnePhoto = [&] {
+        sony2fuji::FilterExecutionContext context;
+        sony2fuji::ScopedFilterContext scope(&context);
+        ImageData image = src;
+        sony2fuji::WaveletDenoiseDiagnostics diag{};
+        require(sony2fuji::applyWaveletDenoise(image, options, &diag, sony2fuji::GpuMode::Force) ==
+                sony2fuji::ErrorCode::Success && diag.applied && diag.gpuUsed, "GPU denoise of one photo");
+    };
+    for (int i = 0; i < 2; ++i) renderOnePhoto();
+    const size_t before = memoryFootprint();
+    for (int i = 0; i < 8; ++i) renderOnePhoto();
+    const size_t after = memoryFootprint();
+    const size_t growth = after > before ? after - before : 0;
+    std::cout << "Eight photos footprint growth MB=" << growth / 1048576 << ", one image MB=" << imageBytes / 1048576 << "\n";
+    require(growth < imageBytes * 3, "full-image GPU buffers are released after each photo");
+}
 #endif
 
 }
@@ -231,10 +283,12 @@ int main() {
             return 77;
         }
         testMultiTileSeamParityAndCacheReuse();
+        testTiledUploadIsStableOnLargeImages();
         testConcurrentScopedFilterContexts();
         testLowNoiseBypassAndPipelineParity();
 #ifdef SONY2FUJI_ENABLE_METAL  // gpu-portability: metal-only .metallibarchive cache check
         testMetalArchiveCache();
+        testFullImageBuffersAreReleasedWithoutOuterPool();
 #endif
         std::cout << "PASS: eaw_gpu_tests\n";
         return 0;

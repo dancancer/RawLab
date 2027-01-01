@@ -6,15 +6,20 @@ import com.rawlab.android.adjustments.AdjustmentFieldSpec
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 
-data class ProcessingIdentity(val family: String = "rawlab", val version: Int = 4, val quality: String = "standard") {
-    init { require(family == "rawlab" && version in 1..4 && quality == "standard") }
+data class ProcessingIdentity(val family: String = "rawlab", val version: Int = 5, val quality: String = "standard") {
+    init { require(family == "rawlab" && isSupportedVersion(version) && quality == "standard") }
+    val supportsRawFrontEndV4: Boolean get() = supportsRawFrontEndV4(version)
     fun encode() = "$family,$version,$quality"
     companion object {
+        const val MAX_SUPPORTED_VERSION = 5
         val LEGACY = ProcessingIdentity(version = 1)
         val C5 = ProcessingIdentity(version = 2)
         val V3 = ProcessingIdentity(version = 3)
         val V4 = ProcessingIdentity(version = 4)
-        val CURRENT = V4
+        val V5 = ProcessingIdentity(version = 5)
+        val CURRENT = V5
+        fun isSupportedVersion(version: Int): Boolean = version in 1..MAX_SUPPORTED_VERSION
+        fun supportsRawFrontEndV4(version: Int): Boolean = version in 4..MAX_SUPPORTED_VERSION
         fun decode(value: String?): ProcessingIdentity {
             if (value == null) return LEGACY
             val fields = value.split(',')
@@ -30,6 +35,14 @@ enum class X3fMode(val id: String, val nativeValue: Int) {
         fun decode(value: String): X3fMode = entries.firstOrNull { it.id == value }
             ?: throw IllegalArgumentException("Unsupported X3F rendering mode")
     }
+}
+
+object ExposureModeOrder {
+    val displayToMode: IntArray = intArrayOf(0, 3, 2, 1)
+
+    fun modeForDisplayIndex(index: Int): Int = displayToMode.getOrElse(index) { 3 }
+
+    fun displayIndexForMode(mode: Int): Int = displayToMode.indexOf(mode).let { if (it >= 0) it else 1 }
 }
 
 data class EditSettings(
@@ -48,7 +61,7 @@ data class EditSettings(
     val sharpening: Float = 0f,
     val effects: PhotoEffectsSettings = PhotoEffectsSettings(),
     val displayChromaDenoise: Int = 0,
-    val exposureMode: Int = 1,
+    val exposureMode: Int = 3,
     val hsl: HslSettings = HslSettings(),
     val recipeID: String? = null,
     val lens: LensSettings = LensSettings(),
@@ -72,6 +85,7 @@ data class EditSettings(
     val colorGrading: ColorGradingSettings = ColorGradingSettings(),
     val curve: ToneCurveSettings = ToneCurveSettings(),
     val masterRecipeSettingsVersion: Int = 3,
+    val recipeOverlay: RecipeOverlay? = null,
     /** Null preserves pre-HDR records as SDR; non-null also retains the inactive mode snapshot. */
     val hdr: HDRSettings? = null,
     val sdrSnapshot: String? = null,
@@ -84,7 +98,7 @@ data class EditSettings(
 ) {
     init {
         val f = AdjustmentFieldSpec.Fields
-        require(masterRecipeSettingsVersion in 2..5)
+        require(masterRecipeSettingsVersion in 2..6)
         require(blackPoint.isFinite() && blackPoint in f.TONE_BLACK_POINT.androidModel.floatRange!!)
         require(whitePoint.isFinite() && whitePoint in f.TONE_WHITE_POINT.androidModel.floatRange!!)
         require(vibrance.isFinite() && vibrance in f.COLOR_VIBRANCE.androidModel.floatRange!!)
@@ -105,7 +119,7 @@ data class EditSettings(
         require(displayChromaDenoise in f.DETAIL_DENOISE_CHROMA_MODE.androidModel.min!!.toInt()..f.DETAIL_DENOISE_CHROMA_MODE.androidModel.max!!.toInt())
         if (hdr == null) require(sdrSnapshot == null)
         else require(sdrSnapshot == null || sdrSnapshot.startsWith("v2:") || sdrSnapshot.startsWith("v3:"))
-        require(inputProfile == null || (processing.version == 4 && inputProfile.isValid))
+        require(inputProfile == null || (processing.supportsRawFrontEndV4 && inputProfile.isValid))
         require(captureSharpening.isValid())
     }
     val effectiveCaptureSharpening: CaptureSharpeningSettings
@@ -135,19 +149,19 @@ data class EditSettings(
 
     fun reset(): EditSettings = if (isHDREditing) hdrDefaults()
     else {
-        val keepOff = processing.version == 4 && effectiveCaptureSharpening.isLegacyV4SimpleOff()
+        val keepOff = processing.supportsRawFrontEndV4 && effectiveCaptureSharpening.isLegacyV4SimpleOff()
         val cs = CaptureSharpeningSettings(enabled = !keepOff)
         EditSettings(film = film, processing = processing, rawDetail = cs.enabled, inputProfile = inputProfile,
             x3fMode = x3fMode, hdr = hdr, proRAWDecodeVersion = proRAWDecodeVersion, captureSharpening = cs)
     }
 
     fun selectProcessing(identity: ProcessingIdentity): EditSettings {
-        val cs = if (identity.version == 4) effectiveCaptureSharpening else CaptureSharpeningSettings()
+        val cs = if (identity.supportsRawFrontEndV4) effectiveCaptureSharpening else CaptureSharpeningSettings()
         return copy(
             processing = identity,
             rawDetail = cs.enabled,
             captureSharpening = cs,
-            inputProfile = if (identity.version == 4) inputProfile else null,
+            inputProfile = if (identity.supportsRawFrontEndV4) inputProfile else null,
         )
     }
 
@@ -166,7 +180,7 @@ data class EditSettings(
 
     /** Camera-only controls are resolved per target; the persisted edit remains unchanged. */
     fun effectiveFor(input: PhotoInputKind): EditSettings = if (isHDREditing) this else if (input == PhotoInputKind.RASTER) {
-        val keepRelativeWb = !customWb && recipeID == null
+        val keepRelativeWb = !customWb && !isLegacyMasterRecipe
         copy(
             exposureMode = 2,
             customWb = false,
@@ -178,11 +192,19 @@ data class EditSettings(
     fun resetWhiteBalance(asShotTemperature: Float?, asShotTint: Float?): EditSettings = copy(
         customWb = false,
         temperature = asShotTemperature ?: 6500f,
-        tint = if (recipeID == null) asShotTint ?: 0f else 0f,
+        tint = if (isLegacyMasterRecipe) 0f else asShotTint ?: 0f,
     )
+    val activeRecipeOverlay: RecipeOverlay?
+        get() = recipeOverlay?.takeIf { recipeID != null && it.id == recipeID }
+    val hasActiveRecipeOverlay: Boolean get() = activeRecipeOverlay != null
+    val isLegacyMasterRecipe: Boolean get() = recipeID != null && !hasActiveRecipeOverlay
+    val legacyRecipeBaseScale: Float get() = if (isLegacyMasterRecipe) strength else 1f
     val recipeScale get() = if (recipeID == null) 1f else strength
     val refinementScale get() = if (masterRecipeSettingsVersion >= 4) recipeScale else 1f
     val v5RefinementScale get() = if (recipeID != null && masterRecipeSettingsVersion >= 5) recipeScale else 1f
+    val v6RefinementScale get() = if (recipeID != null && masterRecipeSettingsVersion >= 6) recipeScale else 1f
+    val renderOpticalDiffusionJson: String? get() = scaleOpticalDiffusionJson(opticalDiffusionJson, v6RefinementScale)
+    val renderFilmEmulsionJson: String? get() = scaleFilmEmulsionJson(filmEmulsionJson, v6RefinementScale)
     val renderHsl get() = hsl.scaled(if (masterRecipeSettingsVersion >= 3) recipeScale else 1f)
     val renderBlackPoint get() = (blackPoint * refinementScale).coerceIn(-100f, 100f).canonicalZero()
     val renderWhitePoint get() = (whitePoint * refinementScale).coerceIn(-100f, 100f).canonicalZero()
@@ -201,6 +223,7 @@ data class EditSettings(
         input: PhotoInputKind = PhotoInputKind.RAW): EditSettings {
         if (isHDREditing) return this
         if (recipeID == null) return copy(film = id)
+        if (hasActiveRecipeOverlay) return clearMasterRecipeOverlay(id)
         val independent = requireNotNull(independentForReset(input, cameraTemperature, cameraTint)) {
             "Recipe values cannot be represented without loss"
         }
@@ -318,6 +341,8 @@ class HslSettings(values: List<Float> = List(24) { 0f }) {
     override fun hashCode() = values.hashCode()
 }
 
+enum class DenoiseDisplayPreset { LIGHT, DETAIL, CLEAN, CUSTOM }
+
 data class DenoiseSettings(val enabled: Boolean = false, val luma: Float = 0f,
     val chroma: Float = 46f, val coarse: Float = 50f) {
     init { require(listOf(luma, chroma, coarse).all { it.isFinite() && it in 0f..100f }) }
@@ -326,10 +351,60 @@ data class DenoiseSettings(val enabled: Boolean = false, val luma: Float = 0f,
         luma == 10f && chroma == 72f && coarse == 100f -> DenoisePreset.CLEAN
         else -> DenoisePreset.CUSTOM
     }
+    val displayPreset: DenoiseDisplayPreset get() = when {
+        isLightPreset(luma.toDouble(), chroma.toDouble(), coarse.toDouble()) -> DenoiseDisplayPreset.LIGHT
+        preset == DenoisePreset.DETAIL -> DenoiseDisplayPreset.DETAIL
+        preset == DenoisePreset.CLEAN -> DenoiseDisplayPreset.CLEAN
+        else -> DenoiseDisplayPreset.CUSTOM
+    }
     fun withPreset(value: DenoisePreset) = when (value) {
         DenoisePreset.DETAIL -> DenoiseSettings(enabled = true)
         DenoisePreset.CLEAN -> DenoiseSettings(true, 10f, 72f, 100f)
         DenoisePreset.CUSTOM -> this
+    }
+    fun withDisplayPreset(value: DenoiseDisplayPreset) = when (value) {
+        DenoiseDisplayPreset.LIGHT -> {
+            val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+            DenoiseSettings(true, spec.newRawDefaultLuma.toFloat(), spec.newRawDefaultChroma.toFloat(), spec.newRawDefaultCoarse.toFloat())
+        }
+        DenoiseDisplayPreset.DETAIL -> withPreset(DenoisePreset.DETAIL)
+        DenoiseDisplayPreset.CLEAN -> withPreset(DenoisePreset.CLEAN)
+        DenoiseDisplayPreset.CUSTOM -> this
+    }
+
+    companion object {
+        fun isLightPreset(luma: Double, chroma: Double, coarse: Double): Boolean {
+            val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+            return luma == spec.newRawDefaultLuma && chroma == spec.newRawDefaultChroma && coarse == spec.newRawDefaultCoarse
+        }
+        fun newRawDefault(
+            waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable(),
+        ): DenoiseSettings {
+            if (!waveletAvailable) return DenoiseSettings()
+            val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+            return DenoiseSettings(
+                enabled = spec.newRawDefaultEnabled,
+                luma = spec.newRawDefaultLuma.toFloat(),
+                chroma = spec.newRawDefaultChroma.toFloat(),
+                coarse = spec.newRawDefaultCoarse.toFloat(),
+            )
+        }
+
+        fun baseline(
+            processingVersion: Int,
+            inputKind: com.rawlab.android.format.PhotoInputKind,
+            isX3f: Boolean,
+            isHDREditing: Boolean,
+            waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable(),
+        ): DenoiseSettings =
+            if (processingVersion >= com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultMinProcessingVersion &&
+                inputKind == com.rawlab.android.format.PhotoInputKind.RAW &&
+                !isX3f && !isHDREditing
+            ) {
+                newRawDefault(waveletAvailable)
+            } else {
+                DenoiseSettings()
+            }
     }
 }
 
@@ -468,15 +543,15 @@ internal fun EditSettings.resetRenderValues(
     var custom = effective.customWb
     var kelvin = effective.temperature
     var wbTint = effective.tint
-    if (input == PhotoInputKind.RAW && recipeID != null && (custom || tint * strength != 0f)) {
+    if (input == PhotoInputKind.RAW && isLegacyMasterRecipe && (custom || tint * strength != 0f)) {
         if (asShotTemperature == null || asShotTint == null ||
             !asShotTemperature.isFinite() || !asShotTint.isFinite()) return null
         if (!custom) kelvin = nativeRound(asShotTemperature)
         wbTint = (nativeRound(asShotTint) + tint * strength).coerceIn(-150f, 150f)
         custom = true
     }
-    val rasterRelative = input == PhotoInputKind.RASTER && recipeID == null && (kelvin != 6500f || wbTint != 0f)
-    return ResetRenderValues(listOf(exposure * recipeScale, (highlights * recipeScale).canonicalZero(), shadows * recipeScale,
+    val rasterRelative = input == PhotoInputKind.RASTER && !isLegacyMasterRecipe && (kelvin != 6500f || wbTint != 0f)
+    return ResetRenderValues(listOf(exposure * legacyRecipeBaseScale, (highlights * legacyRecipeBaseScale).canonicalZero(), shadows * legacyRecipeBaseScale,
         if (recipeScale == 1f) contrast else 1f + (contrast - 1f) * recipeScale, renderToneCurve,
         if (recipeScale == 1f) saturation else 1f + (saturation - 1f) * recipeScale, sharpening,
         effective.exposureMode.toFloat(), if (custom) 1f else if (rasterRelative) 4f else 0f,

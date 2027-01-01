@@ -40,7 +40,7 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + `LIC
 | --- | --- | --- |
 | 共享核心与 8 层 DAG | [lutools/CMakeLists.txt](../../lutools/CMakeLists.txt)、[lutools-8layer-dag.md](lutools-8layer-dag.md) | C++17 显影管线（SDR/HDR）、`base/platform/codecs/domain/backends/pipeline/ffi/cli` 8 层单向依赖 + 静态内建 `analog/` 胶片光学引擎、SQLite WAL 存储与 `sony2fuji` CLI |
 | X3F 桥接 | [lutools/x3f-bridge/Cargo.toml](../../lutools/x3f-bridge/Cargo.toml) | Rust `staticlib`（`rawlab-x3f`，MSRV `1.88`，CI 固定工具链见 [prepare-rust.sh](../../scripts/ci/prepare-rust.sh)），封装 `x3fuse-core` 提供 Sigma X3F 普通模式纯 CPU 解码 |
-| 规格、外观与洁净胶片数据 | [Shared/specs/adjustment-fields-v1.json](../../Shared/specs/adjustment-fields-v1.json)、[Shared/assets-manifest.json](../../Shared/assets-manifest.json)、[Shared/AnalogAssets](../../Shared/AnalogAssets/) | 调整字段契约（`total_fields: 120` / `transfer_fields: 117` / `local_only_fields: 3` / `divergent_fields: 60`）、大师配方（[Shared/master-recipes.json](../../Shared/master-recipes.json)，14 款 v5 白盒）、内置外观（[Shared/BundledLooks/catalog.json](../../Shared/BundledLooks/catalog.json)，24 款 SDR + HDR Silver）、洁净室 Analog 资产（`film_pack_v4.rfilm` / `diffusion_catalog.roptics`，由 [tools/film-data/README.md](../../tools/film-data/README.md) 生成）与 6 语种文案（[Shared/strings/README.md](../../Shared/strings/README.md)） |
+| 规格、外观与洁净胶片数据 | [Shared/specs/adjustment-fields-v1.json](../../Shared/specs/adjustment-fields-v1.json)、[Shared/assets-manifest.json](../../Shared/assets-manifest.json)、[Shared/AnalogAssets](../../Shared/AnalogAssets/) | 调整字段契约（`total_fields: 120` / `transfer_fields: 117` / `local_only_fields: 3` / `divergent_fields: 60`）、大师配方（[Shared/master-recipes.json](../../Shared/master-recipes.json)，13 款可选 v6 白盒 + 1 款已停用旧配方）、内置外观（[Shared/BundledLooks/catalog.json](../../Shared/BundledLooks/catalog.json)，24 款 SDR + HDR Silver）、洁净室 Analog 资产（`film_pack_v4.rfilm` / `diffusion_catalog.roptics`，由 [tools/film-data/README.md](../../tools/film-data/README.md) 生成）与 6 语种文案（[Shared/strings/README.md](../../Shared/strings/README.md)） |
 | Apple 共享层 | [Package.swift](../../Package.swift)、`Shared/RawLabAppleUI/` | Swift 6.0 静态库（`macOS 14+` / `iOS 18+`）：`RawLabKit`、`RawLabNativeTypes`、`RawLabInspectionNative`、`RawLabNative`，以及独立的跨端 Apple 视图层 `Shared/RawLabAppleUI` |
 | 四端原生壳 | [macOS](../../RawLabMac/README.md)、[iOS](../../lutools/platform/ios/README.md)、[Android](../../RawLabAndroid/README.md)、[Windows](../../RawLabWindows/README.md) | macOS（`RawLabMac/{Sources,Resources,scripts,tests}`）、iOS/iPadOS（`RawLab/`）、Android（Kotlin + Compose，[build.gradle.kts](../../RawLabAndroid/app/build.gradle.kts)）、Windows x64（`.NET 8` + WPF + Velopack，`RawLabWindows/{App,Features,MainWindow,Rendering,Core/*}`，[RawLabWindows.csproj](../../RawLabWindows/RawLabWindows.csproj)） |
 | Linux 桌面壳（测试版，0.19.0 起公开发布） | [RawLabLinux](../../RawLabLinux/README.md) | Qt 6.11 Quick + C++17，只经冻结 C ABI 调用核心；用 OpenGL ES 3.1 显影，画面经 DMA-BUF 零拷贝上屏，不可用时改走内存拷贝 |
@@ -52,14 +52,14 @@ RawLab 是全离线跨平台 RAW / 照片显影编辑器（`GPL-3.0-only` + `LIC
 跨语言调用统一经由 [sony2fuji_c.h](../../lutools/include/sony2fuji/ffi/sony2fuji_c.h) 与 [sony2fuji_hdr.h](../../lutools/include/sony2fuji/ffi/sony2fuji_hdr.h) 穿越 FFI 边界，并受 `scripts/ci/` 静态守卫约束：
 
 - **冻结的旧 setter**：30 个历史 `sony2fuji_session_set_*` setter 已冻结（`scripts/ci/test_abi_header_freeze.py`），禁止新增逐字段 C ABI setter。
-- **JSON 参数通道**：`sony2fuji_apply_params` 消费符合 `lutools/docs/edit-json-v1..v28.schema.json` 的规范 `EditRecipe` / `edit_state_json`。
+- **JSON 参数通道**：`sony2fuji_apply_params` 消费符合 `lutools/docs/edit-json-v1..v29.schema.json` 的规范 `EditRecipe` / `edit_state_json`。
 - **统一二进制 TLV 通道（`RFB1`）**：[params_binary_tlv.h](../../lutools/src/domain/recipe/params_binary_tlv.h) 与 `sony2fuji_apply_params_binary` 提供 SDR/HDR 事务性二进制提交（`FullSnapshot` 与 `IncrementalPatch`；头/tag/范围非法时原子回滚）。
 - **模块化 FFI 域入口**（`lutools/src/ffi/`）：
   - [domain_c.cpp](../../lutools/src/ffi/domain_c.cpp)：参数传输校验/捕获/预览摘要（`sony2fuji_transfer_*`）、EditRecipe 规范化、批处理日志（`sony2fuji_batch_journal_*`）与脱敏诊断（`sony2fuji_diag_*`）。
   - [store_c.cpp](../../lutools/src/ffi/store_c.cpp)：统一 SQLite 存储 C ABI（`sony2fuji_store_*` / `sony2fuji_edits_*` / `sony2fuji_presets_*` / 快照 CRUD）。
   - [sony2fuji_buffer_c.cpp](../../lutools/src/ffi/sony2fuji_buffer_c.cpp) / [inspection_c.cpp](../../lutools/src/ffi/inspection_c.cpp)：图像加载、直方图、`B→S→H` 量化分析、视口金字塔与非破坏检视层。
   - [sony_ptpip_c.cpp](../../lutools/src/ffi/sony_ptpip_c.cpp) / [sony_ptpip_session_c.cpp](../../lutools/src/ffi/sony_ptpip_session_c.cpp)：Sony Wi-Fi PTP/IP 联机与会话状态机。
-- **CLI 安全公共头**：[processing_version.h](../../lutools/include/sony2fuji/processing_version.h)（`Legacy = 1`、`C5V2 = 2`、`BasicV3 = 3`、`FrontEndV4 = 4`）、[edit_recipe_transfer.h](../../lutools/include/sony2fuji/edit_recipe_transfer.h) 与 [worker_session.h](../../lutools/include/sony2fuji/worker_session.h)。
+- **CLI 安全公共头**：[processing_version.h](../../lutools/include/sony2fuji/processing_version.h)（`Legacy = 1`、`C5V2 = 2`、`BasicV3 = 3`、`FrontEndV4 = 4`、`BasicV5 = 5`）、[edit_recipe_transfer.h](../../lutools/include/sony2fuji/edit_recipe_transfer.h) 与 [worker_session.h](../../lutools/include/sony2fuji/worker_session.h)。
 
 ## 3. 渲染、色彩、GPU 与 AI 管线
 

@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"Suppression des artefacts grossiers"</string>
     <string name="denoise_custom">"Personnalisé"</string>
     <string name="denoise_detail">"Priorité aux détails"</string>
+    <string name="denoise_light">"Léger"</string>
     <string name="denoise_luma">"Réduction du bruit de luminance"</string>
     <string name="diagnostics_clear">"Effacer les journaux"</string>
     <string name="diagnostics_cleared">"Les journaux de diagnostic locaux ont été effacés."</string>
@@ -286,6 +287,7 @@
     <string name="exposure">"Exposition"</string>
     <string name="exposure_basis">"Référence d\'exposition"</string>
     <string name="exposure_preview">"Adapter à l\'aperçu intégré"</string>
+    <string name="exposure_preview_legacy">"Adapter à l\'aperçu intégré (ancien)"</string>
     <string name="exposure_scene">"Développement standard"</string>
     <string name="exposure_sensor">"Référence du capteur"</string>
     <string name="film">"Film"</string>
@@ -510,9 +512,9 @@
     <string name="recipe_subtitle_hamada_daylight_v2">"Ciel bleu japonais · lumière du jour high-key"</string>
     <string name="recipe_subtitle_ivan_ivanchenko_twilight">"Crépuscule · transition de couleurs voisines"</string>
     <string name="recipe_subtitle_iwona_fairy_tale">"Peinture à l\'huile féerique · lueur onirique"</string>
-    <string name="recipe_subtitle_jungraphy_neon">"Ville néon · cyan froid et rose-violet"</string>
+    <string name="recipe_subtitle_jungraphy_neon">"Nuit pluvieuse à Tokyo · cyan électrique et orange ardent"</string>
     <string name="recipe_subtitle_luizclas_portrait">"Lumière dorée chaude · portrait texturé"</string>
-    <string name="recipe_subtitle_rkrkrk_cyberpunk">"Cyberpunk · contraste extrême"</string>
+    <string name="recipe_subtitle_rkrkrk_cyberpunk">"Urbain brut · bleu acier et cramoisi"</string>
     <string name="recipe_subtitle_samalive_vintage">"Vintage riche · film urbain"</string>
     <string name="recipe_subtitle_takahiro_sakai_blue">"Transparence aérienne · bleu tendre"</string>
     <string name="recipe_subtitle_takashi_yasui_zen">"Zen minimaliste · photo de rue japonaise"</string>

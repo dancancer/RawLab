@@ -65,6 +65,7 @@ internal fun EditSettings.canonicalZeros(): EditSettings = copy(
         perspectiveHorizontal = perspectiveHorizontal.canonicalZero(), perspectiveVertical = perspectiveVertical.canonicalZero()) },
     colorGrading = colorGrading.canonicalZeros(),
     curve = curve.canonicalZeros(),
+    recipeOverlay = recipeOverlay?.canonicalZeros(),
     localMasks = localMasks.canonicalZeros(),
     spotHeal = spotHeal.canonicalZeros(),
     rawDetail = effectiveCaptureSharpening.enabled,

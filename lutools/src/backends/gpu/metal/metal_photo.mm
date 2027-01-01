@@ -24,21 +24,21 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     state.spotHealActive = renderParams.spotHeal.active();
     state.hasPreLookLinearStages = renderParams.hasPreLookLinearStages();
     state.defringeActive = renderParams.defringe.active();
-    state.dehazeActive = renderParams.atmosphere.dehaze != 0.0f;
-    state.clarityActive = renderParams.atmosphere.clarity != 0.0f;
-    state.textureActive = renderParams.atmosphere.texture != 0.0f;
+    state.maskDehazeV5Active = localMasksNeedBasicV5Dehaze(renderParams.processingVersion, renderParams.localMasks);
+    state.maskContrastV5Active = localMasksNeedBasicV5Contrast(renderParams.processingVersion, renderParams.localMasks);
+    state.maskClarityV5Active = localMasksNeedBasicV5Clarity(renderParams.processingVersion, renderParams.localMasks);
+    state.maskTextureV5Active = localMasksNeedBasicV5Texture(renderParams.processingVersion, renderParams.localMasks);
+    state.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(renderParams.processingVersion, renderParams.localMasks, renderParams.displayInput);
+    state.dehazeActive = (renderParams.atmosphere.dehaze != 0.0f) || state.maskDehazeV5Active;
+    state.clarityActive = (renderParams.atmosphere.clarity != 0.0f) || state.maskClarityV5Active;
+    state.textureActive = (renderParams.atmosphere.texture != 0.0f) || state.maskTextureV5Active;
     state.sharpenV2Active = renderParams.sharpening > 0.0f && renderParams.sharpenV2.luminanceV2;
     state.filmOpticsActive = renderParams.filmOptics.active();
 
     state.inputWidth = static_cast<uint32_t>(state.inputSpan.width);
     state.inputHeight = static_cast<uint32_t>(state.inputSpan.height);
-    state.earlyResize = renderParams.intent == RenderIntent::Preview &&
-        renderParams.sharpening <= 0.0f && renderParams.noiseReduction <= 0.0f &&
-        !renderParams.effects.active() && renderParams.chromaDenoise == 0 &&
-        !renderParams.atmosphere.active() && !state.defringeActive && !state.filmOpticsActive &&
-        !renderParams.preserveSourceResolution && !renderParams.roiMap.active() &&
-        !renderParams.applyGeometryOnGpu &&
-        (state.targetWidth != state.inputWidth || state.targetHeight != state.inputHeight);
+    state.earlyResize = metalCanEarlyResize(
+        renderParams, state.inputWidth, state.inputHeight, state.targetWidth, state.targetHeight);
     state.processingWidth = state.earlyResize ? state.targetWidth : state.inputWidth;
     state.processingHeight = state.earlyResize ? state.targetHeight : state.inputHeight;
     if (!checkedCount(state.processingWidth, state.processingHeight, &state.processingCount)) {
@@ -47,11 +47,21 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
             "Processing pixel count exceeds Metal 32-bit limit");
     }
 
-    const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
-        static_cast<int>(state.processingWidth), static_cast<int>(state.processingHeight), renderParams.roiMap);
-    state.texSigma = state.textureActive ? textureBlurSigma(texDiagW, texDiagH) : 1.0f;
-    state.texRadius = state.textureActive
-        ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * state.texSigma)), 2, 12)) : 0u;
+    state.texV5Grid = {};
+    if (state.textureActive && usesBasicV5Controls(renderParams.processingVersion)) {
+        state.texV5Grid = resolveTextureV5GridParamsForImage(
+            static_cast<int>(state.processingWidth), static_cast<int>(state.processingHeight),
+            renderParams.atmosphereSourceWidth, renderParams.atmosphereSourceHeight, renderParams.roiMap);
+        state.texSigma = 1.0f;
+        state.texRadius = state.texV5Grid.active
+            ? static_cast<uint32_t>(state.texV5Grid.haloPx() + state.texV5Grid.s) : 0u;
+    } else {
+        const auto [texDiagW, texDiagH] = resolveTextureSourceSize(
+            static_cast<int>(state.processingWidth), static_cast<int>(state.processingHeight), renderParams.roiMap);
+        state.texSigma = state.textureActive ? textureBlurSigma(texDiagW, texDiagH) : 1.0f;
+        state.texRadius = state.textureActive
+            ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * state.texSigma)), 2, 12)) : 0u;
+    }
     state.sharpSigma = std::clamp(renderParams.sharpenV2.radius, 0.5f, 3.0f);
     state.sharpRadius = state.sharpenV2Active
         ? static_cast<uint32_t>(std::clamp(static_cast<int>(std::ceil(3.0f * state.sharpSigma)), 1, 9)) : 0u;
@@ -68,19 +78,24 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     }
     state.dehazeFieldBuffer = state.dummyFieldBuffer;
     state.clarityFieldBuffer = state.dummyFieldBuffer;
+    state.maskClarityFieldBuffer = state.dummyFieldBuffer;
 
     state.diagSrcW = renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : static_cast<int>(state.processingWidth);
     state.diagSrcH = renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : static_cast<int>(state.processingHeight);
     state.hasPreDehaze = state.dehazeActive && renderParams.precomputedDehaze && !renderParams.precomputedDehaze->slope.empty();
     state.hasPreClarity = state.clarityActive && renderParams.precomputedClarity && !renderParams.precomputedClarity->empty();
+    state.hasPreMaskClarity = state.maskClarityV5Active && renderParams.atmosphere.clarity != 0.0f &&
+        renderParams.precomputedMaskClarity && !renderParams.precomputedMaskClarity->empty();
     state.hasPreFilmOptics = state.filmOpticsActive && renderParams.precomputedFilmOptics && !renderParams.precomputedFilmOptics->empty();
     state.needDehazeAnalysis = state.dehazeActive && !state.hasPreDehaze;
     state.needClarityAnalysis = state.clarityActive && !state.hasPreClarity;
+    state.needMaskClarityAnalysis = state.maskClarityV5Active && renderParams.atmosphere.clarity != 0.0f && !state.hasPreMaskClarity;
     state.needFilmOpticsBuild = state.filmOpticsActive && !state.hasPreFilmOptics;
 
     if (state.hasPreDehaze) {
         std::vector<float> dehazeData;
         packDehazeAnalysisBuffer(*renderParams.precomputedDehaze, dehazeData, state.dehazeParamsTemplate);
+        if (state.session) state.session->dehazeGpuKey = 0;
         state.dehazeFieldBuffer = acquireFloatBuffer(
             context.device, state.session ? &state.session->dehazeFieldBuf : nullptr, dehazeData, state.smallBufferBudget);
         if (!state.dehazeFieldBuffer) {
@@ -92,12 +107,25 @@ bool setupSpatialAndGeometryPlan(PhotoRenderState& state) {
     if (state.hasPreClarity) {
         std::vector<float> clarityData;
         packClarityFieldBuffer(*renderParams.precomputedClarity, clarityData, state.clarityParamsTemplate);
+        if (state.session) state.session->clarityGpuKey = 0;
         state.clarityFieldBuffer = acquireFloatBuffer(
             context.device, state.session ? &state.session->clarityFieldBuf : nullptr, clarityData, state.smallBufferBudget);
         if (!state.clarityFieldBuffer) {
             return state.failWith(GpuFailureKind::ProcessingError,
                 GpuBackendFault::DeviceError,
                 "Failed to upload Metal precomputed clarity field buffer");
+        }
+    }
+    if (state.hasPreMaskClarity) {
+        std::vector<float> clarityData;
+        packClarityFieldBuffer(*renderParams.precomputedMaskClarity, clarityData, state.maskClarityParamsTemplate);
+        if (state.session) state.session->maskClarityGpuKey = 0;
+        state.maskClarityFieldBuffer = acquireFloatBuffer(
+            context.device, state.session ? &state.session->maskClarityFieldBuf : nullptr, clarityData, state.smallBufferBudget);
+        if (!state.maskClarityFieldBuffer) {
+            return state.failWith(GpuFailureKind::ProcessingError,
+                GpuBackendFault::DeviceError,
+                "Failed to upload Metal precomputed mask clarity field buffer");
         }
     }
     if (state.hasPreFilmOptics) {
@@ -156,9 +184,13 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
     state.analogPurpose = (renderParams.intent == RenderIntent::Preview)
         ? RAWLAB_ANALOG_PURPOSE_PREVIEW : RAWLAB_ANALOG_PURPOSE_EXPORT;
 
+    const uint32_t savedWeightLayers = countSavedWeightLayersV5(renderParams.processingVersion, renderParams.localMasks, renderParams.displayInput);
+    state.savedMaskWeightBytes = savedWeightLayers > 0u
+        ? (static_cast<size_t>(savedWeightLayers) * state.processingCount * sizeof(float)) : 0u;
 #if TARGET_OS_IPHONE
     state.fullResident = state.localReport.plannedTier == GpuExecutionTier::Resident &&
         state.inputBytes <= state.budget && state.workBytes <= state.budget &&
+        state.savedMaskWeightBytes <= state.budget &&
         state.geomBytes <= state.budget && state.dstBytes <= state.budget &&
         state.directUint8Bytes <= state.budget;
     if (!state.fullResident) {
@@ -168,7 +200,11 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
             state.inputWidth, state.inputHeight, state.processingWidth, state.processingHeight,
             state.geomW, state.geomH, state.targetWidth, state.targetHeight,
             static_cast<uint32_t>(renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : 0),
-            static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0)
+            static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0),
+            savedWeightLayers,
+            usesBasicV5Controls(renderParams.processingVersion) &&
+                (state.targetWidth < state.geomW || state.targetHeight < state.geomH ||
+                 state.targetWidth < state.inputWidth || state.targetHeight < state.inputHeight)
         };
         const GpuExecutionPlan iosPlan = planGpuExecution(iosStages, iosPlanSize, state.iosBudget);
         state.localReport.bandRows = iosPlan.bandRows;
@@ -176,6 +212,7 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
     }
 #else
     state.fullResident = state.inputBytes <= state.budget && state.workBytes <= state.budget &&
+        state.savedMaskWeightBytes <= state.budget &&
         state.geomBytes <= state.budget && state.dstBytes <= state.budget &&
         state.directUint8Bytes <= state.budget;
     state.localReport.planned = true;
@@ -185,7 +222,8 @@ bool setupBufferSizesAndTier(PhotoRenderState& state) {
     state.localReport.workWidth = state.processingWidth;
     state.localReport.workHeight = state.processingHeight;
     state.localReport.plannedPeakBytes = state.fullResident
-        ? static_cast<uint64_t>(state.workBytes) * 2u : static_cast<uint64_t>(state.budget);
+        ? (static_cast<uint64_t>(state.workBytes) * 2u + static_cast<uint64_t>(state.savedMaskWeightBytes))
+        : static_cast<uint64_t>(state.budget);
     state.localReport.budgetBytes = static_cast<uint64_t>(state.budget);
 #endif
     if (!state.fullResident && state.surfaceTexture != nil) {
@@ -238,6 +276,10 @@ uint64_t MetalPhotoRenderer::sourceUploadCount() const noexcept {
 
 uint64_t MetalPhotoRenderer::commandBufferCount() const noexcept {
     return impl_ ? impl_->commandBuffers : 0;
+}
+
+uint64_t MetalPhotoRenderer::textureV5FieldBuilds() const noexcept {
+    return impl_ ? impl_->texV5FieldBuilds : 0;
 }
 
 bool MetalPhotoRenderer::lastRenderResident() const noexcept {
@@ -505,6 +547,7 @@ void MetalPhotoRenderer::releaseSourceCache() noexcept {}
 void MetalPhotoRenderer::releaseWorkspace() noexcept {}
 uint64_t MetalPhotoRenderer::sourceUploadCount() const noexcept { return 0; }
 uint64_t MetalPhotoRenderer::commandBufferCount() const noexcept { return 0; }
+uint64_t MetalPhotoRenderer::textureV5FieldBuilds() const noexcept { return 0; }
 bool MetalPhotoRenderer::lastRenderResident() const noexcept { return false; }
 GpuExecutionReport MetalPhotoRenderer::lastExecutionReport() const noexcept { return {}; }
 bool MetalPhotoRenderer::lastSourceZeroCopy() const noexcept { return false; }

@@ -598,6 +598,7 @@ void copyBackResidentAtmoCaches(PhotoRenderState& state) {
         const auto* ptr = static_cast<const float*>(state.dehazeFieldBuffer.contents);
         auto& dc = *renderParams.dehazeCache;
         dc.processingVersion = renderParams.processingVersion;
+        dc.targetGamut = static_cast<TargetGamut>(state.workParams.targetGamut);
         dc.fingerprint = state.builtDehazeKey;
         dc.sourceWidth = state.diagSrcW;
         dc.sourceHeight = state.diagSrcH;

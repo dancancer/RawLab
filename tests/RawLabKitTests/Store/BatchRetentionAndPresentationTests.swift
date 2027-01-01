@@ -92,9 +92,9 @@ final class BatchRetentionAndPresentationTests: XCTestCase {
         var settings = RawSettings.default
         settings.exposure = 0.5
         settings.effectSettings.vignetteAmount = -25
-        let headline = BatchSettingsSummary.headline(settings)
+        let headline = BatchSettingsSummary.headline(settings, isRaw: true)
         XCTAssertEqual(headline.count, 4)
-        let details = BatchSettingsSummary.details(settings)
+        let details = BatchSettingsSummary.details(settings, isRaw: true)
         XCTAssertTrue(details.contains { $0.value == "-25" })
 
         let film = FilmPresentation(fileName: "FLog2_to_CLASSIC-CHROME_65grid_V.1.00.cube")

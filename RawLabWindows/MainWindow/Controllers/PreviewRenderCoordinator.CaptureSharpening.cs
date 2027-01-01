@@ -44,6 +44,7 @@ internal sealed partial class PreviewRenderCoordinator
     {
         var isRaster = PhotoInput.IsRaster(file);
         var neutralCs = NeutralReference.ResolveNeutralCaptureSharpening(file, settings, baselineCaptureSharpening);
+        var neutralWavelet = NeutralReference.ResolveNeutralWaveletDenoise(file, settings);
         return new(
             source,
             isRaster,
@@ -55,7 +56,9 @@ internal sealed partial class PreviewRenderCoordinator
             settings.X3fMode,
             NeutralReference.HDRCameraSettings(settings.IsHDREditing ? settings.HDR : null),
             neutralCs.Enabled,
-            CaptureSharpening: neutralCs);
+            CaptureSharpening: neutralCs,
+            ExposureMode: NeutralReference.ResolveNeutralExposureMode(file, settings),
+            WaveletDenoise: neutralWavelet);
     }
 
     internal (CaptureSharpeningMaskKey Key, BitmapSource Mask)? CaptureSharpeningMaskOverlay

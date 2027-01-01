@@ -49,7 +49,7 @@ Popup {
             color: "#444449"
         }
 
-        // Processing version (v4 .. v1)
+        // Processing version (v5 .. v1)
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 5
@@ -65,7 +65,7 @@ Popup {
                 spacing: 4
 
                 Repeater {
-                    model: [4, 3, 2, 1]
+                    model: [5, 4, 3, 2, 1]
                     delegate: Button {
                         required property int modelData
                         readonly property bool selected: root.controller.processingVersion === modelData
@@ -94,10 +94,10 @@ Popup {
             }
         }
 
-        // Capture Sharpening / RAW Detail (v4 + Capture-Sharpening-capable RAW only)
+        // Capture Sharpening / RAW Detail (v4+ + Capture-Sharpening-capable RAW only)
         ColumnLayout {
             Layout.fillWidth: true
-            visible: root.controller.supportsCaptureSharpening && root.controller.processingVersion === 4
+            visible: root.controller.supportsCaptureSharpening && root.controller.supportsRawFrontEndV4
             spacing: 4
 
             RowLayout {
@@ -174,20 +174,27 @@ Popup {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 28
                 focusPolicy: Qt.NoFocus
+                readonly property var modeOrder: [0, 3, 2, 1]
+                function displayIndexForMode(mode) {
+                    const idx = modeOrder.indexOf(mode)
+                    return idx >= 0 ? idx : 1
+                }
                 model: [
                     root.controller.trKey("标准显影"),
                     root.controller.trKey("匹配内嵌预览"),
-                    root.controller.trKey("传感器基准")
+                    root.controller.trKey("传感器基准"),
+                    root.controller.trKey("匹配内嵌预览（旧版）")
                 ]
-                Component.onCompleted: currentIndex = root.controller.exposureMode
+                Component.onCompleted: currentIndex = displayIndexForMode(root.controller.exposureMode)
                 onActivated: function(index) {
-                    root.controller.setExposureMode(index)
+                    root.controller.setExposureMode(index >= 0 && index < modeOrder.length ? modeOrder[index] : 3)
                 }
                 Connections {
                     target: root.controller
                     function onAdjustmentsChanged() {
-                        if (expModeCombo.currentIndex !== root.controller.exposureMode) {
-                            expModeCombo.currentIndex = root.controller.exposureMode
+                        const targetIndex = expModeCombo.displayIndexForMode(root.controller.exposureMode)
+                        if (expModeCombo.currentIndex !== targetIndex) {
+                            expModeCombo.currentIndex = targetIndex
                         }
                     }
                 }

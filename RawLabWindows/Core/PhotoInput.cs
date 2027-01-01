@@ -2,6 +2,20 @@ using System.IO;
 
 namespace RawLab.Windows;
 
+public static class ExposureModeOrder
+{
+    public static readonly int[] DisplayToMode = [0, 3, 2, 1];
+
+    public static int ModeForDisplayIndex(int index) =>
+        index >= 0 && index < DisplayToMode.Length ? DisplayToMode[index] : 3;
+
+    public static int DisplayIndexForMode(int mode)
+    {
+        var idx = Array.IndexOf(DisplayToMode, mode);
+        return idx >= 0 ? idx : 1;
+    }
+}
+
 internal static class PhotoInput
 {
     internal static readonly HashSet<string> RawExtensions = new("arw arq dng nef nrw cr2 cr3 crw raf rw2 rwl orf pef srw raw 3fr fff iiq mos srf sr2 mrw kdc dcr erf x3f".Split(' '),StringComparer.OrdinalIgnoreCase);
@@ -93,7 +107,7 @@ internal static class PhotoInput
     internal static HDRProbeState ProbeCameraRaw(string path, out HDRSourceInfo? info, int processingVersion = 3)
     {
         if (!IsRaw(path)) { info = null; return HDRProbeState.NotHDR; }
-        var effectiveVersion = Math.Clamp(processingVersion, 1, 4);
+        var effectiveVersion = Math.Clamp(processingVersion, 1, ProcessingIdentity.MaxSupportedVersion);
         return PhotoProbeCache.Shared.GetOrProbe(path, cameraRaw: true, effectiveVersion,
             ProbeCameraRawUncached, out info);
     }
@@ -122,7 +136,7 @@ internal static class PhotoInput
         var prepared=value.Clone();
         prepared.ExposureMode=2;
         if (!prepared.IsHDREditing) {
-            var keepRasterRelativeWb = prepared.CameraWhiteBalance && prepared.AsShot == null && prepared.MasterRecipeID == null;
+            var keepRasterRelativeWb = prepared.CameraWhiteBalance && prepared.AsShot == null && !prepared.IsLegacyMasterRecipeActive;
             if (keepRasterRelativeWb) prepared.ClearAsShotWhiteBalance();
             else { prepared.ResolveWhiteBalance(null); prepared.ResetWhiteBalance(); }
         }
@@ -182,7 +196,9 @@ internal static class PhotoInput
     {
         var prepared = ApplyDefaultCaptureSharpening(path, PrepareInputSettings(path, new Adjustments()), captureSharpeningDefaults);
         if (IsX3f(path)) prepared.X3fMode = X3fDefaultMode(path);
-        return PrepareHDRInputSettings(path, prepared);
+        prepared = PrepareHDRInputSettings(path, prepared);
+        prepared.Denoise = DenoiseSettings.Baseline(prepared.Processing.Version, path, prepared.IsHDREditing);
+        return prepared;
     }
 
     internal static Func<string, X3fMode> CreateBatchX3fModeResolver(
@@ -206,9 +222,9 @@ internal static class PhotoInput
         }
         var prepared = value;
         if (IsRaster(source) && IsRaw(target)) {
-            var recipeTint=value.MasterRecipeID == null ? (double?)null : value[Parameter.Tint];
+            var recipeTint=value.IsLegacyMasterRecipeActive ? value[Parameter.Tint] : (double?)null;
             prepared=PrepareInputSettings(source,value);
-            prepared.ExposureMode=1;
+            prepared.ExposureMode=3;
             if(recipeTint is {} tint)prepared.Set(Parameter.Tint,tint);
         }
         if (IsX3f(target)) {

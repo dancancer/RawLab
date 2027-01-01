@@ -8,90 +8,90 @@
       "summary": "高调通透日光，蓝天转日系天青色，柔和哑光暗部与奶油蜜桃肤色",
       "lutFileName": null,
       "legacyLutFileName": "hamada_daylight_pro_v2.cube",
-      "settingsVersion": 5,
-      "exposureDelta": 0.18,
-      "shadowsDelta": 26,
-      "highlightsDelta": -38,
-      "contrastDelta": -8,
-      "saturationDelta": -8,
-      "tintDelta": 4,
+      "settingsVersion": 6,
+      "exposureDelta": 0.16,
+      "shadowsDelta": 20,
+      "highlightsDelta": -42,
+      "contrastDelta": -6,
+      "saturationDelta": -2,
+      "tintDelta": 3,
       "hsl": {
         "hue": [
           2,
-          2,
+          1,
+          24,
+          20,
           -6,
-          -14,
-          -6,
-          -20,
+          -15,
           0,
           -2
         ],
         "saturation": [
           -4,
-          -6,
-          -8,
-          -10,
-          -6,
+          -4,
+          -24,
           -12,
-          -18,
-          -14
+          4,
+          6,
+          -20,
+          -16
         ],
         "lightness": [
           4,
           14,
-          8,
-          12,
-          10,
-          16,
+          -4,
+          -10,
+          5,
+          6,
           4,
           4
         ]
       },
       "tone": {
         "blackPoint": 0,
-        "whitePoint": -2,
-        "vibrance": 6
+        "whitePoint": -5,
+        "vibrance": 10
       },
       "atmosphere": {
-        "clarity": -5,
-        "dehaze": -2,
+        "clarity": -4,
+        "dehaze": 0,
         "texture": 0
       },
       "calibration": {
         "shadowTint": 0,
         "redHue": 4,
-        "redSaturation": 0,
-        "greenHue": 12,
-        "greenSaturation": -6,
-        "blueHue": -16,
-        "blueSaturation": -4
+        "redSaturation": 2,
+        "greenHue": 10,
+        "greenSaturation": -2,
+        "blueHue": -13,
+        "blueSaturation": 5
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.018
+            0.02
           ],
           [
             0.16,
-            0.205
+            0.192
           ],
           [
             0.46,
-            0.52
+            0.514
           ],
           [
-            0.75,
-            0.8
+            0.76,
+            0.79
           ],
           [
-            0.91,
-            0.925
+            0.92,
+            0.912
           ],
           [
             1.0,
-            0.985
+            0.962
           ]
         ],
         "channels": {
@@ -100,23 +100,40 @@
             "points": [
               [
                 0.0,
-                0.014
+                0.008
               ],
               [
                 0.28,
-                0.292
+                0.288
               ],
               [
-                0.66,
-                0.668
-              ],
-              [
-                0.88,
-                0.865
+                0.7,
+                0.698
               ],
               [
                 1.0,
-                0.968
+                0.976
+              ]
+            ]
+          },
+          "red": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.5,
+                0.5
+              ],
+              [
+                0.85,
+                0.848
+              ],
+              [
+                1.0,
+                0.986
               ]
             ]
           }
@@ -127,69 +144,69 @@
         "method": "relative",
         "bands": {
           "greens": {
-            "cyan": 4,
-            "magenta": -4,
-            "yellow": 6,
-            "black": -6
+            "cyan": 14,
+            "magenta": 0,
+            "yellow": -14,
+            "black": 12
           },
           "cyans": {
-            "cyan": -4,
-            "magenta": -4,
-            "yellow": 0,
-            "black": -2
+            "cyan": 4,
+            "magenta": -3,
+            "yellow": -2,
+            "black": -3
           },
           "blues": {
-            "cyan": -6,
-            "magenta": -10,
-            "yellow": -2,
-            "black": -4
+            "cyan": 8,
+            "magenta": -4,
+            "yellow": -5,
+            "black": -1
           },
           "whites": {
-            "cyan": -2,
-            "magenta": 0,
-            "yellow": 4,
+            "cyan": -1,
+            "magenta": 1,
+            "yellow": 3,
             "black": 0
           },
           "blacks": {
             "cyan": 2,
             "magenta": 0,
             "yellow": -2,
-            "black": -2
+            "black": 0
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 196,
-          "saturation": 5,
-          "luminance": 2
+          "hue": 204,
+          "saturation": 4,
+          "luminance": 1
         },
         "midtones": {
-          "hue": 34,
-          "saturation": 3,
+          "hue": 35,
+          "saturation": 4,
           "luminance": 2
         },
         "highlights": {
-          "hue": 42,
-          "saturation": 7,
-          "luminance": 1
+          "hue": 38,
+          "saturation": 8,
+          "luminance": 0
         },
         "blending": 58,
-        "balance": 12
+        "balance": 14
       },
       "filmOptics": {
         "halationAmount": 0,
         "halationThreshold": 75,
         "halationRadius": 35,
         "halationHue": 0,
-        "bloomAmount": 11,
-        "bloomThreshold": 76,
-        "bloomRadius": 46
+        "bloomAmount": 8,
+        "bloomThreshold": 80,
+        "bloomRadius": 48
       },
       "grain": {
         "amount": 6,
-        "size": 34,
-        "roughness": 22,
+        "size": 16,
+        "roughness": 24,
         "toneCurve": "negative_asymmetric",
         "formatPreset": "120"
       },
@@ -206,171 +223,142 @@
       "id": "takashi_yasui_zen",
       "name": "保井崇志",
       "subtitle": "极简禅意 · 日系街拍",
-      "summary": "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光",
+      "summary": "硬朗明暗切割，克制冷青暗部与中性深黑托底，深邃青蓝天、暗橄榄绿与醇厚点睛朱红",
       "lutFileName": null,
       "legacyLutFileName": "takashi_yasui_zen.cube",
-      "settingsVersion": 5,
-      "exposureDelta": -0.06,
-      "shadowsDelta": -14,
-      "highlightsDelta": -26,
-      "contrastDelta": 14,
+      "settingsVersion": 6,
+      "exposureDelta": -0.04,
+      "shadowsDelta": 4,
+      "highlightsDelta": -24,
+      "contrastDelta": 6,
       "saturationDelta": -14,
-      "tintDelta": 1,
+      "tintDelta": 0,
       "hsl": {
         "hue": [
-          4,
-          -3,
+          2,
+          -2,
           -10,
-          -24,
-          -6,
-          -12,
+          -28,
+          -8,
+          -10,
           0,
-          -4
+          -6
         ],
         "saturation": [
-          6,
-          4,
-          -10,
-          -46,
+          18,
+          -4,
+          -25,
+          -40,
           -20,
-          -22,
-          -62,
-          -55
+          -24,
+          -65,
+          -58
         ],
         "lightness": [
-          -4,
-          4,
           2,
-          -18,
+          4,
           -4,
-          -4,
+          -13,
+          -6,
+          -10,
           -12,
           -10
         ]
       },
       "tone": {
-        "blackPoint": -5,
-        "whitePoint": 4,
-        "vibrance": 6
+        "blackPoint": -4,
+        "whitePoint": 0,
+        "vibrance": 2
       },
       "atmosphere": {
-        "clarity": 7,
-        "dehaze": 4,
+        "clarity": 5,
+        "dehaze": 3,
         "texture": 5
       },
       "calibration": {
         "shadowTint": 0,
-        "redHue": 8,
-        "redSaturation": 0,
-        "greenHue": 14,
+        "redHue": 5,
+        "redSaturation": 4,
+        "greenHue": -6,
         "greenSaturation": -10,
-        "blueHue": -14,
-        "blueSaturation": 8
+        "blueHue": -8,
+        "blueSaturation": 2
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.015
+            0.018
           ],
           [
             0.16,
-            0.138
+            0.145
           ],
           [
-            0.44,
-            0.425
+            0.42,
+            0.402
           ],
           [
             0.74,
-            0.775
+            0.78
           ],
           [
             0.92,
-            0.935
+            0.938
           ],
           [
             1.0,
             0.988
           ]
         ],
-        "channels": {
-          "blue": {
-            "mode": "custom",
-            "points": [
-              [
-                0.0,
-                0.012
-              ],
-              [
-                0.25,
-                0.254
-              ],
-              [
-                0.65,
-                0.648
-              ],
-              [
-                1.0,
-                0.985
-              ]
-            ]
-          }
-        },
         "apply_to_luminosity": true
       },
       "selectiveColor": {
         "method": "relative",
         "bands": {
           "reds": {
-            "cyan": -6,
-            "magenta": 4,
-            "yellow": 6,
-            "black": 4
+            "cyan": -10,
+            "magenta": 2,
+            "yellow": 3,
+            "black": -2
           },
           "greens": {
-            "cyan": 6,
-            "magenta": 4,
-            "yellow": -6,
-            "black": 10
+            "cyan": -4,
+            "magenta": 2,
+            "yellow": 10,
+            "black": 7
           },
           "blues": {
-            "cyan": 8,
-            "magenta": -4,
-            "yellow": 0,
-            "black": 4
-          },
-          "whites": {
-            "cyan": -2,
-            "magenta": 0,
-            "yellow": 3,
-            "black": 0
+            "cyan": 3,
+            "magenta": -3,
+            "yellow": -2,
+            "black": 5
           },
           "blacks": {
-            "cyan": 6,
+            "cyan": 3,
             "magenta": 0,
-            "yellow": -3,
-            "black": 3
+            "yellow": 0,
+            "black": 0
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 210,
-          "saturation": 9,
-          "luminance": -2
+          "hue": 208,
+          "saturation": 10,
+          "luminance": -1
         },
         "midtones": {
-          "hue": 40,
-          "saturation": 0
+          "hue": 35,
+          "saturation": 2
         },
         "highlights": {
           "hue": 40,
-          "saturation": 8,
-          "luminance": 3
+          "saturation": 7,
+          "luminance": 1
         },
-        "blending": 40,
+        "blending": 55,
         "balance": -12
       },
       "filmOptics": {
@@ -378,16 +366,16 @@
         "halationThreshold": 75,
         "halationRadius": 35,
         "halationHue": 0,
-        "bloomAmount": 10,
-        "bloomThreshold": 80,
-        "bloomRadius": 40
+        "bloomAmount": 6,
+        "bloomThreshold": 84,
+        "bloomRadius": 36
       },
       "grain": {
         "amount": 9,
-        "size": 18,
-        "roughness": 65,
+        "size": 16,
+        "roughness": 30,
         "toneCurve": "negative_asymmetric",
-        "formatPreset": "135"
+        "formatPreset": "custom"
       },
       "legacyDefaults": {
         "contrastDelta": 30,
@@ -402,117 +390,96 @@
       "id": "takahiro_sakai_blue",
       "name": "酒井贵弘",
       "subtitle": "空气清透 · 少女淡蓝",
-      "summary": "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光",
+      "summary": "纯数码零颗粒清透水光肌，实黑锐利发丝眼眸、极净冷白高光、透明苏打晴蓝与清爽浅薄荷绿",
       "lutFileName": null,
       "legacyLutFileName": "takahiro_sakai_blue.cube",
-      "settingsVersion": 5,
-      "exposureDelta": 0.24,
-      "shadowsDelta": 24,
-      "highlightsDelta": -28,
-      "contrastDelta": -10,
-      "saturationDelta": -10,
-      "tintDelta": 3,
+      "settingsVersion": 6,
+      "exposureDelta": 0.21,
+      "shadowsDelta": 22,
+      "highlightsDelta": -24,
+      "contrastDelta": 0,
+      "saturationDelta": -8,
+      "tintDelta": 1,
       "hsl": {
         "hue": [
-          0,
           -2,
+          -3,
+          -10,
+          14,
           -6,
-          8,
+          -12,
           -4,
-          -15,
-          0,
-          0
+          -2
         ],
         "saturation": [
           -4,
           -10,
+          -32,
           -20,
-          -22,
-          -10,
-          -18,
-          -24,
-          -18
+          -14,
+          -14,
+          -26,
+          -20
         ],
         "lightness": [
-          4,
-          20,
-          12,
-          10,
-          14,
+          6,
+          22,
+          16,
+          16,
+          16,
           26,
           8,
           6
         ]
       },
       "tone": {
-        "blackPoint": 0,
+        "blackPoint": -2,
         "whitePoint": 2,
-        "vibrance": 6
+        "vibrance": 10
       },
       "atmosphere": {
-        "clarity": -6,
-        "dehaze": -3,
+        "clarity": 2,
+        "dehaze": -1,
         "texture": 0
       },
       "calibration": {
         "shadowTint": 0,
         "redHue": 2,
-        "redSaturation": 0,
-        "greenHue": 10,
+        "redSaturation": -2,
+        "greenHue": 12,
         "greenSaturation": -10,
-        "blueHue": -12,
-        "blueSaturation": 16
+        "blueHue": -8,
+        "blueSaturation": 10
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.022
+            0.008
           ],
           [
             0.16,
-            0.185
+            0.178
           ],
           [
             0.46,
-            0.495
+            0.512
           ],
           [
             0.76,
-            0.792
+            0.812
           ],
           [
             0.94,
-            0.948
+            0.968
           ],
           [
             1.0,
-            0.996
+            1.0
           ]
         ],
         "channels": {
-          "blue": {
-            "mode": "custom",
-            "points": [
-              [
-                0.0,
-                0.02
-              ],
-              [
-                0.28,
-                0.305
-              ],
-              [
-                0.65,
-                0.672
-              ],
-              [
-                1.0,
-                1.0
-              ]
-            ]
-          },
           "red": {
             "mode": "custom",
             "points": [
@@ -522,15 +489,36 @@
               ],
               [
                 0.35,
-                0.342
+                0.34
               ],
               [
                 0.75,
-                0.744
+                0.742
               ],
               [
                 1.0,
-                0.995
+                0.996
+              ]
+            ]
+          },
+          "blue": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.016
+              ],
+              [
+                0.28,
+                0.296
+              ],
+              [
+                0.68,
+                0.692
+              ],
+              [
+                1.0,
+                1.0
               ]
             ]
           }
@@ -542,57 +530,57 @@
         "bands": {
           "cyans": {
             "cyan": 6,
-            "magenta": -4,
+            "magenta": -3,
             "yellow": -4,
             "black": -10
           },
           "blues": {
             "cyan": 10,
-            "magenta": -8,
-            "yellow": -6,
-            "black": -14
+            "magenta": -6,
+            "yellow": -8,
+            "black": -16
           },
           "whites": {
             "cyan": 2,
-            "magenta": 0,
-            "yellow": -2,
-            "black": 0
-          },
-          "blacks": {
-            "cyan": 6,
-            "magenta": 0,
+            "magenta": 1,
             "yellow": -5,
             "black": -3
+          },
+          "blacks": {
+            "cyan": 5,
+            "magenta": -1,
+            "yellow": -4,
+            "black": 0
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 205,
-          "saturation": 10,
+          "hue": 210,
+          "saturation": 8,
           "luminance": 2
         },
         "midtones": {
-          "hue": 205,
+          "hue": 204,
           "saturation": 4,
           "luminance": 2
         },
         "highlights": {
-          "hue": 205,
-          "saturation": 3,
+          "hue": 208,
+          "saturation": 6,
           "luminance": 2
         },
-        "blending": 62,
-        "balance": -10
+        "blending": 58,
+        "balance": -12
       },
       "filmOptics": {
         "halationAmount": 0,
         "halationThreshold": 75,
         "halationRadius": 35,
         "halationHue": 0,
-        "bloomAmount": 12,
-        "bloomThreshold": 78,
-        "bloomRadius": 45
+        "bloomAmount": 0,
+        "bloomThreshold": 84,
+        "bloomRadius": 40
       },
       "grain": {
         "amount": 0,
@@ -617,111 +605,132 @@
       "summary": "苍茫雪山与森林雾气，去除数码刺眼生绿，苔原冷绿与柔和暖金交织",
       "lutFileName": null,
       "legacyLutFileName": "withluke_epic.cube",
-      "settingsVersion": 5,
-      "exposureDelta": 0.02,
-      "shadowsDelta": 16,
-      "highlightsDelta": -38,
-      "contrastDelta": 8,
-      "saturationDelta": -12,
-      "tintDelta": -2,
+      "settingsVersion": 6,
+      "exposureDelta": -0.02,
+      "shadowsDelta": -2,
+      "highlightsDelta": -36,
+      "contrastDelta": 12,
+      "saturationDelta": -6,
+      "tintDelta": 0,
       "hsl": {
         "hue": [
-          2,
-          -2,
-          -12,
-          -28,
+          4,
           -6,
+          -18,
           -16,
-          0,
-          0
+          -6,
+          -10,
+          -4,
+          -4
         ],
         "saturation": [
-          2,
           6,
-          -18,
-          -38,
+          14,
+          4,
+          -36,
           -10,
-          -10,
-          -40,
-          -35
+          -8,
+          -36,
+          -32
         ],
         "lightness": [
           -2,
-          2,
-          -6,
-          -14,
-          6,
-          10,
+          4,
+          -4,
+          -20,
+          0,
+          -8,
           -8,
           -8
         ]
       },
       "tone": {
-        "blackPoint": -4,
-        "whitePoint": 3,
-        "vibrance": 8
+        "blackPoint": -2,
+        "whitePoint": -2,
+        "vibrance": 10
       },
       "atmosphere": {
-        "clarity": 10,
-        "dehaze": 6,
-        "texture": 8
+        "clarity": 6,
+        "dehaze": 2,
+        "texture": 3
       },
       "calibration": {
-        "shadowTint": 0,
+        "shadowTint": -2,
         "redHue": 6,
-        "redSaturation": 0,
-        "greenHue": -14,
-        "greenSaturation": -12,
-        "blueHue": -12,
-        "blueSaturation": 10
+        "redSaturation": 6,
+        "greenHue": -8,
+        "greenSaturation": -10,
+        "blueHue": -10,
+        "blueSaturation": 4
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.024
+            0.012
           ],
           [
             0.16,
-            0.165
+            0.142
           ],
           [
             0.46,
-            0.46
+            0.456
           ],
           [
             0.76,
-            0.775
+            0.774
           ],
           [
-            0.93,
-            0.93
+            0.92,
+            0.922
           ],
           [
             1.0,
-            0.985
+            0.972
           ]
         ],
         "channels": {
+          "red": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.5,
+                0.502
+              ],
+              [
+                0.85,
+                0.848
+              ],
+              [
+                1.0,
+                0.988
+              ]
+            ]
+          },
           "blue": {
             "mode": "custom",
             "points": [
               [
                 0.0,
-                0.024
+                0.016
               ],
               [
-                0.25,
-                0.262
+                0.26,
+                0.268
               ],
               [
-                0.72,
-                0.715
+                0.7,
+                0.696
               ],
               [
                 1.0,
-                0.982
+                0.978
               ]
             ]
           }
@@ -732,57 +741,64 @@
         "method": "relative",
         "bands": {
           "greens": {
-            "cyan": 4,
-            "magenta": 4,
-            "yellow": 12,
-            "black": 10
+            "cyan": 8,
+            "magenta": 2,
+            "yellow": 4,
+            "black": 16
           },
           "blues": {
-            "cyan": 10,
-            "magenta": -4,
-            "yellow": -4,
-            "black": -4
+            "cyan": 6,
+            "magenta": -2,
+            "yellow": -3,
+            "black": 6
           },
           "whites": {
-            "cyan": -2,
+            "cyan": -1,
             "magenta": 0,
-            "yellow": 4,
+            "yellow": 1,
             "black": 0
           },
           "blacks": {
-            "cyan": 8,
+            "cyan": 6,
             "magenta": 0,
-            "yellow": -6,
-            "black": 3
+            "yellow": -4,
+            "black": 2
+          },
+          "yellows": {
+            "cyan": -8,
+            "magenta": 4,
+            "yellow": 12,
+            "black": 2
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 202,
-          "saturation": 12,
+          "hue": 204,
+          "saturation": 15,
           "luminance": -2
         },
         "midtones": {
-          "hue": 200,
-          "saturation": 3
+          "hue": 202,
+          "saturation": 4,
+          "luminance": 0
         },
         "highlights": {
-          "hue": 42,
-          "saturation": 9,
-          "luminance": 1
+          "hue": 36,
+          "saturation": 11,
+          "luminance": 0
         },
         "blending": 52,
-        "balance": -8
+        "balance": -6
       },
       "filmOptics": {
         "halationAmount": 0,
         "halationThreshold": 75,
         "halationRadius": 35,
         "halationHue": 0,
-        "bloomAmount": 7,
-        "bloomThreshold": 84,
-        "bloomRadius": 45
+        "bloomAmount": 0,
+        "bloomThreshold": 82,
+        "bloomRadius": 40
       },
       "grain": {
         "amount": 0,
@@ -807,111 +823,132 @@
       "summary": "英国乡村秋日油画风，厚重大地色，枯草金黄与深林墨绿交织",
       "lutFileName": null,
       "legacyLutFileName": "daniel_casson_autumn.cube",
-      "settingsVersion": 5,
-      "exposureDelta": 0.02,
-      "shadowsDelta": 12,
-      "highlightsDelta": -32,
-      "contrastDelta": 12,
+      "settingsVersion": 6,
+      "exposureDelta": 0.0,
+      "shadowsDelta": 2,
+      "highlightsDelta": -36,
+      "contrastDelta": 10,
       "saturationDelta": -6,
-      "tintDelta": -2,
+      "tintDelta": 0,
       "hsl": {
         "hue": [
           4,
-          -4,
-          -24,
-          -52,
+          -2,
+          -18,
+          -22,
+          -6,
           -10,
-          -10,
-          0,
-          0
+          -6,
+          -6
         ],
         "saturation": [
-          4,
+          -4,
+          2,
           10,
-          -2,
-          -34,
+          -26,
           -24,
-          -30,
-          -45,
-          -45
+          -24,
+          -46,
+          -46
         ],
         "lightness": [
           -4,
-          2,
-          -4,
-          -12,
-          -4,
-          -4,
+          4,
+          -2,
+          -18,
+          -6,
+          -6,
           -8,
           -8
         ]
       },
       "tone": {
-        "blackPoint": -6,
+        "blackPoint": -4,
         "whitePoint": 0,
         "vibrance": 10
       },
       "atmosphere": {
-        "clarity": 6,
-        "dehaze": 4,
-        "texture": 6
+        "clarity": 5,
+        "dehaze": 2,
+        "texture": 3
       },
       "calibration": {
         "shadowTint": 0,
-        "redHue": 10,
-        "redSaturation": 0,
-        "greenHue": -26,
-        "greenSaturation": -8,
+        "redHue": 6,
+        "redSaturation": -2,
+        "greenHue": -24,
+        "greenSaturation": -10,
         "blueHue": -10,
-        "blueSaturation": 6
+        "blueSaturation": 2
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.018
+            0.012
           ],
           [
-            0.18,
-            0.165
+            0.16,
+            0.142
           ],
           [
             0.46,
-            0.455
+            0.456
           ],
           [
             0.76,
-            0.785
+            0.778
           ],
           [
-            0.94,
-            0.945
+            0.92,
+            0.92
           ],
           [
             1.0,
-            0.99
+            0.974
           ]
         ],
         "channels": {
+          "red": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.24,
+                0.238
+              ],
+              [
+                0.72,
+                0.726
+              ],
+              [
+                1.0,
+                1.0
+              ]
+            ]
+          },
           "blue": {
             "mode": "custom",
             "points": [
               [
                 0.0,
-                0.01
+                0.0
               ],
               [
-                0.35,
-                0.342
+                0.26,
+                0.258
               ],
               [
-                0.78,
-                0.755
+                0.72,
+                0.714
               ],
               [
                 1.0,
-                0.965
+                0.982
               ]
             ]
           }
@@ -922,57 +959,64 @@
         "method": "relative",
         "bands": {
           "yellows": {
-            "cyan": -10,
-            "magenta": 10,
+            "cyan": -8,
+            "magenta": 4,
             "yellow": 14,
-            "black": 4
+            "black": 2
           },
           "greens": {
-            "cyan": -14,
+            "cyan": 6,
             "magenta": 2,
-            "yellow": 22,
-            "black": 10
+            "yellow": 6,
+            "black": 18
+          },
+          "blues": {
+            "cyan": 4,
+            "magenta": -2,
+            "yellow": -4,
+            "black": 6
           },
           "whites": {
-            "cyan": -3,
+            "cyan": -1,
             "magenta": 0,
-            "yellow": 5,
+            "yellow": 2,
             "black": 0
           },
           "blacks": {
-            "cyan": -4,
-            "magenta": 2,
-            "yellow": 6,
+            "cyan": 0,
+            "magenta": 0,
+            "yellow": 2,
             "black": 4
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 32,
-          "saturation": 12,
-          "luminance": -3
+          "hue": 36,
+          "saturation": 5,
+          "luminance": -2
         },
         "midtones": {
-          "hue": 38,
-          "saturation": 6
+          "hue": 36,
+          "saturation": 5,
+          "luminance": 0
         },
         "highlights": {
-          "hue": 44,
-          "saturation": 16,
-          "luminance": 2
+          "hue": 42,
+          "saturation": 5,
+          "luminance": 1
         },
-        "blending": 55,
-        "balance": 10
+        "blending": 56,
+        "balance": 4
       },
       "filmOptics": {
         "halationAmount": 0,
         "halationThreshold": 75,
         "halationRadius": 35,
         "halationHue": 0,
-        "bloomAmount": 12,
-        "bloomThreshold": 78,
-        "bloomRadius": 46
+        "bloomAmount": 0,
+        "bloomThreshold": 82,
+        "bloomRadius": 40
       },
       "grain": {
         "amount": 0,
@@ -997,111 +1041,132 @@
       "summary": "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光",
       "lutFileName": null,
       "legacyLutFileName": "billy_dinh_cinema.cube",
-      "settingsVersion": 5,
-      "exposureDelta": -0.08,
-      "shadowsDelta": -12,
-      "highlightsDelta": -32,
-      "contrastDelta": 18,
-      "saturationDelta": -10,
-      "tintDelta": 2,
+      "settingsVersion": 6,
+      "exposureDelta": -0.02,
+      "shadowsDelta": 6,
+      "highlightsDelta": -34,
+      "contrastDelta": 14,
+      "saturationDelta": 2,
+      "tintDelta": 0,
       "hsl": {
         "hue": [
-          4,
-          -2,
-          -14,
-          -18,
-          -8,
-          -8,
           0,
-          0
+          -2,
+          -10,
+          -14,
+          -6,
+          -12,
+          -4,
+          -4
         ],
         "saturation": [
+          20,
           6,
-          6,
-          -14,
-          -45,
+          -4,
+          -28,
+          -4,
+          -6,
           -16,
-          -10,
-          -45,
-          -45
+          -10
         ],
         "lightness": [
+          6,
+          6,
+          2,
+          -14,
+          -2,
           -4,
-          4,
           -4,
-          -16,
-          -6,
-          -10,
-          -10,
-          -10
+          0
         ]
       },
       "tone": {
-        "blackPoint": -5,
-        "whitePoint": 2,
-        "vibrance": 6
+        "blackPoint": -2,
+        "whitePoint": -2,
+        "vibrance": 12
       },
       "atmosphere": {
-        "clarity": 6,
-        "dehaze": 5,
-        "texture": 4
+        "clarity": -4,
+        "dehaze": 0,
+        "texture": 0
       },
       "calibration": {
         "shadowTint": 0,
-        "redHue": 10,
-        "redSaturation": 0,
-        "greenHue": 10,
-        "greenSaturation": -12,
-        "blueHue": -14,
-        "blueSaturation": 12
+        "redHue": 6,
+        "redSaturation": 6,
+        "greenHue": -16,
+        "greenSaturation": -14,
+        "blueHue": -12,
+        "blueSaturation": 4
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.018
+            0.014
           ],
           [
-            0.16,
-            0.135
+            0.14,
+            0.128
           ],
           [
-            0.46,
-            0.445
+            0.44,
+            0.442
           ],
           [
-            0.75,
-            0.78
+            0.76,
+            0.778
           ],
           [
-            0.92,
-            0.93
+            0.93,
+            0.922
           ],
           [
             1.0,
-            0.98
+            0.974
           ]
         ],
         "channels": {
+          "red": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.46,
+                0.452
+              ],
+              [
+                0.82,
+                0.826
+              ],
+              [
+                1.0,
+                0.996
+              ]
+            ]
+          },
           "blue": {
             "mode": "custom",
             "points": [
               [
                 0.0,
-                0.025
+                0.018
               ],
               [
-                0.25,
-                0.258
+                0.24,
+                0.266
               ],
               [
-                0.75,
-                0.735
+                0.72,
+                0.704
               ],
               [
                 1.0,
-                0.965
+                0.952
               ]
             ]
           }
@@ -1112,62 +1177,69 @@
         "method": "relative",
         "bands": {
           "reds": {
-            "cyan": -4,
+            "cyan": -16,
+            "magenta": 8,
+            "yellow": 2,
+            "black": -6
+          },
+          "greens": {
+            "cyan": 4,
             "magenta": 2,
-            "yellow": 6,
-            "black": 0
+            "yellow": 8,
+            "black": 18
           },
           "blues": {
             "cyan": 6,
-            "magenta": 0,
-            "yellow": -2,
-            "black": 8
+            "magenta": -2,
+            "yellow": -4,
+            "black": 2
           },
           "whites": {
-            "cyan": -4,
-            "magenta": 0,
-            "yellow": 8,
+            "cyan": -3,
+            "magenta": 1,
+            "yellow": 6,
             "black": 0
           },
           "blacks": {
-            "cyan": 8,
-            "magenta": 2,
-            "yellow": -6,
-            "black": 4
+            "cyan": 6,
+            "magenta": 0,
+            "yellow": -4,
+            "black": 1
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 216,
-          "saturation": 13,
+          "hue": 212,
+          "saturation": 18,
           "luminance": -3
         },
         "midtones": {
-          "hue": 38,
-          "saturation": 3
+          "hue": 36,
+          "saturation": 5,
+          "luminance": 1
         },
         "highlights": {
           "hue": 42,
-          "saturation": 16,
-          "luminance": 3
+          "saturation": 20,
+          "luminance": 1
         },
-        "blending": 46,
-        "balance": -6
+        "blending": 52,
+        "balance": -10
       },
       "filmOptics": {
-        "halationAmount": 8,
-        "halationThreshold": 84,
-        "halationRadius": 32,
-        "halationHue": 10,
-        "bloomAmount": 16,
-        "bloomThreshold": 74,
-        "bloomRadius": 48
+        "halationAmount": 0,
+        "halationThreshold": 75,
+        "halationRadius": 35,
+        "halationHue": 0,
+        "bloomAmount": 0,
+        "bloomThreshold": 76,
+        "bloomRadius": 46
       },
       "grain": {
-        "amount": 8,
+        "amount": 10,
         "size": 18,
-        "roughness": 65,
+        "roughness": 28,
         "toneCurve": "negative_asymmetric",
         "formatPreset": "135"
       },
@@ -1178,120 +1250,154 @@
         "saturationDelta": -10,
         "shadowsDelta": -15,
         "tintDelta": 2
+      },
+      "opticalDiffusion": {
+        "enabled": true,
+        "family": "Shadow-Retaining Mist",
+        "preset": "Light 1/4",
+        "intensity": 0.4,
+        "edge_mode": "mirrored",
+        "edge_gain": 1.0,
+        "highlight_boost_ev": 1.65,
+        "highlight_recovery": {
+          "enabled": false,
+          "clip_start": 0.88
+        }
       }
     },
     {
       "id": "rkrkrk_cyberpunk",
       "name": "rkrkrk",
-      "subtitle": "赛博朋克 · 极致反差",
-      "summary": "致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞",
+      "subtitle": "冷硬都市 · 钢蓝猩红",
+      "summary": "低饱和冷钢蓝基底配克制猩红点睛，硬朗反差与细密城市纹理",
       "lutFileName": null,
       "legacyLutFileName": "rkrkrk_cyberpunk.cube",
-      "settingsVersion": 5,
-      "exposureDelta": 0.02,
-      "shadowsDelta": 14,
-      "highlightsDelta": -42,
-      "contrastDelta": 22,
-      "saturationDelta": -4,
-      "tintDelta": 3,
+      "settingsVersion": 6,
+      "exposureDelta": 0.0,
+      "shadowsDelta": 8,
+      "highlightsDelta": -32,
+      "contrastDelta": 16,
+      "saturationDelta": -14,
+      "tintDelta": -1,
       "hsl": {
         "hue": [
-          10,
           -6,
-          -24,
-          -18,
-          -10,
-          -14,
           0,
-          -8
-        ],
-        "saturation": [
-          14,
-          22,
-          -48,
-          -68,
-          14,
-          14,
-          -10,
-          -30
-        ],
-        "lightness": [
-          -2,
-          6,
-          -6,
-          -18,
-          -2,
+          -14,
+          -24,
+          -4,
           -6,
           -8,
           -6
+        ],
+        "saturation": [
+          30,
+          -2,
+          -36,
+          -52,
+          -14,
+          4,
+          -44,
+          -28
+        ],
+        "lightness": [
+          0,
+          6,
+          -6,
+          -16,
+          -4,
+          -10,
+          -10,
+          -8
         ]
       },
       "tone": {
-        "blackPoint": -6,
-        "whitePoint": 4,
-        "vibrance": 14
+        "blackPoint": -2,
+        "whitePoint": 0,
+        "vibrance": 4
       },
       "atmosphere": {
-        "clarity": 16,
-        "dehaze": 10,
-        "texture": 14
+        "clarity": 18,
+        "dehaze": 6,
+        "texture": 18
       },
       "calibration": {
         "shadowTint": 0,
-        "redHue": 14,
-        "redSaturation": 10,
-        "greenHue": 16,
-        "greenSaturation": -16,
-        "blueHue": -22,
-        "blueSaturation": 20
+        "redHue": 4,
+        "redSaturation": 4,
+        "greenHue": -6,
+        "greenSaturation": -12,
+        "blueHue": -6,
+        "blueSaturation": 2
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.015
+            0.012
           ],
           [
-            0.18,
-            0.145
+            0.14,
+            0.138
           ],
           [
-            0.48,
-            0.475
+            0.45,
+            0.446
           ],
           [
-            0.78,
-            0.81
+            0.76,
+            0.78
           ],
           [
-            0.95,
-            0.96
+            0.93,
+            0.93
           ],
           [
             1.0,
-            0.992
+            0.98
           ]
         ],
         "channels": {
+          "red": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.004
+              ],
+              [
+                0.35,
+                0.348
+              ],
+              [
+                0.78,
+                0.784
+              ],
+              [
+                1.0,
+                0.992
+              ]
+            ]
+          },
           "blue": {
             "mode": "custom",
             "points": [
               [
                 0.0,
-                0.028
+                0.018
               ],
               [
-                0.25,
-                0.26
+                0.28,
+                0.294
               ],
               [
-                0.75,
-                0.742
+                0.72,
+                0.722
               ],
               [
                 1.0,
-                0.985
+                0.988
               ]
             ]
           }
@@ -1302,57 +1408,70 @@
         "method": "relative",
         "bands": {
           "reds": {
-            "cyan": -10,
-            "magenta": 2,
-            "yellow": 8,
-            "black": 0
+            "cyan": -16,
+            "magenta": 12,
+            "yellow": -6,
+            "black": -4
           },
           "yellows": {
-            "cyan": -8,
-            "magenta": 4,
-            "yellow": -12,
-            "black": 0
+            "cyan": 4,
+            "magenta": 0,
+            "yellow": -10,
+            "black": 4
+          },
+          "greens": {
+            "cyan": 8,
+            "magenta": 0,
+            "yellow": -4,
+            "black": 12
           },
           "blues": {
-            "cyan": 14,
-            "magenta": -4,
-            "yellow": -4,
-            "black": 6
+            "cyan": 4,
+            "magenta": -3,
+            "yellow": -2,
+            "black": 8
+          },
+          "whites": {
+            "cyan": 2,
+            "magenta": 0,
+            "yellow": -3,
+            "black": 0
           },
           "blacks": {
-            "cyan": 12,
-            "magenta": -2,
-            "yellow": -10,
-            "black": 6
+            "cyan": 7,
+            "magenta": 0,
+            "yellow": -5,
+            "black": 1
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 204,
-          "saturation": 18,
+          "hue": 214,
+          "saturation": 20,
           "luminance": -3
         },
         "midtones": {
-          "hue": 210,
-          "saturation": 3
+          "hue": 214,
+          "saturation": 9,
+          "luminance": 0
         },
         "highlights": {
-          "hue": 32,
-          "saturation": 19,
-          "luminance": 4
+          "hue": 210,
+          "saturation": 6,
+          "luminance": 1
         },
-        "blending": 42,
-        "balance": -10
+        "blending": 48,
+        "balance": -14
       },
       "filmOptics": {
-        "halationAmount": 10,
-        "halationThreshold": 84,
-        "halationRadius": 26,
+        "halationAmount": 0,
+        "halationThreshold": 75,
+        "halationRadius": 35,
         "halationHue": 0,
-        "bloomAmount": 12,
-        "bloomThreshold": 80,
-        "bloomRadius": 32
+        "bloomAmount": 0,
+        "bloomThreshold": 82,
+        "bloomRadius": 40
       },
       "grain": {
         "amount": 0,
@@ -1377,90 +1496,90 @@
       "summary": "温暖油润复古城市胶片，暗部沉稳不脏，温润暖金高光与漫游故事感",
       "lutFileName": null,
       "legacyLutFileName": "samalive_vintage.cube",
-      "settingsVersion": 5,
+      "settingsVersion": 6,
       "exposureDelta": 0.04,
       "shadowsDelta": 6,
-      "highlightsDelta": -26,
+      "highlightsDelta": -34,
       "contrastDelta": 10,
       "saturationDelta": -2,
-      "tintDelta": 4,
+      "tintDelta": 2,
       "hsl": {
         "hue": [
-          4,
-          -4,
-          -14,
-          -28,
-          -8,
+          3,
+          -2,
           -10,
-          0,
-          0
+          -4,
+          -6,
+          -8,
+          -2,
+          -2
         ],
         "saturation": [
           8,
-          7,
-          -8,
-          -38,
-          -16,
-          -14,
-          -30,
-          -30
+          2,
+          -6,
+          -24,
+          -10,
+          4,
+          -24,
+          -22
         ],
         "lightness": [
-          -2,
-          4,
-          2,
+          -8,
+          6,
+          0,
+          -16,
+          -6,
           -12,
-          -4,
-          -4,
           -6,
           -6
         ]
       },
       "tone": {
-        "blackPoint": -4,
-        "whitePoint": 2,
-        "vibrance": 10
+        "blackPoint": -2,
+        "whitePoint": -2,
+        "vibrance": 9
       },
       "atmosphere": {
         "clarity": 4,
-        "dehaze": 2,
-        "texture": 4
+        "dehaze": 1,
+        "texture": 2
       },
       "calibration": {
         "shadowTint": 0,
-        "redHue": 12,
-        "redSaturation": 6,
-        "greenHue": 14,
+        "redHue": 8,
+        "redSaturation": 4,
+        "greenHue": 4,
         "greenSaturation": -8,
-        "blueHue": -12,
-        "blueSaturation": 18
+        "blueHue": -10,
+        "blueSaturation": 8
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.016
+            0.012
           ],
           [
             0.16,
-            0.148
+            0.156
           ],
           [
-            0.48,
-            0.49
+            0.46,
+            0.482
           ],
           [
-            0.78,
-            0.805
+            0.76,
+            0.788
           ],
           [
-            0.94,
-            0.948
+            0.92,
+            0.922
           ],
           [
             1.0,
-            0.988
+            0.974
           ]
         ],
         "channels": {
@@ -1472,12 +1591,12 @@
                 0.0
               ],
               [
-                0.5,
-                0.514
+                0.52,
+                0.528
               ],
               [
                 0.85,
-                0.862
+                0.864
               ],
               [
                 1.0,
@@ -1490,19 +1609,19 @@
             "points": [
               [
                 0.0,
-                0.018
+                0.006
               ],
               [
-                0.3,
-                0.302
+                0.32,
+                0.324
               ],
               [
-                0.75,
-                0.728
+                0.72,
+                0.706
               ],
               [
                 1.0,
-                0.962
+                0.958
               ]
             ]
           }
@@ -1516,62 +1635,68 @@
             "cyan": -6,
             "magenta": 2,
             "yellow": 4,
-            "black": 0
+            "black": 4
           },
           "greens": {
-            "cyan": -4,
-            "magenta": 4,
-            "yellow": 10,
+            "cyan": 2,
+            "magenta": 0,
+            "yellow": 6,
+            "black": 10
+          },
+          "blues": {
+            "cyan": 6,
+            "magenta": -2,
+            "yellow": -4,
             "black": 8
           },
           "whites": {
             "cyan": -3,
-            "magenta": 0,
+            "magenta": 1,
             "yellow": 6,
             "black": 0
           },
           "blacks": {
-            "cyan": -3,
-            "magenta": -4,
-            "yellow": 6,
-            "black": 3
+            "cyan": 0,
+            "magenta": 0,
+            "yellow": 2,
+            "black": 2
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 155,
-          "saturation": 7,
+          "hue": 180,
+          "saturation": 3,
           "luminance": -2
         },
         "midtones": {
           "hue": 38,
-          "saturation": 7,
+          "saturation": 5,
           "luminance": 1
         },
         "highlights": {
-          "hue": 44,
-          "saturation": 15,
-          "luminance": 2
+          "hue": 43,
+          "saturation": 16,
+          "luminance": 1
         },
-        "blending": 52,
-        "balance": 8
+        "blending": 54,
+        "balance": 10
       },
       "filmOptics": {
-        "halationAmount": 10,
+        "halationAmount": 0,
         "halationThreshold": 82,
         "halationRadius": 30,
-        "halationHue": 15,
-        "bloomAmount": 12,
+        "halationHue": 0,
+        "bloomAmount": 0,
         "bloomThreshold": 78,
-        "bloomRadius": 42
+        "bloomRadius": 44
       },
       "grain": {
-        "amount": 14,
-        "size": 18,
-        "roughness": 65,
+        "amount": 7,
+        "size": 16,
+        "roughness": 26,
         "toneCurve": "negative_asymmetric",
-        "formatPreset": "135"
+        "formatPreset": "120"
       },
       "legacyDefaults": {
         "contrastDelta": -5,
@@ -1586,85 +1711,85 @@
       "id": "iwona_fairy_tale",
       "name": "Iwona",
       "subtitle": "童话油画 · 梦幻微光",
-      "summary": "童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光",
+      "summary": "保暗黑柔物理空气柔雾与无颗粒 Gold 200 奶油暖光油画，通透粉桃肤色、清澈蓝天与清晰眼眸字迹，零颗粒",
       "lutFileName": null,
       "legacyLutFileName": "iwona_fairy_tale.cube",
-      "settingsVersion": 5,
-      "exposureDelta": -0.02,
-      "shadowsDelta": 10,
-      "highlightsDelta": -24,
-      "contrastDelta": -8,
+      "settingsVersion": 6,
+      "exposureDelta": 0.06,
+      "shadowsDelta": 12,
+      "highlightsDelta": -20,
+      "contrastDelta": -10,
       "saturationDelta": -6,
-      "tintDelta": 3,
+      "tintDelta": 2,
       "hsl": {
         "hue": [
           4,
           -2,
-          -14,
-          -26,
           -10,
-          -8,
-          0,
-          0
+          -22,
+          -2,
+          -2,
+          -4,
+          -6
         ],
         "saturation": [
-          4,
-          8,
-          -8,
+          -6,
+          -7,
+          -6,
           -40,
           -18,
-          -18,
-          -35,
-          -35
+          -16,
+          -44,
+          -44
         ],
         "lightness": [
           -4,
-          4,
+          12,
           -2,
-          -16,
-          -6,
-          -8,
-          -8,
-          -8
+          -15,
+          -4,
+          -7,
+          -10,
+          -10
         ]
       },
       "tone": {
         "blackPoint": -8,
-        "whitePoint": -2,
-        "vibrance": 8
+        "whitePoint": -6,
+        "vibrance": 12
       },
       "atmosphere": {
-        "clarity": -8,
-        "dehaze": -4,
-        "texture": -4
+        "clarity": -1,
+        "dehaze": 0,
+        "texture": 0
       },
       "calibration": {
         "shadowTint": 0,
-        "redHue": 12,
-        "redSaturation": 0,
-        "greenHue": -18,
-        "greenSaturation": -10,
-        "blueHue": -14,
-        "blueSaturation": 8
+        "redHue": 8,
+        "redSaturation": -2,
+        "greenHue": -14,
+        "greenSaturation": -12,
+        "blueHue": -3,
+        "blueSaturation": -2
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.022
+            0.012
           ],
           [
             0.16,
-            0.148
+            0.14
           ],
           [
-            0.46,
-            0.46
+            0.45,
+            0.472
           ],
           [
             0.76,
-            0.768
+            0.778
           ],
           [
             0.92,
@@ -1672,7 +1797,7 @@
           ],
           [
             1.0,
-            0.972
+            0.962
           ]
         ],
         "channels": {
@@ -1685,11 +1810,11 @@
               ],
               [
                 0.55,
-                0.568
+                0.554
               ],
               [
                 0.85,
-                0.865
+                0.86
               ],
               [
                 1.0,
@@ -1702,19 +1827,23 @@
             "points": [
               [
                 0.0,
-                0.012
+                0.01
               ],
               [
-                0.35,
-                0.335
+                0.36,
+                0.362
               ],
               [
                 0.72,
-                0.685
+                0.71
+              ],
+              [
+                0.88,
+                0.864
               ],
               [
                 1.0,
-                0.935
+                0.95
               ]
             ]
           }
@@ -1725,64 +1854,71 @@
         "method": "relative",
         "bands": {
           "yellows": {
-            "cyan": -6,
-            "magenta": 2,
-            "yellow": 10,
+            "cyan": -4,
+            "magenta": 0,
+            "yellow": 6,
             "black": 0
           },
           "greens": {
-            "cyan": -4,
+            "cyan": -2,
             "magenta": 2,
-            "yellow": 10,
+            "yellow": 12,
             "black": 10
           },
+          "blues": {
+            "cyan": -3,
+            "magenta": 3,
+            "yellow": -2,
+            "black": 5
+          },
           "whites": {
-            "cyan": -5,
-            "magenta": 0,
-            "yellow": 12,
+            "cyan": -4,
+            "magenta": 3,
+            "yellow": 9,
             "black": 0
           },
           "blacks": {
-            "cyan": -6,
-            "magenta": 2,
-            "yellow": 10,
-            "black": 4
+            "cyan": 4,
+            "magenta": 0,
+            "yellow": -2,
+            "black": 2
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 32,
-          "saturation": 13,
-          "luminance": -3
+          "hue": 216,
+          "saturation": 9,
+          "luminance": -2
         },
         "midtones": {
           "hue": 38,
-          "saturation": 10
+          "saturation": 3,
+          "luminance": 1
         },
         "highlights": {
-          "hue": 42,
-          "saturation": 20,
-          "luminance": 2
+          "hue": 36,
+          "saturation": 22,
+          "luminance": 3
         },
-        "blending": 62,
-        "balance": 14
+        "blending": 72,
+        "balance": 32
       },
       "filmOptics": {
         "halationAmount": 0,
         "halationThreshold": 75,
         "halationRadius": 35,
         "halationHue": 0,
-        "bloomAmount": 22,
-        "bloomThreshold": 68,
-        "bloomRadius": 56
+        "bloomAmount": 0,
+        "bloomThreshold": 70,
+        "bloomRadius": 54
       },
       "grain": {
-        "amount": 6,
-        "size": 34,
-        "roughness": 22,
-        "toneCurve": "negative_asymmetric",
-        "formatPreset": "120"
+        "amount": 0,
+        "size": 25,
+        "roughness": 50,
+        "toneCurve": "legacy",
+        "formatPreset": "custom"
       },
       "legacyDefaults": {
         "contrastDelta": -15,
@@ -1791,6 +1927,33 @@
         "saturationDelta": -5,
         "shadowsDelta": 15,
         "tintDelta": 3
+      },
+      "opticalDiffusion": {
+        "enabled": true,
+        "family": "Shadow-Retaining Mist",
+        "preset": "Medium 1/2",
+        "intensity": 0.78,
+        "edge_mode": "mirrored",
+        "edge_gain": 1.0,
+        "highlight_boost_ev": 0.85,
+        "highlight_recovery": {
+          "enabled": false,
+          "clip_start": 0.88
+        }
+      },
+      "filmEmulsion": {
+        "enabled": true,
+        "stock": "Gold 200",
+        "print_profile": "photocolor_std",
+        "format": "120",
+        "strength": 0.45,
+        "exposure_ev": 0.12,
+        "halation": {
+          "enabled": false
+        },
+        "grain": {
+          "enabled": false
+        }
       }
     },
     {
@@ -2027,7 +2190,8 @@
         "saturationDelta": 10,
         "shadowsDelta": 20,
         "tintDelta": -5
-      }
+      },
+      "retired": true
     },
     {
       "id": "wilson_lee_golden",
@@ -2036,111 +2200,157 @@
       "summary": "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感",
       "lutFileName": null,
       "legacyLutFileName": "wilson_lee_golden.cube",
-      "settingsVersion": 5,
-      "exposureDelta": 0.16,
-      "shadowsDelta": 18,
-      "highlightsDelta": -28,
-      "contrastDelta": -6,
-      "saturationDelta": -4,
-      "tintDelta": 3,
+      "settingsVersion": 6,
+      "exposureDelta": 0.04,
+      "shadowsDelta": 4,
+      "highlightsDelta": -38,
+      "contrastDelta": 10,
+      "saturationDelta": 0,
+      "tintDelta": 1,
       "hsl": {
         "hue": [
           4,
-          -2,
+          -4,
           -14,
-          -26,
-          -10,
-          -14,
-          0,
-          0
+          -8,
+          -4,
+          -6,
+          -4,
+          -4
         ],
         "saturation": [
           4,
-          -4,
-          -12,
-          -32,
+          7,
+          5,
+          -22,
+          -10,
           -14,
-          -18,
-          -35,
-          -35
+          -24,
+          -20
         ],
         "lightness": [
-          2,
-          10,
-          4,
-          -4,
-          6,
-          12,
           0,
-          0
+          8,
+          4,
+          -8,
+          0,
+          -1,
+          -6,
+          -6
         ]
       },
       "tone": {
-        "blackPoint": -2,
-        "whitePoint": 0,
+        "blackPoint": -1,
+        "whitePoint": -3,
         "vibrance": 8
       },
       "atmosphere": {
-        "clarity": -4,
-        "dehaze": -2,
-        "texture": 0
+        "clarity": 3,
+        "dehaze": 0,
+        "texture": 1
       },
       "calibration": {
-        "shadowTint": 0,
-        "redHue": 10,
-        "redSaturation": 0,
-        "greenHue": -12,
-        "greenSaturation": -10,
-        "blueHue": -10,
-        "blueSaturation": 8
+        "shadowTint": -1,
+        "redHue": 8,
+        "redSaturation": 4,
+        "greenHue": 0,
+        "greenSaturation": -8,
+        "blueHue": -8,
+        "blueSaturation": 0
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.024
+            0.029
           ],
           [
-            0.18,
-            0.182
+            0.14,
+            0.138
           ],
           [
-            0.48,
-            0.495
+            0.44,
+            0.456
           ],
           [
-            0.78,
-            0.795
+            0.74,
+            0.772
           ],
           [
-            0.94,
-            0.945
+            0.92,
+            0.914
           ],
           [
             1.0,
-            0.988
+            0.962
           ]
         ],
         "channels": {
+          "red": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.004
+              ],
+              [
+                0.22,
+                0.22
+              ],
+              [
+                0.68,
+                0.692
+              ],
+              [
+                1.0,
+                0.98
+              ]
+            ]
+          },
+          "green": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.006
+              ],
+              [
+                0.24,
+                0.244
+              ],
+              [
+                0.7,
+                0.698
+              ],
+              [
+                1.0,
+                0.986
+              ]
+            ]
+          },
           "blue": {
             "mode": "custom",
             "points": [
               [
                 0.0,
-                0.018
+                0.012
               ],
               [
-                0.45,
-                0.442
+                0.24,
+                0.246
               ],
               [
-                0.8,
-                0.772
+                0.66,
+                0.648
+              ],
+              [
+                0.88,
+                0.852
               ],
               [
                 1.0,
-                0.962
+                0.942
               ]
             ]
           }
@@ -2151,63 +2361,69 @@
         "method": "relative",
         "bands": {
           "yellows": {
-            "cyan": -4,
+            "cyan": -8,
             "magenta": 2,
-            "yellow": 8,
+            "yellow": 12,
             "black": 0
           },
           "greens": {
-            "cyan": -4,
-            "magenta": 2,
-            "yellow": 10,
-            "black": 4
-          },
-          "whites": {
-            "cyan": -3,
+            "cyan": 2,
             "magenta": 0,
             "yellow": 6,
+            "black": 6
+          },
+          "blues": {
+            "cyan": -5,
+            "magenta": 0,
+            "yellow": -2,
+            "black": 1
+          },
+          "whites": {
+            "cyan": -2,
+            "magenta": 0,
+            "yellow": 8,
             "black": 0
           },
           "blacks": {
-            "cyan": -2,
+            "cyan": 3,
             "magenta": 0,
-            "yellow": 4,
-            "black": 0
+            "yellow": -3,
+            "black": -2
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 48,
-          "saturation": 5,
-          "luminance": 1
+          "hue": 208,
+          "saturation": 10,
+          "luminance": 0
         },
         "midtones": {
-          "hue": 40,
-          "saturation": 6,
+          "hue": 38,
+          "saturation": 12,
           "luminance": 1
         },
         "highlights": {
-          "hue": 44,
-          "saturation": 15,
-          "luminance": 2
+          "hue": 40,
+          "saturation": 24,
+          "luminance": 0
         },
-        "blending": 58,
-        "balance": 14
+        "blending": 54,
+        "balance": 15
       },
       "filmOptics": {
-        "halationAmount": 6,
-        "halationThreshold": 84,
-        "halationRadius": 36,
-        "halationHue": 22,
-        "bloomAmount": 16,
-        "bloomThreshold": 74,
-        "bloomRadius": 50
+        "halationAmount": 0,
+        "halationThreshold": 75,
+        "halationRadius": 35,
+        "halationHue": 0,
+        "bloomAmount": 7,
+        "bloomThreshold": 80,
+        "bloomRadius": 44
       },
       "grain": {
         "amount": 10,
-        "size": 18,
-        "roughness": 65,
+        "size": 16,
+        "roughness": 30,
         "toneCurve": "negative_asymmetric",
         "formatPreset": "135"
       },
@@ -2227,111 +2443,132 @@
       "summary": "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓",
       "lutFileName": null,
       "legacyLutFileName": "luizclas_portrait.cube",
-      "settingsVersion": 5,
-      "exposureDelta": 0.04,
-      "shadowsDelta": 12,
-      "highlightsDelta": -30,
-      "contrastDelta": 10,
+      "settingsVersion": 6,
+      "exposureDelta": 0.06,
+      "shadowsDelta": -2,
+      "highlightsDelta": -36,
+      "contrastDelta": 13,
       "saturationDelta": -2,
-      "tintDelta": 4,
+      "tintDelta": 2,
       "hsl": {
         "hue": [
-          2,
-          -4,
-          -16,
-          -26,
+          4,
+          -3,
+          -14,
+          18,
+          -6,
           -10,
-          -10,
-          0,
-          0
+          -6,
+          -4
         ],
         "saturation": [
-          6,
-          -2,
+          0,
+          10,
           -14,
-          -44,
-          -20,
-          -22,
-          -30,
+          -54,
+          -18,
+          -16,
+          -34,
           -30
         ],
         "lightness": [
-          2,
-          12,
-          4,
-          -14,
-          -4,
+          -2,
+          14,
+          -2,
+          -30,
           -6,
           -6,
-          -6
+          -8,
+          -8
         ]
       },
       "tone": {
-        "blackPoint": -6,
-        "whitePoint": 2,
-        "vibrance": 8
+        "blackPoint": -4,
+        "whitePoint": -2,
+        "vibrance": 10
       },
       "atmosphere": {
-        "clarity": 2,
-        "dehaze": 2,
-        "texture": 3
+        "clarity": 3,
+        "dehaze": 0,
+        "texture": 2
       },
       "calibration": {
         "shadowTint": 0,
         "redHue": 8,
-        "redSaturation": 6,
-        "greenHue": -10,
+        "redSaturation": 4,
+        "greenHue": 6,
         "greenSaturation": -10,
         "blueHue": -12,
-        "blueSaturation": 10
+        "blueSaturation": 2
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.024
+            0.006
           ],
           [
             0.16,
-            0.148
+            0.124
           ],
           [
             0.46,
-            0.465
+            0.478
           ],
           [
             0.76,
-            0.785
+            0.795
           ],
           [
-            0.93,
-            0.935
+            0.92,
+            0.916
           ],
           [
             1.0,
-            0.985
+            0.968
           ]
         ],
         "channels": {
+          "red": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.46,
+                0.47
+              ],
+              [
+                0.8,
+                0.802
+              ],
+              [
+                1.0,
+                0.974
+              ]
+            ]
+          },
           "blue": {
             "mode": "custom",
             "points": [
               [
                 0.0,
-                0.016
+                0.004
               ],
               [
-                0.48,
-                0.468
+                0.32,
+                0.318
               ],
               [
-                0.8,
-                0.775
+                0.74,
+                0.714
               ],
               [
                 1.0,
-                0.968
+                0.946
               ]
             ]
           }
@@ -2342,65 +2579,71 @@
         "method": "relative",
         "bands": {
           "reds": {
-            "cyan": -6,
+            "cyan": -4,
             "magenta": 2,
-            "yellow": 4,
+            "yellow": 6,
             "black": 0
           },
           "greens": {
-            "cyan": -4,
-            "magenta": 2,
-            "yellow": 8,
-            "black": 8
+            "cyan": 10,
+            "magenta": -1,
+            "yellow": -4,
+            "black": 18
+          },
+          "blues": {
+            "cyan": 6,
+            "magenta": -2,
+            "yellow": -4,
+            "black": 4
           },
           "whites": {
-            "cyan": -3,
+            "cyan": -1,
             "magenta": 0,
-            "yellow": 6,
+            "yellow": 5,
             "black": 0
           },
           "blacks": {
-            "cyan": -4,
-            "magenta": 3,
-            "yellow": 6,
-            "black": 3
+            "cyan": 4,
+            "magenta": 0,
+            "yellow": -3,
+            "black": 4
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 30,
-          "saturation": 9,
-          "luminance": -2
+          "hue": 206,
+          "saturation": 14,
+          "luminance": -5
         },
         "midtones": {
-          "hue": 38,
-          "saturation": 11,
-          "luminance": 1
+          "hue": 35,
+          "saturation": 8,
+          "luminance": 3
         },
         "highlights": {
-          "hue": 44,
-          "saturation": 15,
-          "luminance": 2
+          "hue": 42,
+          "saturation": 18,
+          "luminance": -1
         },
         "blending": 54,
-        "balance": 10
+        "balance": 12
       },
       "filmOptics": {
         "halationAmount": 0,
         "halationThreshold": 75,
         "halationRadius": 35,
         "halationHue": 0,
-        "bloomAmount": 14,
+        "bloomAmount": 11,
         "bloomThreshold": 76,
-        "bloomRadius": 44
+        "bloomRadius": 46
       },
       "grain": {
-        "amount": 6,
-        "size": 34,
-        "roughness": 22,
-        "toneCurve": "negative_asymmetric",
-        "formatPreset": "120"
+        "amount": 0,
+        "size": 25,
+        "roughness": 50,
+        "toneCurve": "legacy",
+        "formatPreset": "custom"
       },
       "legacyDefaults": {
         "contrastDelta": 10,
@@ -2418,86 +2661,86 @@
       "summary": "黄昏柔和微光，暖金高光与柔和青蓝暗部，低反差油画人像与相邻色呼应",
       "lutFileName": null,
       "legacyLutFileName": "ivan_ivanchenko_twilight.cube",
-      "settingsVersion": 5,
-      "exposureDelta": 0.08,
-      "shadowsDelta": 18,
-      "highlightsDelta": -36,
-      "contrastDelta": -14,
-      "saturationDelta": -6,
-      "tintDelta": 3,
+      "settingsVersion": 6,
+      "exposureDelta": 0.04,
+      "shadowsDelta": 2,
+      "highlightsDelta": -30,
+      "contrastDelta": -6,
+      "saturationDelta": -1,
+      "tintDelta": 1,
       "hsl": {
         "hue": [
-          2,
+          4,
+          -3,
+          -16,
+          -2,
+          -6,
+          -8,
           -4,
-          -18,
-          -18,
-          -6,
-          -14,
-          -6,
           -4
         ],
         "saturation": [
-          6,
+          -3,
           -4,
+          -8,
+          -26,
+          -12,
           -10,
-          -38,
-          -16,
-          -22,
-          -14,
-          -16
+          -24,
+          -20
         ],
         "lightness": [
-          2,
-          10,
-          4,
-          -6,
-          8,
-          12,
-          4,
-          2
+          -2,
+          6,
+          0,
+          -14,
+          -2,
+          -4,
+          -4,
+          -4
         ]
       },
       "tone": {
-        "blackPoint": 0,
-        "whitePoint": -4,
-        "vibrance": 8
+        "blackPoint": -4,
+        "whitePoint": -2,
+        "vibrance": 12
       },
       "atmosphere": {
-        "clarity": -8,
-        "dehaze": -4,
-        "texture": -3
+        "clarity": -5,
+        "dehaze": 0,
+        "texture": 0
       },
       "calibration": {
         "shadowTint": 0,
         "redHue": 8,
-        "redSaturation": 0,
-        "greenHue": 8,
-        "greenSaturation": -12,
-        "blueHue": -14,
-        "blueSaturation": 6
+        "redSaturation": 4,
+        "greenHue": 2,
+        "greenSaturation": -10,
+        "blueHue": -10,
+        "blueSaturation": 2
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.024
+            0.008
           ],
           [
-            0.18,
-            0.188
+            0.14,
+            0.122
           ],
           [
-            0.5,
-            0.502
+            0.44,
+            0.456
           ],
           [
-            0.78,
-            0.775
+            0.76,
+            0.758
           ],
           [
-            0.94,
-            0.918
+            0.93,
+            0.914
           ],
           [
             1.0,
@@ -2505,24 +2748,45 @@
           ]
         ],
         "channels": {
+          "red": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.46,
+                0.461
+              ],
+              [
+                0.8,
+                0.808
+              ],
+              [
+                1.0,
+                0.996
+              ]
+            ]
+          },
           "blue": {
             "mode": "custom",
             "points": [
               [
                 0.0,
-                0.026
+                0.014
               ],
               [
-                0.25,
-                0.258
+                0.26,
+                0.268
               ],
               [
                 0.68,
-                0.662
+                0.66
               ],
               [
                 1.0,
-                0.955
+                0.946
               ]
             ]
           }
@@ -2532,60 +2796,66 @@
       "selectiveColor": {
         "method": "relative",
         "bands": {
-          "blues": {
+          "greens": {
             "cyan": 8,
             "magenta": 0,
+            "yellow": 2,
+            "black": 12
+          },
+          "blues": {
+            "cyan": 5,
+            "magenta": -3,
             "yellow": -2,
-            "black": -6
+            "black": 0
           },
           "whites": {
             "cyan": -4,
-            "magenta": 2,
+            "magenta": 1,
             "yellow": 8,
             "black": 0
           },
           "blacks": {
             "cyan": 6,
-            "magenta": 2,
-            "yellow": -4,
-            "black": -2
+            "magenta": 0,
+            "yellow": -5,
+            "black": 4
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 198,
-          "saturation": 11,
-          "luminance": 2
+          "hue": 212,
+          "saturation": 16,
+          "luminance": -3
         },
         "midtones": {
-          "hue": 32,
-          "saturation": 6,
+          "hue": 36,
+          "saturation": 7,
           "luminance": 1
         },
         "highlights": {
-          "hue": 42,
-          "saturation": 16,
+          "hue": 38,
+          "saturation": 22,
           "luminance": 1
         },
-        "blending": 64,
-        "balance": 12
+        "blending": 54,
+        "balance": 1
       },
       "filmOptics": {
         "halationAmount": 0,
         "halationThreshold": 75,
         "halationRadius": 35,
         "halationHue": 0,
-        "bloomAmount": 16,
-        "bloomThreshold": 72,
-        "bloomRadius": 52
+        "bloomAmount": 19,
+        "bloomThreshold": 79,
+        "bloomRadius": 46
       },
       "grain": {
-        "amount": 6,
-        "size": 34,
-        "roughness": 22,
+        "amount": 5,
+        "size": 15,
+        "roughness": 24,
         "toneCurve": "negative_asymmetric",
-        "formatPreset": "120"
+        "formatPreset": "custom"
       },
       "legacyDefaults": {
         "contrastDelta": -20,
@@ -2599,94 +2869,98 @@
     {
       "id": "jungraphy_neon",
       "name": "Jungraphy",
-      "subtitle": "霓虹都市 · 冷青粉紫",
-      "summary": "首尔都市霓虹夜景，冷青基底与粉紫高光对撞，雨夜路面反射倒影",
+      "subtitle": "东京雨夜 · 电青炽橘",
+      "summary": "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光",
       "lutFileName": null,
       "legacyLutFileName": "jungraphy_neon.cube",
-      "settingsVersion": 5,
-      "exposureDelta": 0.02,
-      "shadowsDelta": 12,
-      "highlightsDelta": -38,
-      "contrastDelta": 18,
-      "saturationDelta": 2,
-      "tintDelta": 6,
+      "settingsVersion": 6,
+      "exposureDelta": 0.0,
+      "shadowsDelta": 22,
+      "highlightsDelta": -34,
+      "contrastDelta": 20,
+      "saturationDelta": 0,
+      "tintDelta": -1,
       "hsl": {
         "hue": [
-          -8,
-          -10,
-          -18,
-          24,
+          16,
+          1,
+          -26,
+          36,
           -4,
-          -16,
-          10,
-          -4
+          -12,
+          -10,
+          -8
         ],
         "saturation": [
-          18,
+          44,
           6,
-          -38,
-          -45,
-          24,
-          18,
-          26,
-          28
+          8,
+          -16,
+          -12,
+          -20,
+          -46,
+          -44
         ],
         "lightness": [
-          2,
-          2,
-          -6,
-          -14,
-          2,
-          -4,
           4,
-          4
+          6,
+          0,
+          -10,
+          2,
+          -2,
+          -10,
+          -8
         ]
       },
       "tone": {
-        "blackPoint": -7,
-        "whitePoint": 4,
-        "vibrance": 14
+        "blackPoint": -8,
+        "whitePoint": 1,
+        "vibrance": 7
       },
       "atmosphere": {
-        "clarity": 12,
-        "dehaze": 8,
-        "texture": 12
+        "clarity": 15,
+        "dehaze": 6,
+        "texture": 9
       },
       "calibration": {
-        "shadowTint": -4,
-        "redHue": -10,
-        "redSaturation": 12,
-        "greenHue": 24,
-        "greenSaturation": -10,
-        "blueHue": -18,
-        "blueSaturation": 22
+        "shadowTint": -1,
+        "redHue": 8,
+        "redSaturation": 8,
+        "greenHue": 16,
+        "greenSaturation": -8,
+        "blueHue": -10,
+        "blueSaturation": -8
       },
       "curve": {
         "mode": "custom",
         "points": [
           [
             0.0,
-            0.015
+            0.0
           ],
           [
-            0.16,
-            0.14
+            0.05,
+            0.038
           ],
           [
-            0.46,
-            0.455
+            0.18,
+            0.182
           ],
           [
-            0.76,
-            0.79
+            0.48,
+            0.506
+          ],
+          [
+            0.78,
+            0.826
           ],
           [
             0.94,
-            0.95
+            0.948
           ],
           [
             1.0,
-            0.992
+            0.99
           ]
         ],
         "channels": {
@@ -2695,15 +2969,44 @@
             "points": [
               [
                 0.0,
-                0.008
+                0.0
               ],
               [
-                0.4,
-                0.392
+                0.22,
+                0.194
               ],
               [
-                0.78,
-                0.795
+                0.52,
+                0.488
+              ],
+              [
+                0.8,
+                0.776
+              ],
+              [
+                1.0,
+                0.966
+              ]
+            ]
+          },
+          "green": {
+            "mode": "custom",
+            "points": [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.24,
+                0.254
+              ],
+              [
+                0.52,
+                0.538
+              ],
+              [
+                0.8,
+                0.818
               ],
               [
                 1.0,
@@ -2716,19 +3019,23 @@
             "points": [
               [
                 0.0,
-                0.032
+                0.0
               ],
               [
-                0.28,
-                0.295
+                0.24,
+                0.268
               ],
               [
-                0.72,
-                0.73
+                0.52,
+                0.554
+              ],
+              [
+                0.8,
+                0.832
               ],
               [
                 1.0,
-                0.995
+                1.0
               ]
             ]
           }
@@ -2738,64 +3045,89 @@
       "selectiveColor": {
         "method": "relative",
         "bands": {
+          "reds": {
+            "cyan": -34,
+            "magenta": 3,
+            "yellow": 30,
+            "black": -6
+          },
+          "yellows": {
+            "cyan": -26,
+            "magenta": 15,
+            "yellow": 14,
+            "black": 0
+          },
+          "greens": {
+            "cyan": 24,
+            "magenta": -4,
+            "yellow": -18,
+            "black": 6
+          },
           "cyans": {
-            "cyan": 10,
+            "cyan": -10,
             "magenta": -2,
-            "yellow": -8,
+            "yellow": 0,
             "black": 0
           },
           "blues": {
-            "cyan": 16,
+            "cyan": -14,
             "magenta": -4,
-            "yellow": -4,
-            "black": 4
+            "yellow": 0,
+            "black": 0
           },
           "magentas": {
-            "cyan": -8,
-            "magenta": 14,
-            "yellow": -6,
-            "black": 0
+            "cyan": 0,
+            "magenta": -22,
+            "yellow": 10,
+            "black": 2
           },
           "whites": {
-            "cyan": -4,
-            "magenta": 8,
-            "yellow": -4,
-            "black": 0
+            "cyan": 34,
+            "magenta": -2,
+            "yellow": -18,
+            "black": -2
+          },
+          "neutrals": {
+            "cyan": 14,
+            "magenta": -1,
+            "yellow": -11,
+            "black": 2
           },
           "blacks": {
-            "cyan": 14,
+            "cyan": 26,
             "magenta": -2,
-            "yellow": -12,
-            "black": 6
+            "yellow": -16,
+            "black": 4
           }
         }
       },
       "grading": {
         "shadows": {
-          "hue": 202,
-          "saturation": 20,
+          "hue": 193,
+          "saturation": 34,
           "luminance": -3
         },
         "midtones": {
-          "hue": 208,
-          "saturation": 6
+          "hue": 194,
+          "saturation": 20,
+          "luminance": 0
         },
         "highlights": {
-          "hue": 315,
-          "saturation": 20,
-          "luminance": 4
+          "hue": 195,
+          "saturation": 22,
+          "luminance": 2
         },
-        "blending": 46,
-        "balance": -8
+        "blending": 58,
+        "balance": -10
       },
       "filmOptics": {
-        "halationAmount": 14,
-        "halationThreshold": 80,
-        "halationRadius": 34,
-        "halationHue": -28,
-        "bloomAmount": 18,
-        "bloomThreshold": 74,
-        "bloomRadius": 42
+        "halationAmount": 0,
+        "halationThreshold": 75,
+        "halationRadius": 35,
+        "halationHue": 0,
+        "bloomAmount": 8,
+        "bloomThreshold": 82,
+        "bloomRadius": 38
       },
       "grain": {
         "amount": 0,

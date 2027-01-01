@@ -58,9 +58,9 @@ struct PresentationTests {
         wb.resetWhiteBalance()
         check(wb.temperature == 5274 && wb.tint == 12 && wb.whiteBalanceMode == .asShot,
               "White balance reset restores as-shot instead of fixed 6500")
-        check(AdjustmentParameter.temperature.spec(for: wb).progress(for: 5274) == 0,
+        check(AdjustmentParameter.temperature.spec(for: wb, isRaw: true).progress(for: 5274) == 0,
               "Temperature change ring is anchored at as-shot")
-        let temperatureSpec = AdjustmentParameter.temperature.spec(for: wb)
+        let temperatureSpec = AdjustmentParameter.temperature.spec(for: wb, isRaw: true)
         check(abs(temperatureSpec.position(for: temperatureSpec.value(at: 0.5)) - 0.5) < 0.001,
               "Kelvin slider uses a reversible reciprocal-temperature scale")
         wb.whiteBalanceMode = .custom
@@ -88,13 +88,24 @@ struct PresentationTests {
               "Unified white-balance reset restores both parameters and as-shot mode")
         wb.applyMasterRecipe(.hamadaDaylightV2)
         let recipeID = wb.masterRecipeID
+        let recipeOverlay = wb.recipeOverlay
         let recipeExposure = wb.exposure
         wb.set(.temperature, to: 8000)
         wb.set(.tint, to: 35)
         wb.resetWhiteBalance()
-        check(wb.isWhiteBalanceDefault && wb.temperature == 5274 && wb.tint == 0 &&
-              wb.masterRecipeID == recipeID && wb.exposure == recipeExposure,
-              "White-balance group reset keeps the recipe and restores its zero tint offset")
+        check(wb.isWhiteBalanceDefault && wb.temperature == 5274 && wb.tint == 12 &&
+              wb.masterRecipeID == recipeID && wb.recipeOverlay == recipeOverlay &&
+              wb.recipeOverlay != nil && wb.exposure == recipeExposure,
+              "White-balance group reset keeps the v6 recipe/overlay and restores camera as-shot values")
+        var legacyWB = wb
+        legacyWB.masterRecipeSettingsVersion = 5
+        legacyWB.recipeOverlay = nil
+        legacyWB.set(.temperature, to: 8000)
+        legacyWB.set(.tint, to: 35)
+        legacyWB.resetWhiteBalance()
+        check(legacyWB.isWhiteBalanceDefault && legacyWB.temperature == 5274 && legacyWB.tint == 0 &&
+              legacyWB.masterRecipeID == recipeID && legacyWB.exposure == recipeExposure,
+              "White-balance group reset keeps the legacy recipe and restores its zero tint offset")
         let expectedParameters = Set(AdjustmentParameter.allCases.filter { $0 != .strength && $0 != .rawNoiseReduction && $0 != .tint })
         check(Set(parameters) == expectedParameters && parameters.count == expectedParameters.count,
               "Editor groups expose each adjustment parameter exactly once")

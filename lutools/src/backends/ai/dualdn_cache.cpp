@@ -1,5 +1,6 @@
 #include "backends/ai/dualdn_cache.h"
 #include "sony2fuji/pixel_limits.h"
+#include "sony2fuji/processing_version.h"
 #include "backends/ai/cache_reader.h"
 #include "backends/ai/model_package.h"
 #include "backends/ai/noise_profile.h"
@@ -210,6 +211,8 @@ std::string sceneRGBCacheKey(const std::string& rawKey, const RAWProcessOptions&
     const auto& lens = options.lensCorrection;
     if (lens.active()) key["lens"] = {lens.distortion,lens.tca,lens.autoCrop,lens.vignetting,lens.profileID,
         options.lensDatabase ? options.lensDatabase->cacheIdentity() : "missing"};
+    // 场景 RGB 已含文件自带的亮度校正；不用它的版本保持原来的键，旧缓存继续有效。
+    if (usesDngGainMap(int64_t(options.processingVersion))) key["dng_gain_map"] = 1;
     return digestJson(key);
 }
 

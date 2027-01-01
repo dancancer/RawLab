@@ -107,7 +107,7 @@ final class SpotHealModelTests: XCTestCase {
         settings.spotHealSettings = SpotHealSettings(items: [SpotHealItem(id: "h1")])
         XCTAssertFalse(settings.isDefault)
 
-        let context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, neutralFilmID: "", analogAvailable: true)
+        let context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, neutralFilmID: "", analogAvailable: true)
         let snapshot = PhotoEditState(settings: settings, filmID: "")
         XCTAssertTrue(EditorAdjustmentRules.isModified(.all, snapshot: snapshot, context: context))
 
@@ -120,7 +120,7 @@ final class SpotHealModelTests: XCTestCase {
         guard case .candidate(let resetAllState, true) = EditorAdjustmentRules.prepareReset(.all, snapshot: snapshot, context: context) else {
             return XCTFail("Expected resetAll candidate")
         }
-        XCTAssertTrue(resetAllState.settings.isDefault)
+        XCTAssertEqual(resetAllState.settings, .newRaw)
         XCTAssertTrue(resetAllState.settings.localMaskSettings.isEmpty)
         XCTAssertTrue(resetAllState.settings.spotHealSettings.isEmpty)
     }

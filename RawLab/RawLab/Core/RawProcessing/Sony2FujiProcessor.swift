@@ -171,8 +171,9 @@ struct Sony2FujiProcessor {
 
     static func rawCacheDiffersFromNeutral(settings: RawSettings, neutral: RawSettings) -> Bool {
         if settings.isHDREditing { return false }
-        let recipeTintOffset = settings.masterRecipeID != nil &&
-            (settings.tint * settings.lutStrength) != 0
+        let recipeTintOffset = settings.hasActiveRecipeOverlay
+            ? ((settings.recipeOverlay?.tint ?? 0) * settings.recipeScale) != 0
+            : (settings.masterRecipeID != nil && (settings.tint * settings.lutStrength) != 0)
         return settings.whiteBalanceMode != .camera ||
             recipeTintOffset ||
             settings.exposureMode != neutral.exposureMode ||
@@ -221,7 +222,7 @@ struct Sony2FujiProcessor {
                     let isExport = (previewLongEdge == nil || exportLongEdge != nil)
                     let effectiveSharpening: OutputSharpening = isExport ? outputSharpening : .off
                     let effectiveColorSpace: ExportColorSpace = isExport ? exportColorSpace : .sRGB
-                    let useBinary = isInteractivePreview && preferBinaryParams && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+                    let useBinary = isInteractivePreview && preferBinaryParams && !(settings.renderOpticalDiffusionSettings.enabled || settings.renderFilmEmulsionSettings.enabled)
                     if !useBinary { paramChannel.invalidate() }
                     let editStateJSON = useBinary
                         ? ""
@@ -322,7 +323,7 @@ struct Sony2FujiProcessor {
             let isExport = (previewLongEdge == nil || exportLongEdge != nil)
             let effectiveSharpening: OutputSharpening = isExport ? outputSharpening : .off
             let effectiveColorSpace: ExportColorSpace = isExport ? exportColorSpace : .sRGB
-            let useBinary = isInteractivePreview && !(settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled)
+            let useBinary = isInteractivePreview && !(settings.renderOpticalDiffusionSettings.enabled || settings.renderFilmEmulsionSettings.enabled)
             if !useBinary { paramChannel.invalidate() }
             let editStateJSON = useBinary
                 ? ""

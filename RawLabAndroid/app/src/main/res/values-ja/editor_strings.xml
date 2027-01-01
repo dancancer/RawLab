@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"カメラプロファイルが大きすぎます（上限 128 MB）。"</string>
     <string name="camera_input_profile_error_triple_illuminant">"3光源（DNG 1.6）カメラプロファイルは現在サポートされていません。"</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"カメラプロファイルに未対応のキャリブレーション光源が含まれています。"</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"カメラ入力プロファイルには処理バージョン v4 が必要です。"</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"カメラ入力プロファイルには処理バージョン v4 以降が必要です。"</string>
     <string name="camera_input_profile_error_unsupported_source">"この写真はカメラ入力プロファイルに対応していません（通常の 3 チャンネル RAW のみ）。"</string>
     <string name="camera_input_profile_error_unsupported_stages">"カメラプロファイルに未対応の処理ステージが含まれています。"</string>
     <string name="camera_input_profile_error_validation_failed">"カメラプロファイルの検証に失敗しました。"</string>
@@ -694,8 +694,11 @@
     <string name="processing_version_v2">"処理 v2"</string>
     <string name="processing_version_v3">"処理 v3"</string>
     <string name="processing_version_v4">"処理 v4"</string>
+    <string name="processing_version_v5">"処理 v5"</string>
     <string name="raw_detail_optimization">"RAW ディテール最適化"</string>
     <string name="raw_detail_optimization_description">"レンズとセンサーで失われたディテールを復元し、ピントの合った部分をよりシャープにします。"</string>
+    <string name="recipe_apply_from_original">"元画像から適用"</string>
+    <string name="recipe_apply_from_original_hint">"露出、色温度、色かぶり、ハイライト、シャドウを元画像に戻してから現在のレシピを適用します"</string>
     <string name="reference_choose_external_image">"外部参照画像を選択"</string>
     <string name="reference_exit_view">"参照ビューを終了"</string>
     <string name="reference_external_with_name">"外部参照 · %1$s"</string>
@@ -911,6 +914,7 @@
     <string name="transfer_no_history">"編集履歴はまだありません。"</string>
     <string name="transfer_notice_ignored_post_rgb">"レンダリング後のRGBノイズリダクションを無視しました"</string>
     <string name="transfer_notice_ignored_raw_denoise">"旧RAWノイズリダクション（FBDD）を無視しました"</string>
+    <string name="transfer_notice_ignored_relative_wb">"非RAWの相対ホワイトバランスを無視しました"</string>
     <string name="transfer_notice_processing_version">"処理バージョンがソースと異なるため、現在の写真の処理バージョンを維持しました"</string>
     <string name="transfer_paste">"調整を貼り付け"</string>
     <string name="transfer_preflight">"対象を確認"</string>
@@ -971,6 +975,7 @@
     <string name="xmp_route_to_presets_button">"マイプリセットに読み込む…"</string>
     <string name="xmp_skipped_adaptive_proprietary">"適応機能や Adobe 独自パラメータはマッピングできないためスキップされました。"</string>
     <string name="xmp_skipped_camera_profile">"Adobe カメラプロファイルは独自現像に依存するため RawLab ではマッピングされません。"</string>
+    <string name="xmp_skipped_conflicting_relative_wb">"RAW色温度ホワイトバランスも含まれているため、相対ホワイトバランス増分をスキップしました。"</string>
     <string name="xmp_skipped_geometry_or_denoise">"切り抜きや遠近補正などのジオメトリ設定は XMP プリセットでは移行されません。"</string>
     <string name="xmp_skipped_incomplete_wb">"色温度情報が不完全なため、カスタムホワイトバランスを設定できませんでした。"</string>
     <string name="xmp_skipped_invalid_value">"値または形式が無効か範囲外のためスキップされました。"</string>

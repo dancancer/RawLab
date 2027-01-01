@@ -1020,7 +1020,7 @@ final class EditRecordPersistenceTests: XCTestCase {
     func testEditedRevisionBroadcastFollowsAnalogAvailability() throws {
         let original = MacEditPersistence.analogAvailable
         defer { MacEditPersistence.analogAvailable = original }
-        var settings = Adjustments()
+        var settings = Adjustments.newRaw
         var diffusion = OpticalDiffusionSettings(); diffusion.enabled = true; diffusion.intensity = 1.25
         settings.opticalDiffusionSettings = diffusion
         let analogOnly = MacPhotoEditState(settings: settings, filmID: "")

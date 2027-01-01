@@ -1,3 +1,4 @@
+using RawLab.Windows.Tests;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RawLab.Windows;
@@ -182,7 +183,7 @@ internal static class HDRChecks
         var rawIdentity = new OriginalIdentity("bayer.dng", 1, 2, 3);
         var dormantHdr = new HDRSettings { Mode = HDRMode.Sdr, Exposure = -1.25, Contrast = 30 };
 
-        var sdrDefault = new Adjustments { HDR = dormantHdr, HDRCameraAIEnabled = true };
+        var sdrDefault = new Adjustments { HDR = dormantHdr, HDRCameraAIEnabled = true, Denoise = NewPhoto.Raw().Denoise };
         sdrDefault.ResolveWhiteBalance((5200, 8));
         var sdrUnedited = new SavedEdit(rawIdentity, sdrDefault.Capture(), null);
         Check(!EditorAdjustmentRules.IsModified(all, sdrUnedited) &&
@@ -204,7 +205,7 @@ internal static class HDRChecks
               !EditorAdjustmentRules.IsModified(all, sdrReset.Candidate),
             "SDR all-reset preserves dormant HDR and HDRCameraAIEnabled and immediately clears IsModified(All)");
 
-        var proRawDefault = new Adjustments { HDR = dormantHdr, ProRAWDecodeVersion = 1 };
+        var proRawDefault = new Adjustments { HDR = dormantHdr, ProRAWDecodeVersion = 1, Denoise = NewPhoto.Raw().Denoise };
         proRawDefault.ResolveWhiteBalance((5200, 8));
         Check(!EditorAdjustmentRules.IsModified(all, new SavedEdit(rawIdentity, proRawDefault.Capture(), null)),
             "Dormant ProRAWDecodeVersion does not mark unedited SDR as modified");
@@ -877,7 +878,7 @@ internal static class HDRChecks
         Check(ruleReset.Candidate.Look == null &&
               ruleRestored[Parameter.Exposure] == 0 &&
               ruleRestored[Parameter.Saturation] == 1 &&
-              ruleRestored.Denoise == new DenoiseSettings() &&
+              ruleRestored.Denoise == NewPhoto.Raw().Denoise &&
               !ruleRestored.AIDenoiseEnabled &&
               ruleRestored.Effects == new PhotoEffectsSettings() &&
               ruleRestored.ToneControls == new ToneControlsSettings() &&
@@ -895,7 +896,7 @@ internal static class HDRChecks
             var txRestored = candidate.Settings.Restore();
             Check(candidate.Look == null &&
                   txRestored[Parameter.Exposure] == 0 &&
-                  txRestored.Denoise == new DenoiseSettings() &&
+                  txRestored.Denoise == NewPhoto.Raw().Denoise &&
                   !txRestored.AIDenoiseEnabled &&
                   txRestored.HDR == richHdr &&
                   txRestored.HDRCameraAIEnabled,

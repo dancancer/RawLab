@@ -359,6 +359,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         let captureSharpening: CaptureSharpeningSettings; var rawDetail: Bool { captureSharpening.enabled }
         let x3fMode: X3fMode
         let inputProfile: CameraInputProfileSettings?
+        let exposureMode: RawExposureMode
         let geometry: GeometrySettings
         let lens: LensCorrectionSettings
         let longEdge: Int

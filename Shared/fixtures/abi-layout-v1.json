@@ -1986,6 +1986,12 @@
       "symbol": "sony2fuji_session_set_chroma_denoise"
     },
     {
+      "name": "sony2fuji_wavelet_denoise_available",
+      "return_type": "int32_t",
+      "params": [],
+      "symbol": "sony2fuji_wavelet_denoise_available"
+    },
+    {
       "name": "sony2fuji_session_set_wavelet_denoise",
       "return_type": "sony2fuji_status",
       "params": ["sony2fuji_session*", "const sony2fuji_wavelet_denoise_config*"],
@@ -4079,7 +4085,8 @@
       "values": [
         {"name": "SONY2FUJI_EXPOSURE_SCENE", "value": 0},
         {"name": "SONY2FUJI_EXPOSURE_PREVIEW", "value": 1},
-        {"name": "SONY2FUJI_EXPOSURE_SENSOR", "value": 2}
+        {"name": "SONY2FUJI_EXPOSURE_SENSOR", "value": 2},
+        {"name": "SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY", "value": 3}
       ]
     },
     {
@@ -4089,7 +4096,8 @@
         {"name": "SONY2FUJI_PROCESSING_LEGACY", "value": 1},
         {"name": "SONY2FUJI_PROCESSING_C5_V2", "value": 2},
         {"name": "SONY2FUJI_PROCESSING_BASIC_V3", "value": 3},
-        {"name": "SONY2FUJI_PROCESSING_FRONTEND_V4", "value": 4}
+        {"name": "SONY2FUJI_PROCESSING_FRONTEND_V4", "value": 4},
+        {"name": "SONY2FUJI_PROCESSING_BASIC_V5", "value": 5}
       ]
     },
     {

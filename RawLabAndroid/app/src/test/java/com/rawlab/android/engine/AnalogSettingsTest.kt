@@ -20,6 +20,7 @@ import com.rawlab.android.editor.EditorResetScope
 import com.rawlab.android.editor.project
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.asNewRaw
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -141,7 +142,7 @@ class AnalogSettingsTest {
             lab = AnalogLabSettings(vibrance = 0.15, density = -0.1, separation = 0.2),
             acutance = AnalogAcutanceSettings(enabled = true, amount = 0.4, radius = 1.5, ringing = 0.2),
         )
-        val src = EditSettings(opticalDiffusionJson = diff.toJson(), filmEmulsionJson = film.toJson())
+        val src = EditSettings(opticalDiffusionJson = diff.toJson(), filmEmulsionJson = film.toJson()).asNewRaw()
         val ctx = AdjustmentTransferContext("analog-src.ARW", isRaw = true)
 
         val payload = AdjustmentTransfer.capture(AdjustmentScope.Modified, src, ctx)
@@ -204,7 +205,7 @@ class AnalogSettingsTest {
                 ),
             ),
         )
-        val applied = AdjustmentTransfer.prepare(omittedGrainPayload, EditSettings(), ctx)
+        val applied = AdjustmentTransfer.prepare(omittedGrainPayload, EditSettings().asNewRaw(), ctx)
         val appliedFilm = FilmEmulsionSettings.fromJson(applied.filmEmulsionJson)
         assertTrue(appliedFilm.enabled)
         assertEquals("Portra 400", appliedFilm.stock)
@@ -230,7 +231,7 @@ class AnalogSettingsTest {
     private val analogEdits = EditSettings(
         opticalDiffusionJson = OpticalDiffusionSettings(enabled = true).toJson(),
         filmEmulsionJson = FilmEmulsionSettings(enabled = true).toJson(),
-    )
+    ).asNewRaw()
 
     @Test
     fun transferFieldSetHidesAnalogWithoutEngineAndKeepsItWithEngine() {

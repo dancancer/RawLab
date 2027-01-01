@@ -7,8 +7,11 @@
 #include "platform/sdr_memory_admission.h"
 
 #include "sony2fuji/sony2fuji.h"
+#include "base/area_resample.h"
 #include "base/parallel_pixels.h"
+#include "domain/color/photo_calibration.h"
 #include "domain/color/photo_gamut.h"
+#include "domain/tone/photo_basic_controls_v3.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "base/quantize_dither.h"
 #include "codecs/raster/tiff_encoder.h"
@@ -196,33 +199,81 @@ RenderStatus Pipeline::loadBufferImageDownsampled(
     const bool displayBuffer = params.inputType == RenderInputType::DisplayBuffer;
 
     std::atomic<bool> unsupported{false};
-    parallelRowRanges(dstH, dstW, [&](int firstRow, int lastRow) {
-        if (unsupported.load(std::memory_order_acquire)) return;
-        for (int y = firstRow; y < lastRow; ++y) {
-            const double sy = std::clamp((double(y) + 0.5) * double(srcH) / dstH - 0.5, 0.0, double(srcH - 1));
-            const int y0 = int(std::floor(sy));
-            const int y1 = std::min(int(srcH) - 1, y0 + 1);
-            const float wy = float(sy - y0);
-            for (int x = 0; x < dstW; ++x) {
-                const double sx = std::clamp((double(x) + 0.5) * double(srcW) / dstW - 0.5, 0.0, double(srcW - 1));
-                const int x0 = int(std::floor(sx));
-                const int x1 = std::min(int(srcW) - 1, x0 + 1);
-                const float wx = float(sx - x0);
-                RGB p00, p10, p01, p11;
-                if (!decodeBufferPixel(data + (size_t(y0) * srcW + size_t(x0)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p00) ||
-                    !decodeBufferPixel(data + (size_t(y0) * srcW + size_t(x1)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p10) ||
-                    !decodeBufferPixel(data + (size_t(y1) * srcW + size_t(x0)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p01) ||
-                    !decodeBufferPixel(data + (size_t(y1) * srcW + size_t(x1)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p11)) {
-                    unsupported.store(true, std::memory_order_release);
-                    return;
+    if (usesBasicV5Controls(params.processingVersion)) {
+        std::vector<AreaSpan1D> xSpans(static_cast<size_t>(dstW));
+        for (int x = 0; x < dstW; ++x) xSpans[size_t(x)] = computeAreaSpan1D(x, int(srcW), dstW);
+        std::vector<AreaSpan1D> ySpans(static_cast<size_t>(dstH));
+        for (int y = 0; y < dstH; ++y) ySpans[size_t(y)] = computeAreaSpan1D(y, int(srcH), dstH);
+        parallelRowRanges(dstH, dstW, [&](int firstRow, int lastRow) {
+            if (unsupported.load(std::memory_order_acquire)) return;
+            std::vector<RGB> rowBuf(static_cast<size_t>(dstW));
+            int cachedY = -1;
+            auto loadRow = [&](int sy) -> bool {
+                if (sy == cachedY) return true;
+                for (int x = 0; x < dstW; ++x) {
+                    const AreaSpan1D& sp = xSpans[size_t(x)];
+                    float rr = 0.0f, gg = 0.0f, bb = 0.0f;
+                    for (int ix = sp.begin; ix < sp.end; ++ix) {
+                        RGB p;
+                        if (!decodeBufferPixel(data + (size_t(sy) * srcW + size_t(ix)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p)) {
+                            unsupported.store(true, std::memory_order_release);
+                            return false;
+                        }
+                        const float wx = (sp.end - sp.begin == 1) ? 1.0f : (ix == sp.begin ? sp.wFirst : (ix == sp.end - 1 ? sp.wLast : 1.0f));
+                        rr += p.r * wx; gg += p.g * wx; bb += p.b * wx;
+                    }
+                    rowBuf[size_t(x)] = {rr * sp.invSum, gg * sp.invSum, bb * sp.invSum};
                 }
-                auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
-                const RGB top{lerp(p00.r, p10.r, wx), lerp(p00.g, p10.g, wx), lerp(p00.b, p10.b, wx)};
-                const RGB bot{lerp(p01.r, p11.r, wx), lerp(p01.g, p11.g, wx), lerp(p01.b, p11.b, wx)};
-                image.at(x, y) = {lerp(top.r, bot.r, wy), lerp(top.g, bot.g, wy), lerp(top.b, bot.b, wy)};
+                cachedY = sy;
+                return true;
+            };
+            for (int y = firstRow; y < lastRow; ++y) {
+                const AreaSpan1D& ys = ySpans[size_t(y)];
+                RGB* outRow = image.pixels.data() + size_t(y) * size_t(dstW);
+                std::fill_n(outRow, dstW, RGB{0.0f, 0.0f, 0.0f});
+                for (int iy = ys.begin; iy < ys.end; ++iy) {
+                    if (!loadRow(iy)) return;
+                    const float wy = (ys.end - ys.begin == 1) ? 1.0f : (iy == ys.begin ? ys.wFirst : (iy == ys.end - 1 ? ys.wLast : 1.0f));
+                    for (int x = 0; x < dstW; ++x) {
+                        outRow[x].r += rowBuf[size_t(x)].r * wy;
+                        outRow[x].g += rowBuf[size_t(x)].g * wy;
+                        outRow[x].b += rowBuf[size_t(x)].b * wy;
+                    }
+                }
+                for (int x = 0; x < dstW; ++x) {
+                    outRow[x].r *= ys.invSum; outRow[x].g *= ys.invSum; outRow[x].b *= ys.invSum;
+                }
             }
-        }
-    });
+        });
+    } else {
+        parallelRowRanges(dstH, dstW, [&](int firstRow, int lastRow) {
+            if (unsupported.load(std::memory_order_acquire)) return;
+            for (int y = firstRow; y < lastRow; ++y) {
+                const double sy = std::clamp((double(y) + 0.5) * double(srcH) / dstH - 0.5, 0.0, double(srcH - 1));
+                const int y0 = int(std::floor(sy));
+                const int y1 = std::min(int(srcH) - 1, y0 + 1);
+                const float wy = float(sy - y0);
+                for (int x = 0; x < dstW; ++x) {
+                    const double sx = std::clamp((double(x) + 0.5) * double(srcW) / dstW - 0.5, 0.0, double(srcW - 1));
+                    const int x0 = int(std::floor(sx));
+                    const int x1 = std::min(int(srcW) - 1, x0 + 1);
+                    const float wx = float(sx - x0);
+                    RGB p00, p10, p01, p11;
+                    if (!decodeBufferPixel(data + (size_t(y0) * srcW + size_t(x0)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p00) ||
+                        !decodeBufferPixel(data + (size_t(y0) * srcW + size_t(x1)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p10) ||
+                        !decodeBufferPixel(data + (size_t(y1) * srcW + size_t(x0)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p01) ||
+                        !decodeBufferPixel(data + (size_t(y1) * srcW + size_t(x1)) * pixelBytes, rgba16, pixelBytes, displayBuffer, p11)) {
+                        unsupported.store(true, std::memory_order_release);
+                        return;
+                    }
+                    auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+                    const RGB top{lerp(p00.r, p10.r, wx), lerp(p00.g, p10.g, wx), lerp(p00.b, p10.b, wx)};
+                    const RGB bot{lerp(p01.r, p11.r, wx), lerp(p01.g, p11.g, wx), lerp(p01.b, p11.b, wx)};
+                    image.at(x, y) = {lerp(top.r, bot.r, wy), lerp(top.g, bot.g, wy), lerp(top.b, bot.b, wy)};
+                }
+            }
+        });
+    }
     if (unsupported.load(std::memory_order_acquire)) {
         return RenderStatus::Unsupported;
     }
@@ -381,6 +432,7 @@ RenderStatus Pipeline::finishOutput(
         clearViewportRawCache();
         if (fieldCaches_) {
             fieldCaches_->localMaskCache.reset();
+            fieldCaches_->waveletCache.clearRoi();
         }
         if (!state_->retainCachesAcrossExactRender) {
             if (rawCache_->rawCache.byteSize() > WaveletRenderCache::defaultPreviewBudget) {
@@ -430,6 +482,172 @@ RenderStatus Pipeline::finishOutput(
         fieldCaches_->geometryHeight = nativeHeight;
     }
     return written;
+}
+
+std::string Pipeline::buildFullResBasicToneFieldCacheKey(
+    uint64_t sourceIdentityKey, const RenderParams& local, const PipelineEditState& editState,
+    const ColorConverter::Matrix3x3& toSrgb, const RGB& wb, float exposure,
+    const CameraCalibrationOptions& cal, bool fieldAfterCal,
+    int canvasW, int canvasH, float varianceEps, bool unrollLuma,
+    bool& outScaleable, RGB& outBuildWb, float& outScalarExposure
+) const {
+    const float wbScale = (wb.g > 0.0f && std::isfinite(wb.g)) ? wb.g : 1.0f;
+    const RGB unitWB(wb.r / wbScale, wb.g / wbScale, wb.b / wbScale);
+    const float scalarExposure = exposure * wbScale;
+    const bool nonLinearDisplayExp = local.displayV5ExpWb.active;
+    const bool scaleable = !unrollLuma && !fieldAfterCal && !nonLinearDisplayExp &&
+        std::isfinite(scalarExposure) && scalarExposure > 0.0f;
+    outScaleable = scaleable;
+    outScalarExposure = scalarExposure;
+    outBuildWb = nonLinearDisplayExp ? RGB(1.0f, 1.0f, 1.0f)
+        : (scaleable ? unitWB : RGB(exposure * wb.r, exposure * wb.g, exposure * wb.b));
+    if (sourceIdentityKey == 0ULL) return {};
+
+    std::string key = "full:" + std::to_string(sourceIdentityKey) +
+        ":" + std::to_string(canvasW) + "x" + std::to_string(canvasH) +
+        ":u:" + (unrollLuma ? "1" : "0") +
+        ":dv5e:" + std::to_string(local.displayV5ExpWb.hash());
+    auto appendFloatBits = [&](float value) {
+        const float canonical = (value == 0.0f) ? 0.0f : value;
+        uint32_t bits = 0;
+        std::memcpy(&bits, &canonical, sizeof(bits));
+        key.push_back(':');
+        key += std::to_string(bits);
+    };
+    appendFloatBits(varianceEps);
+    for (const auto& row : toSrgb) {
+        for (float v : row) appendFloatBits(v);
+    }
+    appendFloatBits(outBuildWb.r);
+    appendFloatBits(outBuildWb.g);
+    appendFloatBits(outBuildWb.b);
+    if (fieldAfterCal && cal.active()) {
+        key += ":cal1";
+        appendFloatBits(cal.shadowTint);
+        appendFloatBits(cal.redHue);
+        appendFloatBits(cal.redSaturation);
+        appendFloatBits(cal.greenHue);
+        appendFloatBits(cal.greenSaturation);
+        appendFloatBits(cal.blueHue);
+        appendFloatBits(cal.blueSaturation);
+    } else {
+        key += ":cal0";
+    }
+    if (local.inputType == RenderInputType::DisplayBuffer && editState.hasDisplayLensMetadata) {
+        key += ":dlens:";
+        key += editState.lensCorrection.active() ? "1" : "0";
+        key += editState.lensCorrection.distortion ? "1" : "0";
+        key += editState.lensCorrection.vignetting ? "1" : "0";
+        key += editState.lensCorrection.tca ? "1" : "0";
+        key += editState.lensCorrection.autoCrop ? "1" : "0";
+        key.push_back(':');
+        key += editState.lensCorrection.profileID;
+        key.push_back(':');
+        key += editState.displayLensMetadata.cameraMake;
+        key.push_back(':');
+        key += editState.displayLensMetadata.cameraModel;
+        key.push_back(':');
+        key += editState.displayLensMetadata.lensMake;
+        key.push_back(':');
+        key += editState.displayLensMetadata.lensModel;
+        appendFloatBits(editState.displayLensMetadata.focalLength);
+        appendFloatBits(editState.displayLensMetadata.aperture);
+        appendFloatBits(editState.displayLensMetadata.cropFactor);
+        key += editState.displayLensMetadata.embeddedGeometry ? ":1:" : ":0:";
+        key += std::to_string(editState.displayLensOrientation);
+    } else {
+        key += ":dlens0";
+    }
+    return key;
+}
+
+RenderStatus Pipeline::buildFullResBasicToneFieldForRoi(
+    uint64_t sourceIdentityKey, const RenderParams& local, ColorSpace rawColorSpace,
+    const ImageData& fullDisplayImage, const RGB& wb, float exposure, bool displayInput,
+    int canvasW, int canvasH, std::shared_ptr<const BasicToneV3Field>& outField
+) const {
+    const float varianceEps = basicToneFieldVarianceEps(local.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(local.processingVersion, !displayInput);
+    const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer && local.calibration.active();
+    const ColorSpace srcSpace = (local.inputType == RenderInputType::Raw || !fullDisplayImage.pixels.empty())
+        ? rawColorSpace
+        : local.inputColorSpace;
+    const auto toSrgb = local.hasCustomToSrgb
+        ? local.customToSrgb
+        : ColorConverter::getConversionMatrix(srcSpace, ColorSpace::sRGB);
+
+    bool scaleable = false;
+    RGB buildWb{1.0f, 1.0f, 1.0f};
+    float scalarExposure = 1.0f;
+    const std::string cacheKey = buildFullResBasicToneFieldCacheKey(
+        sourceIdentityKey, local, *state_, toSrgb, wb, exposure, local.calibration, fieldAfterCal,
+        canvasW, canvasH, varianceEps, unrollLuma, scaleable, buildWb, scalarExposure);
+
+    auto& cache = fieldCaches_->basicToneFieldCache;
+    if (!cacheKey.empty() && cache.baseKey == cacheKey && cache.baseField) {
+        outField = scaleable
+            ? resolveBasicToneFieldDerivedExposure(cache, scalarExposure)
+            : cache.baseField;
+        return RenderStatus::Ok;
+    }
+
+    struct RoiBasicFieldPostCtx {
+        const DisplayV5ExposureWbParams* dv5 = nullptr;
+        PreparedCameraCalibration cal{};
+        bool applyCal = false;
+    };
+    RoiBasicFieldPostCtx postCtx{
+        local.displayV5ExpWb.active ? &local.displayV5ExpWb : nullptr,
+        fieldAfterCal ? prepareCameraCalibration(local.calibration) : PreparedCameraCalibration{},
+        false
+    };
+    postCtx.applyCal = fieldAfterCal && postCtx.cal.active;
+    const bool needPost = local.displayV5ExpWb.active || postCtx.applyCal;
+    auto applyPost = [](const RGB& p, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const RoiBasicFieldPostCtx*>(ctx);
+        RGB r = c.dv5 ? applyDisplayV5ExposureWb(p, *c.dv5) : p;
+        if (c.applyCal) r = applyCameraCalibrationPixel(r, c.cal);
+        return r;
+    };
+
+    std::shared_ptr<BasicToneV3Field> computed;
+    if (local.inputType == RenderInputType::Raw && !rawCache_->rawCache.empty()) {
+        computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+            rawCache_->rawCache.data(), rawCache_->rawCache.width, rawCache_->rawCache.height,
+            toSrgb, buildWb, needPost ? +applyPost : nullptr, &postCtx,
+            canvasW, canvasH, varianceEps, unrollLuma));
+    } else {
+        ImageData loaded;
+        const ImageData* src = &fullDisplayImage;
+        if (fullDisplayImage.pixels.empty()) {
+            ColorSpace loadedSpace = srcSpace;
+            bool srcLinear = false;
+            ++fieldCaches_->basicToneFieldFullLoadCount;
+            RenderStatus st = loadBufferImage(local, loaded, &loadedSpace, &srcLinear);
+            if (st != RenderStatus::Ok) return st;
+            st = ensureLinear(loaded, loadedSpace, &srcLinear);
+            if (st != RenderStatus::Ok) return st;
+            src = &loaded;
+        }
+        computed = std::make_shared<BasicToneV3Field>(buildBasicToneV3Field(
+            src->pixels.data(), src->width, src->height,
+            toSrgb, buildWb, needPost ? +applyPost : nullptr, &postCtx,
+            canvasW, canvasH, varianceEps, unrollLuma));
+    }
+    ++fieldCaches_->basicToneFieldBuildCount;
+
+    if (!cacheKey.empty()) {
+        cache.baseKey = cacheKey;
+        cache.baseField = computed;
+        cache.baseQuantiles = computed->guideQuantiles;
+        cache.hasDerivedExposure = false;
+        cache.derivedExposureBits = 0;
+        cache.derivedField.reset();
+        outField = scaleable ? resolveBasicToneFieldDerivedExposure(cache, scalarExposure) : cache.baseField;
+    } else {
+        outField = std::move(computed);
+    }
+    return RenderStatus::Ok;
 }
 
 }

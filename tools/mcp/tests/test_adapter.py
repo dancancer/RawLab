@@ -1123,7 +1123,8 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         all_looks = await adapter.list_catalog_looks()
         self.assertTrue(all_looks.ok)
         counts = all_looks.result["counts"]
-        self.assertEqual(counts["master_recipe"], 14)
+        self.assertEqual(counts["master_recipe"], 13)
+        self.assertNotIn("cinestill_800t", [item["id"] for item in all_looks.result["looks"]])
         self.assertEqual(counts["bundled"], 24)
         self.assertEqual(counts["fuji_flog2"], 16)
         self.assertEqual(counts["hdr"], 1)
@@ -1133,7 +1134,7 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(recipes_only.result["looks"]), 1)
         hamada = recipes_only.result["looks"][0]
         self.assertEqual(hamada["id"], "hamada_daylight_v2")
-        self.assertEqual(hamada["settings_version"], 5)
+        self.assertEqual(hamada["settings_version"], 6)
         self.assertIsNone(hamada["file_name"])
         self.assertEqual(hamada["legacy_file_name"], "hamada_daylight_pro_v2.cube")
         self.assertTrue(hamada["available_on_disk"])
@@ -1423,16 +1424,33 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         diagnosed = await adapter.diagnose_image(recipe_path=str(v21_recipe))
         self.assertTrue(diagnosed.ok, diagnosed.error)
 
-    def test_save_preset_accepts_processing_version_4_and_refuses_5(self):
+    def test_save_preset_accepts_processing_version_5_and_refuses_6_and_matches_core_header(self):
+        import re
         from pydantic import ValidationError
 
-        from rawlab_mcp.server import SavePresetArguments, SyncPhotoEditArguments
+        from rawlab_mcp.server import (
+            ImportXmpPresetArguments,
+            MAX_PROCESSING_VERSION,
+            SavePresetArguments,
+            SyncPhotoEditArguments,
+        )
 
-        preset = SavePresetArguments(name="v4", values={"light.exposure": 0.2}, processing_version=4)
-        self.assertEqual(preset.processing_version, 4)
+        header = (Path(__file__).resolve().parents[3] / "lutools/include/sony2fuji/ffi/sony2fuji_c.h").read_text(encoding="utf-8")
+        versions = [int(m) for m in re.findall(r"SONY2FUJI_PROCESSING_[A-Z0-9_]+\s*=\s*(\d+)", header)]
+        self.assertTrue(versions, "failed to parse SONY2FUJI_PROCESSING_* constants from sony2fuji_c.h")
+        self.assertEqual(MAX_PROCESSING_VERSION, max(versions))
+
+        self.assertEqual(SavePresetArguments(name="new", values={"light.exposure": 0.2}).processing_version, 5)
+        preset = SavePresetArguments(name="v5", values={"light.exposure": 0.2}, processing_version=5)
+        self.assertEqual(preset.processing_version, 5)
+        xmp_args = ImportXmpPresetArguments(xmp_path="/tmp/sample.xmp", processing_version=5)
+        self.assertEqual(xmp_args.processing_version, 5)
         with self.assertRaises(ValidationError):
-            SavePresetArguments(name="v5", values={"light.exposure": 0.2}, processing_version=5)
-        self.assertIn("1..4", SavePresetArguments.model_json_schema()["properties"]["processing_version"]["description"])
+            SavePresetArguments(name="v6", values={"light.exposure": 0.2}, processing_version=6)
+        with self.assertRaises(ValidationError):
+            ImportXmpPresetArguments(xmp_path="/tmp/sample.xmp", processing_version=6)
+        self.assertIn("1..5", SavePresetArguments.model_json_schema()["properties"]["processing_version"]["description"])
+        self.assertIn("1..5", SyncPhotoEditArguments.model_json_schema()["properties"]["adjustments"]["description"])
         self.assertIn("raw_detail", SyncPhotoEditArguments.model_json_schema()["properties"]["adjustments"]["description"])
 
     def test_mcp_schema_and_transfer_spec_expose_all_29_v014_fields(self):

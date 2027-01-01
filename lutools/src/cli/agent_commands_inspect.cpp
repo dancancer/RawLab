@@ -138,13 +138,16 @@ int handleCapabilitiesCommand(const AgentCommandOptions& opts) {
     versions.push_back(17);
     versions.push_back(18);
     if (hdrAvailable()) versions.push_back(19);
-    for (int version : {20, 21, 22, 23, 24, 25, 26, 27, 28}) versions.push_back(version);
+    for (int version : {20, 21, 22, 23, 24, 25, 26, 27, 28, 29}) versions.push_back(version);
     std::cout << machineJson(envelope(opts.command, {{"recipe_versions", versions},
         {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "auto_adjust", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles", "save_preset", "sync_photo_edit", "takeover", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
         {"worker_protocol", 1}, {"v25_capabilities", buildV25CapabilitiesJson()},
         {"input_types", inputs}, {"raster_input", raster}, {"hdr", hdr},
         {"x3f", {{"normal_available", sony2fuji_x3f_available() != 0},
             {"recipe_min_version", 7}, {"modes", {"legacy", "normal-v1"}}}},
+        {"ai_denoise", {{"available", sony2fuji_ai_available() != 0},
+            {"hardware_available", sony2fuji_ai_hardware_available() != 0},
+            {"modes", {"fast", "quality"}}, {"strength_range", {0.0, 1.0}}}},
         {"raw_detail", {{"recipe_min_version", 23}, {"processing_version", 4}, {"modes", {"on", "off"}},
             {"default", "on"}}},
         {"capture_sharpening", {{"recipe_min_version", 27}, {"processing_version", 4},
@@ -159,7 +162,7 @@ int handleCapabilitiesCommand(const AgentCommandOptions& opts) {
         {"camera_input_profile", {{"recipe_min_version", 25}, {"processing_version", 4},
             {"sources", {"dcp_file", "dng_embedded"}},
             {"options", {"hue_sat_map", "look_table", "tone_curve"}}}},
-        {"output_formats", formats}, {"exposure_modes", {"scene", "preview", "sensor"}},
+        {"output_formats", formats}, {"exposure_modes", {"scene", "preview", "sensor", "preview_display"}},
         {"geometry_operations", {"crop", "quarter_turns", "flip_horizontal", "flip_vertical", "straighten", "perspective"}},
         {"edit_groups", {"exposure", "white_balance", "look", "geometry", "tone", "color", "color_grading", "detail", "hsl", "effects", "denoise", "lens_correction", "local_masks", "spot_heal"}},
         {"tone_controls", {{"version", 1}, {"recipe_min_version", 5}, {"range", {-1, 1}},
@@ -545,19 +548,28 @@ int buildNeutralAnalyzeRecipe(const AgentCommandOptions& opts, EditRecipe& recip
         recipe.hdr->processingVersion = SONY2FUJI_HDR_PROCESSING_VERSION;
     } else if (rasterCandidate) {
         recipe.schemaVersion = 5;
-        recipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
+        recipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V5;
         recipe.rasterInput = true;
         recipe.exposureMode = SONY2FUJI_EXPOSURE_SENSOR;
         recipe.whiteBalanceMode = SONY2FUJI_WB_CAMERA;
     } else {
         const bool x3f = sony2fuji_is_normal_x3f(absolute.c_str(), SONY2FUJI_X3F_NORMAL) != 0 &&
             sony2fuji_x3f_available() != 0;
-        recipe.schemaVersion = x3f ? 7 : 5;
+        recipe.schemaVersion = 29;
         recipe.x3fMode = x3f ? SONY2FUJI_X3F_NORMAL : SONY2FUJI_X3F_LEGACY;
-        recipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V3;
+        recipe.processingVersion = SONY2FUJI_PROCESSING_BASIC_V5;
         recipe.rasterInput = false;
-        recipe.exposureMode = SONY2FUJI_EXPOSURE_PREVIEW;
+        recipe.exposureMode = SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY;
         recipe.whiteBalanceMode = SONY2FUJI_WB_CAMERA;
+        // 新 RAW 的默认彩色降噪，数值与 Shared/specs/adjustment-fields-v1.json 的 new_raw_default 一致；X3F 不带。
+        auto extension = absPath.extension().u8string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return std::tolower(c); });
+        if (extension != ".x3f" && sony2fuji_wavelet_denoise_available() != 0) {
+            recipe.wavelet.enabled = 1;
+            recipe.wavelet.luma = 0;
+            recipe.wavelet.chroma = 10;
+            recipe.wavelet.coarse = 0;
+        }
     }
     return 0;
 }

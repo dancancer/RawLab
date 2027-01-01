@@ -185,11 +185,13 @@ static void bayerUsesV4FrontEnd(const std::string& path) {
         const auto v2 = renderVersion(SONY2FUJI_PROCESSING_C5_V2, mode, false, request);
         const auto v3 = renderVersion(SONY2FUJI_PROCESSING_BASIC_V3, mode, false, request);
         const auto v4 = renderVersion(SONY2FUJI_PROCESSING_FRONTEND_V4, mode, false, request);
+        const auto v5 = renderVersion(SONY2FUJI_PROCESSING_BASIC_V5, mode, false, request);
         const size_t fromV3 = differingBytes(v3, v4), fromV1 = differingBytes(v1, v4);
         std::cout << "Bayer" << (mode == SONY2FUJI_GPU_OFF ? " CPU" : " Auto") << ": v3-vs-v4 differing bytes "
                   << fromV3 << ", v1-vs-v4 " << fromV1 << ", v2-vs-v3 " << differingBytes(v2, v3) << " of "
                   << v3.size() << '\n';
         require(v2 == v3, "neutral controls render v2 and v3 identically");
+        require(v4 == v5, "neutral controls render v4 and v5 identically");
         require(fromV3 > 0, "v4 Bayer decode differs from the v3 VNG decode");
         require(fromV1 > 0, "v4 Bayer decode differs from the v1 LibRaw default decode");
     }
@@ -287,6 +289,7 @@ int main(int argc, char** argv) {
         bayerUsesV4FrontEnd(path);
         basicControlsBackendChecks(path, SONY2FUJI_PROCESSING_BASIC_V3);
         basicControlsBackendChecks(path, SONY2FUJI_PROCESSING_FRONTEND_V4);
+        basicControlsBackendChecks(path, SONY2FUJI_PROCESSING_BASIC_V5);
         require(sony2fuji_session_set_processing_version(nullptr, SONY2FUJI_PROCESSING_LEGACY) ==
                 SONY2FUJI_STATUS_INVALID_ARGUMENT, "null setter");
         for (int mode = 0; mode < 4; ++mode) for (bool wavelet : {false, true}) {
@@ -305,7 +308,8 @@ int main(int argc, char** argv) {
             const auto defaultPixels = render(session.get(), request);
             for (const auto version : {SONY2FUJI_PROCESSING_LEGACY, SONY2FUJI_PROCESSING_C5_V2,
                                        SONY2FUJI_PROCESSING_BASIC_V3, SONY2FUJI_PROCESSING_FRONTEND_V4,
-                                       SONY2FUJI_PROCESSING_C5_V2, SONY2FUJI_PROCESSING_LEGACY}) {
+                                       SONY2FUJI_PROCESSING_BASIC_V5, SONY2FUJI_PROCESSING_C5_V2,
+                                       SONY2FUJI_PROCESSING_LEGACY}) {
                 require(sony2fuji_session_set_processing_version(session.get(), version) == SONY2FUJI_STATUS_OK, "version");
                 auto fresh = makeSession(interactive, viewport, exposure, wavelet);
                 require(sony2fuji_session_set_processing_version(fresh.get(), version) == SONY2FUJI_STATUS_OK, "fresh version");
@@ -313,7 +317,7 @@ int main(int argc, char** argv) {
                 require(render(session.get(), request) == expected, "version switch must equal fresh session");
                 if (version == SONY2FUJI_PROCESSING_LEGACY)
                     require(defaultPixels == expected, "default session must remain legacy");
-                for (int invalid : {-1, 0, 5, 99})
+                for (int invalid : {-1, 0, 6, 99})
                     require(sony2fuji_session_set_processing_version(session.get(),
                         static_cast<sony2fuji_processing_version>(invalid)) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
                         "unknown version");

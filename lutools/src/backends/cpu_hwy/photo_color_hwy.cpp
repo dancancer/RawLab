@@ -492,6 +492,104 @@ void applyContrastSaturationImpl(RGB* pixels, size_t count, float contrast, floa
     }
 }
 
+template <class DF, class VF>
+HWY_INLINE VF lookupSqrtLut4096Vec(DF d, const float* lut, VF unitVal) {
+    const auto vZero = hn::Zero(d);
+    const auto vOne = hn::Set(d, 1.0f);
+    const auto vScale = hn::Set(d, 4096.0f);
+    const auto clamped = hn::Min(hn::Max(unitVal, vZero), vOne);
+    const auto f = hn::Mul(hn::Sqrt(clamped), vScale);
+    const hn::Rebind<int32_t, DF> di;
+    const auto idx = hn::ConvertTo(di, f);
+    const auto t = hn::Sub(f, hn::ConvertTo(d, idx));
+    const auto v0 = hn::GatherIndex(d, lut, idx);
+    const auto v1 = hn::GatherIndex(d, lut + 1, idx);
+    return hn::MulAdd(hn::Sub(v1, v0), t, v0);
+}
+
+template <class DF, class VF>
+HWY_INLINE void applyHuePreserveVec(DF d, VF r, VF g, VF b, VF mx, VF mn, VF a, VF c, VF& outR, VF& outG, VF& outB) {
+    const auto vEps = hn::Set(d, 1e-9f);
+    const auto span = hn::Sub(mx, mn);
+    const auto useLerp = hn::Gt(span, vEps);
+    const auto sc = hn::Div(hn::Sub(a, c), hn::Max(span, vEps));
+    outR = hn::IfThenElse(useLerp, hn::MulAdd(hn::Sub(r, mn), sc, c), a);
+    outG = hn::IfThenElse(useLerp, hn::MulAdd(hn::Sub(g, mn), sc, c), a);
+    outB = hn::IfThenElse(useLerp, hn::MulAdd(hn::Sub(b, mn), sc, c), a);
+}
+
+void applyDisplayV5ExposureWbImpl(
+    const RGB* src, RGB* dst, size_t count,
+    const float m[9], const float* unELut, const float* reELut, float invXiMax
+) {
+    using DF = hn::ScalableTag<float>;
+    const DF d;
+    const size_t lanes = hn::Lanes(d);
+    const auto& s2p = targetToProPhotoMatrix(TargetGamut::sRGB);
+    const auto& p2s = proPhotoToTargetMatrix(TargetGamut::sRGB);
+    const auto s00 = hn::Set(d, s2p[0][0]), s01 = hn::Set(d, s2p[0][1]), s02 = hn::Set(d, s2p[0][2]);
+    const auto s10 = hn::Set(d, s2p[1][0]), s11 = hn::Set(d, s2p[1][1]), s12 = hn::Set(d, s2p[1][2]);
+    const auto s20 = hn::Set(d, s2p[2][0]), s21 = hn::Set(d, s2p[2][1]), s22 = hn::Set(d, s2p[2][2]);
+    const auto p00 = hn::Set(d, p2s[0][0]), p01 = hn::Set(d, p2s[0][1]), p02 = hn::Set(d, p2s[0][2]);
+    const auto p10 = hn::Set(d, p2s[1][0]), p11 = hn::Set(d, p2s[1][1]), p12 = hn::Set(d, p2s[1][2]);
+    const auto p20 = hn::Set(d, p2s[2][0]), p21 = hn::Set(d, p2s[2][1]), p22 = hn::Set(d, p2s[2][2]);
+    const auto m00 = hn::Set(d, m[0]), m01 = hn::Set(d, m[1]), m02 = hn::Set(d, m[2]);
+    const auto m10 = hn::Set(d, m[3]), m11 = hn::Set(d, m[4]), m12 = hn::Set(d, m[5]);
+    const auto m20 = hn::Set(d, m[6]), m21 = hn::Set(d, m[7]), m22 = hn::Set(d, m[8]);
+    const auto vZero = hn::Zero(d);
+    const auto vInvXi = hn::Set(d, invXiMax);
+    const bool scalarEvOnly = (m[1] == 0.0f && m[2] == 0.0f && m[3] == 0.0f &&
+                               m[5] == 0.0f && m[6] == 0.0f && m[7] == 0.0f &&
+                               m[0] == m[4] && m[4] == m[8] && m[0] > 0.0f);
+    const auto vEvInv = hn::Set(d, m[0] * invXiMax);
+
+    auto processChunk = [&](const RGB* inPtr, RGB* outPtr) {
+        hn::Vec<DF> r, g, b;
+        hn::LoadInterleaved3(d, &inPtr[0].r, r, g, b);
+        const auto pr = hn::Max(vZero, hn::MulAdd(s02, b, hn::MulAdd(s01, g, hn::Mul(s00, r))));
+        const auto pg = hn::Max(vZero, hn::MulAdd(s12, b, hn::MulAdd(s11, g, hn::Mul(s10, r))));
+        const auto pb = hn::Max(vZero, hn::MulAdd(s22, b, hn::MulAdd(s21, g, hn::Mul(s20, r))));
+        const auto mx = hn::Max(hn::Max(pr, pg), pb);
+        const auto mn = hn::Min(hn::Min(pr, pg), pb);
+        const auto a1 = lookupSqrtLut4096Vec(d, unELut, mx);
+        const auto c1 = lookupSqrtLut4096Vec(d, unELut, mn);
+        hn::Vec<DF> orr, org, orb;
+        if (scalarEvOnly) {
+            const auto a2 = lookupSqrtLut4096Vec(d, reELut, hn::Mul(a1, vEvInv));
+            const auto c2 = lookupSqrtLut4096Vec(d, reELut, hn::Mul(c1, vEvInv));
+            applyHuePreserveVec(d, pr, pg, pb, mx, mn, a2, c2, orr, org, orb);
+        } else {
+            hn::Vec<DF> sr, sg, sb;
+            applyHuePreserveVec(d, pr, pg, pb, mx, mn, a1, c1, sr, sg, sb);
+            const auto ar = hn::Max(vZero, hn::MulAdd(m02, sb, hn::MulAdd(m01, sg, hn::Mul(m00, sr))));
+            const auto ag = hn::Max(vZero, hn::MulAdd(m12, sb, hn::MulAdd(m11, sg, hn::Mul(m10, sr))));
+            const auto ab = hn::Max(vZero, hn::MulAdd(m22, sb, hn::MulAdd(m21, sg, hn::Mul(m20, sr))));
+            const auto mx2 = hn::Max(hn::Max(ar, ag), ab);
+            const auto mn2 = hn::Min(hn::Min(ar, ag), ab);
+            const auto a2 = lookupSqrtLut4096Vec(d, reELut, hn::Mul(mx2, vInvXi));
+            const auto c2 = lookupSqrtLut4096Vec(d, reELut, hn::Mul(mn2, vInvXi));
+            applyHuePreserveVec(d, ar, ag, ab, mx2, mn2, a2, c2, orr, org, orb);
+        }
+        const auto outR = hn::MulAdd(p02, orb, hn::MulAdd(p01, org, hn::Mul(p00, orr)));
+        const auto outG = hn::MulAdd(p12, orb, hn::MulAdd(p11, org, hn::Mul(p10, orr)));
+        const auto outB = hn::MulAdd(p22, orb, hn::MulAdd(p21, org, hn::Mul(p20, orr)));
+        hn::StoreInterleaved3(outR, outG, outB, d, &outPtr[0].r);
+    };
+
+    size_t i = 0;
+    for (; i + lanes <= count; i += lanes) {
+        processChunk(src + i, dst + i);
+    }
+    if (i < count) {
+        const size_t rem = count - i;
+        alignas(64) RGB tmpIn[64]{};
+        alignas(64) RGB tmpOut[64]{};
+        std::copy_n(src + i, rem, tmpIn);
+        processChunk(tmpIn, tmpOut);
+        std::copy_n(tmpOut, rem, dst + i);
+    }
+}
+
 }
 HWY_AFTER_NAMESPACE();
 
@@ -504,6 +602,7 @@ HWY_EXPORT(applyMatrixAndLogEncodeImpl);
 HWY_EXPORT(applyLogDecodeAndNeutralDisplayImpl);
 HWY_EXPORT(lerpRgbImpl);
 HWY_EXPORT(applyContrastSaturationImpl);
+HWY_EXPORT(applyDisplayV5ExposureWbImpl);
 
 void applyNeutralDisplay(
     const RGB* src, RGB* dst, size_t count, bool sceneGamutCompress, TargetGamut gamut) noexcept {
@@ -542,6 +641,13 @@ void applyContrastSaturation(
     RGB* pixels, size_t count, float contrast, float saturation, TargetGamut gamut) noexcept {
     if (!pixels || count == 0) return;
     HWY_DYNAMIC_DISPATCH(applyContrastSaturationImpl)(pixels, count, contrast, saturation, gamut);
+}
+
+void applyDisplayV5ExposureWb(
+    const RGB* src, RGB* dst, size_t count,
+    const float proPhotoMatrix[9], const float* unESqrtLut, const float* reESqrtLut, float invXiMax) noexcept {
+    if (!src || !dst || !proPhotoMatrix || !unESqrtLut || !reESqrtLut || count == 0) return;
+    HWY_DYNAMIC_DISPATCH(applyDisplayV5ExposureWbImpl)(src, dst, count, proPhotoMatrix, unESqrtLut, reESqrtLut, invXiMax);
 }
 
 }

@@ -151,9 +151,9 @@ public enum CanonicalEditRecipe {
             !localMasks.isEmpty || !spotHeal.isEmpty
         }
 
-        public var effectiveCaptureSharpening: CaptureSharpeningSettings { (!isRaster && processing.version == 4) ? captureSharpening : .v4LegacyDefault }
-        public var sendsCaptureSharpeningV27: Bool { !isRaster && processing.version == 4 && !captureSharpening.isLegacyV4Default && !captureSharpening.isLegacyV4SimpleOff }
-        public var sendsRawDetailOff: Bool { !isRaster && processing.version == 4 && captureSharpening.isLegacyV4SimpleOff }
+        public var effectiveCaptureSharpening: CaptureSharpeningSettings { (!isRaster && processing.supportsRawFrontEndV4) ? captureSharpening : .v4LegacyDefault }
+        public var sendsCaptureSharpeningV27: Bool { !isRaster && processing.supportsRawFrontEndV4 && !captureSharpening.isLegacyV4Default && !captureSharpening.isLegacyV4SimpleOff }
+        public var sendsRawDetailOff: Bool { !isRaster && processing.supportsRawFrontEndV4 && captureSharpening.isLegacyV4SimpleOff }
 
         public var hasV24OutputOptions: Bool {
             outputFormat == .tiff || tiffCompression != .deflate || exportColorSpace != .sRGB
@@ -173,7 +173,7 @@ public enum CanonicalEditRecipe {
 
         /// 只有 v4 RAW 且配置有效（dcp_file 需提供路径）时才发送 edits.input_profile（schema 25）。
         public var sendsInputProfile: Bool {
-            guard !isRaster, processing.version == 4, let ip = inputProfile, ip.isValid else {
+            guard !isRaster, processing.supportsRawFrontEndV4, let ip = inputProfile, ip.isValid else {
                 return false
             }
             if ip.source == .dcpFile {
@@ -188,7 +188,7 @@ public enum CanonicalEditRecipe {
     }
 
     public static func processingSessionStateJSON(processingVersion: Int, aiDenoiseMode: AIDenoiseMode? = nil) -> String {
-        let clampedVersion = min(4, max(1, processingVersion))
+        let clampedVersion = min(ProcessingIdentity.maxSupportedVersion, max(1, processingVersion))
         let payload = SessionProcessingPayload(
             processing: .init(family: "rawlab", version: clampedVersion, quality: "standard"),
             aiDenoiseMode: aiDenoiseMode?.rawValue
@@ -243,7 +243,7 @@ public enum CanonicalEditRecipe {
         }
         let hasV12Features = state.toneCurve.hasV2Extensions || state.colorGrading.hasV2Extensions ||
             state.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsNegativeScan ? 26 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))))))
+        let schemaVersion = effectiveExposureMode == "preview_display" ? 29 : (state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsNegativeScan ? 26 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7)))))))))
         let effectiveX3fMode: String? = state.isRaster ? nil : (state.sendsInputProfile ? X3fMode.legacy.rawValue : state.x3fMode.rawValue)
         let inputProfilePayload = state.sendsInputProfile ? state.inputProfile.map { InputProfilePayload($0, path: state.inputProfilePath) } : nil
 
@@ -413,23 +413,6 @@ public enum CanonicalEditRecipe {
         let mode: String
     }
 
-    private struct MasterRecipePayload: Encodable {
-        let active: Bool
-        let strength: Double
-        let customWb: Bool
-        let temperatureKelvin: Double
-        let tint: Double
-        let uncalibratedFallback: String
-
-        enum CodingKeys: String, CodingKey {
-            case active, strength
-            case customWb = "custom_wb"
-            case temperatureKelvin = "temperature_kelvin"
-            case tint
-            case uncalibratedFallback = "uncalibrated_fallback"
-        }
-    }
-
     private struct EditsPayload: Encodable {
         let exposure: ExposurePayload
         let whiteBalance: WhiteBalancePayload
@@ -506,7 +489,7 @@ public enum CanonicalEditRecipe {
         let brightness: Double
     }
 
-    private struct WhiteBalancePayload: Encodable {
+    internal struct WhiteBalancePayload: Encodable {
         let mode: String
         let temperatureKelvin: Double?
         let tint: Double?
@@ -926,7 +909,7 @@ public enum CanonicalEditRecipe {
         resolved: ResolvedRenderValues,
         lutPath: String?,
         lutStrength: Double,
-        masterRecipe: (active: Bool, customWB: Bool, temperature: Double, tint: Double)?,
+        masterRecipe: MasterRecipeInput?,
         aiDenoiseBlend: Double?,
         aiDenoiseMode: AIDenoiseMode? = nil
     ) throws -> String {
@@ -968,8 +951,10 @@ public enum CanonicalEditRecipe {
 
         let whiteBalance: WhiteBalancePayload
         let masterRecipePayload: MasterRecipePayload?
+        if let ov = masterRecipe?.overlay, !ov.isValid {
+            throw CanonicalEditRecipeError.invalidWhiteBalance
+        }
         if state.isRaster {
-            masterRecipePayload = nil
             let rasterRelativeActive = state.relativeTemperature != 6500 || state.relativeTint != 0
             if rasterRelativeActive {
                 guard state.relativeTemperature.isFinite, (2000...50000).contains(state.relativeTemperature),
@@ -984,6 +969,7 @@ public enum CanonicalEditRecipe {
             } else {
                 whiteBalance = .init(mode: "none")
             }
+            masterRecipePayload = makeSDRMasterRecipePayload(masterRecipe, lutStrength: lutStrength, isRaster: true)
         } else if let masterRecipe, masterRecipe.active {
             guard masterRecipe.temperature.isFinite, (2000...50000).contains(masterRecipe.temperature),
                   masterRecipe.tint.isFinite, (-150...150).contains(masterRecipe.tint) else {
@@ -992,14 +978,7 @@ public enum CanonicalEditRecipe {
             whiteBalance = masterRecipe.customWB
                 ? .init(mode: "temperature", temperatureKelvin: masterRecipe.temperature, tint: masterRecipe.tint)
                 : .init(mode: "camera")
-            masterRecipePayload = MasterRecipePayload(
-                active: true,
-                strength: lutStrength,
-                customWb: masterRecipe.customWB,
-                temperatureKelvin: masterRecipe.temperature,
-                tint: masterRecipe.tint,
-                uncalibratedFallback: "error"
-            )
+            masterRecipePayload = makeSDRMasterRecipePayload(masterRecipe, lutStrength: lutStrength, isRaster: false)
         } else {
             masterRecipePayload = nil
             if resolved.usesTemperatureWB {
@@ -1020,7 +999,7 @@ public enum CanonicalEditRecipe {
         let sessionInputProfilePayload = state.sendsInputProfile ? state.inputProfile.map { InputProfilePayload($0, path: state.inputProfilePath) } : nil
         let sessionX3fMode: String? = state.isRaster ? nil : (state.sendsInputProfile ? X3fMode.legacy.rawValue : state.x3fMode.rawValue)
         var payload = Payload(
-            schemaVersion: state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsNegativeScan ? 26 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))))))),
+            schemaVersion: effectiveExposureMode == "preview_display" ? 29 : (state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsNegativeScan ? 26 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)))))))),
             x3fMode: sessionX3fMode,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),
@@ -1261,7 +1240,7 @@ public enum CanonicalEditRecipe {
         useAI: Bool,
         rawDetail: Bool = true, captureSharpening: CaptureSharpeningSettings? = nil
     ) -> [String: Any] {
-        let clampedVersion = min(4, max(1, processingVersion))
+        let clampedVersion = min(ProcessingIdentity.maxSupportedVersion, max(1, processingVersion))
         var object: [String: Any] = [
             "version": 1,
             "wb_mode": camera.whiteBalance == .asShot ? "as_shot" : "temperature",
@@ -1306,6 +1285,7 @@ public extension Adjustments {
         case .scene: exposureString = "scene"
         case .preview: exposureString = "preview"
         case .sensor: exposureString = "sensor"
+        case .previewDisplay: exposureString = "preview_display"
         }
         let hasWavelet = waveletNoiseReduction != WaveletDenoiseSettings()
         let wavelet: WaveletDenoiseSettings? = (includeDenoise && hasWavelet) ? waveletNoiseReduction : nil
@@ -1317,8 +1297,8 @@ public extension Adjustments {
             x3fMode: x3fMode,
             exposureMode: isRaster ? "sensor" : exposureString,
             isRaster: isRaster,
-            relativeTemperature: isRaster && masterRecipe == nil ? temperature : 6500,
-            relativeTint: isRaster && masterRecipe == nil ? tint : 0,
+            relativeTemperature: isRaster && !hasLegacyRecipeTint ? temperature : 6500,
+            relativeTint: isRaster && !hasLegacyRecipeTint ? tint : 0,
             toneControls: renderToneSettings,
             atmosphere: renderAtmosphereSettings,
             toneCurve: renderCurveSettings,
@@ -1340,8 +1320,8 @@ public extension Adjustments {
             bwMixer: bwMixerSettings,
             sharpenV2: sharpenV2Settings,
             filmOptics: renderFilmOpticsSettings,
-            opticalDiffusion: opticalDiffusionSettings,
-            filmEmulsion: filmEmulsionSettings,
+            opticalDiffusion: renderOpticalDiffusionSettings,
+            filmEmulsion: renderFilmEmulsionSettings,
             localMasks: localMaskSettings,
             spotHeal: spotHealSettings,
             inputProfile: (includeInputProfile && !isRaster) ? inputProfile : nil,
@@ -1397,12 +1377,7 @@ public extension Adjustments {
             includeInputProfile: includeInputProfile
         )
         let resolved = resolvedRenderValues()
-        let customWB = !usesAsShotWhiteBalance
-        let effectiveMasterTemp = customWB ? temperature : 6500
-        let effectiveMasterTint = (!customWB && clampedLUTStrength == 0) ? 0 : tint
-        let master = (!isRaster && masterRecipe != nil)
-            ? (active: true, customWB: customWB, temperature: effectiveMasterTemp, tint: effectiveMasterTint)
-            : nil
+        let master = sdrMasterRecipeInput(isRaster: isRaster)
         let effectiveBlend: Double?
         if let aiDenoiseBlend {
             effectiveBlend = aiDenoiseBlend

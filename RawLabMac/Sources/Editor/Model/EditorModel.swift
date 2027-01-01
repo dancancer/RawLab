@@ -285,17 +285,25 @@ final class EditorModel {
 
         var effectiveNeutralSettings: Adjustments {
             var neutral = settings.neutralSettings
-            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
+            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing.supportsRawFrontEndV4 {
                 neutral.captureSharpening = baselineCaptureSharpening
             }
+            neutral.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+                forProcessingVersion: neutral.processing.version,
+                isRaw: !source.raster, isX3f: RenderEngine.isX3fInput(file), isHDREditing: neutral.isHDREditing,
+                waveletAvailable: RenderEngine.waveletDenoiseAvailable)
             return neutral
         }
 
         var effectiveNeutralGeometrySettings: Adjustments {
             var neutral = settings.neutralGeometrySettings
-            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing == .v4 {
+            if !source.raster, !RenderEngine.isX3fInput(file), !sourceIsProRAW, neutral.processing.supportsRawFrontEndV4 {
                 neutral.captureSharpening = baselineCaptureSharpening
             }
+            neutral.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+                forProcessingVersion: neutral.processing.version,
+                isRaw: !source.raster, isX3f: RenderEngine.isX3fInput(file), isHDREditing: neutral.isHDREditing,
+                waveletAvailable: RenderEngine.waveletDenoiseAvailable)
             return neutral
         }
     }

@@ -217,7 +217,7 @@ private struct IOSCollectionSyncView: View {
                     Form {
                         if case .success(let sourceSettings) = source {
                         let allowCaptureSharpening = !sourceSettings.isHDREditing && model.sourceKind == .raw &&
-                            !model.sourceIsX3f && model.rawSourceSupportsDetail && sourceSettings.processing == .v4
+                            !model.sourceIsX3f && model.rawSourceSupportsDetail && sourceSettings.processing.supportsRawFrontEndV4
                         let syncScope: AdjustmentTransferScope = {
                             let masks = !sourceSettings.isHDREditing && includeMasks
                             let heal = !sourceSettings.isHDREditing && includeHeal
@@ -427,7 +427,7 @@ private struct IOSCollectionExportView: View {
             }
             if let row, let settings = row.settings {
                 Text(L10n.text(row.lookName ?? "中性")).font(.callout)
-                DisclosureGroup(L10n.text("全部调整")) { IOSBatchSettingsRows(settings: settings) }
+                DisclosureGroup(L10n.text("全部调整")) { IOSBatchSettingsRows(settings: settings, isRaw: photo.photo.isRaw) }
             }
         }.buttonStyle(.borderless)
     }
@@ -520,8 +520,9 @@ private struct IOSCollectionExportView: View {
 
 struct IOSBatchSettingsRows: View {
     let settings: RawSettings
+    let isRaw: Bool
     var body: some View {
-        ForEach(BatchSettingsSummary.headline(settings) + BatchSettingsSummary.details(settings), id: \.title) { row in
+        ForEach(BatchSettingsSummary.headline(settings, isRaw: isRaw) + BatchSettingsSummary.details(settings, isRaw: isRaw), id: \.title) { row in
             HStack(alignment: .firstTextBaseline) { Text(row.title); Spacer(); Text(row.value).foregroundStyle(.secondary) }.font(.callout)
         }
     }

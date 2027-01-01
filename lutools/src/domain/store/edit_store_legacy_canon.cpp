@@ -1,5 +1,7 @@
 #include "domain/store/edit_store_internal.h"
+#include "domain/recipe/master_recipe_overlay.h"
 #include "domain/store/gui_store_capture_sharpening.h"
+#include "sony2fuji/processing_version.h"
 
 #include <array>
 #include <cctype>
@@ -22,11 +24,13 @@ std::string canonicalExposureMode(const Json& val, const std::string& fallback =
         if (s == "匹配内嵌预览" || s == "preview") return "preview";
         if (s == "标准显影" || s == "scene") return "scene";
         if (s == "传感器基准" || s == "sensor") return "sensor";
+        if (s == "preview_display") return s;
     } else if (val.is_number_integer()) {
         const int64_t iv = val.get<int64_t>();
         if (iv == 0) return "scene";
         if (iv == 1) return "preview";
         if (iv == 2) return "sensor";
+        if (iv == 3) return "preview_display";
     }
     return fallback;
 }
@@ -72,7 +76,8 @@ bool isSupportedMacOrIosSettings(const Json& settings) {
             return false;
         }
         int64_t pv = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 4) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) ||
+            !validProcessingVersion(pv)) {
             return false;
         }
     }
@@ -99,7 +104,8 @@ bool isSupportedWindowsSettings(const Json& settings) {
             return false;
         }
         int64_t pv = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) || pv < 1 || pv > 4) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), pv) ||
+            !validProcessingVersion(pv)) {
             return false;
         }
     }
@@ -238,11 +244,15 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
     if (s.contains("schemaVersion") && s.at("schemaVersion").is_null()) {
         s.erase("schemaVersion");
     }
+    if (s.contains("recipeOverlay") && s.at("recipeOverlay").is_null()) {
+        s.erase("recipeOverlay");
+    }
     canonicalizeAppleCaptureSharpening(s);
     if (s.contains("inputProfile")) {
         int64_t pv = 0;
         const bool v4 = s.contains("processing") && s.at("processing").is_object() &&
-            s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) && pv == 4;
+            s.at("processing").contains("version") && isStrictIntJson(s.at("processing").at("version"), pv) &&
+            usesFrontEndV4(pv);
         if (s.at("inputProfile").is_null() || !s.at("inputProfile").is_object() || !v4) {
             s.erase("inputProfile");
         }
@@ -259,7 +269,7 @@ std::pair<Json, Json> canonicalizeAppleState(const Json& stateObj, bool isIos, J
         "geometry", "cameraCalibration", "pointColor", "selectiveColor", "bwMixer",
         "sharpenV2", "filmOptics", "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal", "schemaVersion",
         "supportsRawNoiseReduction", "masterRecipeID",
-        "masterRecipeSettingsVersion", "lutID", "lutStrength",
+        "masterRecipeSettingsVersion", "recipeOverlay", "lutID", "lutStrength",
     };
     for (const auto& kv : inSettings.items()) {
         if (kKnownAppleSettings.find(kv.key()) == kKnownAppleSettings.end()) {
@@ -340,10 +350,11 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     if (inSettings.contains("Processing")) s["processing"] = inSettings.at("Processing");
     canonicalizeWindowsCaptureSharpening(inSettings, s);
     if (inSettings.contains("InputProfile") && inSettings.at("InputProfile").is_object()) {
+        int64_t pv = 0;
         const bool isV4 = inSettings.contains("Processing") && inSettings.at("Processing").is_object() &&
             inSettings.at("Processing").contains("version") &&
-            inSettings.at("Processing").at("version").is_number_integer() &&
-            inSettings.at("Processing").at("version").get<int>() == 4;
+            isStrictIntJson(inSettings.at("Processing").at("version"), pv) &&
+            usesFrontEndV4(pv);
         if (isV4) {
             s["inputProfile"] = inSettings.at("InputProfile");
         }
@@ -358,6 +369,11 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     if (inSettings.contains("MasterRecipeID")) s["masterRecipeID"] = inSettings.at("MasterRecipeID");
     if (inSettings.contains("MasterRecipeSettingsVersion")) {
         s["masterRecipeSettingsVersion"] = inSettings.at("MasterRecipeSettingsVersion");
+    }
+    if (inSettings.contains("RecipeOverlay") && inSettings.at("RecipeOverlay").is_object()) {
+        if (auto ov = canonicalizeWindowsRecipeOverlay(inSettings.at("RecipeOverlay"))) {
+            s["recipeOverlay"] = std::move(*ov);
+        }
     }
     if (inSettings.contains("AsShotTemperature") && !inSettings.at("AsShotTemperature").is_null() &&
         inSettings.contains("AsShotTint") && !inSettings.at("AsShotTint").is_null()) {
@@ -488,7 +504,7 @@ std::pair<Json, Json> canonicalizeWindowsRecord(const Json& recObj) {
     static const std::unordered_set<std::string> kKnownWinSettings = {
         "Values", "ExposureMode", "CameraWhiteBalance", "AsShotTemperature", "AsShotTint",
         "Denoise", "Effects", "DisplayChromaDenoise", "Hsl", "MasterRecipeID",
-        "MasterRecipeSettingsVersion", "Lens", "Geometry", "HDR", "SettingsVersion",
+        "MasterRecipeSettingsVersion", "RecipeOverlay", "Lens", "Geometry", "HDR", "SettingsVersion",
         "Processing", "RawDetail", "CaptureSharpening", "InputProfile", "X3fMode", "AIDenoiseEnabled", "AIDenoiseBlend", "AIDenoiseMode", "hdrCameraAI",
         "ToneControls", "Atmosphere", "ColorGrading", "Curve", "CameraCalibration",
         "PointColor", "SelectiveColor", "BwMixer", "SharpenV2", "FilmOptics",
@@ -554,7 +570,8 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         }
         const Json& proc = sIn.at("processing");
         int64_t procVer = 0;
-        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), procVer) || procVer < 1 || procVer > 4) {
+        if (!proc.contains("version") || !isStrictIntJson(proc.at("version"), procVer) ||
+            !validProcessingVersion(procVer)) {
             throw StoreError(6, "output_io_error", "Unsupported Android processing version");
         }
 
@@ -610,6 +627,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
         if (sIn.contains("filmOptics")) s["filmOptics"] = sIn.at("filmOptics");
         if (sIn.contains("opticalDiffusion")) s["opticalDiffusion"] = sIn.at("opticalDiffusion");
         if (sIn.contains("filmEmulsion")) s["filmEmulsion"] = sIn.at("filmEmulsion");
+        if (sIn.contains("recipeOverlay") && !sIn.at("recipeOverlay").is_null()) s["recipeOverlay"] = sIn.at("recipeOverlay");
         if (sIn.contains("localMasks") && !sIn.at("localMasks").is_null()) s["localMasks"] = sIn.at("localMasks");
         if (sIn.contains("spotHeal") && !sIn.at("spotHeal").is_null()) s["spotHeal"] = sIn.at("spotHeal");
         if (sIn.contains("schemaVersion") && !sIn.at("schemaVersion").is_null()) s["schemaVersion"] = sIn.at("schemaVersion");
@@ -621,7 +639,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             if (!sIn.at("inputProfile").is_object()) {
                 throw StoreError(6, "output_io_error", "Invalid inputProfile in Android structured settings");
             }
-            if (procVer == 4) {
+            if (usesFrontEndV4(procVer)) {
                 s["inputProfile"] = sIn.at("inputProfile");
             }
         }
@@ -634,7 +652,7 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             "colorGrading", "tone", "denoise", "effects", "lens", "geometry", "processing",
             "hdr", "sdrSnapshot", "proRAWDecodeVersion", "atmosphere", "cameraCalibration",
             "pointColor", "selectiveColor", "bwMixer", "sharpenV2", "filmOptics",
-            "opticalDiffusion", "filmEmulsion", "localMasks", "spotHeal", "schemaVersion",
+            "opticalDiffusion", "filmEmulsion", "recipeOverlay", "localMasks", "spotHeal", "schemaVersion",
         };
         for (const auto& kv : sIn.items()) {
             if (kKnownAndroid.find(kv.key()) == kKnownAndroid.end()) {
@@ -738,7 +756,9 @@ std::pair<Json, Json> canonicalizeAndroidPropertiesRecord(const std::unordered_m
             throw StoreError(6, "output_io_error", "Invalid Android legacy processing identity");
         }
         const int64_t pv = parseStrictInt64(parts[1], "Invalid Android legacy processing version");
-        if (pv < 1 || pv > 4) throw StoreError(6, "output_io_error", "Unsupported Android legacy processing version");
+        if (!validProcessingVersion(pv)) {
+            throw StoreError(6, "output_io_error", "Unsupported Android legacy processing version");
+        }
         procObj["version"] = pv;
     }
 
@@ -925,7 +945,7 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
         int expModeInt = 0;
         if (inSettings.contains("exposureMode")) {
             const std::string em = canonicalExposureMode(inSettings.at("exposureMode"));
-            expModeInt = (em == "preview") ? 1 : (em == "sensor" ? 2 : 0);
+            expModeInt = (em == "preview") ? 1 : (em == "sensor" ? 2 : em == "preview_display" ? 3 : 0);
         }
         bool camWb = true;
         if (inSettings.contains("whiteBalanceMode")) {
@@ -943,26 +963,8 @@ Json buildWindowsFallbackRecordFromCanonical(const Json& idJ, const Json& stJ) {
                 ? stJ.at("masterRecipeID")
                 : (inSettings.contains("masterRecipeID") ? inSettings.at("masterRecipeID") : Json(nullptr))},
         };
-        if (inSettings.contains("masterRecipeSettingsVersion")) {
-            winSettings["MasterRecipeSettingsVersion"] = inSettings.at("masterRecipeSettingsVersion");
-        }
-        if (inSettings.contains("processing")) winSettings["Processing"] = inSettings.at("processing");
+        copyWindowsFallbackScalarsAndOverlay(inSettings, winSettings);
         writeWindowsFallbackCaptureSharpening(inSettings, winSettings);
-        if (inSettings.contains("inputProfile") && inSettings.at("inputProfile").is_object()) {
-            winSettings["InputProfile"] = inSettings.at("inputProfile");
-        }
-        if (inSettings.contains("x3fMode")) winSettings["X3fMode"] = inSettings.at("x3fMode");
-        if (inSettings.contains("aiDenoiseEnabled")) winSettings["AIDenoiseEnabled"] = inSettings.at("aiDenoiseEnabled");
-        if (inSettings.contains("aiDenoiseBlend")) winSettings["AIDenoiseBlend"] = inSettings.at("aiDenoiseBlend");
-        if (inSettings.contains("aiDenoiseMode")) winSettings["AIDenoiseMode"] = inSettings.at("aiDenoiseMode");
-        if (inSettings.contains("hdrCameraAI")) winSettings["hdrCameraAI"] = inSettings.at("hdrCameraAI");
-        if (inSettings.contains("chromaNoiseReduction")) winSettings["DisplayChromaDenoise"] = inSettings.at("chromaNoiseReduction");
-        if (inSettings.contains("proRAWDecodeVersion")) winSettings["ProRAWDecodeVersion"] = inSettings.at("proRAWDecodeVersion");
-        if (inSettings.contains("asShotWhiteBalance") && inSettings.at("asShotWhiteBalance").is_object()) {
-            const Json& wb = inSettings.at("asShotWhiteBalance");
-            if (wb.contains("temperature")) winSettings["AsShotTemperature"] = wb.at("temperature");
-            if (wb.contains("tint")) winSettings["AsShotTint"] = wb.at("tint");
-        }
         if (inSettings.contains("waveletNoiseReduction") && inSettings.at("waveletNoiseReduction").is_object()) {
             const Json& w = inSettings.at("waveletNoiseReduction");
             winSettings["Denoise"] = {
@@ -1250,8 +1252,8 @@ Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::s
         const Json& winSettings = rawPayload.at("Settings");
         if (winSettings.contains("SchemaVersion") && !winSettings.at("SchemaVersion").is_null()) {
             int64_t sv = 0;
-            if (!isStrictIntJson(winSettings.at("SchemaVersion"), sv) || sv < 1 || sv > 28) {
-                throw StoreError(2, "invalid_argument", "Snapshot SchemaVersion must be an integer in 1..28");
+            if (!isStrictIntJson(winSettings.at("SchemaVersion"), sv) || sv < 1 || sv > 29) {
+                throw StoreError(2, "invalid_argument", "Snapshot SchemaVersion must be an integer in 1..29");
             }
         }
         if (rawPayload.contains("Look") && !rawPayload.at("Look").is_null() && !rawPayload.at("Look").is_string()) {
@@ -1281,8 +1283,8 @@ Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::s
         }
         if (inSettings.contains("schemaVersion") && !inSettings.at("schemaVersion").is_null()) {
             int64_t sv = 0;
-            if (!isStrictIntJson(inSettings.at("schemaVersion"), sv) || sv < 1 || sv > 28) {
-                throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..28");
+            if (!isStrictIntJson(inSettings.at("schemaVersion"), sv) || sv < 1 || sv > 29) {
+                throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..29");
             }
         }
         canonical = canonicalizeAppleState(*statePtr, isIos).first;
@@ -1297,8 +1299,8 @@ Json canonicalizeAndValidateSnapshotPayload(const Json& rawPayload, const std::s
     }
     if (settings.contains("schemaVersion")) {
         int64_t sv = 0;
-        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 28) {
-            throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..28");
+        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 29) {
+            throw StoreError(2, "invalid_argument", "Snapshot settings.schemaVersion must be an integer in 1..29");
         }
     }
 
@@ -1340,7 +1342,6 @@ bool validateSnapshotRow(
     const std::string& payloadJson,
     int64_t createdAt,
     int64_t updatedAt,
-    bool isUnusableFlag,
     Json& outParsedPayload,
     std::string& outReason) {
     if (hasInvalidSnapshotText(snapshotId) || !isCanonicalUuidLower(snapshotId)) {
@@ -1411,7 +1412,7 @@ bool validateSnapshotRow(
     }
     if (settings.contains("schemaVersion")) {
         int64_t sv = 0;
-        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 28) {
+        if (!isStrictIntJson(settings.at("schemaVersion"), sv) || sv < 1 || sv > 29) {
             outReason = "invalid_schema_version";
             return false;
         }
@@ -1439,10 +1440,6 @@ bool validateSnapshotRow(
             outReason = "invalid_hdr_payload";
             return false;
         }
-    }
-    if (isUnusableFlag) {
-        outReason = "quarantined";
-        return false;
     }
     return true;
 }

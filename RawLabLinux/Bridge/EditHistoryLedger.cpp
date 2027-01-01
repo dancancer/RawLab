@@ -11,6 +11,7 @@ EditableSnapshot EditableSnapshot::fromState(const DarkroomState& state) {
     snap.lookKind = state.lookKind;
     snap.lookId = state.lookId;
     snap.masterRecipeSettingsVersion = state.masterRecipeSettingsVersion;
+    snap.recipeOverlay = state.recipeOverlay;
     snap.opticalDiffusion = state.opticalDiffusion;
     snap.filmEmulsion = state.filmEmulsion;
     return snap;
@@ -25,6 +26,7 @@ void EditableSnapshot::applyToState(DarkroomState& dst) const {
     dst.lookKind = lookKind;
     dst.lookId = lookId;
     dst.masterRecipeSettingsVersion = masterRecipeSettingsVersion;
+    dst.recipeOverlay = recipeOverlay;
     dst.opticalDiffusion = opticalDiffusion;
     dst.filmEmulsion = filmEmulsion;
 }
@@ -43,6 +45,7 @@ bool EditableSnapshot::operator==(const EditableSnapshot& other) const {
            lookKind == other.lookKind &&
            lookId == other.lookId &&
            masterRecipeSettingsVersion == other.masterRecipeSettingsVersion &&
+           recipeOverlay == other.recipeOverlay &&
            opticalDiffusion.toJson(false) == other.opticalDiffusion.toJson(false) &&
            filmEmulsion.toJson(false) == other.filmEmulsion.toJson(false);
 }

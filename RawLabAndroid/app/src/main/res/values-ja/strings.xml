@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"粗い斑点の抑制"</string>
     <string name="denoise_custom">"カスタム"</string>
     <string name="denoise_detail">"ディテール優先"</string>
+    <string name="denoise_light">"軽め"</string>
     <string name="denoise_luma">"輝度ノイズ低減"</string>
     <string name="diagnostics_clear">"ログを消去"</string>
     <string name="diagnostics_cleared">"ローカルの診断ログを消去しました。"</string>
@@ -286,6 +287,7 @@
     <string name="exposure">"露出"</string>
     <string name="exposure_basis">"露出基準"</string>
     <string name="exposure_preview">"埋め込みプレビューに合わせる"</string>
+    <string name="exposure_preview_legacy">"埋め込みプレビューに合わせる（旧方式）"</string>
     <string name="exposure_scene">"標準現像"</string>
     <string name="exposure_sensor">"センサー基準"</string>
     <string name="film">"フィルム"</string>
@@ -510,9 +512,9 @@
     <string name="recipe_subtitle_hamada_daylight_v2">"日系の青空 · ハイキーな日光"</string>
     <string name="recipe_subtitle_ivan_ivanchenko_twilight">"夕暮れ · 類似色のグラデーション"</string>
     <string name="recipe_subtitle_iwona_fairy_tale">"おとぎ話の油彩 · 夢幻の微光"</string>
-    <string name="recipe_subtitle_jungraphy_neon">"ネオン都市 · クールシアンとピンクパープル"</string>
+    <string name="recipe_subtitle_jungraphy_neon">"東京の雨夜 · エレクトリックシアンと熾烈なオレンジ"</string>
     <string name="recipe_subtitle_luizclas_portrait">"暖かな金色の光 · 質感ポートレート"</string>
-    <string name="recipe_subtitle_rkrkrk_cyberpunk">"サイバーパンク · 極端なコントラスト"</string>
+    <string name="recipe_subtitle_rkrkrk_cyberpunk">"ハード都市 · スチールブルーと深紅"</string>
     <string name="recipe_subtitle_samalive_vintage">"オイリーなレトロ · 都市フィルム"</string>
     <string name="recipe_subtitle_takahiro_sakai_blue">"透明感のある空気 · 少女の淡いブルー"</string>
     <string name="recipe_subtitle_takashi_yasui_zen">"ミニマルな禅 · 日本のストリートスナップ"</string>

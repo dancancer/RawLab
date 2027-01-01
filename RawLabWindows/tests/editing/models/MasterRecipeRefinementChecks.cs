@@ -10,13 +10,15 @@ internal static class MasterRecipeRefinementChecks
         var recipe = JsonSerializer.Deserialize<MasterRecipe>(
             File.ReadAllText(Path.Combine(RawLab.Windows.Tests.TestInputs.Repo(), "Shared/fixtures/master-recipe-v4.json")),
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
-        Check(MasterRecipe.All.Count == 14 && MasterRecipe.All.All(r =>
-            r.SettingsVersion == 5 && r.LutFileName == null && r.LutPath == null &&
+        Check(MasterRecipe.All.Count == 13 && MasterRecipe.AllIncludingRetired.Count == 14 &&
+            MasterRecipe.All.All(r =>
+            !r.Retired && r.SettingsVersion == 6 && r.LutFileName == null && r.LutPath == null &&
             r.LegacyLutFileName != null && r.LegacyLutPath != null && r.IsLookAvailable() &&
             r.Tone != null && r.Atmosphere != null && r.Grading != null && r.Grading.IsValid &&
             r.Curve != null && r.Calibration != null && r.SelectiveColor != null &&
-            r.FilmOptics != null && r.Grain != null),
-            "All 14 bundled v5 white-box master recipes deserialize with valid parametric controls and legacy LUTs");
+            r.FilmOptics != null && r.Grain != null) &&
+            MasterRecipe.Find("cinestill_800t") is { Retired: true },
+            "All 13 active bundled v6 master recipes deserialize with valid controls and cinestill_800t is retired");
         var state = new Adjustments { ToneControls = new(-20, 30, -25), Atmosphere = new(-40, 20) };
         state.Set(Parameter.ToneCurve, .35); state.Set(Parameter.Temperature, 8000); state.Set(Parameter.Sharpening, .75);
         state.ApplyMasterRecipe(recipe);
@@ -50,7 +52,7 @@ internal static class MasterRecipeRefinementChecks
         Check(old.MasterRecipeSettingsVersion == 3 && old.RenderToneControls == old.ToneControls && old.RenderCurve == old.Curve &&
             old.RenderGrading == old.ColorGrading && old.RenderAtmosphere == old.Atmosphere, "Missing version retains independent modern controls");
         Check(!old.Capture().SameAs(state.Capture()), "Different recipe semantics are a snapshot change");
-        legacy["MasterRecipeSettingsVersion"] = 6;
+        legacy["MasterRecipeSettingsVersion"] = 7;
         try { _ = legacy.Deserialize<AdjustmentSnapshot>()!.Restore(); throw new Exception("Future recipe version accepted"); }
         catch (InvalidDataException) { }
         var v4NoV5Scale = state.Clone();
@@ -113,7 +115,7 @@ internal static class MasterRecipeRefinementChecks
         var denoise = new DenoiseSettings(Enabled: true, Luma: 20, Chroma: 40, Coarse: 35);
 
         var state = new Adjustments {
-            Effects = vignette, PointColor = pointColor, BwMixer = bwMixer,
+            ExposureMode = 1, Effects = vignette, PointColor = pointColor, BwMixer = bwMixer,
             SharpenV2 = sharpenV2, Lens = lens, Geometry = geometry, Denoise = denoise
         };
         state.Set(Parameter.Temperature, 7400);

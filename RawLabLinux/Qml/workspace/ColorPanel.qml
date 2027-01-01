@@ -70,36 +70,36 @@ ColumnLayout {
     ParameterRow {
         objectName: "temperatureSliderRow"
         Layout.fillWidth: true
-        enabled: root.controller.hasPhoto && !(root.controller.isRasterPhoto && root.controller.lookKind === "recipe")
+        enabled: root.controller.hasPhoto && !root.controller.rasterRecipeWbLocked
         iconKind: "Temperature"
         label: root.controller.trKey("色温")
-        value: root.controller.wbTempKelvin
-        from: 2000.0
-        to: 15000.0
-        stepSize: 10.0
-        defaultValue: 6500.0
+        value: root.controller.wbDisplayState.tempValue
+        from: root.controller.wbDisplayState.tempMin
+        to: root.controller.wbDisplayState.tempMax
+        stepSize: root.controller.wbDisplayState.tempStep
+        defaultValue: root.controller.wbDisplayState.tempDefault
         decimals: 0
-        unit: "K"
+        unit: root.controller.wbDisplayState.tempUnit
         onValueEdited: function(newValue, interactive) {
-            root.controller.setWbTempKelvin(newValue, interactive)
+            root.controller.setWbTempDisplayValue(newValue, interactive)
         }
     }
 
     ParameterRow {
         objectName: "tintSliderRow"
         Layout.fillWidth: true
-        enabled: root.controller.hasPhoto && !(root.controller.isRasterPhoto && root.controller.lookKind === "recipe")
+        enabled: root.controller.hasPhoto && !root.controller.rasterRecipeWbLocked
         iconKind: "Tint"
         label: root.controller.trKey("色调")
-        value: root.controller.wbTint
-        from: -150.0
-        to: 150.0
+        value: root.controller.wbDisplayState.tintValue
+        from: root.controller.wbDisplayState.tintMin
+        to: root.controller.wbDisplayState.tintMax
         stepSize: 1.0
         defaultValue: 0.0
         decimals: 1
         unit: ""
         onValueEdited: function(newValue, interactive) {
-            root.controller.setWbTint(newValue, interactive)
+            root.controller.setWbTintDisplayValue(newValue, interactive)
         }
     }
 

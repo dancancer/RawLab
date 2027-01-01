@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"The camera profile file is too large (128 MB limit)."</string>
     <string name="camera_input_profile_error_triple_illuminant">"Triple-illuminant (DNG 1.6) camera profiles are not supported yet."</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"The camera profile uses an unsupported calibration illuminant."</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"Camera input profiles require Processing v4."</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"Camera input profiles require Processing v4 or later."</string>
     <string name="camera_input_profile_error_unsupported_source">"Camera input profiles are not supported for this photo (standard 3-channel RAW only)."</string>
     <string name="camera_input_profile_error_unsupported_stages">"The camera profile contains unsupported processing stages."</string>
     <string name="camera_input_profile_error_validation_failed">"Camera profile validation failed."</string>
@@ -694,8 +694,11 @@
     <string name="processing_version_v2">"Processing v2"</string>
     <string name="processing_version_v3">"Processing v3"</string>
     <string name="processing_version_v4">"Processing v4"</string>
+    <string name="processing_version_v5">"Processing v5"</string>
     <string name="raw_detail_optimization">"RAW Detail Enhancement"</string>
     <string name="raw_detail_optimization_description">"Restores detail lost to the lens and sensor so in-focus areas look crisper."</string>
+    <string name="recipe_apply_from_original">"Apply from Original"</string>
+    <string name="recipe_apply_from_original_hint">"Reset Exposure, Temperature, Tint, Highlights, and Shadows to the original photo, then apply the current recipe"</string>
     <string name="reference_choose_external_image">"Choose External Reference Image"</string>
     <string name="reference_exit_view">"Exit Reference View"</string>
     <string name="reference_external_with_name">"External Reference · %1$s"</string>
@@ -911,6 +914,7 @@
     <string name="transfer_no_history">"No edit history yet."</string>
     <string name="transfer_notice_ignored_post_rgb">"Post-render RGB denoise ignored"</string>
     <string name="transfer_notice_ignored_raw_denoise">"Legacy RAW denoise (FBDD) ignored"</string>
+    <string name="transfer_notice_ignored_relative_wb">"Non-RAW relative white balance ignored"</string>
     <string name="transfer_notice_processing_version">"Processing version differs from the source; the current photo\'s processing version is kept"</string>
     <string name="transfer_paste">"Paste Adjustments"</string>
     <string name="transfer_preflight">"Check Photos"</string>
@@ -971,6 +975,7 @@
     <string name="xmp_route_to_presets_button">"Import to My Presets…"</string>
     <string name="xmp_skipped_adaptive_proprietary">"Adaptive or proprietary Adobe parameters cannot be mapped and were skipped."</string>
     <string name="xmp_skipped_camera_profile">"Adobe Camera Profile relies on proprietary rendering and is not mapped by RawLab."</string>
+    <string name="xmp_skipped_conflicting_relative_wb">"Skipped relative white balance offsets because RAW Temperature white balance is also present."</string>
     <string name="xmp_skipped_geometry_or_denoise">"Geometry settings such as crop and perspective are not transferred with XMP presets."</string>
     <string name="xmp_skipped_incomplete_wb">"Incomplete white balance metadata; custom Kelvin white balance could not be established."</string>
     <string name="xmp_skipped_invalid_value">"Invalid or out-of-range value; skipped."</string>

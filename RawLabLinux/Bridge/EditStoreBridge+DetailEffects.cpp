@@ -1,4 +1,5 @@
 #include "EditStoreBridge.h"
+#include "Generated/AdjustmentFieldSpec.g.h"
 
 #include <QJsonObject>
 
@@ -113,7 +114,7 @@ void writeDetailEffectsToSettings(
     QJsonObject& settings
 ) {
     // Capture Sharpening v2 / rawDetail
-    if (!isRaster && !isX3f && params.processingVersion == static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4)) {
+    if (!isRaster && !isX3f && supportsRawFrontEndV4(params.processingVersion)) {
         const CaptureSharpeningSettings effCs =
             CaptureSharpeningSettings::resolveEffective(params.rawDetail, params.captureSharpening);
         if (effCs.requiresSchemaV27()) {
@@ -154,7 +155,10 @@ void writeDetailEffectsToSettings(
     settings.remove(QStringLiteral("displayChromaDenoise"));
     settings.remove(QStringLiteral("denoise"));
     const WaveletDenoiseState wav = params.waveletDenoise.normalized();
-    if (!wav.isDefault()) {
+    const bool writeWavelet =
+        params.processingVersion >= static_cast<uint32_t>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultMinProcessingVersion) ||
+        !wav.isDefault();
+    if (writeWavelet) {
         QJsonObject w;
         w.insert(QStringLiteral("enabled"), wav.enabled);
         w.insert(QStringLiteral("preset"), wav.presetName());

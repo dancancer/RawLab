@@ -1010,7 +1010,7 @@ internal class EditorRenderer(
 
     fun renderCaptureSharpeningMaskPreview(photo: ImportedPhoto, edits: EditSettings, maxOutputLongEdge: Int): Bitmap? = synchronized(storage) {
         if (closed || photo.inputKind != PhotoInputKind.RAW || photo.isX3f || photo.hdrSource?.isProRAW == true) return null
-        if (edits.processing.version != 4 || !edits.effectiveCaptureSharpening.enabled) return null
+        if (!edits.processing.supportsRawFrontEndV4 || !edits.effectiveCaptureSharpening.enabled) return null
         if (edits.isHDREditing && photo.hdrSource?.let { it.isCameraRaw && !it.isProRAW } != true) return null
         val lut = if (edits.isHDREditing) null else runCatching { storage.lookPath(edits) }.getOrNull()
         val effectiveEdits = if (!edits.isHDREditing && lut == null && (edits.film != "neutral" || edits.recipeID != null)) {
@@ -1239,7 +1239,7 @@ internal class EditorRenderer(
             !hdr &&
             work.photo.inputKind == PhotoInputKind.RAW &&
             !work.photo.isX3f &&
-            work.edits.processing.version == 4 &&
+            work.edits.processing.supportsRawFrontEndV4 &&
             work.edits.inputProfile?.source == com.rawlab.android.settings.CameraInputProfileSource.DCP_FILE
         ) work.edits.inputProfile else null
         val resolvedInputProfileFile = activeDcpProfile?.let {
@@ -1251,8 +1251,8 @@ internal class EditorRenderer(
         val inputProfileStamp = resolvedInputProfileFile?.let { FileStamp.read(it) }
         val edits = when {
             work.edits.customWb -> work.edits
-            work.photo.inputKind == PhotoInputKind.RASTER && work.edits.recipeID == null -> work.edits
-            else -> work.edits.copy(temperature = 6500f, tint = if (work.edits.recipeID == null) 0f else work.edits.tint)
+            work.photo.inputKind == PhotoInputKind.RASTER && !work.edits.isLegacyMasterRecipe -> work.edits
+            else -> work.edits.copy(temperature = 6500f, tint = if (!work.edits.isLegacyMasterRecipe) 0f else work.edits.tint)
         }
         val scope = if (lookDegraded || inputProfileDegraded || work.interactive || work.draft || !work.includeNeutral ||
             source == null || (lut != null && lutStamp == null) || (resolvedInputProfileFile != null && inputProfileStamp == null)) null
@@ -1319,11 +1319,13 @@ internal class EditorRenderer(
                 captureSharpeningReport = if (work.refineOnAccept) null else film.captureSharpeningReport)
         }
         val neutralCs = effectiveNeutralCaptureSharpening(work.photo, work.edits, work.baselineCaptureSharpening)
-        val sourceKey = NeutralSourceKey(work.photo.identity, work.photo.file.absolutePath, work.photo.inputKind, work.edits.processing, work.edits.x3fMode, neutralCs.enabled, effectiveInputProfile, neutralCs)
+        val neutralWavelet = effectiveNeutralWaveletDenoise(work.photo, work.edits)
+        val neutralExposureMode = RawOpenPolicy.neutralExposureModeFor(work.photo.inputKind, work.edits)
+        val sourceKey = NeutralSourceKey(work.photo.identity, work.photo.file.absolutePath, work.photo.inputKind, work.edits.processing, work.edits.x3fMode, neutralCs.enabled, effectiveInputProfile, neutralCs, neutralExposureMode, neutralWavelet)
         if (original?.first != sourceKey) {
             original = null
             transformedNeutral = null
-            val neutralSource = native.preview(work.photo.file, null, EditSettings(processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs), 1600, false, work.photo.inputKind, generation, preferHw)
+            val neutralSource = native.preview(work.photo.file, null, EditSettings(exposureMode = neutralExposureMode, denoise = neutralWavelet, processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs), 1600, false, work.photo.inputKind, generation, preferHw)
             originalAspect = neutralSource.geometryWidth.toFloat() / neutralSource.geometryHeight
             val neutralBitmap = neutralSource.bitmap()
             original = sourceKey to ReferenceFrame(neutralBitmap, neutralSource.histogram)
@@ -1337,10 +1339,10 @@ internal class EditorRenderer(
         }
         val neutral = if (work.edits.geometry.isIdentity && !work.edits.lens.enabled) original!!.second else {
             val key = ComparisonPreviewKey(work.photo.file.absolutePath, work.edits.geometry, work.edits.lens,
-                work.edits.processing, work.photo.identity, work.photo.inputKind, work.edits.x3fMode, neutralCs.enabled, effectiveInputProfile, neutralCs)
+                work.edits.processing, work.photo.identity, work.photo.inputKind, work.edits.x3fMode, neutralCs.enabled, effectiveInputProfile, neutralCs, neutralExposureMode, neutralWavelet)
             if (transformedNeutral?.first != key) {
                 transformedNeutral = null
-                val comparison = EditSettings(geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs)
+                val comparison = EditSettings(exposureMode = neutralExposureMode, denoise = neutralWavelet, geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing, rawDetail = neutralCs.enabled, inputProfile = effectiveInputProfile, x3fMode = work.edits.x3fMode, captureSharpening = neutralCs)
                 val frame = native.preview(work.photo.file, null, comparison, 1600, false, work.photo.inputKind, generation, preferHw)
                 transformedNeutral = key to ReferenceFrame(frame.bitmap(), frame.histogram)
             }
@@ -1355,11 +1357,13 @@ internal class EditorRenderer(
     }
 
     private fun effectiveNeutralCaptureSharpening(photo: ImportedPhoto, edits: EditSettings, baseline: com.rawlab.android.settings.CaptureSharpeningSettings) =
-        if (photo.inputKind == PhotoInputKind.RAW && !photo.isX3f && photo.hdrSource?.isProRAW != true && edits.processing.version == 4) baseline.canonicalZeros()
+        if (photo.inputKind == PhotoInputKind.RAW && !photo.isX3f && photo.hdrSource?.isProRAW != true && edits.processing.supportsRawFrontEndV4) baseline.canonicalZeros()
         else com.rawlab.android.settings.CaptureSharpeningSettings()
+    private fun effectiveNeutralWaveletDenoise(photo: ImportedPhoto, edits: EditSettings) =
+        com.rawlab.android.settings.DenoiseSettings.baseline(edits.processing.version, photo.inputKind, photo.isX3f, edits.isHDREditing)
 
     private fun effectiveHdrCaptureSharpening(info: HDRSourceInfo, captureSharpening: com.rawlab.android.settings.CaptureSharpeningSettings) =
-        if (info.isCameraRaw && !info.isProRAW && info.cameraProcessingVersion == 4) captureSharpening.canonicalZeros()
+        if (info.isCameraRaw && !info.isProRAW && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) captureSharpening.canonicalZeros()
         else com.rawlab.android.settings.CaptureSharpeningSettings()
 
     private fun effectiveHdrCaptureSharpening(info: HDRSourceInfo, edits: EditSettings) =
@@ -1367,7 +1371,7 @@ internal class EditorRenderer(
 
     private fun hdrSourceInfo(photo: ImportedPhoto, edits: EditSettings): HDRSourceInfo {
         val info = checkNotNull(photo.hdrSource)
-        val version = edits.processing.version.coerceIn(1, 4)
+        val version = edits.processing.version.coerceIn(1, com.rawlab.android.settings.ProcessingIdentity.MAX_SUPPORTED_VERSION)
         val cached = hdrSource?.sourceInfo?.takeIf {
             info.isCameraRaw && hdrSourceKey?.first == photo.file.canonicalPath &&
                 it.cameraStamp == info.cameraStamp && it.cameraProcessingVersion == version
@@ -1384,7 +1388,7 @@ internal class EditorRenderer(
         val key = Triple(file.canonicalPath, file.length(), file.lastModified())
         if (info.isCameraRaw) {
             val development = camera.takeUnless { it.isDefault }
-            val effectiveCs = if (!info.isProRAW && info.cameraProcessingVersion == 4) captureSharpening.canonicalZeros() else com.rawlab.android.settings.CaptureSharpeningSettings()
+            val effectiveCs = if (!info.isProRAW && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) captureSharpening.canonicalZeros() else com.rawlab.android.settings.CaptureSharpeningSettings()
             val sameSource = hdrSourceKey == key && hdrSource?.sourceInfo?.cameraStamp == info.cameraStamp &&
                 hdrSource?.sourceInfo?.cameraProcessingVersion == info.cameraProcessingVersion
             if (!sameSource || hdrSourceCamera != development || hdrSourceCaptureSharpening != effectiveCs) {
@@ -1431,7 +1435,7 @@ internal class EditorRenderer(
         val originalAspect = if (info.orientation >= 5) info.height.toFloat() / info.width else info.width.toFloat() / info.height
         if (!work.includeNeutral) {
             val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings, cs)
-            val report = if (supportsRawDetail && info.cameraProcessingVersion == 4) com.rawlab.android.engine.CaptureSharpeningNative.getReport(native.sessionHandle()) else null
+            val report = if (supportsRawDetail && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) com.rawlab.android.engine.CaptureSharpeningNative.getReport(native.sessionHandle()) else null
             native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory, null, OutputSharpening.OFF, work.interactive).use { result ->
                 val resultBitmap = result.sdrBitmap()
                 val dimensions = comparisonDimensions(result.outputNativeWidth, result.outputNativeHeight)
@@ -1448,7 +1452,7 @@ internal class EditorRenderer(
             }
         }
         val source = cachedHDRSource(work.photo, info, generation, plan.resultCameraSettings, cs)
-        val report = if (supportsRawDetail && info.cameraProcessingVersion == 4) com.rawlab.android.engine.CaptureSharpeningNative.getReport(native.sessionHandle()) else null
+        val report = if (supportsRawDetail && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) com.rawlab.android.engine.CaptureSharpeningNative.getReport(native.sessionHandle()) else null
         native.renderHDR(source, plan.resultSettings, edge, generation, storage.hdrLookDirectory, null, OutputSharpening.OFF, work.interactive).use { result ->
             val resultFrame = result.snapshot()
             val resultBitmap = result.sdrBitmap()
@@ -1653,8 +1657,9 @@ internal class EditorRenderer(
                     edge, work.photo.inputKind, generation,
                 )
                 val afterBitmap = afterRoi.frame.bitmap()
-                val neutralCs = effectiveNeutralCaptureSharpening(work.photo, work.edits, work.baselineCaptureSharpening)
+                val neutralCs = effectiveNeutralCaptureSharpening(work.photo, work.edits, work.baselineCaptureSharpening); val neutralWavelet = effectiveNeutralWaveletDenoise(work.photo, work.edits)
                 val neutralSettings = EditSettings(
+                    exposureMode = RawOpenPolicy.neutralExposureModeFor(work.photo.inputKind, work.edits), denoise = neutralWavelet,
                     geometry = work.edits.geometry, lens = work.edits.lens, processing = work.edits.processing,
                     rawDetail = neutralCs.enabled, inputProfile = work.edits.inputProfile,
                     x3fMode = work.edits.x3fMode, captureSharpening = neutralCs,

@@ -460,6 +460,7 @@ int RAWProcessor::Impl::unpackPixels() {
     // 部分解码器只记录损坏计数却返回成功，不能继续导出损坏的像素。
     if (rawProcessor_->error_count() != 0) { unpackFailureDetail_ = formatLibRawStageError("raw_unpack_error_count", LIBRAW_DATA_ERROR, *rawProcessor_, filepath_); return LIBRAW_DATA_ERROR; }
     rawProcessor_->adjust_to_raw_inset_crop(3);
+    snapshotGainMap();
     sourceUnpacked_ = true;
     return LIBRAW_SUCCESS;
 }

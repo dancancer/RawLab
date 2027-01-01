@@ -125,6 +125,7 @@ struct AutoSnapshotOptions {
     std::string rendition;
     bool isIos = false;
     int64_t createdAtMs = 0;
+    std::string newPhotoRecordJson;  // 照片还没有记录时，把它当作编辑前的状态存进快照
     std::string* outSnapshotId = nullptr;
 };
 

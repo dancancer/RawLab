@@ -14,6 +14,7 @@ struct MasterRecipeEntry {
     std::string_view lutFileName;
     std::string_view legacyLutFileName;
     int settingsVersion;
+    bool retired;
 };
 
 struct BundledLookEntry {
@@ -46,20 +47,20 @@ struct HdrLookEntry {
 };
 
 inline constexpr std::array<MasterRecipeEntry, 14> kMasterRecipes = {{
-    {"hamada_daylight_v2", "滨田英明", "日系青空 · 高调日光", "高调通透日光，蓝天转日系天青色，柔和哑光暗部与奶油蜜桃肤色", "", "hamada_daylight_pro_v2.cube", 5},
-    {"takashi_yasui_zen", "保井崇志", "极简禅意 · 日系街拍", "强明暗对比，深沉冷青暗部，大面积克制黑阶与点睛暖光", "", "takashi_yasui_zen.cube", 5},
-    {"takahiro_sakai_blue", "酒井贵弘", "空气清透 · 少女淡蓝", "日系通透水光肌，空气感透明青蓝，暗部大面积展开与柔润高光", "", "takahiro_sakai_blue.cube", 5},
-    {"withluke_epic", "withluke", "史诗自然 · 雾气冷青", "苍茫雪山与森林雾气，去除数码刺眼生绿，苔原冷绿与柔和暖金交织", "", "withluke_epic.cube", 5},
-    {"daniel_casson_autumn", "Daniel Casson", "乡村秋日 · 古典油画", "英国乡村秋日油画风，厚重大地色，枯草金黄与深林墨绿交织", "", "daniel_casson_autumn.cube", 5},
-    {"billy_dinh_cinema", "Billy Dinh", "纽约电影 · 戏剧光影", "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光", "", "billy_dinh_cinema.cube", 5},
-    {"rkrkrk_cyberpunk", "rkrkrk", "赛博朋克 · 极致反差", "致密城市肌理，硬朗大S曲线，浓郁橙青与紫金冷暖对撞", "", "rkrkrk_cyberpunk.cube", 5},
-    {"samalive_vintage", "Samalive", "油润复古 · 城市胶片", "温暖油润复古城市胶片，暗部沉稳不脏，温润暖金高光与漫游故事感", "", "samalive_vintage.cube", 5},
-    {"iwona_fairy_tale", "Iwona", "童话油画 · 梦幻微光", "童话绘本油画感，深邃沉静暗部，暖金柔光包裹与漫反射微光", "", "iwona_fairy_tale.cube", 5},
-    {"cinestill_800t", "CineStill 800T", "钨丝电影 · 红灯冷青", "电影夜景胶片色调，红色灯光与深邃冷青绿暗部", "", "cinestill_800t.cube", 5},
-    {"wilson_lee_golden", "Wilson Lee", "暖调日系 · 漫射金光", "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感", "", "wilson_lee_golden.cube", 5},
-    {"luizclas_portrait", "Luiz Clas", "暖金光影 · 质感人像", "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓", "", "luizclas_portrait.cube", 5},
-    {"ivan_ivanchenko_twilight", "Ivan Ivanchenko", "暮色黄昏 · 相邻色过渡", "黄昏柔和微光，暖金高光与柔和青蓝暗部，低反差油画人像与相邻色呼应", "", "ivan_ivanchenko_twilight.cube", 5},
-    {"jungraphy_neon", "Jungraphy", "霓虹都市 · 冷青粉紫", "首尔都市霓虹夜景，冷青基底与粉紫高光对撞，雨夜路面反射倒影", "", "jungraphy_neon.cube", 5},
+    {"hamada_daylight_v2", "滨田英明", "日系青空 · 高调日光", "高调通透日光，蓝天转日系天青色，柔和哑光暗部与奶油蜜桃肤色", "", "hamada_daylight_pro_v2.cube", 6, false},
+    {"takashi_yasui_zen", "保井崇志", "极简禅意 · 日系街拍", "硬朗明暗切割，克制冷青暗部与中性深黑托底，深邃青蓝天、暗橄榄绿与醇厚点睛朱红", "", "takashi_yasui_zen.cube", 6, false},
+    {"takahiro_sakai_blue", "酒井贵弘", "空气清透 · 少女淡蓝", "纯数码零颗粒清透水光肌，实黑锐利发丝眼眸、极净冷白高光、透明苏打晴蓝与清爽浅薄荷绿", "", "takahiro_sakai_blue.cube", 6, false},
+    {"withluke_epic", "withluke", "史诗自然 · 雾气冷青", "苍茫雪山与森林雾气，去除数码刺眼生绿，苔原冷绿与柔和暖金交织", "", "withluke_epic.cube", 6, false},
+    {"daniel_casson_autumn", "Daniel Casson", "乡村秋日 · 古典油画", "英国乡村秋日油画风，厚重大地色，枯草金黄与深林墨绿交织", "", "daniel_casson_autumn.cube", 6, false},
+    {"billy_dinh_cinema", "Billy Dinh", "纽约电影 · 戏剧光影", "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光", "", "billy_dinh_cinema.cube", 6, false},
+    {"rkrkrk_cyberpunk", "rkrkrk", "冷硬都市 · 钢蓝猩红", "低饱和冷钢蓝基底配克制猩红点睛，硬朗反差与细密城市纹理", "", "rkrkrk_cyberpunk.cube", 6, false},
+    {"samalive_vintage", "Samalive", "油润复古 · 城市胶片", "温暖油润复古城市胶片，暗部沉稳不脏，温润暖金高光与漫游故事感", "", "samalive_vintage.cube", 6, false},
+    {"iwona_fairy_tale", "Iwona", "童话油画 · 梦幻微光", "保暗黑柔物理空气柔雾与无颗粒 Gold 200 奶油暖光油画，通透粉桃肤色、清澈蓝天与清晰眼眸字迹，零颗粒", "", "iwona_fairy_tale.cube", 6, false},
+    {"cinestill_800t", "CineStill 800T", "钨丝电影 · 红灯冷青", "电影夜景胶片色调，红色灯光与深邃冷青绿暗部", "", "cinestill_800t.cube", 5, true},
+    {"wilson_lee_golden", "Wilson Lee", "暖调日系 · 漫射金光", "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感", "", "wilson_lee_golden.cube", 6, false},
+    {"luizclas_portrait", "Luiz Clas", "暖金光影 · 质感人像", "黄金时刻质感大片，大光比下人物温润通透，深邃阴影与金黄发丝轮廓", "", "luizclas_portrait.cube", 6, false},
+    {"ivan_ivanchenko_twilight", "Ivan Ivanchenko", "暮色黄昏 · 相邻色过渡", "黄昏柔和微光，暖金高光与柔和青蓝暗部，低反差油画人像与相邻色呼应", "", "ivan_ivanchenko_twilight.cube", 6, false},
+    {"jungraphy_neon", "Jungraphy", "东京雨夜 · 电青炽橘", "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光", "", "jungraphy_neon.cube", 6, false},
 }};
 
 inline constexpr std::array<BundledLookEntry, 24> kBundledLooks = {{

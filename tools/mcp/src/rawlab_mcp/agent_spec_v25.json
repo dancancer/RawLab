@@ -797,7 +797,8 @@
         "allowed_values": [
           "scene",
           "preview",
-          "sensor"
+          "sensor",
+          "preview_display"
         ],
         "object_keys": null,
         "optional_keys": null,
@@ -813,7 +814,7 @@
           "nullable": false,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "scale_from_protocol": "p",
           "quantization": "discrete"
         },
@@ -825,8 +826,8 @@
           "storage_type": "int",
           "nullable": false,
           "min": 0,
-          "max": 2,
-          "default": "preview",
+          "max": 3,
+          "default": "preview_display",
           "scale_from_protocol": "p",
           "quantization": "discrete"
         }
@@ -840,7 +841,7 @@
           "unit": null,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "step": null
         },
         "windows": {
@@ -851,7 +852,7 @@
           "unit": null,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "step": null
         }
       }
@@ -2667,7 +2668,14 @@
           "default": 6500.0,
           "step": 10.0
         }
-      }
+      },
+      "display_v5_relative_scale": {
+        "zero_kelvin": 6500.0,
+        "mired_per_unit": 1.3,
+        "min_slider": -100.0,
+        "max_slider": 100.0
+      },
+      "display_v5_relative_note": "Protocol always uses Kelvin. For non-RAW SDR images at processing version >= 5, the UI slider is -100..100 mapped via u = (1e6/6500 - 1e6/K) / 1.3 and K = 1e6 / (1e6/6500 - 1.3*u) (u = 0 -> 6500 K); UI tint range is -100..100."
     },
     "color.white_balance.tint": {
       "field_id": "color.white_balance.tint",

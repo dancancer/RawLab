@@ -1,6 +1,9 @@
 #include "domain/store/gui_store_internal.h"
 
+#include "codecs/raw/x3f_processor.h"
+#include "domain/effects/wavelet_denoise.h"
 #include "domain/store/edit_store_internal.h"
+#include "sony2fuji/processing_version.h"
 
 #include <filesystem>
 #include <unordered_set>
@@ -60,6 +63,52 @@ store::AutoSnapshotOptions readAutoSnapshotOptions(const Json& req, bool enabled
         autoSnap.snapshotName = req.at("snapshot_name").get<std::string>();
     }
     return autoSnap;
+}
+
+constexpr int kNewPhotoProcessingVersion = static_cast<int>(ProcessingVersion::BasicV5);
+
+// 没有记录的照片从五端编辑器的新照片起点开始；降噪数值与 Shared/specs/adjustment-fields-v1.json 的 new_raw_default 一致。
+// 不能用于已有记录：旧记录缺版本字段时另有读法，换成新默认会让老照片变样。
+void applyNewPhotoDefaults(ParsedAdjustments& adj, const std::string& path, bool isRaster) {
+    if (adj.explicitInputs.count("processing_version") == 0) adj.procVer = kNewPhotoProcessingVersion;
+    const bool callerSetDenoise = adj.explicitInputs.count("wavelet") > 0 || adj.explicitNulls.count("wavelet") > 0;
+    if (!callerSetDenoise && usesBasicV5Controls(static_cast<ProcessingVersion>(adj.procVer)) &&
+        !isRaster && !hasX3fExtension(path) && waveletDenoiseAvailable()) {
+        adj.wavelet = ParsedAdjustments::Wavelet{true, 0.0, 10.0, 0.0, "custom"};
+    }
+}
+
+void parseSyncTargetArgs(
+    const Json& req,
+    std::string& filmId,
+    std::optional<std::string>& masterRecipeId,
+    bool& fromOriginal
+) {
+    if (req.contains("film_id") && !req.at("film_id").is_null()) {
+        if (!req.at("film_id").is_string()) throw StoreError(2, "invalid_argument", "film_id must be a string");
+        filmId = req.at("film_id").get<std::string>();
+    }
+    if (req.contains("master_recipe_id") && !req.at("master_recipe_id").is_null()) {
+        if (!req.at("master_recipe_id").is_string() || req.at("master_recipe_id").get<std::string>().empty()) {
+            throw StoreError(2, "invalid_argument", "master_recipe_id must be a nonempty string or null");
+        }
+        masterRecipeId = req.at("master_recipe_id").get<std::string>();
+    }
+    if (req.contains("from_original") && !req.at("from_original").is_null()) {
+        if (!req.at("from_original").is_boolean()) throw StoreError(2, "invalid_argument", "from_original must be a boolean");
+        fromOriginal = req.at("from_original").get<bool>();
+    }
+}
+
+// 没有记录的照片在编辑前的样子，写成与真实记录相同的格式，恢复快照时才会回到原来的画面。
+std::string newPhotoRecordJson(bool isWindows, const GuiStoreFileIdentity& identity, bool isRaster) {
+    ParsedAdjustments untouched = parseAndValidateAdjustments(Json::object(), isRaster, "", std::nullopt);
+    applyNewPhotoDefaults(untouched, identity.path, isRaster);
+    bool hadExisting = false;
+    Json state;
+    const EditStoreSqlite::EditSyncBridgeContext noRecord;
+    return (isWindows ? buildWindowsBridgeUpdate(noRecord, identity, untouched, isRaster, hadExisting, state)
+                      : buildMacBridgeUpdate(noRecord, identity, untouched, isRaster, hadExisting, state)).rawRecordSlice;
 }
 
 }
@@ -123,11 +172,12 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
             effectiveIsRaw = req.at("is_raw").get<bool>();
         }
 
-        int procVer = 3;
+        int procVer = kNewPhotoProcessingVersion;
         if (req.contains("processing_version")) {
             int64_t pv = 0;
-            if (!isStrictIntJson(req.at("processing_version"), pv) || pv < 1 || pv > 4) {
-                throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
+            if (!isStrictIntJson(req.at("processing_version"), pv) ||
+                !validProcessingVersion(pv)) {
+                throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, 4, or 5");
             }
             procVer = static_cast<int>(pv);
         }
@@ -200,6 +250,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const Json req = parseStrictJsonObject(requestJson, 2, "invalid_argument");
         static const std::unordered_set<std::string> kAllowedReq = {
             "data_dir", "photo_path", "adjustments", "is_raster", "film_id", "master_recipe_id",
+            "from_original",
             "source_kind", "source_note", "source_timestamp_ms", "provenance",
             "auto_snapshot", "snapshot_session_id", "snapshot_name",
         };
@@ -222,19 +273,9 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         }
 
         std::string filmId;
-        if (req.contains("film_id") && !req.at("film_id").is_null()) {
-            if (!req.at("film_id").is_string()) {
-                throw StoreError(2, "invalid_argument", "film_id must be a string");
-            }
-            filmId = req.at("film_id").get<std::string>();
-        }
         std::optional<std::string> masterRecipeId;
-        if (req.contains("master_recipe_id") && !req.at("master_recipe_id").is_null()) {
-            if (!req.at("master_recipe_id").is_string() || req.at("master_recipe_id").get<std::string>().empty()) {
-                throw StoreError(2, "invalid_argument", "master_recipe_id must be a nonempty string or null");
-            }
-            masterRecipeId = req.at("master_recipe_id").get<std::string>();
-        }
+        bool fromOriginal = false;
+        parseSyncTargetArgs(req, filmId, masterRecipeId, fromOriginal);
 
         const bool isRaster = req.at("is_raster").get<bool>();
         const int64_t nowMs = platform::currentUnixMillis();
@@ -252,6 +293,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         Json checkable = adjustments;
         if (lacksMaskData) checkable.erase("local_masks");
         ParsedAdjustments parsedAdj = parseAndValidateAdjustments(checkable, isRaster, filmId, masterRecipeId);
+        parsedAdj.fromOriginal = fromOriginal;
 
         const std::string dataDirStr = req.at("data_dir").get<std::string>();
         const std::string photoPathStr = req.at("photo_path").get<std::string>();
@@ -285,16 +327,21 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         }
         auto store = EditStoreSqlite::openEditsOnly(dataDir, isWindows ? StorePlatform::Windows : StorePlatform::MacOS);
 
+        if (autoSnap.enabled) autoSnap.newPhotoRecordJson = newPhotoRecordJson(isWindows, identity, isRaster);
+
         bool hadExisting = false;
         Json resultMeta;
         store->syncEditWithJsonBridge(isWindows, identity.path, [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
             if (adjustments.contains("local_masks") &&
                 store::fillRasterMaskData(adjustments.at("local_masks"), ctx.existingRecordJson.value_or(""))) {
                 parsedAdj = parseAndValidateAdjustments(adjustments, isRaster, filmId, masterRecipeId);
+                parsedAdj.fromOriginal = fromOriginal;
             }
+            ParsedAdjustments applied = parsedAdj;
+            if (!ctx.existingRecordJson.has_value()) applyNewPhotoDefaults(applied, identity.path, isRaster);
             if (!isWindows) {
                 Json finalState;
-                auto update = buildMacBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, finalState);
+                auto update = buildMacBridgeUpdate(ctx, identity, applied, isRaster, hadExisting, finalState);
                 update.provenance = prov;
                 std::string finalFilmId;
                 if (finalState.contains("filmID") && finalState.at("filmID").is_string()) {
@@ -306,7 +353,7 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
                 };
                 return update;
             }
-            auto update = buildWindowsBridgeUpdate(ctx, identity, parsedAdj, isRaster, hadExisting, resultMeta);
+            auto update = buildWindowsBridgeUpdate(ctx, identity, applied, isRaster, hadExisting, resultMeta);
             update.provenance = prov;
             return update;
         }, autoSnap);

@@ -34,6 +34,7 @@ struct MasterRecipeInfo {
     QString lutFileName;
     QString legacyLutFileName;
     int settingsVersion = 5;
+    bool retired = false;
     QUrl artworkUrl;
     double exposureDelta = 0.0;
     double shadowsDelta = 0.0;
@@ -42,6 +43,24 @@ struct MasterRecipeInfo {
     double saturationDelta = 0.0;
     double tintDelta = 0.0;
     QJsonObject rawRecipe;
+};
+
+struct RecipeOverlayState {
+    QString id;
+    double exposure = 0.0;    // [-5, 5] EV
+    double highlights = 0.0;  // [-1, 1] wire sign (+ darkens highlights = -highlightsDelta / 100.0)
+    double shadows = 0.0;     // [-1, 1] (= shadowsDelta / 100.0)
+    double tint = 0.0;        // [-150, 150] (= tintDelta)
+
+    bool validFor(const QString& recipeId) const noexcept {
+        return !id.isEmpty() && id == recipeId;
+    }
+    bool operator==(const RecipeOverlayState& other) const noexcept;
+    bool operator!=(const RecipeOverlayState& other) const noexcept { return !(*this == other); }
+    QJsonObject toJson() const;
+    QVariantMap toVariantMap() const;
+    static std::optional<RecipeOverlayState> fromJson(const QJsonObject& obj);
+    static RecipeOverlayState fromMasterRecipe(const MasterRecipeInfo& recipe);
 };
 
 struct AnalogDiffusionState {
@@ -82,7 +101,9 @@ struct AnalogFilmState {
     bool grainEnabled = false;
     double grainAmount = 1.0;
     double grainIso = 0.0;
+    std::optional<double> grainChromaCoupling;
     double grainExposureCoupling = 1.0;
+    std::optional<uint32_t> grainSeed;
     double labVibrance = 0.0;
     double labDensity = 0.0;
     double labSeparation = 0.0;
@@ -121,6 +142,7 @@ struct DarkroomState {
     QString lookKind = QStringLiteral("neutral");  // "neutral" | "builtin" | "recipe"
     QString lookId;
     int masterRecipeSettingsVersion = 5;
+    std::optional<RecipeOverlayState> recipeOverlay;
     AnalogDiffusionState opticalDiffusion{};
     AnalogFilmState filmEmulsion{};
     // Preserved untouched wrapper / state / settings fields loaded from edits.db or edits.json.
@@ -129,6 +151,12 @@ struct DarkroomState {
     QJsonObject preservedSettings;
     QJsonObject preservedUnknownSlices;
 
+    bool hasActiveRecipeOverlay() const noexcept {
+        return lookKind == QStringLiteral("recipe") &&
+               !lookId.isEmpty() &&
+               recipeOverlay.has_value() &&
+               recipeOverlay->validFor(lookId);
+    }
     bool hasLookOrAnalog() const;
     bool requiresJsonCommit() const;
     bool isNeutral(const CaptureSharpeningSettings& baselineCs = CaptureSharpeningSettings::v4LegacyDefault()) const;

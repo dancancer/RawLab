@@ -5,6 +5,14 @@ constexpr int depth=6, support=126, restoreBorder=12, centerSize=512;
 constexpr float gain=3.5928893089294434f;
 constexpr size_t kMaxRetainedPyramidBytes = 128ULL * 1024 * 1024;
 
+constexpr int supportForDepth(int d) noexcept {
+    return 2 * ((1 << d) - 1);
+}
+
+inline int neededAnalysisDepth(const sony2fuji::WaveletDenoiseOptions& options) noexcept {
+    return (options.luma == 0.0f && options.coarse == 0.0f) ? 3 : depth;
+}
+
 struct Analysis {
     cv::Vec3f guideSigma{};
     std::array<cv::Vec3f,depth> sigma{};
@@ -81,8 +89,10 @@ cv::Vec3f medianSigma(const std::vector<cv::Vec3f>& estimates) {
 
 template<class Consume>
 cv::Mat stages(const cv::Mat& rgb, const NoiseModel& model, const cv::Vec3f& guideSigma,
-               cv::Rect wanted, Consume consume, bool innerParallel = true, StagesScratch* scratch = nullptr) {
-    cv::Rect region=expanded(wanted,support,rgb.size());
+               cv::Rect wanted, Consume consume, bool innerParallel = true, StagesScratch* scratch = nullptr,
+               int maxDepth = depth) {
+    const int activeSupport = supportForDepth(maxDepth);
+    cv::Rect region=expanded(wanted,activeSupport,rgb.size());
     StagesScratch localScratch;
     StagesScratch& buf = scratch ? *scratch : localScratch;
 
@@ -90,8 +100,8 @@ cv::Mat stages(const cv::Mat& rgb, const NoiseModel& model, const cv::Vec3f& gui
     transformOpponent(buf.normalized, buf.coarse, opponent());
 
     const float decay=std::sqrt(70.f)/16;
-    int remaining=support;
-    for (int scale=0;scale<depth;++scale) {
+    int remaining=activeSupport;
+    for (int scale=0;scale<maxDepth;++scale) {
         const int step=1<<scale;
         remaining-=2*step;
         const auto nextRegion=expanded(wanted,remaining,rgb.size());
@@ -162,18 +172,19 @@ cv::Vec3f computeGuideSigmas(const cv::Mat& rgb, const NoiseModel& model, const 
 }
 
 Analysis analyze(const cv::Mat& rgb, const NoiseModel& model, const std::vector<Sample>& samples,
-                 int tileSize=centerSize, RetainedPyramid* retained=nullptr) {
+                 int tileSize=centerSize, RetainedPyramid* retained=nullptr, int maxDepth=depth) {
     Analysis result;
+    maxDepth = std::clamp(maxDepth, 1, depth);
     const auto patches = selectedPatchRects(samples);
     const int count = static_cast<int>(patches.size());
     result.guideSigma = computeGuideSigmas(rgb, model, patches);
     std::array<std::vector<cv::Mat>,depth> measurements;
-    for (auto& band:measurements) for (int i=0;i<count;++i) band.emplace_back(64,64,CV_32FC3);
+    for (int scale = 0; scale < maxDepth; ++scale) for (int i=0;i<count;++i) measurements[scale].emplace_back(64,64,CV_32FC3);
 
     const auto tiles = centers(rgb.size(), tileSize);
     std::vector<std::array<cv::Vec3d, depth>> tileEnergies(tiles.size());
 
-    runParallelTiles(static_cast<int>(tiles.size()), 8, [&](int tileIdx) {
+    runParallelTiles(static_cast<int>(tiles.size()), 16, [&](int tileIdx) {
         const cv::Rect& center = tiles[static_cast<size_t>(tileIdx)];
         StagesScratch scratch;
         const cv::Mat coarse = stages(rgb, model, result.guideSigma, center, [&](int scale, const cv::Mat& detail) {
@@ -198,7 +209,7 @@ Analysis analyze(const cv::Mat& rgb, const NoiseModel& model, const std::vector<
             if (retained && retained->active) {
                 detail.copyTo(retained->detail[scale](center));
             }
-        }, false, &scratch);
+        }, false, &scratch, maxDepth);
 
         if (retained && retained->active) {
             coarse.copyTo(retained->coarse(center));
@@ -206,11 +217,11 @@ Analysis analyze(const cv::Mat& rgb, const NoiseModel& model, const std::vector<
     });
 
     for (size_t t = 0; t < tiles.size(); ++t) {
-        for (int scale = 0; scale < depth; ++scale) {
+        for (int scale = 0; scale < maxDepth; ++scale) {
             result.energy[scale] += tileEnergies[t][scale];
         }
     }
-    for (int scale=0;scale<depth;++scale) {
+    for (int scale=0;scale<maxDepth;++scale) {
         std::vector<cv::Vec3f> estimates;
         for (const auto& patch:measurements[scale]) estimates.push_back(patchSigma(patch));
         result.sigma[scale]=medianSigma(estimates);
@@ -233,6 +244,7 @@ cv::Mat filter(const cv::Mat& rgb, const NoiseModel& model, const Analysis& anal
         const int level=scale+1;
         const float strength=c==0 ? options.luma*.02f*(level==3 || level==4 ? 2.f : 1.f) :
             options.chroma*.025f*(level>=4 ? options.coarse*.01f : 1.f);
+        if (strength == 0.0f) { thresholds[scale][c] = 0.0f; continue; }
         const float variance=analysis.sigma[scale][c]*analysis.sigma[scale][c];
         const float threshold=strength*scaleStrength*variance/
             std::sqrt(std::max(analysis.energy[scale][c]-variance,.05*variance));
@@ -240,8 +252,10 @@ cv::Mat filter(const cv::Mat& rgb, const NoiseModel& model, const Analysis& anal
         thresholds[scale][c]=threshold*bandGain;
     }
     cv::Mat output(rgb.size(),rgb.type());
-    const auto tiles = centers(rgb.size(), tileSize);
-    runParallelTiles(static_cast<int>(tiles.size()), 8, [&](int tileIdx) {
+    const int effTileSize = (!retained || !retained->active) && tileSize == centerSize && rgb.total() >= 2000000u
+        ? 1024 : tileSize;
+    const auto tiles = centers(rgb.size(), effTileSize);
+    runParallelTiles(static_cast<int>(tiles.size()), 16, [&](int tileIdx) {
         const cv::Rect& center = tiles[static_cast<size_t>(tileIdx)];
         const auto restoredRegion=expanded(center,restoreBorder,rgb.size());
         cv::Mat filtered=cv::Mat::zeros(restoredRegion.size(),CV_32FC3);
@@ -257,9 +271,13 @@ cv::Mat filter(const cv::Mat& rgb, const NoiseModel& model, const Analysis& anal
                 }
             }
             filtered += retained->coarse(restoredRegion);
+            cv::Mat restored = rgb(restoredRegion).clone();
+            restore(restored, std::move(filtered), model, options.processingVersion);
+            restored(localRect(center, restoredRegion)).copyTo(output(center));
         } else {
             StagesScratch scratch;
-            const auto coarse=stages(rgb,model,analysis.guideSigma,restoredRegion,[&](int scale,const cv::Mat& detail) {
+            const auto initialRegion = expanded(restoredRegion, support, rgb.size());
+            const auto coarse = stages(rgb, model, analysis.guideSigma, restoredRegion, [&](int scale, const cv::Mat& detail) {
                 for (int y = 0; y < detail.rows; ++y) {
                     sony2fuji::eaw_hwy::accumulateThresholded(
                         detail.ptr<float>(y),
@@ -268,11 +286,12 @@ cv::Mat filter(const cv::Mat& rgb, const NoiseModel& model, const Analysis& anal
                         thresholds[scale].val);
                 }
             }, false, &scratch);
-            filtered+=coarse;
+            filtered += coarse;
+            cv::Mat restored(restoredRegion.size(), CV_32FC3);
+            const cv::Mat preNorm = scratch.normalized(localRect(restoredRegion, initialRegion));
+            restore(restored, std::move(filtered), model, options.processingVersion, &preNorm);
+            restored(localRect(center, restoredRegion)).copyTo(output(center));
         }
-        cv::Mat restored=rgb(restoredRegion).clone();
-        restore(restored,std::move(filtered),model,options.processingVersion);
-        restored(localRect(center,restoredRegion)).copyTo(output(center));
     });
     return output;
 }
@@ -304,7 +323,8 @@ inline void computePatchMedianSigma(const float* patchesRgb64x64, int patchCount
 }
 
 inline bool analyzeGpu(const cv::Mat& rgb, const NoiseModel& model, const std::vector<Sample>& samples,
-                       Analysis& outAnalysis) {
+                       Analysis& outAnalysis, int maxDepth = depth) {
+    maxDepth = std::clamp(maxDepth, 1, depth);
     const auto patches = selectedPatchRects(samples);
     if (patches.empty()) return false;
     const cv::Vec3f guideSigma = computeGuideSigmas(rgb, model, patches);
@@ -319,11 +339,11 @@ inline bool analyzeGpu(const cv::Mat& rgb, const NoiseModel& model, const std::v
             contiguous.ptr<float>(), contiguous.cols, contiguous.rows,
             buildGpuModel(model),
             gpuPatches.data(), static_cast<int>(gpuPatches.size()),
-            guideSigma.val, &computePatchMedianSigma, gpuResult)) {
+            guideSigma.val, &computePatchMedianSigma, gpuResult, maxDepth)) {
         return false;
     }
     for (int c = 0; c < 3; ++c) outAnalysis.guideSigma[c] = gpuResult.guideSigma[c];
-    for (int scale = 0; scale < depth; ++scale) {
+    for (int scale = 0; scale < maxDepth; ++scale) {
         for (int c = 0; c < 3; ++c) {
             outAnalysis.sigma[scale][c] = gpuResult.sigma[scale][c];
             outAnalysis.energy[scale][c] = gpuResult.energy[scale][c];
@@ -332,9 +352,8 @@ inline bool analyzeGpu(const cv::Mat& rgb, const NoiseModel& model, const std::v
     return true;
 }
 
-inline bool filterGpu(const cv::Mat& rgb, const NoiseModel& model, const Analysis& analysis,
-                      const sony2fuji::WaveletDenoiseOptions& options, float scaleStrength,
-                      cv::Mat& outRgb) {
+inline bool filterGpu(cv::Mat& rgbInOut, const NoiseModel& model, const Analysis& analysis,
+                      const sony2fuji::WaveletDenoiseOptions& options, float scaleStrength) {
     float thresholds[depth][3]{};
     for (int scale = 0; scale < depth; ++scale) {
         for (int c = 0; c < 3; ++c) {
@@ -342,6 +361,7 @@ inline bool filterGpu(const cv::Mat& rgb, const NoiseModel& model, const Analysi
             const float strength = c == 0
                 ? options.luma * .02f * (level == 3 || level == 4 ? 2.f : 1.f)
                 : options.chroma * .025f * (level >= 4 ? options.coarse * .01f : 1.f);
+            if (strength == 0.0f) { thresholds[scale][c] = 0.0f; continue; }
             const float variance = analysis.sigma[scale][c] * analysis.sigma[scale][c];
             const float threshold = strength * scaleStrength * variance /
                 std::sqrt(std::max(analysis.energy[scale][c] - variance, .05 * variance));
@@ -349,17 +369,18 @@ inline bool filterGpu(const cv::Mat& rgb, const NoiseModel& model, const Analysi
             thresholds[scale][c] = threshold * bandGain;
         }
     }
-    const cv::Mat contiguous = rgb.isContinuous() ? rgb : rgb.clone();
-    cv::Mat output(contiguous.size(), CV_32FC3);
+    if (rgbInOut.isContinuous()) {
+        return sony2fuji::gpuEawFilter(
+            rgbInOut.ptr<float>(), rgbInOut.cols, rgbInOut.rows,
+            buildGpuModel(model), analysis.guideSigma.val, thresholds, rgbInOut.ptr<float>());
+    }
+    cv::Mat contiguous = rgbInOut.clone();
     if (!sony2fuji::gpuEawFilter(
             contiguous.ptr<float>(), contiguous.cols, contiguous.rows,
-            buildGpuModel(model),
-            analysis.guideSigma.val,
-            thresholds,
-            output.ptr<float>())) {
+            buildGpuModel(model), analysis.guideSigma.val, thresholds, contiguous.ptr<float>())) {
         return false;
     }
-    outRgb = std::move(output);
+    contiguous.copyTo(rgbInOut);
     return true;
 }
 }

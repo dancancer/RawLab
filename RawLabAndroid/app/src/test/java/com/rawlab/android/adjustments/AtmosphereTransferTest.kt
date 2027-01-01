@@ -1,5 +1,6 @@
 package com.rawlab.android.adjustments
 
+import com.rawlab.android.settings.asNewRaw
 import com.rawlab.android.settings.*
 import com.rawlab.android.editor.*
 import com.rawlab.android.format.PhotoInputKind
@@ -12,7 +13,7 @@ class AtmosphereTransferTest {
     private val source = EditSettings(clarity = -37.251234f, dehaze = 42.5f)
 
     @Test fun partialAndLegacyTransfersPreserveIndependentAtmosphere() {
-        val modified = AdjustmentTransfer.capture(AdjustmentScope.Modified, source, context)
+        val modified = AdjustmentTransfer.capture(AdjustmentScope.Modified, source.asNewRaw(), context)
         assertEquals(fields, modified.fields)
         assertTrue(AdjustmentField.COMMON.containsAll(fields))
         assertTrue(fields.all { it.group == "effects" })

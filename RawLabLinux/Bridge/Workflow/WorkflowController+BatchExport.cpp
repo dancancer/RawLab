@@ -181,7 +181,7 @@ bool WorkflowController::startBatchExport(
                 st.params.x3fInput = isX3f;
                 if (!isRaster && !isX3f) {
                     st.params.captureSharpening = owner_->captureSharpeningDefaults_.toNewRawSettings();
-                    st.params.rawDetail = st.params.captureSharpening.enabled;
+                    st.params.rawDetail = st.params.captureSharpening.enabled; st.params.waveletDenoise = WaveletDenoiseState::baseline(st.params.processingVersion, false, false, false);
                 }
             } else {
                 st.params.x3fInput = isX3f;

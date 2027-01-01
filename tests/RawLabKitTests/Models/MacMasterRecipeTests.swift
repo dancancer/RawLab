@@ -97,34 +97,29 @@ final class MacMasterRecipeTests: XCTestCase {
         let recipe = MasterRecipe.hamadaDaylightV2
         XCTAssertTrue(recipe.id == "hamada_daylight_v2", "Recipe has expected ID")
         XCTAssertTrue(recipe.name == "滨田英明", "Recipe name is 滨田英明")
-        XCTAssertTrue(recipe.version == 5, "Recipe catalog is version 5 white-box parametric")
-        XCTAssertTrue(recipe.exposureDelta == 0.18, "Sony exposure delta is +0.18 EV")
-        XCTAssertTrue(recipe.shadowsDelta == 26.0, "Sony shadows delta is +26.0")
-        XCTAssertTrue(recipe.highlightsDelta == -38.0, "Sony highlights delta is -38.0")
-        XCTAssertTrue(recipe.contrastDelta == -8.0, "Refined v5 recipe contrast offset is -8.0")
-        XCTAssertTrue(recipe.saturationDelta == -8.0, "Sony saturation delta is -8.0")
-        XCTAssertTrue(recipe.tintDelta == 4.0, "Sony tint delta is +4.0")
-        XCTAssertTrue(recipe.lutURL() == nil, "v5 white-box recipe does not require a CUBE LUT")
+        XCTAssertTrue(recipe.version == 6, "Active catalog recipe is version 6 overlay parametric")
+        XCTAssertTrue(recipe.lutURL() == nil, "v6 white-box recipe does not require a CUBE LUT")
         XCTAssertTrue(recipe.legacyLutURL() != nil && recipe.lutURL(forSettingsVersion: 4) != nil,
                       "Legacy v2/v3/v4 CUBE URL resolves for backward compatibility")
-        XCTAssertTrue(recipe.isLookAvailable(forSettingsVersion: 5) && recipe.isLookAvailable(forSettingsVersion: 4),
-                      "Recipe look is available for both v5 white-box and legacy v4")
+        XCTAssertTrue(recipe.isLookAvailable(forSettingsVersion: 6) && recipe.isLookAvailable(forSettingsVersion: 4),
+                      "Recipe look is available for both v6 white-box and legacy v4")
 
         let expectedIDs = ["hamada_daylight_v2", "takashi_yasui_zen", "takahiro_sakai_blue", "withluke_epic",
                            "daniel_casson_autumn", "billy_dinh_cinema", "rkrkrk_cyberpunk", "samalive_vintage",
                            "iwona_fairy_tale", "cinestill_800t", "wilson_lee_golden", "luizclas_portrait",
                            "ivan_ivanchenko_twilight", "jungraphy_neon"]
         XCTAssertTrue(MasterRecipe.allRecipes.map(\.id) == expectedIDs, "All fourteen recipe IDs are registered in stable order")
+        XCTAssertEqual(MasterRecipe.selectableRecipes.count, 13, "Thirteen active selectable recipes exclude retired cinestill_800t")
         if let data = try? Data(contentsOf: masterRecipesCatalogURL),
            let shared = try? JSONDecoder().decode([MasterRecipe].self, from: data) {
             XCTAssertTrue(shared == MasterRecipe.allRecipes, "All platforms share the exact fourteen recipe definitions")
         } else {
             XCTFail("Shared master recipe catalog exists and decodes")
         }
-        for entry in MasterRecipe.allRecipes {
-            XCTAssertTrue(entry.version == 5, "\(entry.id): settingsVersion is 5")
-            XCTAssertTrue(entry.lutURL() == nil && entry.isLookAvailable(forSettingsVersion: 5),
-                          "\(entry.id): v5 parametric look requires no LUT and is available")
+        for entry in MasterRecipe.selectableRecipes {
+            XCTAssertTrue(entry.version == 6, "\(entry.id): settingsVersion is 6")
+            XCTAssertTrue(entry.lutURL() == nil && entry.isLookAvailable(forSettingsVersion: 6),
+                          "\(entry.id): v6 parametric look requires no LUT and is available")
             XCTAssertTrue(entry.legacyLutURL() != nil && entry.lutURL(forSettingsVersion: 4) != nil,
                           "\(entry.id): legacy CUBE LUT remains bundled for v2/v3/v4 records")
             if let artwork = entry.artworkURL(),
@@ -141,12 +136,13 @@ final class MacMasterRecipeTests: XCTestCase {
             applied.setHSL(.saturation, channel: 5, value: -35)
             let originalHSL = applied.hslSettings
             applied.applyMasterRecipe(entry)
-            XCTAssertTrue(applied.exposure == entry.exposureDelta && applied.shadows == entry.shadowsDelta / 100 &&
-                  applied.highlights == -entry.highlightsDelta / 100 && applied.contrast == 1 + entry.contrastDelta / 100 &&
-                  applied.saturation == 1 + entry.saturationDelta / 100 && applied.tint == entry.tintDelta,
-                  "\(entry.id): preset overwrites all six corresponding controls")
-            XCTAssertTrue(applied.temperature == 8000 && applied.sharpening == 0.75,
-                  "\(entry.id): unrelated controls are preserved")
+            XCTAssertEqual(applied.recipeOverlay, entry.overlay, "\(entry.id): v6 stores overlay deltas separately")
+            XCTAssertTrue(applied.exposure == 2 && applied.shadows == -0.6 && applied.highlights == 0.8 &&
+                  applied.temperature == 8000 && applied.tint == 100 && applied.sharpening == 0.75,
+                  "\(entry.id): v6 preserves user base controls and unrelated controls")
+            XCTAssertTrue(applied.contrast == 1 + entry.contrastDelta / 100 &&
+                  applied.saturation == 1 + entry.saturationDelta / 100,
+                  "\(entry.id): v6 replaces style contrast and saturation")
             XCTAssertTrue(applied.hslSettings != originalHSL,
                   "\(entry.id): preset replaces corresponding HSL controls")
             XCTAssertTrue(entry.hsl.isValid && applied.hslSettings == entry.hsl,
@@ -159,13 +155,12 @@ final class MacMasterRecipeTests: XCTestCase {
                 applied.strength = strength
                 var scaled = sony2fuji_request()
                 applied.apply(to: &scaled)
-                XCTAssertTrue(abs(Double(scaled.exposure_ev) - entry.exposureDelta * strength) < 1e-5 &&
-                      abs(Double(scaled.shadows) - entry.shadowsDelta * strength / 100) < 1e-5 &&
-                      abs(Double(scaled.highlights) + entry.highlightsDelta * strength / 100) < 1e-5 &&
+                XCTAssertTrue(abs(Double(scaled.exposure_ev) - 2.0) < 1e-5 &&
+                      abs(Double(scaled.shadows) - (-0.6)) < 1e-5 &&
+                      abs(Double(scaled.highlights) - 0.8) < 1e-5 &&
                       abs(Double(scaled.contrast) - (1 + entry.contrastDelta * strength / 100)) < 1e-5 &&
-                      abs(Double(scaled.saturation) - (1 + entry.saturationDelta * strength / 100)) < 1e-5 &&
-                      abs(Double(scaled.tint) - entry.tintDelta * strength) < 1e-5,
-                      "\(entry.id): \(Int(strength * 100))% scales all six parameters")
+                      abs(Double(scaled.saturation) - (1 + entry.saturationDelta * strength / 100)) < 1e-5,
+                      "\(entry.id): \(Int(strength * 100))% keeps base exposure/shadows/highlights raw and scales style contrast/saturation")
                 let renderedHSL = applied.renderHSLSettings
                 for axis in HSLAxis.allCases {
                     for channel in 0..<8 {
@@ -248,8 +243,9 @@ final class MacMasterRecipeTests: XCTestCase {
               "Clearing the recipe leaves visible HSL unscaled")
     }
 
-    func testAdjustmentsStrengthScalingAndWhiteBalanceClamping() {
-        let recipe = MasterRecipe.hamadaDaylightV2
+    func testAdjustmentsStrengthScalingAndWhiteBalanceClamping() throws {
+        let v5URL = RawLabKitTestSupport.repoRoot.appendingPathComponent("Shared/fixtures/master-recipe-v5.json")
+        let recipe = try JSONDecoder().decode(MasterRecipe.self, from: Data(contentsOf: v5URL))
         var settings = Adjustments()
         XCTAssertTrue(settings.masterRecipeID == nil, "Default adjustments have no master recipe")
         XCTAssertTrue(settings.masterRecipe == nil, "Default adjustments masterRecipe property is nil")
@@ -263,21 +259,21 @@ final class MacMasterRecipeTests: XCTestCase {
 
         settings.strength = 1.0
         settings.apply(to: &request)
-        XCTAssertTrue(abs(request.exposure_ev - 0.18) < 1e-4, "Strength 1.0 applies +0.18 EV exposure")
-        XCTAssertTrue(abs(request.shadows - 0.26) < 1e-4, "Strength 1.0 applies +0.26 shadows (+26)")
-        XCTAssertTrue(abs(request.highlights - 0.38) < 1e-4, "Strength 1.0 applies +0.38 core highlights (-38 UI)")
-        XCTAssertTrue(abs(request.contrast - 0.92) < 1e-4, "Strength 1.0 applies the v5 contrast")
-        XCTAssertTrue(abs(request.saturation - 0.92) < 1e-4, "Strength 1.0 applies 0.92 saturation (-8)")
-        XCTAssertTrue(abs(request.tint - 4.0) < 1e-4, "Strength 1.0 applies +4.0 tint")
+        XCTAssertTrue(abs(Double(request.exposure_ev) - recipe.exposureDelta) < 1e-4, "Strength 1.0 applies v5 exposure")
+        XCTAssertTrue(abs(Double(request.shadows) - recipe.shadowsDelta / 100) < 1e-4, "Strength 1.0 applies v5 shadows")
+        XCTAssertTrue(abs(Double(request.highlights) + recipe.highlightsDelta / 100) < 1e-4, "Strength 1.0 applies v5 highlights")
+        XCTAssertTrue(abs(Double(request.contrast) - (1 + recipe.contrastDelta / 100)) < 1e-4, "Strength 1.0 applies v5 contrast")
+        XCTAssertTrue(abs(Double(request.saturation) - (1 + recipe.saturationDelta / 100)) < 1e-4, "Strength 1.0 applies v5 saturation")
+        XCTAssertTrue(abs(Double(request.tint) - recipe.tintDelta) < 1e-4, "Strength 1.0 applies v5 tint")
 
         settings.strength = 0.5
         settings.apply(to: &request)
-        XCTAssertTrue(abs(request.exposure_ev - 0.09) < 1e-4, "Strength 0.5 scales exposure to +0.09 EV")
-        XCTAssertTrue(abs(request.shadows - 0.13) < 1e-4, "Strength 0.5 scales shadows to +0.13")
-        XCTAssertTrue(abs(request.highlights - 0.19) < 1e-4, "Strength 0.5 scales highlights to +0.19")
-        XCTAssertTrue(abs(request.contrast - 0.96) < 1e-4, "Strength 0.5 scales the v5 contrast")
-        XCTAssertTrue(abs(request.saturation - 0.92 - 0.04) < 1e-4, "Strength 0.5 scales saturation to 0.96")
-        XCTAssertTrue(abs(request.tint - 2.0) < 1e-4, "Strength 0.5 scales tint to +2.0")
+        XCTAssertTrue(abs(Double(request.exposure_ev) - recipe.exposureDelta * 0.5) < 1e-4, "Strength 0.5 scales v5 exposure")
+        XCTAssertTrue(abs(Double(request.shadows) - recipe.shadowsDelta * 0.5 / 100) < 1e-4, "Strength 0.5 scales v5 shadows")
+        XCTAssertTrue(abs(Double(request.highlights) + recipe.highlightsDelta * 0.5 / 100) < 1e-4, "Strength 0.5 scales v5 highlights")
+        XCTAssertTrue(abs(Double(request.contrast) - (1 + recipe.contrastDelta * 0.5 / 100)) < 1e-4, "Strength 0.5 scales v5 contrast")
+        XCTAssertTrue(abs(Double(request.saturation) - (1 + recipe.saturationDelta * 0.5 / 100)) < 1e-4, "Strength 0.5 scales v5 saturation")
+        XCTAssertTrue(abs(Double(request.tint) - recipe.tintDelta * 0.5) < 1e-4, "Strength 0.5 scales v5 tint")
 
         settings.strength = 0.0
         settings.apply(to: &request)
@@ -290,9 +286,9 @@ final class MacMasterRecipeTests: XCTestCase {
 
         settings.strength = 1.5
         settings.apply(to: &request)
-        XCTAssertTrue(abs(request.exposure_ev - 0.27) < 1e-4, "Strength 1.5 scales exposure to +0.27 EV")
-        XCTAssertTrue(abs(request.shadows - 0.39) < 1e-4, "Strength 1.5 scales shadows to +0.39")
-        XCTAssertTrue(abs(request.highlights - 0.57) < 1e-4, "Strength 1.5 scales highlights to +0.57")
+        XCTAssertTrue(abs(Double(request.exposure_ev) - recipe.exposureDelta * 1.5) < 1e-4, "Strength 1.5 scales v5 exposure")
+        XCTAssertTrue(abs(Double(request.shadows) - recipe.shadowsDelta * 1.5 / 100) < 1e-4, "Strength 1.5 scales v5 shadows")
+        XCTAssertTrue(abs(Double(request.highlights) + recipe.highlightsDelta * 1.5 / 100) < 1e-4, "Strength 1.5 scales v5 highlights")
 
         settings.strength = 1.0
         settings.exposure = 0.25
@@ -449,12 +445,12 @@ final class MacMasterRecipeTests: XCTestCase {
 
         var switched = Adjustments()
         switched.setEffect(.vignetteAmount, to: -30)
-        switched.applyMasterRecipe(.cinestill800t)
+        switched.applyMasterRecipe(v5Recipe)
         XCTAssertGreaterThan(switched.filmOpticsSettings.halationAmount, 0)
         XCTAssertGreaterThan(switched.effectSettings.grainAmount, 0)
         switched.applyMasterRecipe(.withlukeEpic)
-        XCTAssertEqual(switched.filmOpticsSettings.halationAmount, 0, "switching v5 recipe resets prior halation")
-        XCTAssertEqual(switched.effectSettings.vignetteAmount, -30, "switching v5 recipe keeps user vignette")
+        XCTAssertEqual(switched.filmOpticsSettings.halationAmount, 0, "switching recipe resets prior halation")
+        XCTAssertEqual(switched.effectSettings.vignetteAmount, -30, "switching recipe keeps user vignette")
 
         for strength in [0.0, 0.5, 1.5] {
             var source = Adjustments()

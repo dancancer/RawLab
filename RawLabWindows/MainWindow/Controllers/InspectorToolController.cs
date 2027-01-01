@@ -536,7 +536,7 @@ internal sealed class InspectorToolController
             StringComparer.OrdinalIgnoreCase.Equals(Path.GetDirectoryName(f.Path), Path.Combine(AppContext.BaseDirectory, "LUTs"))
                 ? "builtin:" + Path.GetFileName(f.Path)
                 : lookLibrary?.IdentityForPath(f.Path) ?? f.Path!)
-        .Concat(MasterRecipe.All.Where(r => r.IsLookAvailable()).Select(r => "recipe:" + r.Id))
+        .Concat(MasterRecipe.AllIncludingRetired.Where(r => r.IsLookAvailable()).Select(r => "recipe:" + r.Id))
         .ToHashSet(StringComparer.Ordinal);
 
     internal AdjustmentTransferContext CurrentTransferContext(

@@ -75,6 +75,10 @@ data class XmpSkippedItem(
             R.string.xmp_skipped_relative_wb,
             "Relative white balance offsets are not mapped during XMP preset import.",
         )
+        "conflicting_relative_wb" -> xmpString(
+            R.string.xmp_skipped_conflicting_relative_wb,
+            "Skipped relative white balance offsets because RAW Temperature white balance is also present.",
+        )
         "unsupported_vignette_style" -> xmpString(
             R.string.xmp_skipped_vignette_style,
             "Only standard vignette style (Style 1) is supported; this style setting was skipped.",

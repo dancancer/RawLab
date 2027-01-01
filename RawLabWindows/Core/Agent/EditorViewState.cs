@@ -2,10 +2,13 @@ namespace RawLab.Windows;
 
 internal static class NeutralReference
 {
-    internal static bool Matches(NeutralReferenceKey? reference,OriginalIdentity? source,ProcessingIdentity processing,GeometrySettings geometry,LensSettings lens,int edge=640,bool hdr=false,X3fMode x3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? hdrCamera=null,bool rawDetail=true,CameraInputProfileSettings? inputProfile=null,CaptureSharpeningSettings? captureSharpening=null)=>
+    internal static bool Matches(NeutralReferenceKey? reference,OriginalIdentity? source,ProcessingIdentity processing,GeometrySettings geometry,LensSettings lens,int edge=640,bool hdr=false,X3fMode x3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? hdrCamera=null,bool rawDetail=true,CameraInputProfileSettings? inputProfile=null,CaptureSharpeningSettings? captureSharpening=null,int exposureMode=3,DenoiseSettings? waveletDenoise=null)=>
         reference!=null && source!=null && reference.Source.SameFile(source) && reference.Processing==processing &&
         CaptureSharpeningSettings.ResolveEffective(reference.RawDetail, reference.CaptureSharpening) == CaptureSharpeningSettings.ResolveEffective(rawDetail, captureSharpening) &&
-        reference.InputProfile==inputProfile && reference.Geometry==geometry && reference.Lens==lens && reference.Edge==edge && reference.HDR==hdr && reference.X3fMode==x3fMode && reference.HDRCamera==hdrCamera;
+        (reference.WaveletDenoise ?? DenoiseSettings.LegacyDefault) == (waveletDenoise ?? DenoiseSettings.LegacyDefault) &&
+        reference.InputProfile==inputProfile && reference.ExposureMode==exposureMode && reference.Geometry==geometry && reference.Lens==lens && reference.Edge==edge && reference.HDR==hdr && reference.X3fMode==x3fMode && reference.HDRCamera==hdrCamera;
+    internal static int ResolveNeutralExposureMode(string? path, Adjustments committed) =>
+        path != null && PhotoInput.IsRaster(path) ? 2 : committed.ExposureMode == 1 ? 1 : 3;
     internal static HDRCameraDevelopmentSettings? HDRCameraSettings(HDRSettings? settings)
     {
         var camera = settings?.CameraSettings;
@@ -17,7 +20,7 @@ internal static class NeutralReference
         Adjustments committed,
         CaptureSharpeningSettings? baselineCaptureSharpening = null)
     {
-        if (path == null || PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || committed.Processing.Version != 4)
+        if (path == null || PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || !committed.Processing.SupportsRawFrontEndV4)
             return CaptureSharpeningSettings.Default;
         if (baselineCaptureSharpening is { } baseline)
             return baseline;
@@ -26,10 +29,14 @@ internal static class NeutralReference
             : CaptureSharpeningSettings.AutoDefault;
     }
 
+    internal static DenoiseSettings ResolveNeutralWaveletDenoise(string? path, Adjustments committed) =>
+        DenoiseSettings.Baseline(committed.Processing.Version, path, committed.IsHDREditing);
+
     internal static Adjustments Settings(string path,Adjustments committed,CaptureSharpeningSettings? baselineCaptureSharpening=null)
     {
         var neutralCs = ResolveNeutralCaptureSharpening(path, committed, baselineCaptureSharpening);
-        var result = PhotoInput.PrepareInputSettings(path, new Adjustments { Lens = committed.Lens, Processing = committed.Processing, CaptureSharpening = neutralCs, InputProfile = committed.InputProfile, X3fMode = committed.X3fMode });
+        var neutralWavelet = ResolveNeutralWaveletDenoise(path, committed);
+        var result = PhotoInput.PrepareInputSettings(path, new Adjustments { ExposureMode = ResolveNeutralExposureMode(path, committed), Denoise = neutralWavelet, Lens = committed.Lens, Processing = committed.Processing, CaptureSharpening = neutralCs, InputProfile = committed.InputProfile, X3fMode = committed.X3fMode });
         if (committed.HDR is { } hdr)
         {
             result.HDR = hdr.Reset() with { Mode = hdr.Mode,
@@ -118,4 +125,4 @@ internal static class PhotoViewProjection
 }
 
 internal sealed record NeutralReferenceKey(OriginalIdentity Source,bool Raster,ProcessingIdentity Processing,
-    GeometrySettings Geometry,LensSettings Lens,int Edge,bool HDR=false,X3fMode X3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? HDRCamera=null,bool RawDetail=true,CameraInputProfileSettings? InputProfile=null,CaptureSharpeningSettings? CaptureSharpening=null);
+    GeometrySettings Geometry,LensSettings Lens,int Edge,bool HDR=false,X3fMode X3fMode=X3fMode.Normal,HDRCameraDevelopmentSettings? HDRCamera=null,bool RawDetail=true,CameraInputProfileSettings? InputProfile=null,CaptureSharpeningSettings? CaptureSharpening=null,int ExposureMode=3,DenoiseSettings? WaveletDenoise=null);

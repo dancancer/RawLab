@@ -315,7 +315,9 @@ class EditRecordFixtureTest {
 
         val exposureMode = when (sdrValues.optString("light.exposure_mode", "preview")) {
             "scene" -> 0
+            "preview" -> 1
             "sensor" -> 2
+            "preview_display" -> 3
             else -> 1
         }
         val customWb = sdrValues.optString("color.white_balance.mode", "camera") == "temperature"

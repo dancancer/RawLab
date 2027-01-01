@@ -249,6 +249,8 @@ def resolve_look(
             raise AgentError("missing_look", f"Built-in look file '{fname}' not found in look directories.")
         return (found, f"builtin:{fname}", "builtin")
     if ref in recipe_by_id:
+        if recipe_by_id[ref].get("retired"):
+            raise AgentError("retired_recipe", f"Master recipe '{ref}' has been retired and cannot be newly applied.")
         return _resolve_recipe_id(ref, recipe_by_id, look_dirs)
 
     low = ref.lower()

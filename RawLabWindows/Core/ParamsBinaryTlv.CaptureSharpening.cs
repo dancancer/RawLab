@@ -27,19 +27,19 @@ internal static partial class ParamsBinaryTlv
     internal sealed partial record SdrSnapshot
     {
         internal CaptureSharpeningSettings EffectiveCaptureSharpening =>
-            !RasterInput && ProcessingVersion == 4u
+            !RasterInput && ProcessingIdentity.HasRawFrontEndV4((int)ProcessingVersion)
                 ? CaptureSharpeningSettings.ResolveEffective(RawDetail != 0u, CaptureSharpening)
                 : CaptureSharpeningSettings.Default;
 
         internal bool UsesCaptureSharpeningV2 =>
-            !RasterInput && ProcessingVersion == 4u && EffectiveCaptureSharpening.RequiresSchemaV27;
+            !RasterInput && ProcessingIdentity.HasRawFrontEndV4((int)ProcessingVersion) && EffectiveCaptureSharpening.RequiresSchemaV27;
 
         private static CaptureSharpeningSettings ResolveSdrCaptureSharpening(
             Adjustments settings,
             bool isRaster,
             uint processingVersion)
         {
-            if (isRaster || processingVersion != 4u)
+            if (isRaster || !ProcessingIdentity.HasRawFrontEndV4((int)processingVersion))
                 return CaptureSharpeningSettings.Default;
             var effective = CaptureSharpeningSettings.ResolveEffective(settings.RawDetail, settings.CaptureSharpening);
             effective.Validate();

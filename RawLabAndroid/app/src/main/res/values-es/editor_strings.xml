@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"El archivo de perfil de cámara es demasiado grande (límite de 128 MB)."</string>
     <string name="camera_input_profile_error_triple_illuminant">"Los perfiles de cámara de triple iluminante (DNG 1.6) aún no son compatibles."</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"El perfil de cámara utiliza un iluminante de calibración no compatible."</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"Los perfiles de entrada de cámara requieren la versión de procesamiento v4."</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"Los perfiles de entrada de cámara requieren la versión de procesamiento v4 o superior."</string>
     <string name="camera_input_profile_error_unsupported_source">"Los perfiles de entrada de cámara no son compatibles con esta foto (solo RAW estándar de 3 canales)."</string>
     <string name="camera_input_profile_error_unsupported_stages">"El perfil de cámara contiene etapas de procesamiento no compatibles."</string>
     <string name="camera_input_profile_error_validation_failed">"Error al validar el perfil de cámara."</string>
@@ -694,8 +694,11 @@
     <string name="processing_version_v2">"Procesamiento v2"</string>
     <string name="processing_version_v3">"Procesamiento v3"</string>
     <string name="processing_version_v4">"Procesamiento v4"</string>
+    <string name="processing_version_v5">"Procesamiento v5"</string>
     <string name="raw_detail_optimization">"Mejora de detalle RAW"</string>
     <string name="raw_detail_optimization_description">"Recupera el detalle perdido por el objetivo y el sensor para que las zonas enfocadas se vean más nítidas."</string>
+    <string name="recipe_apply_from_original">"Aplicar desde el original"</string>
+    <string name="recipe_apply_from_original_hint">"Restablece Exposición, Temperatura, Matiz, Altas luces y Sombras al original y aplica la receta actual"</string>
     <string name="reference_choose_external_image">"Elegir imagen de referencia externa"</string>
     <string name="reference_exit_view">"Salir de la vista de referencia"</string>
     <string name="reference_external_with_name">"Referencia externa · %1$s"</string>
@@ -911,6 +914,7 @@
     <string name="transfer_no_history">"Aún no hay historial de edición."</string>
     <string name="transfer_notice_ignored_post_rgb">"Reducción de ruido RGB posterior al renderizado ignorada"</string>
     <string name="transfer_notice_ignored_raw_denoise">"Reducción de ruido RAW heredada (FBDD) ignorada"</string>
+    <string name="transfer_notice_ignored_relative_wb">"Balance de blancos relativo (no RAW) ignorado"</string>
     <string name="transfer_notice_processing_version">"La versión de procesamiento difiere de la fuente; se conserva la versión de procesamiento de la foto actual"</string>
     <string name="transfer_paste">"Pegar ajustes"</string>
     <string name="transfer_preflight">"Comprobar fotos"</string>
@@ -971,6 +975,7 @@
     <string name="xmp_route_to_presets_button">"Importar a Mis ajustes preestablecidos…"</string>
     <string name="xmp_skipped_adaptive_proprietary">"Los parámetros adaptativos o propietarios de Adobe no se pueden asignar y se han omitido."</string>
     <string name="xmp_skipped_camera_profile">"El perfil de cámara de Adobe depende de un procesado propietario y RawLab no lo asigna."</string>
+    <string name="xmp_skipped_conflicting_relative_wb">"Se omitieron los ajustes relativos de balance de blancos porque también existe un balance de blancos RAW por temperatura."</string>
     <string name="xmp_skipped_geometry_or_denoise">"Los ajustes de geometría como el recorte y la perspectiva no se transfieren con los ajustes XMP."</string>
     <string name="xmp_skipped_incomplete_wb">"Metadatos de balance de blancos incompletos; no se pudo establecer el balance en Kelvin."</string>
     <string name="xmp_skipped_invalid_value">"Valor no válido o fuera de rango; omitido."</string>

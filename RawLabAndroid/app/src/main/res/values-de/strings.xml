@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"Grobe Artefaktunterdrückung"</string>
     <string name="denoise_custom">"Benutzerdefiniert"</string>
     <string name="denoise_detail">"Detailpriorität"</string>
+    <string name="denoise_light">"Leicht"</string>
     <string name="denoise_luma">"Luminanz-Rauschreduzierung"</string>
     <string name="diagnostics_clear">"Protokolle löschen"</string>
     <string name="diagnostics_cleared">"Lokale Diagnoseprotokolle wurden gelöscht."</string>
@@ -286,6 +287,7 @@
     <string name="exposure">"Belichtung"</string>
     <string name="exposure_basis">"Belichtungsreferenz"</string>
     <string name="exposure_preview">"An eingebettete Vorschau anpassen"</string>
+    <string name="exposure_preview_legacy">"An eingebettete Vorschau anpassen (alt)"</string>
     <string name="exposure_scene">"Standardentwicklung"</string>
     <string name="exposure_sensor">"Sensorreferenz"</string>
     <string name="film">"Film"</string>
@@ -510,9 +512,9 @@
     <string name="recipe_subtitle_hamada_daylight_v2">"Japanischer blauer Himmel · High-Key-Tageslicht"</string>
     <string name="recipe_subtitle_ivan_ivanchenko_twilight">"Abenddämmerung · Übergang benachbarter Farben"</string>
     <string name="recipe_subtitle_iwona_fairy_tale">"Märchenhaftes Ölgemälde · verträumtes Leuchten"</string>
-    <string name="recipe_subtitle_jungraphy_neon">"Neonstadt · kühles Cyan und Pinkviolett"</string>
+    <string name="recipe_subtitle_jungraphy_neon">"Regennacht Tokio · Cyan &amp; Glut-Orange"</string>
     <string name="recipe_subtitle_luizclas_portrait">"Warmgoldenes Licht · charaktervolles Porträt"</string>
-    <string name="recipe_subtitle_rkrkrk_cyberpunk">"Cyberpunk · extremer Kontrast"</string>
+    <string name="recipe_subtitle_rkrkrk_cyberpunk">"Harte Großstadt · Stahlblau &amp; Karmesin"</string>
     <string name="recipe_subtitle_samalive_vintage">"Sattes Vintage · urbaner Filmlook"</string>
     <string name="recipe_subtitle_takahiro_sakai_blue">"Luftige Klarheit · zartes Blau"</string>
     <string name="recipe_subtitle_takashi_yasui_zen">"Minimalistisches Zen · japanische Streetfotografie"</string>

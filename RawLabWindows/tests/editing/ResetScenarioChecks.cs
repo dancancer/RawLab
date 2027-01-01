@@ -93,15 +93,16 @@ internal static class ResetScenarioChecks
         var lensValid = targetSpec.GetProperty("lens_valid").GetBoolean();
         var availableLooks = targetSpec.GetProperty("available_looks").EnumerateArray().Select(x => x.GetString()!).ToHashSet();
         var targetIdentity = new OriginalIdentity(kind == "sdr_raw" ? "scenario-target.arw" : "scenario-target.jpg", 1, 2, 3);
+        // 共享场景按默认不降噪的版本 4 写成；版本 5 的 RAW 会重置到默认彩色降噪。
         var initialSettings = kind switch
         {
-            "sdr_raw" => new Adjustments(),
-            "hdr" => new Adjustments { HDR = new HDRSettings { Mode = HDRMode.Hdr } },
+            "sdr_raw" => new Adjustments { Processing = ProcessingIdentity.V4 },
+            "hdr" => new Adjustments { Processing = ProcessingIdentity.V4, HDR = new HDRSettings { Mode = HDRMode.Hdr } },
             _ => throw new Exception($"Scenario {id}: unsupported target kind {kind}")
         };
         if (kind == "sdr_raw" && asShot is { } wb) initialSettings.ResolveWhiteBalance(wb);
         var scenarioContext = new AdjustmentTransferContext("scenario-target", kind == "sdr_raw",
-            AnalogAvailable: true, AvailableLookIDs: availableLooks, DefaultExposureMode: kind == "sdr_raw" ? 1 : 2,
+            AnalogAvailable: true, AvailableLookIDs: availableLooks, DefaultExposureMode: kind == "sdr_raw" ? 3 : 2,
             ValidateLens: lensValid ? (_ => { }) : null, CameraWhiteBalance: kind == "sdr_raw" ? asShot : null);
         var seeded = new SavedEdit(targetIdentity, initialSettings.Capture(), null);
         if (targetSpec.TryGetProperty("seed_payload", out var seedElem) && seedElem.ValueKind != JsonValueKind.Null)

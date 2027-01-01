@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
@@ -13,23 +14,154 @@ public sealed class ProcessingV4ModelTests
     [Fact]
     public void ProcessingIdentityAndRawDetailSemantics()
     {
-        Assert.Equal(ProcessingIdentity.V4, ProcessingIdentity.Current);
+        Assert.Equal(ProcessingIdentity.V5, ProcessingIdentity.Current);
         Assert.Equal(3, ProcessingIdentity.V3.Version);
         Assert.Equal(4, ProcessingIdentity.V4.Version);
+        Assert.Equal(5, ProcessingIdentity.V5.Version);
+        Assert.Equal(5, ProcessingIdentity.MaxSupportedVersion);
         Assert.Equal(ProcessingIdentity.V4, ProcessingIdentity.Require(ProcessingIdentity.V4));
-        Assert.Throws<InvalidDataException>(() => ProcessingIdentity.Require(new ProcessingIdentity("rawlab", 5, "standard")));
+        Assert.Equal(ProcessingIdentity.V5, ProcessingIdentity.Require(ProcessingIdentity.V5));
+        Assert.Throws<InvalidDataException>(() => ProcessingIdentity.Require(new ProcessingIdentity("rawlab", 6, "standard")));
 
         var settings = new Adjustments();
-        Assert.Equal(ProcessingIdentity.V4, settings.Processing);
+        Assert.Equal(ProcessingIdentity.V5, settings.Processing);
         Assert.True(settings.RawDetail);
 
         settings.RawDetail = false;
         Assert.False(settings.RawDetail);
         settings.Processing = ProcessingIdentity.V4;
         Assert.False(settings.RawDetail);
+        settings.Processing = ProcessingIdentity.V5;
+        Assert.Equal(ProcessingIdentity.V5, settings.Processing);
+        Assert.False(settings.RawDetail);
         settings.Processing = ProcessingIdentity.V3;
         Assert.Equal(ProcessingIdentity.V3, settings.Processing);
         Assert.True(settings.RawDetail);
+    }
+
+    [Fact]
+    public void ProcessingV5CoreHeaderConsistencyRoundTripFrontEndAndTransfer()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        string? headerPath = null;
+        while (dir != null)
+        {
+            var candidate = Path.Combine(dir.FullName, "lutools", "include", "sony2fuji", "ffi", "sony2fuji_c.h");
+            if (File.Exists(candidate)) { headerPath = candidate; break; }
+            dir = dir.Parent;
+        }
+        Assert.NotNull(headerPath);
+        var header = File.ReadAllText(headerPath!);
+        var maxHeaderVersion = System.Text.RegularExpressions.Regex
+            .Matches(header, @"SONY2FUJI_PROCESSING_[A-Z0-9_]+\s*=\s*(\d+)")
+            .Select(m => int.Parse(m.Groups[1].Value))
+            .Max();
+        Assert.Equal(ProcessingIdentity.MaxSupportedVersion, maxHeaderVersion);
+        Assert.Equal(5, ProcessingIdentity.Current.Version);
+
+        var customCs = CaptureSharpeningSettings.AutoDefault with
+        {
+            RadiusMode = CaptureSharpeningRadiusMode.Manual,
+            Radius = 1.05,
+            Iterations = 4
+        };
+        var dngProfile = new CameraInputProfileSettings
+        {
+            Source = CameraInputProfileSources.DngEmbedded,
+            DngProfileIndex = 1,
+            ProfileName = "Camera Standard",
+        };
+        var v5 = new Adjustments { Processing = ProcessingIdentity.V5, CaptureSharpening = customCs, InputProfile = dngProfile };
+        v5.Set(Parameter.Exposure, 0.35);
+
+        var snap = v5.Capture();
+        var json = JsonSerializer.Serialize(snap);
+        var restored = JsonSerializer.Deserialize<AdjustmentSnapshot>(json)!.Restore();
+        Assert.Equal(ProcessingIdentity.V5, restored.Processing);
+        Assert.Equal(customCs, restored.CaptureSharpening);
+        Assert.Equal(dngProfile, restored.InputProfile);
+
+        Assert.True(EditorAdjustmentRules.ShowsRawDetailToggle(isRawSource: true, isX3fSource: false, restored));
+        Assert.True(EditorAdjustmentRules.ShowsCameraInputProfileSection(isRawSource: true, isX3fSource: false, restored));
+        Assert.False(EditorAdjustmentRules.ShowsCaptureSharpeningSwitchToV4(isRawSource: true, isX3fSource: false, restored));
+
+        var recipeJson = CanonicalEditRecipe.Encode(restored, isRaster: false);
+        using (var doc = JsonDocument.Parse(recipeJson))
+        {
+            Assert.Equal(5, doc.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
+        }
+        var tlvSnap = ParamsBinaryTlv.SdrSnapshot.FromSdr(restored, isRaster: false);
+        Assert.Equal(5u, tlvSnap.ProcessingVersion);
+        Assert.Equal(customCs, tlvSnap.EffectiveCaptureSharpening);
+
+        var id = new OriginalIdentity("v5-src.arw", 1, 2, 3);
+        var payload = AdjustmentTransfer.Capture(
+            AdjustmentScope.Custom([AdjustmentField.Exposure], includeCaptureSharpening: true),
+            new SavedEdit(id, snap, null),
+            new AdjustmentTransferContext(id.Path, IsRaw: true));
+        Assert.Equal(5, payload.Source.ProcessingVersion);
+        Assert.Equal(customCs, payload.CaptureSharpening);
+        var target = new SavedEdit(new OriginalIdentity("v5-dst.arw", 4, 5, 6), new Adjustments { Processing = ProcessingIdentity.V5 }.Capture(), null);
+        var prepared = AdjustmentTransfer.Prepare(payload, target, new AdjustmentTransferContext(target.Identity.Path, IsRaw: true));
+        Assert.Equal(ProcessingIdentity.V5, prepared.Settings.Processing);
+        Assert.Equal(customCs, prepared.Settings.EffectiveCaptureSharpening);
+    }
+
+    [Fact]
+    public void HdrCameraDevelopmentEditStateJsonSupportsV4AndV5Equally()
+    {
+        var customCs = CaptureSharpeningSettings.AutoDefault with
+        {
+            RadiusMode = CaptureSharpeningRadiusMode.Manual,
+            Radius = 1.05,
+            Iterations = 4
+        };
+        foreach (var version in new[] { 4, 5 })
+        {
+            var offJson = HDRSettings.ToCameraDevelopmentEditStateJson(
+                version,
+                new HDRCameraDevelopmentSettings(),
+                useAi: false,
+                rawDetail: false);
+            using (var offDoc = JsonDocument.Parse(offJson))
+            {
+                var camEl = offDoc.RootElement.GetProperty("camera_development");
+                Assert.Equal(version, camEl.GetProperty("processing_version").GetInt32());
+                Assert.Equal("off", camEl.GetProperty("raw_detail").GetString());
+                Assert.False(camEl.TryGetProperty("capture_sharpening", out _));
+            }
+
+            var customJson = HDRSettings.ToCameraDevelopmentEditStateJson(
+                version,
+                new HDRCameraDevelopmentSettings(),
+                useAi: false,
+                rawDetail: true,
+                captureSharpening: customCs);
+            using (var customDoc = JsonDocument.Parse(customJson))
+            {
+                var camEl = customDoc.RootElement.GetProperty("camera_development");
+                Assert.Equal(version, camEl.GetProperty("processing_version").GetInt32());
+                Assert.False(camEl.TryGetProperty("raw_detail", out _));
+                var csEl = camEl.GetProperty("capture_sharpening");
+                Assert.Equal("manual", csEl.GetProperty("radius_mode").GetString());
+                Assert.Equal(1.05, csEl.GetProperty("radius").GetDouble(), 6);
+                Assert.Equal(4, csEl.GetProperty("iterations").GetInt32());
+            }
+        }
+
+        var v3Json = HDRSettings.ToCameraDevelopmentEditStateJson(
+            3,
+            new HDRCameraDevelopmentSettings(),
+            useAi: false,
+            rawDetail: false,
+            captureSharpening: customCs);
+        using (var v3Doc = JsonDocument.Parse(v3Json))
+        {
+            var camEl = v3Doc.RootElement.GetProperty("camera_development");
+            Assert.Equal(3, camEl.GetProperty("processing_version").GetInt32());
+            Assert.False(camEl.TryGetProperty("raw_detail", out _));
+            Assert.False(camEl.TryGetProperty("capture_sharpening", out _));
+        }
     }
 
     [Fact]
@@ -141,8 +273,10 @@ public sealed class ProcessingV4ModelTests
         var validV4 = """{"payload_version":1,"scope_version":1,"source":{"identifier":"a","is_raw":true,"processing_version":4},"values":{"light.exposure":0.75}}""";
         var parsedV4 = AdjustmentPayload.Parse(validV4);
         Assert.Equal(4, parsedV4.Source.ProcessingVersion);
-        var invalidV5 = validV4.Replace("\"processing_version\":4", "\"processing_version\":5");
-        Assert.Throws<AdjustmentTransferException>(() => AdjustmentPayload.Parse(invalidV5));
+        var validV5 = validV4.Replace("\"processing_version\":4", "\"processing_version\":5");
+        Assert.Equal(5, AdjustmentPayload.Parse(validV5).Source.ProcessingVersion);
+        var unknownVersion = validV4.Replace("\"processing_version\":4", "\"processing_version\":6");
+        Assert.Throws<AdjustmentTransferException>(() => AdjustmentPayload.Parse(unknownVersion));
 
         var ctx = new AdjustmentTransferContext("ref.arw", IsRaw: true);
         Assert.Throws<AdjustmentTransferException>(() =>
@@ -645,5 +779,186 @@ public sealed class ProcessingV4ModelTests
         var hdrKey2 = PreviewRenderCoordinator.CreateCaptureSharpeningMaskKey(openRevision: 1, hdrFbdd2);
         Assert.NotEqual(key1, hdrKey0);
         Assert.NotEqual(hdrKey0, hdrKey2);
+    }
+
+    [Fact]
+    public void VersionGatedWaveletColorNoiseBaselineResetTransferAndDiskLegacyRoundtrip()
+    {
+        var legacyOff = DenoiseSettings.LegacyDefault;
+        var expectedV5Raw = new DenoiseSettings(Enabled: true, Luma: 0, Chroma: 10, Coarse: 0);
+        // Struct default remains legacy off for backward-compatible decoding.
+        Assert.Equal(new DenoiseSettings(false, 0, 46, 50), legacyOff);
+        Assert.Equal(expectedV5Raw, DenoiseSettings.NewRawDefault(waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.NewRawDefault(waveletAvailable: false));
+
+        // Version 1..4 NEVER get default wavelet denoise.
+        foreach (var v in new[] { 1, 2, 3, 4 })
+            Assert.Equal(legacyOff, DenoiseSettings.Baseline(v, "photo.arw", isHdrEditing: false, waveletAvailable: true));
+
+        // Version 5 ordinary SDR RAW gets (true, 0, 10, 0); JPG/TIFF/X3F/HDR/unavailable stay off.
+        Assert.Equal(expectedV5Raw, DenoiseSettings.Baseline(5, "photo.arw", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.jpg", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.tif", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.x3f", isHdrEditing: false, waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.arw", isHdrEditing: true, waveletAvailable: true));
+        Assert.Equal(legacyOff, DenoiseSettings.Baseline(5, "photo.arw", isHdrEditing: false, waveletAvailable: false));
+
+        // Non-probing input settings use the default processing version but never add denoise themselves.
+        var id = new OriginalIdentity("new-raw.arw", 1, 2, 3);
+        var rawDefaults = PhotoInput.PrepareInputSettings(id.Path, new Adjustments());
+        Assert.Equal(ProcessingIdentity.V5, rawDefaults.Processing);
+        Assert.Equal(legacyOff, rawDefaults.Denoise);
+        Assert.Equal(expectedV5Raw, DenoiseSettings.Baseline(rawDefaults.Processing.Version, id.Path, rawDefaults.IsHDREditing, waveletAvailable: true));
+
+        // Disk-JSON deserialization of v3 and v4 saved records omitting the Denoise key (Must-Fix-1 regression):
+        // must decode Denoise == null -> Restore().Denoise == legacyOff, not marked edited, and reset to legacyOff.
+        var denoiseTool = new EditorResetScope(EditorResetKind.Tool, Tool: EditorAdjustmentTool.Denoise);
+        var detailGroup = new EditorResetScope(EditorResetKind.Group, EditorAdjustmentGroup.Detail);
+        var allScope = new EditorResetScope(EditorResetKind.All);
+        var tempDir = Path.Combine(Path.GetTempPath(), "rawlab-win-09c-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            foreach (var ver in new[] { ProcessingIdentity.V3, ProcessingIdentity.V4 })
+            {
+                var rawPath = Path.Combine(tempDir, $"legacy-v{ver.Version}.arw");
+                File.WriteAllBytes(rawPath, Array.Empty<byte>());
+                var rawId = OriginalIdentity.Read(rawPath);
+                var legacyAdj = PhotoInput.PrepareInputSettings(rawPath, new Adjustments { Processing = ver });
+                var savedNode = JsonNode.Parse(JsonSerializer.Serialize(new SavedEdit(rawId, legacyAdj.Capture(), null)))!.AsObject();
+                savedNode["Settings"]!.AsObject().Remove("Denoise");
+                var jsonPath = Path.Combine(tempDir, $"record-v{ver.Version}.json");
+                File.WriteAllText(jsonPath, savedNode.ToJsonString());
+
+                var restoredFromDisk = JsonSerializer.Deserialize<SavedEdit>(File.ReadAllText(jsonPath))!;
+                Assert.Null(restoredFromDisk.Settings.Denoise);
+                Assert.Equal(legacyOff, restoredFromDisk.Settings.Restore().Denoise);
+                Assert.False(EditorAdjustmentRules.IsModified(denoiseTool, restoredFromDisk));
+                Assert.False(EditorAdjustmentRules.IsModified(allScope, restoredFromDisk));
+                Assert.False(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(rawId, restoredFromDisk)));
+                Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(denoiseTool, restoredFromDisk).Status);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+
+        // Untouched v5 RAW is NOT marked edited (no edit badge, no record written on open).
+        var v5RawDefaults = rawDefaults.Clone();
+        v5RawDefaults.Processing = ProcessingIdentity.V5;
+        v5RawDefaults.Denoise = expectedV5Raw;
+        var untouchedV5 = new SavedEdit(id, v5RawDefaults.Capture(), null);
+        Assert.False(EditorAdjustmentRules.IsModified(allScope, untouchedV5));
+        Assert.False(EditorAdjustmentRules.IsModified(detailGroup, untouchedV5));
+        Assert.False(EditorAdjustmentRules.IsModified(denoiseTool, untouchedV5));
+        Assert.False(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(id, untouchedV5)));
+        Assert.Equal(EditorResetStatus.NoChange, EditorAdjustmentRules.PrepareReset(allScope, untouchedV5).Status);
+
+        // Select "detail" preset then turn OFF -> exact struct default (false, 0, 46, 50) on v5:
+        // marked edited, writes all 4 fields, survives exposure->0, resets to (true, 0, 10, 0), and copies OFF in modified transfer.
+        var v5DetailOffAdj = v5RawDefaults.Clone();
+        v5DetailOffAdj.Denoise = DenoiseSettings.Detail with { Enabled = false };
+        Assert.Equal(legacyOff, v5DetailOffAdj.Denoise);
+        var v5DetailOff = new SavedEdit(id, v5DetailOffAdj.Capture(), null);
+        Assert.True(EditorAdjustmentRules.IsModified(denoiseTool, v5DetailOff));
+        Assert.True(EditorAdjustmentRules.IsModified(allScope, v5DetailOff));
+        Assert.True(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(id, v5DetailOff)));
+
+        var expZeroAdj = v5DetailOffAdj.Clone();
+        expZeroAdj.Set(Parameter.Exposure, 0.5);
+        expZeroAdj.Set(Parameter.Exposure, 0.0);
+        var expZeroEdit = new SavedEdit(id, expZeroAdj.Capture(), null);
+        Assert.True(EditorAdjustmentRules.IsModified(allScope, expZeroEdit));
+        Assert.True(EditedPhotoPreviewKey.IsEdited(new PhotoEditState(id, expZeroEdit)));
+
+        // v5 serialization writes all 4 wavelet fields even when OFF; missing key on v5 still decodes OFF.
+        var v5Json = JsonNode.Parse(JsonSerializer.Serialize(v5DetailOff))!.AsObject();
+        var v5DenoiseObj = v5Json["Settings"]!["Denoise"]!.AsObject();
+        Assert.False(v5DenoiseObj["Enabled"]!.GetValue<bool>());
+        Assert.Equal(0.0, v5DenoiseObj["Luma"]!.GetValue<double>());
+        Assert.Equal(46.0, v5DenoiseObj["Chroma"]!.GetValue<double>());
+        Assert.Equal(50.0, v5DenoiseObj["Coarse"]!.GetValue<double>());
+        Assert.Equal(legacyOff, JsonSerializer.Deserialize<SavedEdit>(v5Json.ToJsonString())!.Settings.Restore().Denoise);
+        v5Json["Settings"]!.AsObject().Remove("Denoise");
+        Assert.Equal(legacyOff, JsonSerializer.Deserialize<SavedEdit>(v5Json.ToJsonString())!.Settings.Restore().Denoise);
+
+        // Reset (tool, detail group, all) on v5 restores (true, 0, 10, 0).
+        var resetDenoise = EditorAdjustmentRules.PrepareReset(denoiseTool, v5DetailOff);
+        Assert.Equal(EditorResetStatus.Ready, resetDenoise.Status);
+        Assert.Equal(expectedV5Raw, resetDenoise.Candidate!.Settings.Restore().Denoise);
+        var resetGroup = EditorAdjustmentRules.PrepareReset(detailGroup, v5DetailOff);
+        Assert.Equal(EditorResetStatus.Ready, resetGroup.Status);
+        Assert.Equal(expectedV5Raw, resetGroup.Candidate!.Settings.Restore().Denoise);
+        var resetAll = EditorAdjustmentRules.PrepareReset(allScope, v5DetailOff);
+        Assert.Equal(EditorResetStatus.Ready, resetAll.Status);
+        Assert.Equal(expectedV5Raw, resetAll.Candidate!.Settings.Restore().Denoise);
+        Assert.False(EditorAdjustmentRules.IsModified(allScope, resetAll.Candidate!));
+
+        // v4 -> v5 upgrade keeps existing OFF value; subsequent reset goes to v5 baseline; switching back to v4 uses legacyOff.
+        var upgradedAdj = rawDefaults.Clone();
+        upgradedAdj.Processing = ProcessingIdentity.V5;
+        Assert.Equal(legacyOff, upgradedAdj.Denoise);
+        var upgradedEdit = new SavedEdit(id, upgradedAdj.Capture(), null);
+        Assert.True(EditorAdjustmentRules.IsModified(denoiseTool, upgradedEdit));
+        var afterUpgradeReset = EditorAdjustmentRules.PrepareReset(denoiseTool, upgradedEdit);
+        Assert.Equal(EditorResetStatus.Ready, afterUpgradeReset.Status);
+        Assert.Equal(expectedV5Raw, afterUpgradeReset.Candidate!.Settings.Restore().Denoise);
+        var backToV4Adj = upgradedAdj.Clone();
+        backToV4Adj.Processing = ProcessingIdentity.V4;
+        Assert.False(EditorAdjustmentRules.IsModified(denoiseTool, new SavedEdit(id, backToV4Adj.Capture(), null)));
+
+        // Transfer: modified capture from v5 exposure-only RAW omits baseline wavelet; modified capture from v5 OFF RAW includes OFF.
+        var ctx = new AdjustmentTransferContext("new-raw", IsRaw: true);
+        var expOnlyAdj = v5RawDefaults.Clone();
+        expOnlyAdj.Set(Parameter.Exposure, 0.5);
+        var expPayload = AdjustmentTransfer.Capture(AdjustmentScope.Modified, new SavedEdit(id, expOnlyAdj.Capture(), null), ctx);
+        Assert.False(expPayload.Values.ContainsKey(AdjustmentField.WaveletDenoise));
+        var pastedExp = AdjustmentTransfer.Prepare(expPayload, untouchedV5, ctx);
+        Assert.Equal(expectedV5Raw, pastedExp.Settings.Restore().Denoise);
+
+        var offPayload = AdjustmentTransfer.Capture(AdjustmentScope.Modified, v5DetailOff, ctx);
+        Assert.True(offPayload.Values.ContainsKey(AdjustmentField.WaveletDenoise));
+        var pastedOff = AdjustmentTransfer.Prepare(offPayload, untouchedV5, ctx);
+        Assert.Equal(legacyOff, pastedOff.Settings.Restore().Denoise);
+    }
+
+    [Fact]
+    public void LightDenoiseDisplayPresetWireCustomAndSummary()
+    {
+        var light = DenoiseSettings.Light;
+        Assert.True(light.Enabled);
+        Assert.Equal(AdjustmentFieldSpec.SubFields.WaveletDenoise.NewRawDefaultLuma, light.Luma);
+        Assert.Equal(AdjustmentFieldSpec.SubFields.WaveletDenoise.NewRawDefaultChroma, light.Chroma);
+        Assert.Equal(AdjustmentFieldSpec.SubFields.WaveletDenoise.NewRawDefaultCoarse, light.Coarse);
+        Assert.Equal(0, light.DisplayPresetIndex);
+        Assert.Equal(2, light.Preset); // wire preset stays "custom" (index 2)
+
+        // Serialized edit record and transfer payload keep wire preset = "custom"; reopened still displays Light (0).
+        var id = new OriginalIdentity("light.arw", 1, 2, 3);
+        var adj = new Adjustments { Denoise = light };
+        var saved = new SavedEdit(id, adj.Capture(), null);
+        var reopened = JsonSerializer.Deserialize<SavedEdit>(JsonSerializer.Serialize(saved))!;
+        Assert.Equal(0, reopened.Settings.Restore().Denoise.DisplayPresetIndex);
+        Assert.Equal(2, reopened.Settings.Restore().Denoise.Preset);
+
+        var ctx = new AdjustmentTransferContext("light.arw", IsRaw: true);
+        var payload = AdjustmentTransfer.Capture(AdjustmentScope.Custom([AdjustmentField.WaveletDenoise]), saved, ctx);
+        Assert.Equal("custom", payload.Values[AdjustmentField.WaveletDenoise].GetProperty("preset").GetString());
+        var pasted = AdjustmentTransfer.Prepare(payload, new SavedEdit(id, new Adjustments().Capture(), null), ctx);
+        Assert.Equal(0, pasted.Settings.Restore().Denoise.DisplayPresetIndex);
+
+        var summary = new AdjustmentSummary(payload, System.Globalization.CultureInfo.GetCultureInfo("zh-Hans"), s => s);
+        var wavText = summary.ValueText(AdjustmentField.WaveletDenoise);
+        Assert.EndsWith("轻微", wavText);
+
+        // Adjusting any slider turns displayPreset into Custom (3); Detail (1) and Clean (2) remain unchanged.
+        Assert.Equal(3, (light with { Luma = 1 }).DisplayPresetIndex);
+        Assert.Equal(3, (light with { Chroma = 11 }).DisplayPresetIndex);
+        Assert.Equal(3, (light with { Coarse = 1 }).DisplayPresetIndex);
+        Assert.Equal(1, DenoiseSettings.Detail.DisplayPresetIndex);
+        Assert.Equal(0, DenoiseSettings.Detail.Preset);
+        Assert.Equal(2, DenoiseSettings.Clean.DisplayPresetIndex);
+        Assert.Equal(1, DenoiseSettings.Clean.Preset);
     }
 }

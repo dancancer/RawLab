@@ -145,7 +145,7 @@
     <string name="camera_input_profile_error_too_large">"相机配置文件过大（上限 128 MB）。"</string>
     <string name="camera_input_profile_error_triple_illuminant">"暂不支持三光源（DNG 1.6）相机配置文件。"</string>
     <string name="camera_input_profile_error_unsupported_illuminant">"相机配置文件包含不支持的标准光源。"</string>
-    <string name="camera_input_profile_error_unsupported_processing_version">"相机输入配置仅支持处理版本 v4。"</string>
+    <string name="camera_input_profile_error_unsupported_processing_version">"相机输入配置仅支持处理版本 v4 及以上。"</string>
     <string name="camera_input_profile_error_unsupported_source">"当前照片不支持相机输入配置（仅支持普通三色 RAW）。"</string>
     <string name="camera_input_profile_error_unsupported_stages">"相机配置文件包含暂不支持的处理阶段。"</string>
     <string name="camera_input_profile_error_validation_failed">"相机配置文件校验失败。"</string>
@@ -694,8 +694,11 @@
     <string name="processing_version_v2">"处理 v2"</string>
     <string name="processing_version_v3">"处理 v3"</string>
     <string name="processing_version_v4">"处理 v4"</string>
+    <string name="processing_version_v5">"处理 v5"</string>
     <string name="raw_detail_optimization">"RAW 细节优化"</string>
     <string name="raw_detail_optimization_description">"恢复镜头和传感器损失的细节，让焦内更清晰。"</string>
+    <string name="recipe_apply_from_original">"从原片套用"</string>
+    <string name="recipe_apply_from_original_hint">"把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方"</string>
     <string name="reference_choose_external_image">"选择外部参考图像"</string>
     <string name="reference_exit_view">"退出参考视图"</string>
     <string name="reference_external_with_name">"外部参考 · %1$s"</string>
@@ -911,6 +914,7 @@
     <string name="transfer_no_history">"暂无编辑历史。"</string>
     <string name="transfer_notice_ignored_post_rgb">"已忽略渲染后 RGB 降噪"</string>
     <string name="transfer_notice_ignored_raw_denoise">"已忽略旧版 RAW 降噪（FBDD）"</string>
+    <string name="transfer_notice_ignored_relative_wb">"已忽略非 RAW 相对白平衡"</string>
     <string name="transfer_notice_processing_version">"处理版本与来源不同，已沿用当前照片的处理版本"</string>
     <string name="transfer_paste">"粘贴调整"</string>
     <string name="transfer_preflight">"检查目标"</string>
@@ -971,6 +975,7 @@
     <string name="xmp_route_to_presets_button">"导入到我的预设…"</string>
     <string name="xmp_skipped_adaptive_proprietary">"自适应或专有 Adobe 参数无法映射，已忽略。"</string>
     <string name="xmp_skipped_camera_profile">"Adobe 相机配置文件依赖专有显影配置，RawLab 不映射。"</string>
+    <string name="xmp_skipped_conflicting_relative_wb">"同时包含 RAW 色温白平衡，已忽略相对白平衡增量。"</string>
     <string name="xmp_skipped_geometry_or_denoise">"裁切或透视等几何参数不随 XMP 预设迁移。"</string>
     <string name="xmp_skipped_incomplete_wb">"缺少完整色温信息，无法建立自定义白平衡。"</string>
     <string name="xmp_skipped_invalid_value">"参数值格式无效或超出支持范围，已忽略。"</string>

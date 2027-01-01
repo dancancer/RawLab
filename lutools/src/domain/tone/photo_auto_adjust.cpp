@@ -1,12 +1,15 @@
 #include "domain/tone/photo_auto_adjust.h"
 
+#include "domain/color/photo_color.h"
 #include "domain/color/photo_rendering.h"
 #include "domain/tone/photo_basic_controls_v3.h"
+#include "domain/tone/photo_display_v5_exposure.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <numeric>
 #include <vector>
 
@@ -90,7 +93,9 @@ struct Meter {
     float median = 0, p05 = 0, p95 = 0, p995 = 0;
     float weightedMedian = 0;
     float brightWarm = 0, brightTint = 0;  // 亮部的 log2(R/B) 与 log2(√(RB)/G)
+    float darkTint = 0, greenShare = 0;    // 暗部的 log2(√(RB)/G)；明显偏绿（多半是草木）的面积
     float bright = 0, dark = 0, nearWhite = 0, deep = 0;
+    float span = 0;  // P2 到 P98 的影调跨度，单位 EV
 };
 
 Meter measure(const Grid& grid, const AutoAdjustInput& input) {
@@ -102,6 +107,7 @@ Meter measure(const Grid& grid, const AutoAdjustInput& input) {
     m.p05 = quantile(light, .05);
     m.p95 = quantile(light, .95);
     m.p995 = quantile(light, .995);
+    m.span = std::log2(std::max(quantile(light, .98), 1e-6f) / std::max(quantile(light, .02), 1e-6f));
     std::vector<uint32_t> order(count);
     std::iota(order.begin(), order.end(), 0u);
     std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
@@ -123,7 +129,9 @@ Meter measure(const Grid& grid, const AutoAdjustInput& input) {
     }
     double warm = 0, tint = 0;
     size_t brightCount = 0;
-    const float brightFloor = quantile(light, .8);
+    const float brightFloor = quantile(light, .8), darkFloor = m.p05, darkCeiling = quantile(light, .4);
+    double darkTint = 0;
+    size_t darkCount = 0;
     for (size_t i = 0; i < count; ++i) {
         const RGB e = encode(grid.pixels[i], input);
         const float y = luminance(e);
@@ -139,11 +147,21 @@ Meter measure(const Grid& grid, const AutoAdjustInput& input) {
             tint += std::log2(std::sqrt(p.r * p.b) / p.g);
             ++brightCount;
         }
+        if (low > 0) {
+            const float pixelTint = float(std::log2(std::sqrt(double(p.r) * p.b) / p.g));  // 极暗处单精度相乘会变成 0
+            m.greenShare += pixelTint < -.15f;
+            if (light[i] > darkFloor && light[i] < darkCeiling) {
+                darkTint += pixelTint;
+                ++darkCount;
+            }
+        }
     }
     m.bright /= count;
     m.dark /= count;
     m.nearWhite /= count;
     m.deep /= count;
+    m.greenShare /= count;
+    if (darkCount * 50 >= count) m.darkTint = float(darkTint / darkCount);
     if (brightCount * 50 >= count) {
         m.brightWarm = float(warm / brightCount);
         m.brightTint = float(tint / brightCount);
@@ -157,11 +175,18 @@ struct Context {
     float dim = 0;        // 0 室外，1 夜晚或舞台
     float ambience = 0;   // 0 中性光，1 亮部带明显暖色或霞光
     float outdoor = 0;    // 0 室内或暗处，1 白天室外
+    float daylight = 0;   // 0 室内或傍晚，1 大晴天；现场越亮，照片也该越亮
+    float flat = 0;       // 1 薄雾或阴天的平光：白天室外，影调挤在很窄的一段里
     float certainty = 1;  // 场景亮度是否可靠
 };
 
 float relativeEv(float linear) {
     return std::log2(std::max(linear, 1e-6f) / kGray);
+}
+
+// 第 5 版 RAW 用按认可照片校准过的规则；其余版本和栅格图的结果保持不变。
+bool usesV5SceneRules(const AutoAdjustInput& input) {
+    return !input.displayReferred && usesBasicV5Controls(input.processingVersion);
 }
 
 Context makeContext(const Meter& m, const AutoAdjustInput& input) {
@@ -171,11 +196,22 @@ Context makeContext(const Meter& m, const AutoAdjustInput& input) {
     const bool known = input.sceneLuminanceOffsetEv.has_value();
     const float sceneLight = known ? std::log2(std::max(m.median, 1e-6f)) + *input.sceneLuminanceOffsetEv : 6.f;
     c.dim = known ? ramp(sceneLight, 4.5f, -1.f) : 0.f;
-    c.ambience = std::max(ramp(m.brightWarm, .4f, 1.1f), ramp(m.brightTint, .15f, .3f)) * ramp(sceneLight, 11.f, 8.5f);
+    // 亮处只偏洋红、不偏暖，在白天多半是相机的色偏或花，只有天光很弱时才算霞光。
+    const float tintWeight = usesV5SceneRules(input) ? ramp(sceneLight, 7.f, 4.f) : 1.f;
+    c.ambience = std::max(ramp(m.brightWarm, .4f, 1.1f), ramp(m.brightTint, .15f, .3f) * tintWeight) * ramp(sceneLight, 11.f, 8.5f);
+    c.daylight = known ? ramp(sceneLight, 4.f, 11.f) : .5f;
     c.outdoor = ramp(sceneLight, 6.f, 8.f);
+    // 草木多的画面影调也窄，但不是雾，不必提亮。
+    c.flat = c.outdoor * (1 - c.dim) * ramp(m.span, 4.f, 3.2f) * ramp(m.greenShare, .4f, .15f);
     c.certainty = !known ? .7f : input.sceneLuminanceExact ? 1.f : .85f;
     switch (input.scene) {
-        case AutoAdjustScene::Night:
+        case AutoAdjustScene::Night: {
+            // 严重欠曝的白天照片常被认成夜景；现场量出来是白天的亮度时，以量到的为准。
+            const float night = known && usesV5SceneRules(input) ? ramp(sceneLight, 8.f, 6.f) : 1.f;
+            c.dim = std::max(c.dim, night);
+            c.certainty = std::max(c.certainty, night);
+            break;
+        }
         case AutoAdjustScene::Stage: c.dim = 1; c.certainty = 1; break;
         case AutoAdjustScene::Sunset: c.ambience = 1; break;
         case AutoAdjustScene::Silhouette: c.ambience = std::max(c.ambience, .8f); break;
@@ -192,6 +228,20 @@ struct Exposure {
     const char* reason = "整体亮度合适，保持不变";
 };
 
+// 主体该到的亮度随现场亮度走，亮部余量是上限；夜里相机给出的亮度就是现场的样子，不提。
+// 阴影占满画面、只有小块受光时，亮处已经到顶也要提一点，让出的亮部由高光找回。
+float subjectLiftV5(const Context& c) {
+    const float target = -.6f + 1.5f * c.daylight;
+    const float room = std::max(3.8f - c.top, .6f * c.outdoor * ramp(c.key, -1.1f, -1.9f));
+    const float lift = std::min(.6f * std::max(0.f, target - c.key), std::max(0.f, room));
+    return std::min(lift, 2.5f) * (1 - c.dim);
+}
+
+// 平光画面没有真正的亮部，主体不暗也显得灰，改看最亮处离白还有多远。
+float flatLiftV5(const Context& c) {
+    return std::min(.7f * std::max(0.f, 3.2f - c.top), 1.8f) * c.flat;
+}
+
 // 只处理明显偏暗或偏亮的画面，并且只走一部分：剩下的差距多半是拍摄意图。
 Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
     Exposure out;
@@ -203,7 +253,17 @@ Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
     const float fromTop = .6f * std::max(0.f, topGap) * (1 - .45f * c.dim);
     float up = std::min(std::max(fromKey, fromTop), 1.6f + (.45f - 1.6f) * c.dim);
     up = std::min(up, std::max(.35f, brightLimit - c.top)) * (1 - .5f * c.ambience);
-    if (scene == AutoAdjustScene::Snow || scene == AutoAdjustScene::HighKey) up = 0;
+    bool flatLight = false;
+    if (usesV5SceneRules(input)) {
+        const float subject = subjectLiftV5(c), flat = flatLiftV5(c);
+        flatLight = flat > subject;
+        const float dimLift = scene == AutoAdjustScene::Night ? std::min(up, .45f) * ramp(c.top, 3.f, 1.5f) * c.dim : 0.f;
+        up = std::max(std::max(subject, flat) * (1 - .5f * c.ambience), dimLift);
+    }
+    if (scene == AutoAdjustScene::Snow || scene == AutoAdjustScene::HighKey) {
+        // 白的东西本来就亮，不能照主体去提；但最亮处离白还远时是曝光不足，提到接近白为止。
+        up = usesV5SceneRules(input) ? std::min(up, std::max(0.f, 3.4f - c.top)) : 0.f;
+    }
     if (scene == AutoAdjustScene::Silhouette) up = std::min(up, .15f);
     if (scene == AutoAdjustScene::LowKey) up = std::min(up, .3f);
 
@@ -211,6 +271,7 @@ Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
     float down = .6f * std::max(0.f, c.key - .6f) * ramp(c.top, whiteTop - .5f, whiteTop + .5f);
     down = std::min({down, std::max(0.f, c.top - whiteTop), 2.f});
     if (scene == AutoAdjustScene::Snow || scene == AutoAdjustScene::HighKey) down *= .4f;
+    if (input.cameraReferenced) down = 0;
 
     // 栅格图已经过相机或他人调色，动得更少。
     const float trust = (input.displayReferred ? .6f : 1.f) * std::min(1.f, c.certainty + .1f);
@@ -221,6 +282,9 @@ Exposure solveExposure(const Context& c, const AutoAdjustInput& input) {
         if (c.dim > .5f) {
             out.code = "dim_scene_lift";
             out.reason = "暗光场景，只小幅提亮，保留夜晚气氛";
+        } else if (flatLight) {
+            out.code = "flat_light";
+            out.reason = "薄雾或阴天的平光，最亮处离白还远，提亮去掉灰闷";
         } else if (fromTop > fromKey) {
             out.code = "no_bright_tones";
             out.reason = "画面里没有真正的亮部，判断为曝光不足";
@@ -326,7 +390,7 @@ bool solveWhiteBalance(const Grid& grid, const Context& c, const AutoAdjustInput
     // 白天室外大片偏蓝多半是天空、远山和水面，不是相机判错了白平衡。
     confidence *= 1 - ramp(shift, 60.f, 150.f) * c.outdoor;
     const bool colouredLight = input.scene == AutoAdjustScene::Stage || input.scene == AutoAdjustScene::Sunset ||
-        input.scene == AutoAdjustScene::Night;
+        (input.scene == AutoAdjustScene::Night && c.dim > .5f);
     if (mired < 0) {
         mired *= .3f * (1 - c.ambience) * (1 - c.dim);
     } else {
@@ -346,6 +410,37 @@ bool solveWhiteBalance(const Grid& grid, const Context& c, const AutoAdjustInput
     note = {"white_balance", confidence, mired > 0 ? "cool_cast" : mired < 0 ? "warm_cast" : "green_cast",
         mired > 0 ? "中性区域明显偏冷，部分校正" : mired < 0 ? "中性区域明显偏暖，只校正一小部分" : "中性区域偏绿或偏洋红，部分校正"};
     return true;
+}
+
+// 相机的偏色在灰处、亮处、暗处都看得到；只有一处偏洋红多半是花或反光，大片草木会骗过灰处估计，都不算。
+RawWhiteBalanceClues rawWhiteBalanceClues(const Grid& grid, const Meter& m, const Context& c, const AutoAdjustInput& input) {
+    RawWhiteBalanceClues clues;
+    if (!usesV5SceneRules(input) || !input.sceneLuminanceOffsetEv) return clues;
+    const float sceneLight = std::log2(std::max(m.median, 1e-6f)) + *input.sceneLuminanceOffsetEv;
+    const bool stage = input.scene == AutoAdjustScene::Stage;
+    Illuminant light;
+    float gray = 0;
+    if (estimateIlluminant(grid.pixels, false, light)) {
+        gray = std::log2(std::sqrt(light.color.r * light.color.b) / light.color.g);
+        clues.gray = light.color;
+        if (!stage && input.scene != AutoAdjustScene::Sunset) clues.indoor = ramp(sceneLight, 6.f, 5.f) * ramp(light.grayShare, .05f, .15f);
+    }
+    std::array<float, 3> seen{ramp(gray, .02f, .08f), ramp(m.brightTint, .02f, .08f), ramp(m.darkTint, .02f, .08f)};
+    std::sort(seen.begin(), seen.end());
+    const float leafless = ramp(m.greenShare, .45f, .3f);
+    const float outdoor = ramp(sceneLight, 4.f, 6.f) * (1 - c.dim) * leafless * ramp(c.ambience, .8f, .3f);
+    clues.magentaCast = outdoor * seen[1] * ramp(m.brightTint - gray, .25f, .12f);
+    clues.daylight = outdoor * ramp(sceneLight, 5.f, 7.f);
+    // 亮处带霞光或指明是日落时要留住暖色；雪地和大片白色也有这么亮，但可能在背阴处；剪影的背景多半是晚霞。
+    const bool silhouette = input.scene == AutoAdjustScene::Silhouette;
+    const bool whiteOnPurpose = input.scene == AutoAdjustScene::Snow || input.scene == AutoAdjustScene::HighKey;
+    if (!whiteOnPurpose && !silhouette) clues.sunlight = ramp(sceneLight, 10.f, 11.3f) * (1 - c.dim) * (1 - c.ambience);
+    clues.flat = ramp(m.span, 4.6f, 3.4f);
+    if (!stage) {
+        clues.skylight = ramp(sceneLight, 10.5f, 9.f) * ramp(m.brightTint, .05f, .12f) * ramp(m.darkTint, 0.f, .05f) * leafless;
+        if (input.scene != AutoAdjustScene::Sunset && !silhouette) clues.streetLamp = c.dim * ramp(m.brightWarm, .6f, 1.2f);
+    }
+    return clues;
 }
 
 // fn 随参数单调下降；返回使 fn(a) <= 0 的最小 a（0..high）。
@@ -384,17 +479,34 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     AutoAdjustReport& r) {
     const size_t count = grid.pixels.size();
     const float scale = std::exp2(r.exposureEv);
+    const bool useDisplayV5 = input.displayReferred && usesBasicV5Controls(input.processingVersion);
+    DisplayV5ExposureWbParams dv5Params{};
+    if (useDisplayV5) {
+        double tempK = kDisplayV5RelativeWbZeroKelvin, tint = 0.0;
+        if (gain.r != 1.f || gain.g != 1.f || gain.b != 1.f) {
+            const RGB rawNeutral(1.f / gain.r, 1.f, 1.f / gain.b);
+            const float nScale = 0.25f / std::max({rawNeutral.r, rawNeutral.g, rawNeutral.b, 1e-6f});
+            solveDisplayV5RelativeWb(RGB(rawNeutral.r * nScale, rawNeutral.g * nScale, rawNeutral.b * nScale), tempK, tint);
+        }
+        dv5Params = makeDisplayV5ExposureWbParams(true, input.processingVersion, true,
+            static_cast<float>(tempK), static_cast<float>(tint), r.exposureEv, 1.0f, RGB(1.f, 1.f, 1.f));
+    }
     std::vector<RGB> linear(count);
     std::vector<uint8_t> recoverable(count);
     for (size_t i = 0; i < count; ++i) {
         const auto& p = grid.pixels[i];
         recoverable[i] = !input.displayReferred || std::max({p.r, p.g, p.b}) < .98f;
-        linear[i] = RGB(p.r * gain.r * scale, p.g * gain.g * scale, p.b * gain.b * scale);
+        linear[i] = useDisplayV5
+            ? applyDisplayV5ExposureWb(p, dv5Params)
+            : RGB(p.r * gain.r * scale, p.g * gain.g * scale, p.b * gain.b * scale);
     }
-    const auto field = buildBasicToneV3Field(linear.data(), grid.width, grid.height);
+    const auto field = buildBasicToneV3Field(linear.data(), grid.width, grid.height,
+        0, 0, basicToneFieldVarianceEps(input.processingVersion),
+        basicToneV5UnrollsDisplayShoulder(input.processingVersion, !input.displayReferred));
     std::vector<RGB> encoded(count);
     const auto render = [&](float highlights, float shadows) {
-        const auto tone = BasicToneV3Prepared::make(grid.width, grid.height, BasicToneV3{highlights, shadows}, &field);
+        const auto tone = BasicToneV3Prepared::make(grid.width, grid.height, BasicToneV3{highlights, shadows},
+            &field, {}, input.processingVersion, !input.displayReferred);
         for (int y = 0; y < grid.height; ++y) {
             const auto row = tone.active ? tone.prepareRow(y) : BasicToneV3Prepared::RowState{};
             for (int x = 0; x < grid.width; ++x) {
@@ -408,10 +520,22 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     const float pull = smallestSatisfying([&](float amount) {
         render(-amount, shadows);
         size_t white = 0;
-        for (size_t i = 0; i < count; ++i) white += recoverable[i] && luminance(encoded[i]) >= .95f;
-        return float(double(white) / count) - .02f;
+        for (size_t i = 0; i < count; ++i) white += recoverable[i] && luminance(encoded[i]) >= kAutoNearWhiteSrgb;
+        return float(double(white) / count) - kAutoNearWhiteMaxFraction;
     }, input.displayReferred ? .25f : .4f);
-    const float highlights = -roundTone(pull, .05f);
+    float highlights = -roundTone(pull, .05f);
+    const bool nearWhite = highlights < 0;
+    if (usesV5SceneRules(input)) {
+        // 白天亮部接近白时先压高光，云和雪才有层次；灯光和夜景的亮处本来就该亮。
+        const float outdoor = c.outdoor * (1 - c.dim), top = c.top + r.exposureEv;
+        // 天空占满画面又很亮时会泛白。不降曝光，靠多压高光、多加对比度找回层次。
+        const bool whiteOnPurpose = input.scene == AutoAdjustScene::Snow || input.scene == AutoAdjustScene::HighKey;
+        const float paleSky = whiteOnPurpose ? 0.f : outdoor * ramp(c.key + r.exposureEv, 1.2f, 2.4f) * ramp(top, 3.f, 3.8f);
+        highlights = std::min(highlights, -roundTone(.45f * outdoor * ramp(top, 2.f, 3.6f) + .35f * paleSky, .05f));
+        r.contrast = roundTone(.08f * outdoor + .17f * paleSky, .04f);
+        if (r.contrast > 0) r.notes.push_back({"contrast", .5f, paleSky > .3f ? "pale_sky" : "daylight_contrast",
+            paleSky > .3f ? "天空很亮、层次发白，加一些对比度" : "白天室外，略加对比度"});
+    }
     render(highlights, shadows);
     std::vector<float> tones(count);
     for (size_t i = 0; i < count; ++i) tones[i] = luminance(encoded[i]);
@@ -423,7 +547,8 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     // 用户指明是逆光时，不能再因为画面统计不像逆光就说没把握。
     const float backlit = std::max(ramp(m.dark, .2f, .5f) * c.certainty, input.scene == AutoAdjustScene::Backlit ? .6f : 0.f);
     if (shadows > 0) r.notes.push_back({"shadows", backlit, "backlit_shadows", "亮部充足但大片暗部发黑，适度提亮阴影"});
-    if (highlights < 0) r.notes.push_back({"highlights", .8f, "bright_areas", "接近纯白的面积较大，压一点高光保住层次"});
+    if (highlights < 0) r.notes.push_back({"highlights", .8f, nearWhite ? "bright_areas" : "daylight_highlights",
+        nearWhite ? "接近纯白的面积较大，压一点高光保住层次" : "白天亮部离白不远，先压一点高光，留住云和天空的层次"});
 
     // 黑场只处理发灰的画面；白场只在没有真正亮部、又不是气氛画面时略提。
     const float lifted = std::max(0.f, darkest - .06f);
@@ -443,7 +568,15 @@ void solveTone(const Grid& grid, const Meter& m, const Context& c, const RGB& ga
     }
     // 几乎无色的画面多半本来就没有颜色（雪、雾、黑白），不补。
     const float mean = mid ? float(saturation / mid) : 0.f;
-    r.vibrance = roundTone(std::clamp(1.2f * (.16f - mean), 0.f, .15f) * ramp(mean, .03f, .07f) * mood, .04f);
+    const bool v5 = usesBasicV5Controls(input.processingVersion);
+    const float vibSlope = v5 ? 2.0f : 1.2f;
+    const float vibMax = v5 ? .25f : .15f;
+    r.vibrance = roundTone(std::clamp(vibSlope * (.16f - mean), 0.f, vibMax) * ramp(mean, .03f, .07f) * mood, .04f);
+    if (usesV5SceneRules(input)) {
+        // 相机起点普遍偏淡，白天补到看着自然为止；已经鲜艳的和几乎无色的不加，暗光只加一点。
+        const float base = .2f * ramp(mean, .03f, .07f) * ramp(mean, .6f, .3f) * (1 - .7f * c.dim) * (1 - .5f * c.ambience);
+        r.vibrance = std::max(r.vibrance, roundTone(base, .04f));
+    }
     if (r.vibrance > 0) r.notes.push_back({"vibrance", .6f, "muted_colour", "整体颜色偏淡，补一点自然饱和度"});
 }
 
@@ -480,8 +613,60 @@ bool estimateAutoAdjust(const AutoAdjustInput& input, AutoAdjustEstimate& out) {
             out.neutral = RGB(1 / gain.r, 1, 1 / gain.b);
         }
         r.notes.push_back(note);
+        out.rawWhiteBalance = rawWhiteBalanceClues(grid, m, c, input);
     }
     solveTone(grid, m, c, gain, input, r);
+    return true;
+}
+
+bool refineRawWhiteBalance(AutoAdjustEstimate& estimate, const RawWhiteBalanceReading& reading,
+    double& temperature, double& tint) {
+    // 认可照片里日光大多落在这几个值附近；相机把天光校成中性时，留住一部分冷色和霞光。
+    constexpr float kDaylightMired = 1e6f / 5200, kSunlightMired = 1e6f / 5500, kSkylightMired = 1e6f / 5600;
+    constexpr float kLampMired = 1e6f / 3400, kSkylightTint = 9;
+    const auto& clues = estimate.rawWhiteBalance;
+    if (!(temperature > 0) || !(reading.asShotTemperature > 0)) return false;
+    const float asShot = float(reading.asShotTemperature);
+    const float skylight = clues.skylight * ramp(asShot, 5900.f, 6400.f);
+    const float cast = clues.magentaCast * (1 - skylight) * ramp(float(reading.asShotTint), 8.f, 14.f);
+    const float daylight = clues.daylight * (1 - skylight);
+    float mired = 1e6f / float(temperature), green = float(tint);
+
+    // 薄雾和偏冷的光本来就带一点洋红，全校掉天空会发青。
+    const float cleanTint = -2 + 6 * std::max(clues.flat, .7f * ramp(asShot, 5050.f, 5350.f));
+    green += (std::min(green, cleanTint) - green) * cast;
+    const float gap = kDaylightMired - mired;
+    // 色温给低了画面发冷，往日光靠；低很多的是灯光，不动。给高了可能真是阴影，只有同时带色偏才往回收一点。
+    mired += gap * (gap < 0 ? .6f * daylight * ramp(mired, 250.f, 232.f) : .3f * cast);
+    mired += std::max(0.f, kSunlightMired - mired) * .85f * clues.sunlight * (1 - skylight);
+
+    float lamp = 0;
+    if (reading.grayTemperature > 0) {
+        // 荧光灯的绿不是气氛，灰处看得到就校掉；暖光是气氛，只在相机没当成灯光时收一半多。
+        const float indoor = clues.indoor * (1 - skylight);
+        const float extraGreen = ramp(float(reading.grayTint - reading.asShotTint), 6.f, 16.f) * .9f * indoor;
+        const float warm = ramp(asShot, 4350.f, 4650.f) * .6f * indoor;
+        const float warmGap = 1e6f / float(reading.grayTemperature) - mired;
+        const float warmer = std::clamp(warmGap, 0.f, 45.f) * warm;
+        const float toGray = float(reading.grayTint) - green;
+        green += toGray > 0 ? toGray * extraGreen : std::max(toGray, -10.f) * ramp(warmGap, 0.f, 10.f) * warm;
+        mired += warmer;
+        lamp = std::max(extraGreen, warmer / 15);
+    }
+    const float street = clues.streetLamp * (1 - skylight);
+    mired += std::max(0.f, kLampMired - mired) * .75f * street;
+    mired += (kSkylightMired - mired) * skylight;
+    green += (kSkylightTint - green) * skylight;
+    if (std::abs(mired - 1e6f / float(temperature)) < 2.f && std::abs(green - float(tint)) < 1.f) return false;
+    temperature = 1e6f / mired;
+    tint = green;
+    for (auto& note : estimate.report.notes) {
+        if (std::strcmp(note.field, "white_balance")) continue;
+        note = skylight > .5f ? AutoAdjustNote{"white_balance", .7f * skylight, "skylight_kept", "清晨或傍晚的天光，留住一部分冷色和霞光"}
+            : cast > .3f ? AutoAdjustNote{"white_balance", .9f * cast, "magenta_cast", "日光下整体偏洋红，校掉"}
+            : lamp > .3f || street > .3f ? AutoAdjustNote{"white_balance", .6f, "lamp_cast", "灯光偏色明显，校掉一部分"}
+            : AutoAdjustNote{"white_balance", .7f, "daylight_warmth", "白天室外，色温往日光靠"};
+    }
     return true;
 }
 

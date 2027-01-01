@@ -20,7 +20,7 @@ using Json = nlohmann::json;
 inline constexpr uint32_t kRbj3Magic = 0x52424a33u;
 inline constexpr int kMaxJsonJobVersion = 3;
 inline constexpr int kMaxPropertiesJournalVersion = 4;
-inline constexpr int kCurrentProcessingVersion = 4;
+inline constexpr int kCurrentProcessingVersion = 5;
 
 enum class BatchJournalErrorKind {
     InvalidArgument,

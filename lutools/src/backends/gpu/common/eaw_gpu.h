@@ -76,6 +76,8 @@ public:
     virtual ~EawDevice() = default;
     virtual std::unique_ptr<FilterContext> activate() = 0;
     virtual size_t maxBufferFloats() const = 0;
+    virtual size_t maxSingleUploadBytes() const { return 64ULL * 1024 * 1024; }
+    virtual bool checkFiniteBuffer(FilterBuffer&, size_t, bool& outFinite) { outFinite = false; return false; }
     virtual void trimPool() {}
     virtual void releaseIdleBuffers() {}
     virtual bool deviceLost() const { return false; }
@@ -157,7 +159,8 @@ bool gpuEawAnalyze(
     const EawGpuPatch* patches, int patchCount,
     const float guideSigma[3],
     EawPatchSigmaFn patchSigmaFn,
-    EawGpuAnalysis& analysis);
+    EawGpuAnalysis& analysis,
+    int analyzeDepth = 6);
 
 bool gpuEawFilter(
     const float* rgb, int width, int height,
@@ -175,7 +178,8 @@ bool runEawAnalyzeDevice(
     const EawGpuPatch* patches, int patchCount,
     const float guideSigma[3],
     EawPatchSigmaFn patchSigmaFn,
-    EawGpuAnalysis& analysis);
+    EawGpuAnalysis& analysis,
+    int analyzeDepth = 6);
 
 bool runEawFilterDevice(
     EawDevice& dev,

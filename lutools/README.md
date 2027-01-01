@@ -7,8 +7,8 @@ Cross-platform C++17 RAW/raster processing core, C ABI libraries (`sony2fuji_cor
 - **核心文档 / Specifications**:
   - [`docs/color-contract.md`](docs/color-contract.md) — SDR 去马赛克、捕获锐化、OkLCh 色域映射、Rendered DNG、GPU 降噪契约
   - [`docs/hdr-color-contract.md`](docs/hdr-color-contract.md) — HDR 双平面与 `rawlab_hdr` (`1..10`) 契约
-  - [`docs/edit-json.md`](docs/edit-json.md) — 编辑配方 Schema (`1..28`)、`CanonicalEditState` 与 `RFB1` TLV 线协议
-  - [`docs/processing-version.md`](docs/processing-version.md) — SDR 处理版本 (`1..4`) 兼容性参考
+  - [`docs/edit-json.md`](docs/edit-json.md) — 编辑配方 Schema (`1..29`)、`CanonicalEditState` 与 `RFB1` TLV 线协议
+  - [`docs/processing-version.md`](docs/processing-version.md) — SDR 处理版本 (`1..5`) 兼容性参考
   - [`docs/camera-input-profile.md`](docs/camera-input-profile.md) — WP4 场景线性 `.dcp` 与内嵌 DNG 输入配置文件契约
   - [`docs/processing-concurrency.md`](docs/processing-concurrency.md) — 会话锁、CPU 线程池、协作式取消与缓存同步
   - [`docs/x3f-rendering.md`](docs/x3f-rendering.md) — Sigma X3F `normal-v1` / `legacy` 渲染契约
@@ -25,7 +25,7 @@ Cross-platform C++17 RAW/raster processing core, C ABI libraries (`sony2fuji_cor
 | 2 | [`src/platform/`](src/platform/) | 文件锁、主机物理内存准入 (`host_memory_budget`, `sdr_memory_admission`)、UTF-8 NFC 路径规范化 |
 | 3 | [`src/codecs/`](src/codecs/) | `raw/`（LibRaw、双去马赛克、`capture_sharpening`、`rendered_dng`、`x3f_processor`）、`hdr/`（Ultra HDR JPEG、Gain-map HEIF、Apple/Portable HDR I/O）、`raster/`（JPEG/PNG/16-bit TIFF/ICC） |
 | 4 | [`src/domain/`](src/domain/) | 纯域数学：`color/`（DCP、LUT、OkLCh、HSL Probe、Scopes）、`tone/`、`geometry/`、`effects/`、`hdr/`、`gpu_plan/`、`recipe/`（Schema 解析与 `RFB1` TLV）、`store/`（SQLite 持久化） |
-| 5 | [`src/backends/`](src/backends/) | `cpu_hwy/`（Highway SIMD）、`gpu/{common,metal,gles,d3d11}/`（GPU 着色与条带调度）、`ai/`（Core ML / DirectML `DualDn` 与 `Restormer` 硬件 AI 降噪） |
+| 5 | [`src/backends/`](src/backends/) | `cpu_hwy/`（Highway SIMD）、`gpu/{common,metal,gles,d3d11}/`（GPU 着色与条带调度）、`ai/`（Core ML / DirectML / Linux GPU `Ansel`、`DualDn` 与 `NAFNet` 硬件 AI 降噪） |
 | Plugin | [`src/analog/`](src/analog/) | 胶片乳剂与光学柔光引擎（`RAWLAB_ANALOG_LINKED=1` 静态编入核心） |
 | 6 | [`src/pipeline/`](src/pipeline/) | `sdr/`、`hdr/`、`tether/` 会话级渲染状态与管线编排 |
 | 7 | [`src/ffi/`](src/ffi/) | 对外稳定 C ABI 实现（[`sony2fuji_c.h`](include/sony2fuji/ffi/sony2fuji_c.h)、[`sony2fuji_hdr.h`](include/sony2fuji/ffi/sony2fuji_hdr.h)） |
@@ -55,7 +55,7 @@ ctest --test-dir lutools/build --output-on-failure
 
 | 关键 CMake 选项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `SONY2FUJI_ENABLE_GPU` | `ON` | 启用 Metal (Apple) / D3D11 (Windows) / OpenGL ES (Android) GPU 加速 |
+| `SONY2FUJI_ENABLE_GPU` | `ON` | 启用 Metal (Apple) / D3D11 (Windows) / OpenGL ES (Android / Linux) GPU 加速 |
 | `SONY2FUJI_ENABLE_X3F` | macOS `ON`，其余 `OFF` | 链接固定版本 `x3fuse-core` Rust 桥接库（交叉编译需显式提供 `RAWLAB_X3F_RUST_TARGET`） |
 | `SONY2FUJI_ENABLE_AI_DENOISE` | `OFF` | 启用硬件 GPU AI 降噪（Desktop 端需配套 `ONNXRUNTIME_ROOT` / DirectML / Core ML） |
 | `SONY2FUJI_REQUIRE_EMBEDDED_METAL` | `OFF` | 若缺少预编译 Metal `.metallib` 则使构建失败（Release 打包设为 `ON`） |
@@ -87,6 +87,7 @@ sony2fuji input.ARW -l lutools/examples/lut-contracts/identity.cube -o output.dn
 ```bash
 sony2fuji --recipe edit.json --print-recipe --json
 sony2fuji --recipe edit.json --json
+sony2fuji --recipe edit.json --ai-denoise quality --ai-strength 0.75 --json
 sony2fuji --recipe edit.json --preview preview.png --long-edge 1600 --json
 sony2fuji --recipe edit.json --analyze --sample 0.5,0.5,center --json
 sony2fuji --input photo.ARW --analyze --json
@@ -105,6 +106,7 @@ sony2fuji --list-dng-profiles photo.dng --json
 - `result.edits` 可直接作为配方的 `edits`；`result.recipe` 是完整起点配方，补上 `output` 即可渲染或导出（配方里 `highlights` 正值为压暗）。
 - `result.notes` 逐项给出 `field`、`confidence`、`reason_code` 和中文理由；`result.changed` 为 `false` 表示照片保持原样。
 - `--scene` 可选 `auto`、`night`、`sunset`、`silhouette`、`snow`、`stage`、`high_key`、`low_key`、`backlit`；不给提示时自行判断。
+- `--ai-denoise <quality|fast>`（配套 `--ai-strength <0..1>`、`--ai-model-dir` / `RAWLAB_AI_MODEL_DIR`、`--ai-cache-dir`）仅在硬件 GPU 上运行 SDR RAW 配方（`--recipe`、`--preview`、`--analyze`、`--worker`），无可用 GPU 或模型时明确报错，不静默回退 CPU。
 - 普通 X3F 不估白平衡；拿不准有没有偏色时返回 `white_balance_uncertain`，不校正；HDR 图像返回 `unsupported`。
 
 ---

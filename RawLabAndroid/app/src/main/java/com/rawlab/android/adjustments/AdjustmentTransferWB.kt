@@ -22,7 +22,7 @@ internal object AdjustmentTransferWB {
     }
     private fun render(settings: EditSettings, context: AdjustmentTransferContext): Resolved {
         val effective = settings.effectiveFor(if (context.isRaw) PhotoInputKind.RAW else PhotoInputKind.RASTER)
-        val calibration = if (context.isRaw && effective.recipeID != null && (effective.customWb || effective.tint * effective.strength != 0f)) {
+        val calibration = if (context.isRaw && effective.isLegacyMasterRecipe && (effective.customWb || effective.tint * effective.strength != 0f)) {
             camera(context)
         } else null
         val values = settings.resetRenderValues(
@@ -49,7 +49,7 @@ internal object AdjustmentTransferWB {
     private fun applyResolved(desired: Resolved, original: EditSettings, context: AdjustmentTransferContext): EditSettings {
         if (desired.camera) return original.copy(customWb = false, temperature = 6500f, tint = 0f)
         var result = original.copy(customWb = true, temperature = desired.temperature)
-        if (result.recipeID == null) {
+        if (!result.isLegacyMasterRecipe) {
             result = result.copy(tint = desired.tint)
             representable(render(result, context) == desired)
             return result
@@ -71,16 +71,36 @@ internal object AdjustmentTransferWB {
 
     fun apply(payload: AdjustmentPayload, target: EditSettings, original: EditSettings,
         context: AdjustmentTransferContext, fullRecipe: Boolean, contextChanged: Boolean): EditSettings {
+        val srcLegacyRecipe = payload.source.recipe != null && !payload.source.recipe.stacksBase
         val selected = payload.fields.intersect(AdjustmentField.WHITE_BALANCE).toMutableSet()
-        if (!payload.source.isRaw && context.isRaw && (payload.source.recipe == null || AdjustmentField.TINT !in selected)) {
-            selected.clear()
+        if (!payload.source.isRaw && context.isRaw) {
+            val wbMode = payload[AdjustmentField.WHITE_BALANCE_MODE]?.text
+            val relTemp = payload[AdjustmentField.TEMPERATURE]?.number
+            val relTint = payload[AdjustmentField.TINT]?.number
+            if (wbMode == "relative" || relTemp != null) {
+                if (kotlin.math.abs((relTemp ?: 6500.0) - 6500.0) > 1e-6 || kotlin.math.abs(relTint ?: 0.0) > 1e-6) {
+                    context.onTransferNotice?.invoke(AdjustmentTransferNotice.IGNORED_RELATIVE_WHITE_BALANCE)
+                }
+                selected.clear()
+            } else if (!srcLegacyRecipe || AdjustmentField.TINT !in selected) {
+                selected.clear()
+            }
         }
         var result = original
         if (selected.isEmpty()) {
-            if (context.isRaw && contextChanged && render(result, context) != render(target, context)) {
+            if (target.isLegacyMasterRecipe && result.hasActiveRecipeOverlay) {
+                return if (context.isRaw && target.customWb) {
+                    result.copy(customWb = true, temperature = target.temperature, tint = 0f)
+                } else {
+                    result.copy(customWb = false, temperature = 6500f, tint = 0f)
+                }
+            }
+            if (context.isRaw && contextChanged && (target.isLegacyMasterRecipe || result.isLegacyMasterRecipe) &&
+                render(result, context) != render(target, context)
+            ) {
                 val desired = render(target, context)
                 result = applyResolved(desired, result, context)
-                if (!target.customWb && result.recipeID != null) {
+                if (!target.customWb && result.isLegacyMasterRecipe) {
                     val camera = result.copy(customWb = false, temperature = target.temperature)
                     if (render(camera, context) == desired) result = camera
                 }
@@ -99,7 +119,7 @@ internal object AdjustmentTransferWB {
             val neutral = selected.all { field -> when (field) {
                 AdjustmentField.WHITE_BALANCE_MODE -> payload[field]?.text == "camera"
                 AdjustmentField.TEMPERATURE -> payload[field] == AdjustmentValue.Null
-                AdjustmentField.TINT -> if (payload.source.recipe == null) payload[field] == AdjustmentValue.Null
+                AdjustmentField.TINT -> if (!srcLegacyRecipe) payload[field] == AdjustmentValue.Null
                     else payload[field]?.number == 0.0 || defaultRecipeTint
                 else -> false
             } }
@@ -124,7 +144,7 @@ internal object AdjustmentTransferWB {
             }
             val cameraMode = mode == "camera" || mode == "none" && payload.source.recipe != null
             val desired = resolved(cameraMode, temperature!!.number, tint!!.number ?: 0.0,
-                payload.source.recipe != null || mode == "camera", payload.source.recipe, context)
+                srcLegacyRecipe || (mode == "camera" && srcLegacyRecipe), payload.source.recipe, context)
             if (fullRecipe) {
                 result = result.copy(customWb = mode == "temperature", temperature = temperature.number?.toFloat() ?: 6500f,
                     tint = tint.number?.toFloat() ?: 0f)
@@ -152,40 +172,40 @@ internal object AdjustmentTransferWB {
         val cameraMode = mode?.let { it != "temperature" } ?: !target.customWb
         if (temperature != null && if (cameraMode) temperature != AdjustmentValue.Null else temperature.number == null)
             throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "select white balance mode with temperature")
-        if (tint != null && if (cameraMode) tint.number != null && payload.source.recipe == null else tint == AdjustmentValue.Null)
+        if (tint != null && if (cameraMode) tint.number != null && !srcLegacyRecipe else tint == AdjustmentValue.Null)
             throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "select white balance mode with tint")
         val previous = render(target, context)
         val desired: Resolved
         if (cameraMode) {
             val offset = when {
-                tint != null -> (tint.number?.toFloat() ?: 0f).canonicalZero() * (payload.source.recipe?.strength?.toFloat()?.canonicalZero() ?: 1f)
-                target.recipeID != null -> target.tint * target.recipeScale
+                tint != null -> if (srcLegacyRecipe) (tint.number?.toFloat() ?: 0f).canonicalZero() * payload.source.recipe!!.strength.toFloat().canonicalZero() else 0f
+                target.isLegacyMasterRecipe -> target.tint * target.recipeScale
                 !target.customWb -> 0f
                 else -> previous.tint - camera(context).tint
             }
             if (temperature == null && target.customWb) representable(previous.temperature == camera(context).temperature, "unselected white balance temperature")
             desired = if (offset == 0f) Resolved(true) else {
                 val calibration = camera(context)
-                val finalTint = if (tint == null && target.recipeID == null && target.customWb) previous.tint else calibration.tint + offset
+                val finalTint = if (tint == null && !target.isLegacyMasterRecipe && target.customWb) previous.tint else calibration.tint + offset
                 representable(finalTint in -150f..150f, AdjustmentField.TINT.id)
                 Resolved(false, calibration.temperature, finalTint)
             }
-            if (result.recipeID == null && offset != 0f && mode == null && !contextChanged)
+            if (!result.isLegacyMasterRecipe && offset != 0f && mode == null && !contextChanged)
                 throw AdjustmentTransferException(AdjustmentFailure.INCOMPATIBLE, "select white balance mode with relative tint")
-            if (result.recipeID == null && offset != 0f && mode != null && tint == null)
+            if (!result.isLegacyMasterRecipe && offset != 0f && mode != null && tint == null)
                 throw AdjustmentTransferException(AdjustmentFailure.UNREPRESENTABLE, "unselected white balance tint")
         } else {
             val fixedTemperature = temperature?.number?.toFloat() ?: if (previous.camera) camera(context).temperature else previous.temperature
             val fixedTint = tint?.number?.let { value ->
                 val v = value.toFloat().canonicalZero()
-                payload.source.recipe?.let { camera(context).tint + v * it.strength.toFloat().canonicalZero() } ?: v
+                if (srcLegacyRecipe) camera(context).tint + v * payload.source.recipe!!.strength.toFloat().canonicalZero() else v
             } ?: if (previous.camera) camera(context).tint else previous.tint
             representable(fixedTint in -150f..150f, AdjustmentField.TINT.id)
             desired = Resolved(false, fixedTemperature, fixedTint)
         }
         result = applyResolved(desired, result, context)
         val solved = render(result, context)
-        if (cameraMode && result.recipeID != null) result = result.copy(customWb = false)
+        if (cameraMode && result.isLegacyMasterRecipe) result = result.copy(customWb = false)
         if (!contextChanged) result = result.copy(temperature = if (temperature == null) target.temperature else result.temperature,
             tint = if (tint == null) target.tint else result.tint, customWb = if (mode == null) target.customWb else result.customWb)
         representable(render(result, context) == solved)

@@ -30,7 +30,7 @@ bool gpuFilmOptics(ImageData&, const FilmOpticsOptions&, const FilmOpticsField*,
 bool gpuCaptureSharpening(const CaptureSharpeningGpuRequest&, CaptureSharpeningGpuResult*, void*) { return false; }
 bool eawGpuAvailable() { return false; }
 bool gpuEawAnalyze(const float*, int, int, const EawGpuModel&, const EawGpuPatch*, int,
-                   const float[3], EawPatchSigmaFn, EawGpuAnalysis&) {
+                   const float[3], EawPatchSigmaFn, EawGpuAnalysis&, int) {
     ++failures;
     return false;
 }
@@ -106,6 +106,81 @@ static int releaseWiring() {
     expectReleases(4, "render after overlap");
     sony2fuji_session_destroy(session);
     std::cout << "PASS: render end releases process-level filter devices once, only after the last render\n";
+
+    // Auto ROI GPU failure falling back to CPU must cache the CPU wavelet tile under Auto
+    // so subsequent post-denoise drags hit the ROI cache instead of retrying GPU + CPU every drag.
+    {
+        const int roiW = 320, roiH = 240;
+        std::vector<uint8_t> roiRgb(size_t(roiW) * size_t(roiH) * 3u);
+        for (int y = 0; y < roiH; ++y) {
+            for (int x = 0; x < roiW; ++x) {
+                const uint32_t base = static_cast<uint32_t>(40 + ((x / 64) * 35 + (y / 64) * 28));
+                uint32_t h = (uint32_t(x) * 2654435761u) ^ (uint32_t(y) * 2246822519u) ^ 19u;
+                h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15;
+                for (int c = 0; c < 3; ++c) {
+                    const int n = static_cast<int>(((h >> (c * 8)) & 31u)) - 15;
+                    const int v = static_cast<int>(base) + n;
+                    roiRgb[(size_t(y) * roiW + x) * 3u + c] = static_cast<uint8_t>(v < 0 ? 0 : (v > 255 ? 255 : v));
+                }
+            }
+        }
+        auto makeRoiReq = [&](float exposureEv) {
+            sony2fuji_request r{};
+            r.version = SONY2FUJI_REQUEST_VERSION; r.struct_size = sizeof(r);
+            r.input_type = SONY2FUJI_INPUT_BUFFER; r.input_pixels = roiRgb.data();
+            r.input_width = roiW; r.input_height = roiH;
+            r.input_pixel_format = SONY2FUJI_PIXEL_RGB8; r.input_color_space = SONY2FUJI_COLOR_SRGB;
+            r.temperature = 6500; r.brightness = 1; r.contrast = 1; r.saturation = 1;
+            r.exposure_ev = exposureEv;
+            r.wb_mode = SONY2FUJI_WB_CAMERA; r.intent = SONY2FUJI_INTENT_PREVIEW;
+            r.size_mode = SONY2FUJI_SIZE_NATIVE; r.preview_long_edge = 1600;
+            r.output_target = SONY2FUJI_TARGET_BUFFER; r.output_format = SONY2FUJI_OUTPUT_RGB8;
+            return r;
+        };
+        auto createRoiSession = [](sony2fuji_gpu_mode mode) {
+            sony2fuji_session* s = nullptr;
+            assert(sony2fuji_session_create(&s) == SONY2FUJI_STATUS_OK);
+            sony2fuji_gpu_config g{SONY2FUJI_GPU_CONFIG_VERSION, sizeof(g), mode};
+            assert(sony2fuji_session_set_gpu_config(s, &g) == SONY2FUJI_STATUS_OK);
+            assert(sony2fuji_session_set_processing_version(s, SONY2FUJI_PROCESSING_BASIC_V5) == SONY2FUJI_STATUS_OK);
+            sony2fuji_wavelet_denoise_config w{SONY2FUJI_WAVELET_DENOISE_CONFIG_VERSION, sizeof(w), 1, 0, 10, 0};
+            assert(sony2fuji_session_set_wavelet_denoise(s, &w) == SONY2FUJI_STATUS_OK);
+            sony2fuji_viewport_roi roi{sizeof(roi), 1, 0.1, 0.1, 0.7, 0.7, 512};
+            assert(sony2fuji_session_set_viewport_roi(s, &roi) == SONY2FUJI_STATUS_OK);
+            return s;
+        };
+        auto renderRoi = [](sony2fuji_session* s, const sony2fuji_request& r) {
+            sony2fuji_buffer b{};
+            assert(sony2fuji_process(s, &r, &b) == SONY2FUJI_STATUS_OK);
+            const auto* p = static_cast<const uint8_t*>(b.data);
+            std::vector<uint8_t> out(p, p + b.size_bytes);
+            sony2fuji_release_buffer(&b);
+            return out;
+        };
+        auto* autoSess = createRoiSession(SONY2FUJI_GPU_AUTO);
+        auto* cpuRef = createRoiSession(SONY2FUJI_GPU_OFF);
+        const int failBefore = failures.load();
+        const auto req0 = makeRoiReq(0.0f);
+        assert(renderRoi(autoSess, req0) == renderRoi(cpuRef, req0));
+        assert(failures.load() > failBefore);
+        const auto diag0 = sony2fuji::waveletCacheDiagnostics(autoSess);
+        assert(diag0.filterRuns == 2 && diag0.appliedRuns == 1 && diag0.outputHits == 0);
+
+        const auto req1 = makeRoiReq(0.55f);
+        const auto autoOut1 = renderRoi(autoSess, req1);
+        const auto cpuOut1 = renderRoi(cpuRef, req1);
+        assert(autoOut1.size() == cpuOut1.size());
+        for (size_t i = 0; i < autoOut1.size(); ++i) {
+            const int d = std::abs(int(autoOut1[i]) - int(cpuOut1[i]));
+            assert(d <= 1);
+        }
+        const auto diag1 = sony2fuji::waveletCacheDiagnostics(autoSess);
+        assert(diag1.filterRuns == diag0.filterRuns);
+        assert(diag1.outputHits == diag0.outputHits + 1);
+        sony2fuji_session_destroy(autoSess);
+        sony2fuji_session_destroy(cpuRef);
+        std::cout << "PASS: Auto ROI GPU fallback caches CPU wavelet result for subsequent drags\n";
+    }
     return 0;
 }
 

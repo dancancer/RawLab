@@ -2,6 +2,7 @@
 
 #include "domain/geometry/display_lens_correction.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
+#include "pipeline/sdr/pipeline_field_caches.h"
 #include "pipeline/sdr/pipeline_raw_cache.h"
 #include "pipeline/sdr/pipeline_state.h"
 #include "sony2fuji/sony2fuji.h"
@@ -51,12 +52,12 @@ std::string whiteBalanceKey(const RenderParams& params) {
 
 }
 
-ImageData Pipeline::MaskOverlaySource::resized(uint32_t width, uint32_t height) const {
+ImageData Pipeline::MaskOverlaySource::resized(uint32_t width, uint32_t height, ProcessingVersion version) const {
     if (pixels == Pixels::None) return ImageData(static_cast<int>(width), static_cast<int>(height));
     if (pixels == Pixels::SessionRaw) {
-        return resizeBilinear(sessionRaw->data(), sessionRaw->width, sessionRaw->height, width, height);
+        return resizeForVersion(sessionRaw->data(), sessionRaw->width, sessionRaw->height, width, height, version);
     }
-    return resizeBilinear(decoded, width, height);
+    return resizeForVersion(decoded, width, height, version);
 }
 
 ImageData Pipeline::MaskOverlaySource::region(const RoiSubRect& rect) const {
@@ -65,6 +66,106 @@ ImageData Pipeline::MaskOverlaySource::region(const RoiSubRect& rect) const {
         return extractImageSubRect(sessionRaw->data(), sessionRaw->width, sessionRaw->height, rect);
     }
     return extractImageSubRect(decoded, rect);
+}
+
+BasicToneV3Field Pipeline::MaskOverlaySource::buildBasicToneField(
+    const RGB& buildWb, const CameraCalibrationOptions& cal, bool fieldAfterCal,
+    ProcessingVersion pv, bool displayInput,
+    const DisplayV5ExposureWbParams& displayV5ExpWb
+) const {
+    if (pixels == Pixels::None) return {};
+    const float eps = basicToneFieldVarianceEps(pv);
+    const bool unroll = basicToneV5UnrollsDisplayShoulder(pv, !displayInput);
+    struct OverlayBasicFieldPostCtx {
+        const DisplayV5ExposureWbParams* dv5 = nullptr;
+        PreparedCameraCalibration cal{};
+        bool applyCal = false;
+    };
+    OverlayBasicFieldPostCtx postCtx{
+        displayV5ExpWb.active ? &displayV5ExpWb : nullptr,
+        fieldAfterCal ? prepareCameraCalibration(cal) : PreparedCameraCalibration{},
+        false
+    };
+    postCtx.applyCal = fieldAfterCal && postCtx.cal.active;
+    const bool needPost = displayV5ExpWb.active || postCtx.applyCal;
+    auto applyPost = [](const RGB& p, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const OverlayBasicFieldPostCtx*>(ctx);
+        RGB r = c.dv5 ? applyDisplayV5ExposureWb(p, *c.dv5) : p;
+        if (c.applyCal) r = applyCameraCalibrationPixel(r, c.cal);
+        return r;
+    };
+    const RGB* ptr = (pixels == Pixels::SessionRaw) ? sessionRaw->data() : decoded.pixels.data();
+    const int w = (pixels == Pixels::SessionRaw) ? sessionRaw->width : decoded.width;
+    const int h = (pixels == Pixels::SessionRaw) ? sessionRaw->height : decoded.height;
+    return buildBasicToneV3Field(ptr, w, h, toSrgb, buildWb,
+        needPost ? +applyPost : nullptr, &postCtx, canvasWidth, canvasHeight, eps, unroll);
+}
+
+std::shared_ptr<const BasicToneV3Field> Pipeline::resolveCachedMaskOverlayBasicToneField(
+    const RenderParams& local,
+    const PipelineEditState& stateSnap,
+    const MaskOverlaySource& source,
+    const RGB& wb,
+    float exposure,
+    bool displayInput
+) const {
+    if (source.pixels == MaskOverlaySource::Pixels::None) return {};
+    const float varianceEps = basicToneFieldVarianceEps(local.processingVersion);
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(local.processingVersion, !displayInput);
+    const bool fieldAfterCal = local.inputType == RenderInputType::DisplayBuffer && stateSnap.cameraCalibration.active();
+
+    uint64_t sourceIdentityKey = 0ULL;
+    if (source.pixels == MaskOverlaySource::Pixels::SessionRaw) {
+        sourceIdentityKey = computeSourceIdentityKey(local, ColorSpace::AdobeRGB, true);
+    } else if (local.inputType != RenderInputType::Raw &&
+               source.pixels == MaskOverlaySource::Pixels::Decoded) {
+        sourceIdentityKey = computeSourceIdentityKey(local, local.inputColorSpace, local.inputIsLinear);
+    } else if (local.inputType == RenderInputType::Raw) {
+        const std::string& rawOverlayKey = (source.pixels == MaskOverlaySource::Pixels::Reduced)
+            ? rawCache_->maskOverlayReduced.key
+            : source.reducedKey;
+        if (!rawOverlayKey.empty()) {
+            uint64_t h = 14695981039346656037ULL;
+            for (unsigned char c : rawOverlayKey) {
+                h ^= c;
+                h *= 1099511628211ULL;
+            }
+            sourceIdentityKey = h ^ 0x9E3779B97F4A7C15ULL;
+        }
+    }
+
+    bool scaleable = false;
+    RGB buildWb{1.0f, 1.0f, 1.0f};
+    float scalarExposure = 1.0f;
+    const std::string cacheKey = buildFullResBasicToneFieldCacheKey(
+        sourceIdentityKey, local, stateSnap, source.toSrgb, wb, exposure,
+        stateSnap.cameraCalibration, fieldAfterCal,
+        source.canvasWidth, source.canvasHeight, varianceEps, unrollLuma,
+        scaleable, buildWb, scalarExposure);
+
+    auto& cache = fieldCaches_->basicToneFieldCache;
+    if (!cacheKey.empty() && cache.baseKey == cacheKey && cache.baseField) {
+        return scaleable
+            ? resolveBasicToneFieldDerivedExposure(cache, scalarExposure)
+            : cache.baseField;
+    }
+
+    auto computed = std::make_shared<BasicToneV3Field>(source.buildBasicToneField(
+        buildWb, stateSnap.cameraCalibration, fieldAfterCal, local.processingVersion, displayInput,
+        local.displayV5ExpWb));
+    if (computed->empty()) return {};
+    ++fieldCaches_->basicToneFieldBuildCount;
+
+    if (!cacheKey.empty() && source.pixels != MaskOverlaySource::Pixels::Reduced) {
+        cache.baseKey = cacheKey;
+        cache.baseField = computed;
+        cache.baseQuantiles = computed->guideQuantiles;
+        cache.hasDerivedExposure = false;
+        cache.derivedExposureBits = 0;
+        cache.derivedField.reset();
+        return scaleable ? resolveBasicToneFieldDerivedExposure(cache, scalarExposure) : cache.baseField;
+    }
+    return computed;
 }
 
 bool Pipeline::useSessionRawForMaskOverlay(const RenderParams& local, MaskOverlaySource& source) const {
@@ -206,7 +307,8 @@ RenderStatus Pipeline::loadMaskOverlaySource(
         return RenderStatus::Ok;
     }
     const auto& reduced = raw.maskOverlayReduced;
-    const std::string reducedKey = wbBaseKey + whiteBalanceKey(local);
+    const std::string reducedKey = wbBaseKey + whiteBalanceKey(local) +
+        (usesBasicV5Controls(local.processingVersion) ? ":v5area" : "");
     if (keysOk && allowReduced && reduced.key == reducedKey) {
         source.pixels = MaskOverlaySource::Pixels::Reduced;
         source.decoded = reduced.image;
@@ -253,16 +355,106 @@ RenderStatus Pipeline::maskOverlayWorkImage(
     // 拖动中只要小图，但松手后马上要大图；按大图的尺寸留着，松手就不用再解码一次。
     const auto exact = rawCache_->maskOverlayExactSize;
     if (!source.reducedKey.empty() && interactive && exact.first >= width && exact.second >= height) {
-        source.decoded = source.resized(exact.first, exact.second);
+        source.decoded = source.resized(exact.first, exact.second, local.processingVersion);
         rawCache_->maskOverlayReduced = {std::move(source.reducedKey), source.decoded, source.toSrgb,
             source.canvasWidth, source.canvasHeight, source.focal35mm};
         source.reducedKey.clear();
     }
     image = source.decoded.width == w && source.decoded.height == h
-        ? std::move(source.decoded) : source.resized(width, height);
+        ? std::move(source.decoded) : source.resized(width, height, local.processingVersion);
     if (!source.reducedKey.empty()) {
         rawCache_->maskOverlayReduced = {source.reducedKey, image, source.toSrgb,
             source.canvasWidth, source.canvasHeight, source.focal35mm};
+    }
+    return RenderStatus::Ok;
+}
+
+RenderStatus writeMaskOverlayOutput(
+    const std::vector<float>& outWeights,
+    uint32_t outW,
+    uint32_t outH,
+    const Pipeline::MaskOverlayOptions& overlayOptions,
+    const Pipeline::MaskOverlayBaseView* baseImage,
+    OwnedPixelBuffer& outOverlay
+) {
+    const bool defaultTint = overlayOptions.tintR == 0.0f &&
+                             overlayOptions.tintG == 0.0f &&
+                             overlayOptions.tintB == 0.0f;
+    const float tr = (defaultTint ? 1.0f : overlayOptions.tintR) * 255.0f;
+    const float tg = (defaultTint ? 0.15f : overlayOptions.tintG) * 255.0f;
+    const float tb = (defaultTint ? 0.75f : overlayOptions.tintB) * 255.0f;
+    const float opacity = std::clamp(overlayOptions.opacity, 0.0f, 1.0f);
+
+    auto toU8 = [](float v) noexcept -> uint8_t {
+        return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 255));
+    };
+
+    if (baseImage != nullptr) {
+        const size_t bpp = (baseImage->format == PixelBufferFormat::RGB8) ? 3u : 4u;
+        const size_t srcStride = baseImage->strideBytes > 0u
+            ? static_cast<size_t>(baseImage->strideBytes)
+            : static_cast<size_t>(outW) * bpp;
+        const size_t dstStride = static_cast<size_t>(outW) * bpp;
+        const size_t totalBytes = static_cast<size_t>(outH) * dstStride;
+        void* mem = std::malloc(totalBytes);
+        if (!mem) return RenderStatus::OutOfMemory;
+        outOverlay.data = mem;
+        outOverlay.sizeBytes = totalBytes;
+        outOverlay.width = outW;
+        outOverlay.height = outH;
+        outOverlay.strideBytes = static_cast<uint32_t>(dstStride);
+        outOverlay.format = baseImage->format;
+
+        const auto* srcBytes = static_cast<const uint8_t*>(baseImage->data);
+        auto* dstBytes = static_cast<uint8_t*>(mem);
+        for (uint32_t y = 0u; y < outH; ++y) {
+            const uint8_t* srcRow = srcBytes + static_cast<size_t>(y) * srcStride;
+            uint8_t* dstRow = dstBytes + static_cast<size_t>(y) * dstStride;
+            const float* wRow = outWeights.data() + static_cast<size_t>(y) * static_cast<size_t>(outW);
+            for (uint32_t x = 0u; x < outW; ++x) {
+                const float a = std::clamp(wRow[x] * opacity, 0.0f, 1.0f);
+                const float ia = 1.0f - a;
+                const uint8_t* sPx = srcRow + static_cast<size_t>(x) * bpp;
+                uint8_t* dPx = dstRow + static_cast<size_t>(x) * bpp;
+                if (baseImage->format == PixelBufferFormat::BGRA8) {
+                    dPx[0] = toU8(static_cast<float>(sPx[0]) * ia + tb * a);
+                    dPx[1] = toU8(static_cast<float>(sPx[1]) * ia + tg * a);
+                    dPx[2] = toU8(static_cast<float>(sPx[2]) * ia + tr * a);
+                    dPx[3] = sPx[3];
+                } else {
+                    dPx[0] = toU8(static_cast<float>(sPx[0]) * ia + tr * a);
+                    dPx[1] = toU8(static_cast<float>(sPx[1]) * ia + tg * a);
+                    dPx[2] = toU8(static_cast<float>(sPx[2]) * ia + tb * a);
+                    if (bpp == 4u) {
+                        dPx[3] = sPx[3];
+                    }
+                }
+            }
+        }
+    } else {
+        const size_t dstStride = static_cast<size_t>(outW) * 4u;
+        const size_t totalBytes = static_cast<size_t>(outH) * dstStride;
+        void* mem = std::malloc(totalBytes);
+        if (!mem) return RenderStatus::OutOfMemory;
+        outOverlay.data = mem;
+        outOverlay.sizeBytes = totalBytes;
+        outOverlay.width = outW;
+        outOverlay.height = outH;
+        outOverlay.strideBytes = static_cast<uint32_t>(dstStride);
+        outOverlay.format = PixelBufferFormat::RGBA8;
+
+        const uint8_t trU8 = toU8(tr);
+        const uint8_t tgU8 = toU8(tg);
+        const uint8_t tbU8 = toU8(tb);
+        auto* dstBytes = static_cast<uint8_t*>(mem);
+        for (size_t i = 0; i < outWeights.size(); ++i) {
+            const float a = std::clamp(outWeights[i] * opacity, 0.0f, 1.0f);
+            uint8_t* dPx = dstBytes + i * 4u;
+            dPx[0] = trU8;
+            dPx[1] = tgU8;
+            dPx[2] = tbU8;
+            dPx[3] = toU8(a * 255.0f);
+        }
     }
     return RenderStatus::Ok;
 }

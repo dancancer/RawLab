@@ -27,10 +27,10 @@ import java.nio.file.Files
 class EditedPhotoPreviewTest {
     @Test fun savedDefaultsAndResetHaveNoMarker() {
         assertFalse(EditedPhotoPreviewKey.isEdited(null, PhotoInputKind.RAW, isX3f = false))
-        assertFalse(EditedPhotoPreviewKey.isEdited(EditSettings(), PhotoInputKind.RAW, isX3f = false))
+        assertFalse(EditedPhotoPreviewKey.isEdited(EditSettings().asNewRaw(), PhotoInputKind.RAW, isX3f = false))
         assertFalse(EditedPhotoPreviewKey.isEdited(EditSettings(exposureMode = 2), PhotoInputKind.RASTER, isX3f = false))
-        assertTrue(EditedPhotoPreviewKey.isEdited(EditSettings(exposure = .5f), PhotoInputKind.RAW, isX3f = false))
-        assertTrue(EditedPhotoPreviewKey.isEdited(EditSettings(geometry = GeometrySettings(quarterTurns = 1)), PhotoInputKind.RAW, isX3f = false))
+        assertTrue(EditedPhotoPreviewKey.isEdited(EditSettings(exposure = .5f).asNewRaw(), PhotoInputKind.RAW, isX3f = false))
+        assertTrue(EditedPhotoPreviewKey.isEdited(EditSettings(geometry = GeometrySettings(quarterTurns = 1)).asNewRaw(), PhotoInputKind.RAW, isX3f = false))
         assertTrue(PhotoEditFilter.EDITED.includes(true))
         assertFalse(PhotoEditFilter.UNEDITED.includes(null))
         assertTrue(PhotoEditFilter.ALL.includes(null))

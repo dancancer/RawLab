@@ -125,7 +125,7 @@ extension Sony2FujiProcessor {
                 try configureGPU(session)
                 try configureDisplayLens(session, metadata: buffer?.sourceLensMetadata, settings: settings.lensSettings)
                 let applyStatus: sony2fuji_status
-                if settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled {
+                if settings.renderOpticalDiffusionSettings.enabled || settings.renderFilmEmulsionSettings.enabled {
                     paramChannel.invalidate()
                     let editStateJSON = try encodeSessionState(settings, inputType: inputType, lutPath: lutURL?.path)
                     applyStatus = editStateJSON.withCString { sony2fuji_apply_params_json(session, $0) }

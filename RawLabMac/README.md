@@ -1,6 +1,6 @@
 # RawLab Mac
 
-原生 SwiftUI/AppKit 桌面 RAW 与图片编辑器，与 CLI/iOS 共用 `lutools` C++ 核心。最低部署目标 **macOS 14**（Apple Silicon 与 Intel）；HDR 编辑与导出需 **macOS 15+**。预编译包下载、校验和与版本说明见 [v0.19.2 发布说明](../docs/releases/v0.19/v0.19.2.md) 与 [安装指南](../docs/guides/installation.md)。
+原生 SwiftUI/AppKit 桌面 RAW 与图片编辑器，与 CLI/iOS 共用 `lutools` C++ 核心。最低部署目标 **macOS 14**（Apple Silicon 与 Intel）；HDR 编辑与导出需 **macOS 15+**。预编译包下载、校验和与版本说明见 [v0.20.0 发布说明](../docs/releases/v0.20/v0.20.0.md) 与 [安装指南](../docs/guides/installation.md)。
 
 ![RawLab Mac：中性与 Velvia 效果对比](../docs/images/rawlab-mac-velvia.webp)
 
@@ -36,9 +36,9 @@ RAWLAB_ARCH="$arch" MACOSX_DEPLOYMENT_TARGET=14.0 \
 
 ## 3. 核心能力与处理管线
 
-- **处理版本与显影默认**：新 RAW 编辑默认采用 **Processing v4**（`rawlab/4/standard`、`ProcessingVersion::FrontEndV4`：噪声自适应 AAHD+VNG 双去马赛克、前段捕获锐化 `raw_detail`、`OkLCh_LMSReg` 色域压缩）；旧 `v1`–`v3` 记录保持位精确，`v2`/`v3` 使用分块 CPU C5 降噪（`Force` GPU 拒绝 C5 请求）。支持 X3F `normal-v1`（覆盖 Sigma Classic `DP1`/`DP1S`/`DP1X`/`DP2`/`DP2S`/`DP2X`/`SD9`/`SD10`/`SD14`/`SD15`、Merrill 含初代 `SD1` 与 Quattro 全系，并提供扩展线性高光余量；非 Sigma Foveon 如 `Polaroid x530` 默认旧版模式，见 [X3F 显影契约](../lutools/docs/x3f-rendering.md)）。
-- **外观、DCP 与 XMP**：内置 **24 个自研清洁室胶片外观**（`GPL-3.0-only`，见 [`Shared/BundledLooks/NOTICE.md`](../Shared/BundledLooks/NOTICE.md)）与 **14 个大师配方**（`Shared/master-recipes.json`），胶片强度 `0–200%`（默认 `100%`）。支持多选导入兼容 CUBE（含 BT.709 输出的 Fuji F-Log/F-Log2/F-Log2C）、RLOOK v1/v2 与单光源 D65 DCP（后台由共享 C++ 核心编译为托管 RLOOK，保存于 `~/Library/Application Support/RawLab/Looks`）；支持 [DCP 相机输入配置文件](../lutools/docs/camera-input-profile.md) 与只读 `.xmp` 预设 / Enhanced Profile 单向导入（无 sidecar 回写）。
-- **色彩、白平衡与曝光基准**：曝光在线性域执行；白平衡默认“拍摄时设置”（由相机增益与校准矩阵反推 `2000–50000 K` / `±150` 色调，非固定 6500 K）。默认“标准显影”（`+0.7 EV` + DNG `BaselineExposure`），可切换“匹配内嵌预览”或“传感器基准”。
+- **处理版本与显影默认**：没有编辑记录的照片默认采用 **Processing v5**（`rawlab/5/standard`、`ProcessingVersion::BasicV5`：基础滑杆在相同数值下贴近 Lightroom），共用 v4 RAW 前端（噪声自适应 AAHD+VNG 双去马赛克、前段捕获锐化 `raw_detail`、`OkLCh_LMSReg` 色域压缩），并支持手动选回 **Processing v4**（`rawlab/4/standard`）；旧 `v1`–`v4` 记录保持位精确，`v2`/`v3` 使用分块 CPU C5 降噪（`Force` GPU 拒绝 C5 请求）。支持 X3F `normal-v1`（覆盖 Sigma Classic `DP1`/`DP1S`/`DP1X`/`DP2`/`DP2S`/`DP2X`/`SD9`/`SD10`/`SD14`/`SD15`、Merrill 含初代 `SD1` 与 Quattro 全系，并提供扩展线性高光余量；非 Sigma Foveon 如 `Polaroid x530` 默认旧版模式，见 [X3F 显影契约](../lutools/docs/x3f-rendering.md)）。
+- **外观、DCP 与 XMP**：内置 **24 个自研清洁室胶片外观**（`GPL-3.0-only`，见 [`Shared/BundledLooks/NOTICE.md`](../Shared/BundledLooks/NOTICE.md)）与 **13 个可选大师配方**（`Shared/master-recipes.json`，格式 6，套用时保留用户曝光、色温、色调、高光与阴影并提供「从原片套用」；已套用 CineStill 800T 的旧照片保持原样），胶片强度 `0–200%`（默认 `100%`）。支持多选导入兼容 CUBE（含 BT.709 输出的 Fuji F-Log/F-Log2/F-Log2C）、RLOOK v1/v2 与单光源 D65 DCP（后台由共享 C++ 核心编译为托管 RLOOK，保存于 `~/Library/Application Support/RawLab/Looks`）；支持 [DCP 相机输入配置文件](../lutools/docs/camera-input-profile.md) 与只读 `.xmp` 预设 / Enhanced Profile 单向导入（无 sidecar 回写）。
+- **色彩、白平衡与曝光基准**：曝光在线性域执行；白平衡默认“拍摄时设置”（由相机增益与校准矩阵反推 `2000–50000 K` / `±150` 色调，非固定 6500 K）。新照片默认“匹配内嵌预览”（出图后的亮度和相机内嵌预览一致），可切换“标准显影”（`+0.7 EV` + DNG `BaselineExposure`）、“传感器基准”或“匹配内嵌预览（旧版）”；已保存的编辑保持原来的基准。
 - **编辑工作区与参考对比**：左侧目录树仅解码内嵌缩略图；底部圆形工具栏可调整高度并收起/恢复；支持中性/结果/参考照片并排与滑动对比（含命名编辑快照与双直方图）、视口内只读 RAW 对焦点叠层、局部蒙版与污点修复（SDR）、选择主体（Vision）与选择物体（SAM 2.1 small + Vision，按需下载约 85 MB，仅 Apple 芯片与 macOS 14.4+）、独立几何顺序（旋转 → 翻转 → 中心内接拉直 → 百分比裁切）与镜头畸变/色差矫正（见 [跨平台镜头说明](../docs/reference/platforms/lens-correction.md)）。
 - **物理胶片暗房、专业示波器与暗房助手**：内置 `GPL-3.0-only` **RawLab Analog** 物理胶片暗房（`20` 款全量程高光单调的光谱乳剂、`10` 款相纸、`5` 族 `22` 档光学柔光与 `8` 种画幅银盐颗粒）、**相纸印片 / 窄带负片直扫**双输出与 `8` 套扫描预设（`edit-json-v26`）；提供实时 **波形图 / RGB 分量图 / 矢量示波器**并与最多 `4` 个色调曲线探针联动；内置 **VLM 暗房助手**（默认本机离线 Ollama / LM Studio，可选 BYOK 云端）与 `agent-ipc-v1` 本地 `0600` UDS 窗口接管。
 - **导出与隐私元数据**：全分辨率支持 JPEG（质量 `1–100` 与异步原生体积预估）、16-bit PNG、**16-bit 无损压缩 TIFF**（Deflate / LZW）与 **16-bit 线性 sRGB 渲染型 DNG 1.4**；SDR 导出色域支持 `sRGB`、`Display P3`、`Adobe RGB (1998)` 与 `ProPhoto RGB`（含 ICC 嵌入），默认剥离 GPS 定位与机身/镜头序列号并提供显式保留开关。JPEG/PNG/TIFF 拍摄 EXIF 保留由 [`Shared/RawLabKit/Diagnostics/ExportMetadata.swift`](../Shared/RawLabKit/Diagnostics/ExportMetadata.swift) 实现（渲染型 DNG 不复制原相机 EXIF）。

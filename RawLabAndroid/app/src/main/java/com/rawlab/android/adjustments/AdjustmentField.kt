@@ -178,6 +178,7 @@ enum class AdjustmentField(val id: String) {
         val WHITE_BALANCE = setOf(WHITE_BALANCE_MODE, TEMPERATURE, TINT)
         val LENS = setOf(LENS_DISTORTION, LENS_TCA, LENS_VIGNETTING, LENS_AUTO_CROP, LENS_PROFILE)
         val DENOISE = setOf(RAW_DENOISE, POST_RGB_DENOISE, CHROMA_DENOISE, WAVELET_DENOISE)
+        val BASE_OVERLAY_SCALARS = setOf(EXPOSURE, HIGHLIGHTS, SHADOWS)
         val RECIPE_DEPENDENCIES = setOf(LOOK, STRENGTH, EXPOSURE, CONTRAST, HIGHLIGHTS, SHADOWS, SATURATION) +
             WHITE_BALANCE + entries.filter { it.hslLocation != null }
         val REFINEMENT_SCALARS = setOf(S_CURVE, BLACK_POINT, WHITE_POINT, VIBRANCE, CLARITY, DEHAZE)
@@ -197,7 +198,12 @@ enum class AdjustmentField(val id: String) {
             GRAIN_SIZE, GRAIN_ROUGHNESS, GRAIN_TONE_CURVE, GRAIN_FORMAT_PRESET,
         )
         fun recipeDependencies(version: Int): Set<AdjustmentField> = buildSet {
-            addAll(RECIPE_DEPENDENCIES)
+            if (version >= 6) {
+                addAll(setOf(LOOK, STRENGTH, CONTRAST, SATURATION))
+                addAll(entries.filter { it.hslLocation != null })
+            } else {
+                addAll(RECIPE_DEPENDENCIES)
+            }
             if (version >= 4) {
                 addAll(REFINEMENT_SCALARS)
                 addAll(REFINEMENT_OBJECTS)

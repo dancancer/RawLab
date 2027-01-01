@@ -27,7 +27,7 @@ struct BatchExportTests {
         settings.exposure = 0.5
         settings.blackPoint = -30; settings.whitePoint = 40; settings.vibrance = 20
         settings.whiteBalanceMode = .custom
-        let rows = BatchSettingsSummary.headline(settings) + BatchSettingsSummary.details(settings)
+        let rows = BatchSettingsSummary.headline(settings, isRaw: true) + BatchSettingsSummary.details(settings, isRaw: true)
         let titles = rows.map(\.title)
         func value(_ key: String) -> String? { rows.first { $0.title == L10n.text(key) }?.value }
         check(Set(titles).count == titles.count, "batch summary lists each setting once: \(titles)")
@@ -38,18 +38,27 @@ struct BatchExportTests {
         check(value("降噪") != nil && value("粗色斑抑制") != nil,
               "batch denoise rows use the editor's toggle and parameter names")
         settings.curveSettings = .identity.inserting(x: 0.25123456789, y: 0.456789)
-        let curveRows = BatchSettingsSummary.details(settings)
+        let curveRows = BatchSettingsSummary.details(settings, isRaw: true)
         check(curveRows.contains { $0.value == "0,25 → 0,46" }, "Batch curve summary limits localized coordinates to two decimals")
         check(settings.curveSettings.points[1].x == 0.25123456789, "Formatting a summary preserves curve precision")
         check(value("降噪") == L10n.text("停用") && value("畸变矫正") == L10n.text("停用"),
               "switched-off settings read Off rather than the Close button's label")
         var hdr=RawSettings.default; hdr.exposure = -2; hdr.hdr=HDRSettings(); hdr.hdr?.exposure=1
         hdr.hdr?.temperature=8000
-        let hdrRows=BatchSettingsSummary.headline(hdr)+BatchSettingsSummary.details(hdr)
+        let hdrRows=BatchSettingsSummary.headline(hdr, isRaw: false)+BatchSettingsSummary.details(hdr, isRaw: false)
         check(hdrRows.first { $0.title==L10n.text("曝光") }?.value==AdjustmentKind.exposure.displayValue(1),
             "HDR batch summary displays the active exposure instead of dormant SDR settings")
         check(!hdrRows.contains { $0.title=="HSL" || $0.title==L10n.text("降噪") },
             "HDR batch summary excludes inactive unsupported tools")
+        var rasterV5 = RawSettings.default
+        rasterV5.processing = .v5
+        rasterV5.whiteBalanceMode = .camera
+        rasterV5.temperature = DisplayV5RelativeWhiteBalance.kelvinFromSlider(37)
+        rasterV5.tint = 130
+        let rasterV5Rows = BatchSettingsSummary.details(rasterV5, isRaw: false)
+        check(rasterV5Rows.first { $0.title == L10n.text("色温") }?.value == "+37" &&
+              rasterV5Rows.first { $0.title == L10n.text("色调") }?.value == "+100",
+              "iOS batch summary formats v5 ordinary photo WB on -100..100 scale instead of Per Photo")
     }
 
     static func main() throws {
@@ -128,7 +137,7 @@ struct BatchExportTests {
                                                 settings: rasterSettings)
         let rawTargetSettings = rasterSource.settings(for: .raw)
         check(rawTargetSettings.whiteBalanceMode == .camera && rawTargetSettings.temperature == 6500 &&
-              rawTargetSettings.tint == 0 && rawTargetSettings.exposureMode == .preview &&
+              rawTargetSettings.tint == 0 && rawTargetSettings.exposureMode == .previewDisplay &&
               rawTargetSettings.lensCorrection == nil,
               "mixed batch does not leak raster-only camera WB, exposure, or lens settings into RAW targets")
         check(rawTargetSettings.geometrySettings == rasterSettings.geometrySettings &&

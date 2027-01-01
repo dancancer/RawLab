@@ -405,6 +405,7 @@ RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) c
         options.useCustomWhiteBalance = false;
         options.useTemperatureWhiteBalance = false;
     }
+    options.matchPreviewAfterDisplay = state_->rawExposureMode == RawExposureMode::PreviewDisplay;
     return options;
 }
 
@@ -435,7 +436,8 @@ bool Pipeline::buildRawCacheWbKeys(
     }
     const int rawNoiseReduction = aiEnabled() ? 0 : state_->rawNoiseReduction;
     const std::string inputProfileKey = inputProfileCacheSuffix(state_->inputProfile);
-    outPreviewExposureKey = outFileKey + processingKey + ":nr:" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey;
+    outPreviewExposureKey = outFileKey + processingKey + ":nr:" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey +
+        (state_->rawExposureMode == RawExposureMode::PreviewDisplay ? ":display" : "");
     const bool captureSharpening = captureSharpeningActive();
     outWbBaseKey = outFileKey + processingKey + ":" + std::to_string(static_cast<int>(state_->rawExposureMode)) +
         ":" + std::to_string(rawNoiseReduction) + lensKey + inputProfileKey +
@@ -448,7 +450,7 @@ void Pipeline::invalidateRawDerivedCaches() {
     rawCache_->maskOverlayReduced = {};
     if (fieldCaches_) {
         fieldCaches_->spotHealCache.reset();
-        fieldCaches_->localMaskCache.reset();
+        fieldCaches_->localMaskCache.reset(); fieldCaches_->waveletCache.clearRoi();
         fieldCaches_->lastSourceIdentityKey = 0;
     }
     if (viewportCache_) {
@@ -493,8 +495,8 @@ RenderStatus Pipeline::loadRawImage(
     }
     std::shared_ptr<const CameraInputProfile> resolvedInputProfile;
     if (state_->inputProfile.active()) {
-        if (state_->processingVersion != ProcessingVersion::FrontEndV4) {
-            fieldCaches_->x3fError = fieldCaches_->processingErrorDetail = "Camera input profile requires processing version 4";
+        if (!usesFrontEndV4(state_->processingVersion)) {
+            fieldCaches_->x3fError = fieldCaches_->processingErrorDetail = "Camera input profile requires processing version >= 4";
             return RenderStatus::InvalidArgument;
         }
         if (normalX3f) {
@@ -515,7 +517,7 @@ RenderStatus Pipeline::loadRawImage(
         state_->rawNoiseReduction == 0 && state_->chromaDenoise == 0 &&
         (allowViewportHalfSize || allowColdInteractiveHalf || !state_->photoEffects.active()) && params.intent == RenderIntent::Preview &&
         (params.outputTarget == RenderOutputTarget::Buffer || params.outputTarget == RenderOutputTarget::GpuSurface) &&
-        (allowColdInteractiveHalf || !(state_->rawExposureMode == RawExposureMode::Preview && params.wbMode == RenderWhiteBalanceMode::Camera));
+        (allowColdInteractiveHalf || !(matchesEmbeddedPreview(state_->rawExposureMode) && params.wbMode == RenderWhiteBalanceMode::Camera));
     std::string key = wbBaseKey + ":" + std::to_string(static_cast<int>(params.wbMode));
     for (float multiplier : params.wbMul) key += ":" + std::to_string(multiplier);
     key += aiKey;
@@ -562,7 +564,7 @@ RenderStatus Pipeline::loadRawImage(
                 return RenderStatus::Unsupported;
             }
         }
-        const bool anchoredPreview = !normalX3f && state_->rawExposureMode == RawExposureMode::Preview &&
+        const bool anchoredPreview = !normalX3f && matchesEmbeddedPreview(state_->rawExposureMode) &&
             (params.wbMode == RenderWhiteBalanceMode::Temperature || useAI);
         bool computedAnchor = false;
         float pendingAnchorEv = rawCache_->previewCameraEv;
@@ -586,7 +588,7 @@ RenderStatus Pipeline::loadRawImage(
         options.outputAdobe = true;
         options.lensDatabase = state_->lensDatabase;
         options.lensCorrection = state_->lensCorrection;
-        options.matchEmbeddedPreviewExposure = state_->rawExposureMode == RawExposureMode::Preview && !anchoredPreview;
+        options.matchEmbeddedPreviewExposure = matchesEmbeddedPreview(state_->rawExposureMode) && !anchoredPreview;
         options.applyBaselineExposure = state_->rawExposureMode != RawExposureMode::Sensor && !anchoredPreview;
         if (anchoredPreview) options.exposure = pendingAnchorEv;
 #ifdef SONY2FUJI_ENABLE_AI_DENOISE
@@ -745,9 +747,9 @@ RenderStatus Pipeline::loadRawImage(
             processor.getLastAppliedWhiteBalanceMultipliers(rawCache_->rawCacheAppliedWbMul.data()) &&
             processor.getCameraToSrgbMatrix(rawCache_->rawCacheCamToSrgb) &&
             processor.getAsShotWhiteBalanceMultipliers(rawCache_->rawCacheAsShotWbMul.data());
-        rawCache_->rawCacheAnchoredPreview = state_->rawExposureMode == RawExposureMode::Preview &&
+        rawCache_->rawCacheAnchoredPreview = matchesEmbeddedPreview(state_->rawExposureMode) &&
             (anchoredPreview || params.wbMode == RenderWhiteBalanceMode::Camera);
-        if (state_->rawExposureMode == RawExposureMode::Preview && params.wbMode == RenderWhiteBalanceMode::Camera) {
+        if (matchesEmbeddedPreview(state_->rawExposureMode) && params.wbMode == RenderWhiteBalanceMode::Camera) {
             rawCache_->previewExposureKey = previewExposureKey;
             rawCache_->previewCameraEv = rawCache_->baselineEv;
         }

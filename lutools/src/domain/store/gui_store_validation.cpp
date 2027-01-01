@@ -6,6 +6,7 @@
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_spot_heal.h"
 #include "sony2fuji/edit_recipe.h"
+#include "sony2fuji/processing_version.h"
 
 #include <array>
 #include <cmath>
@@ -261,7 +262,7 @@ ParsedAdjustments parseAndValidateAdjustments(
         "selective_color", "bw", "photo_effects", "film_optics",
         "optical_diffusion", "film_emulsion",
         "geometry", "lens_correction", "local_masks", "spot_heal",
-        "master_recipe_settings_version",
+        "master_recipe_settings_version", "recipe_overlay",
         "ai_denoise_enabled", "ai_denoise_blend",
     };
     for (const auto& kv : adjustments.items()) {
@@ -281,21 +282,22 @@ ParsedAdjustments parseAndValidateAdjustments(
 
     if (adjustments.contains("processing_version")) {
         int64_t pv = 0;
-        if (!isStrictIntJson(adjustments.at("processing_version"), pv) || pv < 1 || pv > 4) {
-            throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, or 4");
+        if (!isStrictIntJson(adjustments.at("processing_version"), pv) ||
+            !validProcessingVersion(pv)) {
+            throw StoreError(2, "invalid_argument", "processing_version must be 1, 2, 3, 4, or 5");
         }
         out.procVer = static_cast<int>(pv);
     }
     parseAdjustmentsCaptureSharpening(adjustments, isRaster, out);
 
-    out.expModeCanonical = isRaster ? "sensor" : "preview";
+    out.expModeCanonical = isRaster ? "sensor" : "preview_display";
     if (adjustments.contains("exposure_mode")) {
         if (!adjustments.at("exposure_mode").is_string()) {
-            throw StoreError(2, "invalid_argument", "exposure_mode must be preview, scene, or sensor");
+            throw StoreError(2, "invalid_argument", "exposure_mode must be preview_display, preview, scene, or sensor");
         }
         out.expModeCanonical = adjustments.at("exposure_mode").get<std::string>();
-        if (out.expModeCanonical != "preview" && out.expModeCanonical != "scene" && out.expModeCanonical != "sensor") {
-            throw StoreError(2, "invalid_argument", "exposure_mode must be preview, scene, or sensor");
+        if (out.expModeCanonical != "preview_display" && out.expModeCanonical != "preview" && out.expModeCanonical != "scene" && out.expModeCanonical != "sensor") {
+            throw StoreError(2, "invalid_argument", "exposure_mode must be preview_display, preview, scene, or sensor");
         }
     }
 
@@ -309,6 +311,20 @@ ParsedAdjustments parseAndValidateAdjustments(
     }
     out.hasTemp = adjustments.contains("temperature") && !adjustments.at("temperature").is_null();
     out.hasTint = adjustments.contains("tint") && !adjustments.at("tint").is_null();
+
+    int64_t recipeVer = masterRecipeId.has_value() ? 6 : 3;
+    if (adjustments.contains("master_recipe_settings_version") &&
+        (!isStrictIntJson(adjustments.at("master_recipe_settings_version"), recipeVer) || recipeVer < 2 || recipeVer > 6)) {
+        throw StoreError(2, "invalid_argument", "master_recipe_settings_version must be 2, 3, 4, 5, or 6");
+    }
+    out.masterRecipeSettingsVersion = static_cast<int>(recipeVer);
+    if (adjustments.contains("recipe_overlay") && !adjustments.at("recipe_overlay").is_null()) {
+        auto ov = parseRecipeOverlayStoreJson(adjustments.at("recipe_overlay"), "recipe_overlay", false);
+        if (!masterRecipeId.has_value() || *masterRecipeId != ov.id || recipeVer < 6) {
+            throw StoreError(2, "invalid_argument", "recipe_overlay requires matching master_recipe_id and version >= 6");
+        }
+        out.recipeOverlay = std::move(ov);
+    }
 
     if (isRaster) {
         if (out.wbModeInput != "camera" && out.wbModeInput != "none" && out.wbModeInput != "relative") {
@@ -327,25 +343,17 @@ ParsedAdjustments parseAndValidateAdjustments(
         if (out.wbModeInput != "camera" && out.wbModeInput != "temperature") {
             throw StoreError(2, "invalid_argument", "RAW white_balance_mode must be camera or temperature");
         }
-        if (out.wbModeInput == "camera" && (out.hasTemp || (!masterRecipeId.has_value() && out.hasTint))) {
+        const bool legacyRecipeTint = masterRecipeId.has_value() && !out.recipeOverlay.has_value();
+        if (out.wbModeInput == "camera" && (out.hasTemp || (!legacyRecipeTint && out.hasTint))) {
             throw StoreError(2, "invalid_argument", "RAW camera white_balance_mode conflicts with temperature or tint");
         }
         out.effectiveTemp = (out.wbModeInput == "temperature")
             ? roundDigits(numIn(adjustments, "temperature", 6500.0, 2000.0, 50000.0), 2)
             : 6500.0;
-        out.effectiveTint = (out.wbModeInput == "temperature" || masterRecipeId.has_value())
+        out.effectiveTint = (out.wbModeInput == "temperature" || legacyRecipeTint)
             ? roundDigits(numIn(adjustments, "tint", 0.0, -150.0, 150.0), 2)
             : 0.0;
     }
-
-    int64_t recipeVer = masterRecipeId.has_value() ? 5 : 3;
-    if (adjustments.contains("master_recipe_settings_version")) {
-        if (!isStrictIntJson(adjustments.at("master_recipe_settings_version"), recipeVer) ||
-            (recipeVer != 2 && recipeVer != 3 && recipeVer != 4 && recipeVer != 5)) {
-            throw StoreError(2, "invalid_argument", "master_recipe_settings_version must be 2, 3, 4, or 5");
-        }
-    }
-    out.masterRecipeSettingsVersion = static_cast<int>(recipeVer);
 
     if (adjustments.contains("raw_noise_reduction")) {
         int64_t rdn = 0;

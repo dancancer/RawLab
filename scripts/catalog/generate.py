@@ -53,6 +53,7 @@ def render_linux_cpp(catalog: dict) -> str:
         "    std::string_view lutFileName;",
         "    std::string_view legacyLutFileName;",
         "    int settingsVersion;",
+        "    bool retired;",
         "};",
         "",
         "struct BundledLookEntry {",
@@ -87,7 +88,7 @@ def render_linux_cpp(catalog: dict) -> str:
         f"inline constexpr std::array<MasterRecipeEntry, {len(master)}> kMasterRecipes = {{{{",
         *[
             f"    {{{_q(r['id'])}, {_q(r['name'])}, {_q(r.get('subtitle'))}, {_q(r.get('summary'))}, "
-            f"{_q(r.get('lutFileName'))}, {_q(r.get('legacyLutFileName'))}, {int(r.get('settingsVersion', 4))}}},"
+            f"{_q(r.get('lutFileName'))}, {_q(r.get('legacyLutFileName'))}, {int(r.get('settingsVersion', 4))}, {'true' if r.get('retired') else 'false'}}},"
             for r in master
         ],
         "}};",

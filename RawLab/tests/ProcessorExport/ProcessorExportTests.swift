@@ -349,25 +349,38 @@ struct ProcessorExportTests {
         } else { check(autoLens.lensInfo?.state == .ambiguous, "iOS automatic matching never guesses") }
         check(try cpuProcessor.processRaw(url: raw, settings: .default, previewLongEdge: 180, lutURL: nil).buffer.data == lensOff.buffer.data,
               "iOS lens reset restores exact baseline")
-        lensSettings.applyMasterRecipe(MasterRecipe.allRecipes[0]); lensSettings.tint = 20
-        var manualRecipe = lensSettings; manualRecipe.masterRecipeID = nil
-        manualRecipe.temperature = lensOff.rawWhiteBalance!.temperature
-        manualRecipe.tint = lensOff.rawWhiteBalance!.tint + 20; manualRecipe.whiteBalanceMode = .custom
+        let lensRecipe = MasterRecipe.selectableRecipes[0]
+        lensSettings.applyMasterRecipe(lensRecipe)
+        lensSettings.temperature = lensOff.rawWhiteBalance!.temperature
+        lensSettings.tint = lensOff.rawWhiteBalance!.tint + 20
+        lensSettings.whiteBalanceMode = .custom
+        var manualRecipe = lensSettings
+        manualRecipe.masterRecipeID = nil; manualRecipe.recipeOverlay = nil
+        manualRecipe.exposure += lensRecipe.exposureDelta
+        manualRecipe.highlights += -lensRecipe.highlightsDelta / 100
+        manualRecipe.shadows += lensRecipe.shadowsDelta / 100
+        manualRecipe.tint = min(150, max(-150, manualRecipe.tint + lensRecipe.tintDelta))
         check(try cpuProcessor.autoExposure(url: raw, buffer: nil, settings: lensSettings) ==
               cpuProcessor.autoExposure(url: raw, buffer: nil, settings: manualRecipe),
               "iOS automatic exposure restores lens correction after recipe neutral processing")
         if ProcessInfo.processInfo.environment["RAWLAB_TEST_MASTER_RECIPES"] == "1" {
             let neutral = try cpuProcessor.processRaw(url: raw, settings: .default, previewLongEdge: 128, lutURL: nil)
             let camera = neutral.rawWhiteBalance!
-            for recipe in MasterRecipe.allRecipes {
+            for recipe in MasterRecipe.selectableRecipes {
                 let recipeLut = recipe.lutFileName.map { root.appendingPathComponent("RawLabMac/Resources/MasterRecipes/\($0)") }
                 for strength in [0.0, 0.5, 1.0, 2.0] {
                     var current = RawSettings.default
                     current.applyMasterRecipe(recipe); current.lutStrength = strength
                     current.hslSettings.set(.hue, channel: 7, value: 37)
                     var manual = current
-                    manual.masterRecipeID = nil
-                    manual.exposure *= strength; manual.highlights *= strength; manual.shadows *= strength
+                    manual.masterRecipeID = nil; manual.recipeOverlay = nil
+                    if recipe.version >= 6 {
+                        manual.exposure = recipe.exposureDelta * strength
+                        manual.highlights = -recipe.highlightsDelta * strength / 100
+                        manual.shadows = recipe.shadowsDelta * strength / 100
+                    } else {
+                        manual.exposure *= strength; manual.highlights *= strength; manual.shadows *= strength
+                    }
                     manual.contrast = 1 + (current.contrast - 1) * strength
                     manual.saturation = 1 + (current.saturation - 1) * strength
                     manual.hslSettings = current.hslSettings.scaled(by: strength)
@@ -390,8 +403,15 @@ struct ProcessorExportTests {
                         let fx = current.effectSettings.scaledGrain(by: strength)
                         manual.photoEffects = fx.isDefault ? nil : fx
                     }
-                    manual.temperature = camera.temperature; manual.tint = min(150, max(-150, camera.tint + current.tint * strength))
-                    manual.whiteBalanceMode = (strength == 0 || current.tint == 0) ? .camera : .custom
+                    if recipe.version >= 6 {
+                        let od = current.opticalDiffusionSettings.scaled(by: strength)
+                        manual.opticalDiffusion = od.isDefault ? nil : od
+                        let fe = current.filmEmulsionSettings.scaled(by: strength)
+                        manual.filmEmulsion = fe.isDefault ? nil : fe
+                    }
+                    let tintDelta = recipe.version >= 6 ? recipe.tintDelta : current.tint
+                    manual.temperature = camera.temperature; manual.tint = min(150, max(-150, camera.tint + tintDelta * strength))
+                    manual.whiteBalanceMode = (strength == 0 || tintDelta == 0) ? .camera : .custom
                     let actual = try cpuProcessor.processRaw(url: raw, settings: current, previewLongEdge: 128, lutURL: recipeLut)
                     let expected = try cpuProcessor.processRaw(url: raw, settings: manual, previewLongEdge: 128, lutURL: recipeLut)
                     check(actual.buffer.data == expected.buffer.data, "\(recipe.id) \(strength): explicit manual RAW parity")

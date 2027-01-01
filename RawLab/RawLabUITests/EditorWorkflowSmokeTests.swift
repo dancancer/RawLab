@@ -402,4 +402,56 @@ final class EditorWorkflowSmokeTests: XCTestCase {
         let closeButton = editor.app.buttons["notices.close"].firstMatch
         if closeButton.exists { closeButton.tap() }
     }
+
+    func testMasterRecipeV6ApplyFromOriginalSmoke() throws {
+        let (_, editor) = try launchWithSeededPhoto(language: "zh-Hans")
+        let app = editor.app
+
+        func attachShot(_ name: String) {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        // 1. 没选配方：从原片套用置灰，列表不含已停用的 CineStill 800T。
+        editor.openTool("masterRecipe", in: "looks")
+        let applyFromOriginal = app.buttons["masterRecipe.applyFromOriginal"].firstMatch
+        XCTAssertTrue(applyFromOriginal.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(applyFromOriginal.isEnabled, "Apply from original must be disabled when no recipe is selected")
+        XCTAssertFalse(app.buttons["recipe.cinestill_800t"].exists, "Retired cinestill_800t must not appear in picker")
+        usleep(400_000)
+        attachShot("01-no-recipe")
+        editor.cancelDraft()
+
+        // 2. 先调非零基础曝光，再选 v6 配方：保留基础曝光，从原片套用启用。
+        editor.openTool("exposure", in: "light")
+        let valueButton = app.buttons["adjustment.value"]
+        XCTAssertTrue(valueButton.waitForExistence(timeout: 8), app.debugDescription)
+        let defaultExposureLabel = valueButton.value as? String
+        editor.dragRuler(increasing: true)
+        let modifiedExposureLabel = valueButton.value as? String
+        XCTAssertNotEqual(modifiedExposureLabel, defaultExposureLabel)
+        editor.applyDraft()
+
+        editor.openTool("masterRecipe", in: "looks")
+        let hamada = app.buttons["recipe.hamada_daylight_v2"].firstMatch
+        XCTAssertTrue(hamada.waitForExistence(timeout: 8), app.debugDescription)
+        hamada.tap()
+        editor.waitForCondition(timeout: 15) { applyFromOriginal.isEnabled && hamada.isSelected }
+        usleep(400_000)
+        attachShot("02-v6-recipe-with-base")
+
+        // 3. 点击“从原片套用”：五项基础值归回原片、当前配方保持选中、按钮重新置灰。
+        applyFromOriginal.tap()
+        editor.waitForCondition(timeout: 15) { !applyFromOriginal.isEnabled && hamada.isSelected }
+        usleep(400_000)
+        attachShot("03-after-apply-from-original")
+        editor.applyDraft()
+
+        editor.openTool("exposure", in: "light")
+        XCTAssertTrue(valueButton.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(valueButton.value as? String, defaultExposureLabel, "Exposure must return to original after apply from original")
+        editor.cancelDraft()
+    }
 }

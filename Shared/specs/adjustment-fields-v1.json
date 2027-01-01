@@ -1061,7 +1061,8 @@
         "allowed_values": [
           "scene",
           "preview",
-          "sensor"
+          "sensor",
+          "preview_display"
         ],
         "object_keys": null,
         "hdr_only": false
@@ -1076,7 +1077,7 @@
           "nullable": false,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "scale_from_protocol": "p",
           "quantization": "discrete"
         },
@@ -1089,7 +1090,7 @@
           "nullable": false,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "scale_from_protocol": "p",
           "quantization": "discrete"
         },
@@ -1101,8 +1102,8 @@
           "storage_type": "int",
           "nullable": false,
           "min": 0,
-          "max": 2,
-          "default": "preview",
+          "max": 3,
+          "default": "preview_display",
           "scale_from_protocol": "p",
           "quantization": "discrete"
         },
@@ -1114,8 +1115,8 @@
           "storage_type": "int",
           "nullable": false,
           "min": 0,
-          "max": 2,
-          "default": "preview",
+          "max": 3,
+          "default": "preview_display",
           "scale_from_protocol": "p",
           "quantization": "discrete"
         }
@@ -1129,7 +1130,7 @@
           "unit": null,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "step": null
         },
         "ios": {
@@ -1140,7 +1141,7 @@
           "unit": null,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "step": null
         },
         "android": {
@@ -1151,7 +1152,7 @@
           "unit": null,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "step": null
         },
         "windows": {
@@ -1162,7 +1163,7 @@
           "unit": null,
           "min": null,
           "max": null,
-          "default": "preview",
+          "default": "preview_display",
           "step": null
         }
       },
@@ -4045,6 +4046,12 @@
         "allowed_values": null,
         "object_keys": null,
         "hdr_only": false
+      },
+      "display_v5_relative_scale": {
+        "zero_kelvin": 6500.0,
+        "mired_per_unit": 1.3,
+        "min_slider": -100.0,
+        "max_slider": 100.0
       },
       "model": {
         "macos": {
@@ -14580,6 +14587,13 @@
             "max": 100.0
           }
         }
+      },
+      "new_raw_default": {
+        "min_processing_version": 5,
+        "enabled": true,
+        "luma": 0.0,
+        "chroma": 10.0,
+        "coarse": 0.0
       },
       "model": {
         "macos": {

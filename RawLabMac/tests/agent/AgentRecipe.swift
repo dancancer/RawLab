@@ -51,14 +51,17 @@ extension RenderEngine {
               var edits = document["edits"] as? [String: Any] else {
             throw RenderError.failed(L10n.text("无法生成有效的配方 JSON。"))
         }
-        let rasterRelativeActive = raster && (canonicalState.relativeTemperature != 6500 || canonicalState.relativeTint != 0)
+        let rasterRelativeActive = raster && (canonicalState.relativeTemperature != 6500 || canonicalState.relativeTint != 0 ||
+            (state.hasActiveRecipeOverlay && abs((state.recipeOverlay?.tint ?? 0) * state.recipeScale) > 1e-6))
         let hasV12Features = canonicalState.toneCurve.hasV2Extensions || canonicalState.colorGrading.hasV2Extensions ||
             canonicalState.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = exportFormat == .tiff ? 24 :
+        let schemaVersion = (!raster && state.exposureMode == .previewDisplay) ? 29 :
+            (exportFormat == .tiff ? 24 :
             (canonicalState.hasV22Features ? 22 :
+            (canonicalState.hasV21Features ? 21 :
             (canonicalState.hasV14Features ? 20 :
                 (canonicalState.toneCurve.hasFreeEndpointX ? 18 :
-                    (hasV12Features ? 17 : (isX3f ? 7 : 5)))))
+                    (hasV12Features ? 17 : (isX3f ? 7 : 5)))))))
         document["schema_version"] = schemaVersion
         document["input"] = ["path": url.standardizedFileURL.path, "type": raster ? "raster" : "raw"]
         document["output"] = ["path": output.standardizedFileURL.path, "format": format, "jpeg_quality": 95, "size": size]
@@ -76,10 +79,46 @@ extension RenderEngine {
             case .scene: exposure = "scene"
             case .preview: exposure = "preview"
             case .sensor: exposure = "sensor"
+            case .previewDisplay: exposure = "preview_display"
             }
         }
         var wb: [String: Any] = raster ? ["mode": "none"] : ["mode": "camera"]
-        if request.wb_mode == SONY2FUJI_WB_TEMPERATURE {
+        if state.hasActiveRecipeOverlay, let ov = state.recipeOverlay {
+            let s = Float(state.clampedLUTStrength)
+            request.exposure_ev = min(20, max(-20, request.exposure_ev + Float(ov.exposure) * s))
+            request.highlights = min(1, max(-1, request.highlights + Float(ov.highlights) * s))
+            request.shadows = min(1, max(-1, request.shadows + Float(ov.shadows) * s))
+            if raster {
+                let effTemp = Float(state.temperature)
+                let effTint = min(150, max(-150, Float(state.tint) + Float(ov.tint) * s))
+                if abs(effTemp - 6500) > 1e-6 || abs(effTint) > 1e-6 {
+                    wb = ["mode": "relative", "relative_temperature": effTemp, "relative_tint": effTint]
+                }
+            } else if !state.usesAsShotWhiteBalance {
+                let effTint = min(150, max(-150, Float(state.tint) + Float(ov.tint) * s))
+                wb = ["mode": "temperature", "temperature_kelvin": Float(state.temperature), "tint": effTint]
+            } else if abs(Float(ov.tint) * s) > 1e-6 {
+                let cam: WhiteBalance
+                if let existing = state.asShotWhiteBalance {
+                    cam = existing
+                } else {
+                    var probe = state
+                    probe.recipeOverlay = nil
+                    probe.masterRecipeSettingsVersion = 5
+                    probe.tint = ov.tint
+                    let probed = try resolvedRenderSettings(url, settings: probe)
+                    guard let resolvedCam = probed.settings.asShotWhiteBalance else {
+                        throw RenderError.failed("无法解析 RAW 拍摄白平衡以叠加格式 6 配方色调。")
+                    }
+                    cam = resolvedCam
+                }
+                let effTint = min(150, max(-150, Float(cam.tint) + Float(ov.tint) * s))
+                wb = ["mode": "temperature", "temperature_kelvin": Float(cam.temperature), "tint": effTint]
+            }
+        } else if raster && rasterRelativeActive {
+            wb = ["mode": "relative", "relative_temperature": Float(canonicalState.relativeTemperature),
+                  "relative_tint": Float(canonicalState.relativeTint)]
+        } else if request.wb_mode == SONY2FUJI_WB_TEMPERATURE {
             wb = ["mode": "temperature", "temperature_kelvin": request.temperature, "tint": request.tint]
         }
         edits.removeValue(forKey: "master_recipe")

@@ -13,7 +13,8 @@ internal sealed record WarmPhotoSessionKey(
     string? AiModelDirectory,
     string AiDeviceID,
     bool IncludesCompare,
-    CaptureSharpeningSettings? NeutralCaptureSharpening = null)
+    CaptureSharpeningSettings? NeutralCaptureSharpening = null,
+    DenoiseSettings? NeutralWaveletDenoise = null)
 {
     internal static AdjustmentSnapshot NormalizeSettingsForWarmCache(string path, Adjustments settings)
     {
@@ -47,7 +48,8 @@ internal sealed record WarmPhotoSessionKey(
             aiModelDirectory,
             aiDeviceID,
             includesCompare,
-            NeutralReference.ResolveNeutralCaptureSharpening(path, settings, baselineCaptureSharpening));
+            NeutralReference.ResolveNeutralCaptureSharpening(path, settings, baselineCaptureSharpening),
+            NeutralReference.ResolveNeutralWaveletDenoise(path, settings));
 
     internal bool EngineMatches(OriginalIdentity currentSource, int gpuMode, string? aiModelDirectory) =>
         Source.SameFile(currentSource) &&
@@ -61,7 +63,7 @@ internal sealed record WarmPhotoSessionKey(
          (LutIdentity != null && requested.LutIdentity != null && LutIdentity.SameFile(requested.LutIdentity))) &&
         Edge == requested.Edge &&
         StringComparer.Ordinal.Equals(AiDeviceID, requested.AiDeviceID) &&
-        (!requireCompare || (IncludesCompare && NeutralCaptureSharpening == requested.NeutralCaptureSharpening)) &&
+        (!requireCompare || (IncludesCompare && NeutralCaptureSharpening == requested.NeutralCaptureSharpening && NeutralWaveletDenoise == requested.NeutralWaveletDenoise)) &&
         NormalizedSettings.SameAs(requested.NormalizedSettings);
 }
 

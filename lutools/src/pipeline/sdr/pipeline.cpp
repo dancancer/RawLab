@@ -1,4 +1,5 @@
 #include "pipeline/sdr/pipeline.h"
+#include "base/gpu_software_filter.h"
 #include "domain/effects/photo_local_masks_brush_cache.h"
 #include "domain/effects/raster_mask_codec.h"
 #include "pipeline/sdr/pipeline_field_caches.h"
@@ -39,6 +40,40 @@ void PipelineRuntimeState::releaseGpuWorkspaces() noexcept {
 #endif
 }
 
+void PipelineRuntimeState::syncFilterContextToRenderer() noexcept {
+    if (!filterContext) return;
+#if defined(SONY2FUJI_ENABLE_GLES)
+    if (glesRenderer) {
+        void* dpy = glesRenderer->glesDisplayHandle();
+        void* ctx = glesRenderer->glesContextHandle();
+        void* surf = glesRenderer->glesSurfaceHandle();
+        if (dpy && ctx &&
+            (filterContext->nativeDevice != dpy ||
+             filterContext->nativeQueue != ctx ||
+             filterContext->nativeSurface != surf)) {
+            filterContext->device.reset();
+            filterContext->eawDevice.reset();
+            filterContext->nativeDevice = dpy;
+            filterContext->nativeQueue = ctx;
+            filterContext->nativeSurface = surf;
+        }
+    }
+#elif defined(SONY2FUJI_ENABLE_D3D11)
+    if (d3dRenderer) {
+        void* dev = d3dRenderer->d3d11DeviceHandle();
+        void* ctx = d3dRenderer->d3d11ContextHandle();
+        if (dev && ctx &&
+            (filterContext->nativeDevice != dev ||
+             filterContext->nativeQueue != ctx)) {
+            filterContext->device.reset();
+            filterContext->eawDevice.reset();
+            filterContext->nativeDevice = dev;
+            filterContext->nativeQueue = ctx;
+        }
+    }
+#endif
+}
+
 Pipeline::Pipeline()
     : gpuConfig_(defaultGpuConfig()),
       runtime_(std::make_unique<PipelineRuntimeState>()),
@@ -46,6 +81,7 @@ Pipeline::Pipeline()
       rawCache_(std::make_shared<PipelineRawCache>()),
       viewportCache_(std::make_shared<PipelineViewportCache>()),
       fieldCaches_(std::make_shared<PipelineFieldCaches>()) {
+    gpuConfig_.mode = resolveEffectiveGpuMode(gpuConfig_.mode);
     gLivePipelineCount.fetch_add(1u, std::memory_order_relaxed);
 }
 
@@ -85,8 +121,17 @@ HdrProgress Pipeline::getHdrProgress() const noexcept {
     return fieldCaches_ ? fieldCaches_->hdrProgress : HdrProgress{};
 }
 
+GpuMode Pipeline::resolveEffectiveGpuMode(GpuMode mode) noexcept {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+    if (mode == GpuMode::Auto && !softwareGlesAllowedInAutoByEnv() && glesIsSoftwareRenderer()) {
+        return GpuMode::Off;
+    }
+#endif
+    return mode;
+}
+
 void Pipeline::setGpuConfig(GpuMode mode) {
-    gpuConfig_.mode = mode;
+    gpuConfig_.mode = resolveEffectiveGpuMode(mode);
 #if defined(SONY2FUJI_ENABLE_METAL)
     if (gpuConfig_.mode == GpuMode::Off && runtime_) runtime_->metalRenderer.reset();
 #endif

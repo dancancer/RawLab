@@ -44,7 +44,7 @@ class GeometrySettingsTest {
         assertEquals(settings, SettingsCodec.decode(SettingsCodec.encode(settings)))
         assertEquals(GeometrySettings(), settings.reset().geometry)
         assertEquals("velvia", settings.reset().film)
-        assertEquals(1, settings.reset().exposureMode)
+        assertEquals(3, settings.reset().exposureMode)
     }
 
     @Test fun oldGeometryRecordsPreserveTheirCanvasAndDefaultPerspective() {

@@ -79,11 +79,14 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/Rfb1Encoder+LocalTools.cpp
     Bridge/CatalogModels.h
     Bridge/CatalogModels.cpp
+    Bridge/Recipes/MasterRecipeHelpers.h
+    Bridge/Recipes/MasterRecipeHelpers.cpp
     Bridge/CanonicalRecipeBuilder.cpp
     Bridge/EditHistoryLedger.h
     Bridge/EditHistoryLedger.cpp
     Bridge/EditStoreBridge.h
     Bridge/EditStoreBridge.cpp
+    Bridge/Store/EditStoreBridge+RecordCodec.cpp
     Bridge/EditStoreBridge+CurveColor.cpp
     Bridge/EditStoreBridge+DetailEffects.cpp
     Bridge/EditStoreBridge+GeometryOptics.cpp
@@ -377,6 +380,15 @@ target_compile_definitions(darkroom_export_tests PRIVATE
 target_link_libraries(darkroom_export_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME darkroom_export_tests COMMAND darkroom_export_tests)
 
+qt_add_executable(master_recipe_v6_tests tests/recipes/master_recipe_v6_tests.cpp)
+target_compile_options(master_recipe_v6_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(master_recipe_v6_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(master_recipe_v6_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME master_recipe_v6_tests COMMAND master_recipe_v6_tests)
+
 qt_add_executable(workspace_hotreload_tests tests/workspace_hotreload_tests.cpp)
 target_compile_options(workspace_hotreload_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(workspace_hotreload_tests PRIVATE
@@ -567,6 +579,12 @@ qt_add_executable(photo_marks_tests tests/photo_marks_tests.cpp)
 target_compile_options(photo_marks_tests PRIVATE -Wall -Wextra)
 target_link_libraries(photo_marks_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME photo_marks_tests COMMAND photo_marks_tests)
+
+add_executable(display_v5_wb_scale_tests tests/color/display_v5_wb_scale_tests.cpp)
+target_compile_options(display_v5_wb_scale_tests PRIVATE -Wall -Wextra)
+target_include_directories(display_v5_wb_scale_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../lutools/third_party")
+target_compile_definitions(display_v5_wb_scale_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+add_test(NAME display_v5_wb_scale_tests COMMAND display_v5_wb_scale_tests)
 
 qt_add_executable(camera_workspace_tests tests/camera_workspace_tests.cpp)
 target_compile_options(camera_workspace_tests PRIVATE -Wall -Wextra)

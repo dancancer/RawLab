@@ -1,4 +1,5 @@
 #include "CatalogModels.h"
+#include "Recipes/MasterRecipeHelpers.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -311,12 +312,45 @@ void populateRecipeRefinements(
 void populateWhiteBalancePayload(
     const SdrDevelopParams& p,
     const MasterRecipeInfo* recipe,
+    const std::optional<RecipeOverlayState>& overlay,
     bool isRaster,
     bool rasterRelativeActive,
     double scale,
     QJsonObject& whiteBalance,
     QJsonObject& masterRecipeObj
 ) {
+    const bool customWb = (p.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE));
+    if (overlay.has_value()) {
+        if (isRaster) {
+            if (rasterRelativeActive) {
+                whiteBalance.insert(QStringLiteral("mode"), QStringLiteral("relative"));
+                whiteBalance.insert(QStringLiteral("relative_temperature"), clampFinite(p.wbTempKelvin, 2000.0, 50000.0, 6500.0));
+                whiteBalance.insert(QStringLiteral("relative_tint"), clampFinite(p.wbTint, -150.0, 150.0, 0.0));
+            } else {
+                whiteBalance.insert(QStringLiteral("mode"), QStringLiteral("none"));
+            }
+        } else if (customWb) {
+            whiteBalance.insert(QStringLiteral("mode"), QStringLiteral("temperature"));
+            whiteBalance.insert(QStringLiteral("temperature_kelvin"), clampFinite(p.wbTempKelvin, 2000.0, 50000.0, 6500.0));
+            whiteBalance.insert(QStringLiteral("tint"), clampFinite(p.wbTint, -150.0, 150.0, 0.0));
+        } else {
+            whiteBalance.insert(QStringLiteral("mode"), QStringLiteral("camera"));
+        }
+        masterRecipeObj.insert(QStringLiteral("active"), true);
+        masterRecipeObj.insert(QStringLiteral("strength"), scale);
+        masterRecipeObj.insert(QStringLiteral("custom_wb"), !isRaster && customWb);
+        masterRecipeObj.insert(QStringLiteral("temperature_kelvin"),
+                               (!isRaster && customWb) ? clampFinite(p.wbTempKelvin, 2000.0, 50000.0, 6500.0) : 6500.0);
+        masterRecipeObj.insert(QStringLiteral("tint"),
+                               (!isRaster && customWb) ? clampFinite(p.wbTint, -150.0, 150.0, 0.0) : 0.0);
+        masterRecipeObj.insert(QStringLiteral("uncalibrated_fallback"), QStringLiteral("camera"));
+        masterRecipeObj.insert(QStringLiteral("stacks_base"), true);
+        masterRecipeObj.insert(QStringLiteral("exposure_delta_ev"), clampFinite(overlay->exposure, -5.0, 5.0, 0.0));
+        masterRecipeObj.insert(QStringLiteral("highlights_delta"), clampFinite(overlay->highlights, -1.0, 1.0, 0.0));
+        masterRecipeObj.insert(QStringLiteral("shadows_delta"), clampFinite(overlay->shadows, -1.0, 1.0, 0.0));
+        masterRecipeObj.insert(QStringLiteral("tint_delta"), clampFinite(overlay->tint, -150.0, 150.0, 0.0));
+        return;
+    }
     if (isRaster) {
         if (rasterRelativeActive) {
             whiteBalance.insert(QStringLiteral("mode"), QStringLiteral("relative"));
@@ -326,7 +360,6 @@ void populateWhiteBalancePayload(
             whiteBalance.insert(QStringLiteral("mode"), QStringLiteral("none"));
         }
     } else if (recipe != nullptr) {
-        const bool customWb = (p.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE));
         whiteBalance.insert(QStringLiteral("mode"), QStringLiteral("camera"));
         masterRecipeObj.insert(QStringLiteral("active"), true);
         masterRecipeObj.insert(QStringLiteral("strength"), scale);
@@ -334,7 +367,7 @@ void populateWhiteBalancePayload(
         masterRecipeObj.insert(QStringLiteral("temperature_kelvin"), customWb ? clampFinite(p.wbTempKelvin, 2000.0, 50000.0, 6500.0) : 6500.0);
         masterRecipeObj.insert(QStringLiteral("tint"), (!customWb && (scale == 0.0 || p.wbTint == 0.0f)) ? 0.0 : clampFinite(p.wbTint, -150.0, 150.0, 0.0));
         masterRecipeObj.insert(QStringLiteral("uncalibrated_fallback"), QStringLiteral("error"));
-    } else if (p.wbMode == static_cast<uint32_t>(SONY2FUJI_WB_TEMPERATURE)) {
+    } else if (customWb) {
         whiteBalance.insert(QStringLiteral("mode"), QStringLiteral("temperature"));
         whiteBalance.insert(QStringLiteral("temperature_kelvin"), clampFinite(p.wbTempKelvin, 2000.0, 50000.0, 6500.0));
         whiteBalance.insert(QStringLiteral("tint"), clampFinite(p.wbTint, -150.0, 150.0, 0.0));
@@ -397,6 +430,7 @@ void appendToneColorAndGeometry(
     bool isRaster,
     bool hasCustomCurve,
     bool hasV5Recipe,
+    bool hasOverlay,
     double scale,
     double refScale,
     double hslScale,
@@ -404,11 +438,12 @@ void appendToneColorAndGeometry(
     const LensCorrectionState& effLens,
     QJsonObject& edits
 ) {
+    const double baseToneScale = hasOverlay ? 1.0 : scale;
     QJsonObject tone;
     tone.insert(QStringLiteral("contrast"), clampFinite(1.0 + static_cast<double>(p.contrast) * scale, 0.0, 2.0, 1.0));
     tone.insert(QStringLiteral("saturation"), clampFinite(1.0 + static_cast<double>(p.saturation) * scale, 0.0, 2.0, 1.0));
-    tone.insert(QStringLiteral("highlights"), clampFinite(-static_cast<double>(p.highlights) * scale, -1.0, 1.0, 0.0));
-    tone.insert(QStringLiteral("shadows"), clampFinite(static_cast<double>(p.shadows) * scale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("highlights"), clampFinite(-static_cast<double>(p.highlights) * baseToneScale, -1.0, 1.0, 0.0));
+    tone.insert(QStringLiteral("shadows"), clampFinite(static_cast<double>(p.shadows) * baseToneScale, -1.0, 1.0, 0.0));
     tone.insert(QStringLiteral("s_curve"), hasCustomCurve ? 0.0 : clampFinite(static_cast<double>(p.sCurve) * refScale, -1.0, 1.0, 0.0));
     tone.insert(QStringLiteral("black_point"), clampFinite(static_cast<double>(p.blackPoint) * refScale, -1.0, 1.0, 0.0));
     tone.insert(QStringLiteral("white_point"), clampFinite(static_cast<double>(p.whitePoint) * refScale, -1.0, 1.0, 0.0));
@@ -441,6 +476,41 @@ void appendToneColorAndGeometry(
     }
 }
 
+void appendAnalogEditsPayload(
+    const DarkroomState& state,
+    bool scaleRecipeAnalog,
+    double scale,
+    QJsonObject& edits
+) {
+    if (state.opticalDiffusion.enabled) {
+        const AnalogDiffusionState diffWire = scaleRecipeAnalog
+            ? scaleAnalogDiffusionForRecipe(state.opticalDiffusion, scale)
+            : state.opticalDiffusion;
+        edits.insert(QStringLiteral("optical_diffusion"), diffWire.toJson(false));
+    }
+    if (state.filmEmulsion.enabled) {
+        const AnalogFilmState filmWire = scaleRecipeAnalog
+            ? scaleAnalogFilmForRecipe(state.filmEmulsion, scale)
+            : state.filmEmulsion;
+        edits.insert(QStringLiteral("film_emulsion"), filmWire.toJson(false));
+    }
+}
+
+void appendOutputPayload(const SdrDevelopParams& p, const ExportOptions* exportOpts, QJsonObject& root) {
+    if (exportOpts != nullptr) {
+        root.insert(QStringLiteral("output"), buildExportOutputPayload(*exportOpts));
+    } else if (p.exportColorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB)) {
+        ExportOptions previewOut{};
+        previewOut.colorSpace = p.exportColorSpace;
+        QJsonObject outObj;
+        const QJsonValue csVal = buildExportOutputPayload(previewOut).value(QStringLiteral("color_space"));
+        if (csVal.isString()) {
+            outObj.insert(QStringLiteral("color_space"), csVal);
+            root.insert(QStringLiteral("output"), outObj);
+        }
+    }
+}
+
 std::string buildEditStateJson(
     const DarkroomState& state,
     const CatalogRepository& catalog,
@@ -453,14 +523,16 @@ std::string buildEditStateJson(
     const uint32_t procVer = std::clamp(
         p.processingVersion,
         static_cast<uint32_t>(SONY2FUJI_PROCESSING_LEGACY),
-        static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4)
+        kMaxProcessingVersion
     );
     const bool isRecipe = (state.lookKind == QStringLiteral("recipe")) && !state.lookId.isEmpty();
     const MasterRecipeInfo* recipe = isRecipe ? catalog.findMasterRecipe(state.lookId) : nullptr;
-    const double scale = (recipe != nullptr) ? clampFinite(p.lookStrength, 0.0, 2.0, 1.0) : 1.0;
+    const bool hasOverlay = state.hasActiveRecipeOverlay();
+    const std::optional<RecipeOverlayState> activeOverlay = hasOverlay ? state.recipeOverlay : std::nullopt;
+    const double scale = (recipe != nullptr || hasOverlay) ? clampFinite(p.lookStrength, 0.0, 2.0, 1.0) : 1.0;
 
     const bool isX3f = p.x3fInput || inputPath.endsWith(QStringLiteral(".x3f"), Qt::CaseInsensitive);
-    const CaptureSharpeningSettings effCs = (!isRaster && !isX3f && procVer == 4u)
+    const CaptureSharpeningSettings effCs = (!isRaster && !isX3f && supportsRawFrontEndV4(procVer))
         ? CaptureSharpeningSettings::resolveEffective(p.rawDetail, p.captureSharpening)
         : CaptureSharpeningSettings::v4LegacyDefault();
     const bool hasCsV27 = effCs.requiresSchemaV27();
@@ -476,13 +548,14 @@ std::string buildEditStateJson(
         (exportOpts == nullptr && p.exportColorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB));
     const bool hasExportSharpening = exportOpts != nullptr &&
         exportOpts->outputSharpening != static_cast<uint32_t>(SONY2FUJI_OUTPUT_SHARPENING_OFF);
-    const bool rasterRelativeActive = isRaster && recipe == nullptr &&
+    const bool rasterRelativeActive = isRaster && (recipe == nullptr || hasOverlay) &&
         (std::abs(p.wbTempKelvin - 6500.0f) > 1e-3f || std::abs(p.wbTint) > 1e-3f);
     const int effectiveRecipeVer = (state.masterRecipeSettingsVersion > 0)
         ? state.masterRecipeSettingsVersion
         : (recipe != nullptr ? recipe->settingsVersion : 0);
-    const double refScale = (recipe != nullptr && effectiveRecipeVer >= 4) ? scale : 1.0;
-    const double hslScale = (recipe != nullptr && effectiveRecipeVer >= 3) ? scale : 1.0;
+    const double refScale = ((recipe != nullptr || hasOverlay) && effectiveRecipeVer >= 4) ? scale : 1.0;
+    const double hslScale = ((recipe != nullptr || hasOverlay) && effectiveRecipeVer >= 3) ? scale : 1.0;
+    const bool scaleRecipeAnalog = isRecipe && (hasOverlay || effectiveRecipeVer >= 6);
 
     bool hasCustomCurve = false;
     const QJsonObject curveObj = buildCurvePayloadFromState(p.toneCurve, refScale, hasCustomCurve);
@@ -498,8 +571,11 @@ std::string buildEditStateJson(
                         (recipe != nullptr && effectiveRecipeVer >= 4);
 
     const bool hasLocalTools = !p.localMasks.isDefault() || !p.spotHeal.isDefault();
+    const bool isPreviewDisplay = !isRaster &&
+        p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
     int schemaVersion = isRaster ? 5 : 7;
-    if (p.localMasks.hasRaster()) schemaVersion = 28;
+    if (isPreviewDisplay) schemaVersion = 29;
+    else if (p.localMasks.hasRaster()) schemaVersion = 28;
     else if (hasCsV27) schemaVersion = 27;
     else if (hasNegativeScan) schemaVersion = 26;
     else if (hasV24Output) schemaVersion = 24;
@@ -537,16 +613,19 @@ std::string buildEditStateJson(
                ? QStringLiteral("scene")
                : (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_SENSOR)
                       ? QStringLiteral("sensor")
-                      : QStringLiteral("preview")));
+                      : (p.exposureMode == static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW)
+                             ? QStringLiteral("preview")
+                             : QStringLiteral("preview_display"))));
 
     QJsonObject exposure;
     exposure.insert(QStringLiteral("mode"), expModeStr);
-    exposure.insert(QStringLiteral("ev"), clampFinite(static_cast<double>(p.exposureEv) * scale, -20.0, 20.0, 0.0));
+    exposure.insert(QStringLiteral("ev"),
+                    clampFinite(static_cast<double>(p.exposureEv) * (hasOverlay ? 1.0 : scale), -20.0, 20.0, 0.0));
     exposure.insert(QStringLiteral("brightness"), 1.0);
 
     QJsonObject whiteBalance;
     QJsonObject masterRecipeObj;
-    populateWhiteBalancePayload(p, recipe, isRaster, rasterRelativeActive, scale, whiteBalance, masterRecipeObj);
+    populateWhiteBalancePayload(p, recipe, activeOverlay, isRaster, rasterRelativeActive, scale, whiteBalance, masterRecipeObj);
 
     QJsonObject look;
     if (!p.lookPath.empty() && recipe == nullptr) {
@@ -562,26 +641,13 @@ std::string buildEditStateJson(
     edits.insert(QStringLiteral("white_balance"), whiteBalance);
     edits.insert(QStringLiteral("look"), look);
     appendToneColorAndGeometry(
-        p, recipe, isRaster, hasCustomCurve, hasV5Recipe, scale, refScale, hslScale, curveObj, effLens, edits
+        p, recipe, isRaster, hasCustomCurve, hasV5Recipe, hasOverlay, scale, refScale, hslScale, curveObj, effLens, edits
     );
     appendDetailDenoiseAndEffects(p, recipe, effectiveRecipeVer, scale, isRaster, hasCsV27, effCs, forSession, edits);
     if (!masterRecipeObj.isEmpty()) edits.insert(QStringLiteral("master_recipe"), masterRecipeObj);
-    if (hasAnalogDiffusion) edits.insert(QStringLiteral("optical_diffusion"), state.opticalDiffusion.toJson(false));
-    if (hasAnalogFilm) edits.insert(QStringLiteral("film_emulsion"), state.filmEmulsion.toJson(false));
+    appendAnalogEditsPayload(state, scaleRecipeAnalog, scale, edits);
     root.insert(QStringLiteral("edits"), edits);
-
-    if (exportOpts != nullptr) {
-        root.insert(QStringLiteral("output"), buildExportOutputPayload(*exportOpts));
-    } else if (p.exportColorSpace != static_cast<uint32_t>(SONY2FUJI_EXPORT_COLOR_SRGB)) {
-        ExportOptions previewOut{};
-        previewOut.colorSpace = p.exportColorSpace;
-        QJsonObject outObj;
-        const QJsonValue csVal = buildExportOutputPayload(previewOut).value(QStringLiteral("color_space"));
-        if (csVal.isString()) {
-            outObj.insert(QStringLiteral("color_space"), csVal);
-            root.insert(QStringLiteral("output"), outObj);
-        }
-    }
+    appendOutputPayload(p, exportOpts, root);
     return QJsonDocument(root).toJson(QJsonDocument::Compact).toStdString();
 }
 

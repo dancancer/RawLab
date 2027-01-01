@@ -15,6 +15,7 @@ struct EditableSnapshot {
     QString lookKind = QStringLiteral("neutral");
     QString lookId;
     int masterRecipeSettingsVersion = 5;
+    std::optional<RecipeOverlayState> recipeOverlay;
     AnalogDiffusionState opticalDiffusion{};
     AnalogFilmState filmEmulsion{};
 

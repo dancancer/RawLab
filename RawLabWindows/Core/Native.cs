@@ -744,6 +744,11 @@ internal static partial class Native
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_apply_params(
         Session session, [MarshalAs(UnmanagedType.LPUTF8Str)] string recipeJson);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_x3f_available();
+    [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_wavelet_denoise_available();
+    internal static bool WaveletDenoiseAvailable() {
+        if (!IsNativeLibraryAvailable()) return true;
+        try { return sony2fuji_wavelet_denoise_available() != 0; } catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { return false; }
+    }
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_x3f_default_mode(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string input, out X3fMode mode);
     [DllImport(Dll, CallingConvention=CallingConvention.Cdecl)] internal static extern int sony2fuji_detect_file_kind(

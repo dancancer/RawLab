@@ -6,6 +6,7 @@
 #include "sony2fuji/dcp_look.h"
 #include "domain/gpu_plan/gpu_execution_report.h"
 #include "domain/recipe/render_params.h"
+#include "domain/color/photo_calibration.h"
 
 #include <cstdint>
 #include <memory>
@@ -78,6 +79,85 @@ struct GpuSourceSpan {
     }
 };
 
+inline bool renderParamsNeedBasicToneField(const RenderParams& params) noexcept {
+    return (params.basicV3 && params.basicTone.active()) ||
+           localMasksNeedBasicV5Field(params.processingVersion, params.localMasks);
+}
+
+// Shared across Metal, GLES, and D3D11: resolves whole-image BasicV5 guide quantiles without
+// GPU readbacks (CPU field / RoiGuide -> precomputed Pipeline cache -> subsampled CPU estimate
+// cached on the GPU session) and precomputes the active BasicToneV5GainParams.
+inline BasicToneGuideQuantiles resolveGpuBasicToneGuideQuantilesForParams(
+    const RenderParams& params,
+    const GpuSourceSpan& input,
+    const ColorConverter::Matrix3x3& toSrgb,
+    uint64_t sourceRev,
+    uint64_t* cacheKey,
+    BasicToneGuideQuantiles* cacheQuantiles
+) {
+    const bool active = renderParamsNeedBasicToneField(params);
+    const bool useCalib = params.basicToneGpuAfterCalibration && params.calibration.active();
+    const bool useDisplayV5 = params.displayV5ExpWb.active;
+    struct GpuQuantilePostCtx {
+        const DisplayV5ExposureWbParams* dv5 = nullptr;
+        PreparedCameraCalibration cal{};
+        bool applyCal = false;
+    };
+    GpuQuantilePostCtx postCtx{
+        useDisplayV5 ? &params.displayV5ExpWb : nullptr,
+        useCalib ? prepareCameraCalibration(params.calibration) : PreparedCameraCalibration{},
+        false
+    };
+    postCtx.applyCal = useCalib && postCtx.cal.active;
+    uint64_t postKey = 0;
+    if (useDisplayV5 || postCtx.applyCal) {
+        postKey = 14695981039346656037ull;
+        if (useDisplayV5) {
+            const uint64_t h = params.displayV5ExpWb.hash();
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&h);
+            for (size_t i = 0; i < sizeof(h); ++i) {
+                postKey ^= bytes[i];
+                postKey *= 1099511628211ull;
+            }
+        }
+        if (postCtx.applyCal) {
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&params.calibration);
+            for (size_t i = 0; i < sizeof(params.calibration); ++i) {
+                postKey ^= bytes[i];
+                postKey *= 1099511628211ull;
+            }
+        }
+    }
+    auto applyPost = [](const RGB& linear, const void* ctx) -> RGB {
+        const auto& c = *static_cast<const GpuQuantilePostCtx*>(ctx);
+        RGB r = c.dv5 ? applyDisplayV5ExposureWb(linear, *c.dv5) : linear;
+        if (c.applyCal) r = applyCameraCalibrationPixel(r, c.cal);
+        return r;
+    };
+    const bool unrollLuma = basicToneV5UnrollsDisplayShoulder(params.processingVersion, !params.displayInput);
+    return resolveGpuBasicToneGuideQuantiles(
+        params.processingVersion, active, unrollLuma,
+        params.basicToneField.get(), params.basicToneGuideQuantiles,
+        input.pixels, input.width, input.height, toSrgb,
+        useDisplayV5 ? RGB(1.0f, 1.0f, 1.0f) : params.relativeWB,
+        useDisplayV5 ? 0.0f : params.exposureEV,
+        useDisplayV5 ? 1.0f : params.brightness,
+        (useDisplayV5 || postCtx.applyCal) ? +applyPost : nullptr, &postCtx, postKey,
+        sourceRev, params.atmosphereSourceWidth, params.atmosphereSourceHeight,
+        cacheKey, cacheQuantiles);
+}
+
+inline BasicToneV5GainParams resolveGpuBasicToneV5GainParams(
+    const RenderParams& params,
+    const BasicToneGuideQuantiles& quantiles
+) noexcept {
+    const auto stats = basicToneV5StatsFromQuantiles(quantiles);
+    return basicToneV5GainParams(
+        params.processingVersion,
+        params.basicTone.highlights, params.basicTone.shadows,
+        stats.valid ? &stats : nullptr);
+}
+
 class GpuUnavailableError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
@@ -148,6 +228,7 @@ public:
     void releaseWorkspace() noexcept;
     uint64_t sourceUploadCount() const noexcept;
     uint64_t commandBufferCount() const noexcept;
+    uint64_t textureV5FieldBuilds() const noexcept;
     bool lastRenderResident() const noexcept;
     GpuExecutionReport lastExecutionReport() const noexcept;
     bool lastSourceZeroCopy() const noexcept;

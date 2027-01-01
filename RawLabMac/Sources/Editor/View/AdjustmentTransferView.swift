@@ -202,7 +202,7 @@ struct AdjustmentTransferView: View {
                     }
                 }
                 if !pasteResults.isEmpty && !model.adjustmentPasteNotices.isEmpty {
-                    Text(model.adjustmentPasteNotices.map { L10n.text($0.promptKey) }.joined(separator: "；"))
+                    Text(AdjustmentTransferNotice.localizedStatusSummary(model.adjustmentPasteNotices))
                         .font(.caption).foregroundStyle(.secondary)
                         .accessibilityIdentifier("adjustment.paste.notices")
                 }

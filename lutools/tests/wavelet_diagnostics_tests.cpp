@@ -13,7 +13,7 @@ using namespace sony2fuji;
 bool sony2fuji::gpuWaveletFilter(const float*, int, int, const WaveletFilterSettings&, float*) { return false; }
 bool sony2fuji::eawGpuAvailable() { return false; }
 bool sony2fuji::gpuEawAnalyze(const float*, int, int, const EawGpuModel&, const EawGpuPatch*, int,
-                              const float[3], EawPatchSigmaFn, EawGpuAnalysis&) {
+                              const float[3], EawPatchSigmaFn, EawGpuAnalysis&, int) {
     lastGpuFilterOutcome() = {GpuFailureKind::Unsupported, GpuBackendFault::GpuDisabled, "Test stubbed GPU failure"};
     return false;
 }

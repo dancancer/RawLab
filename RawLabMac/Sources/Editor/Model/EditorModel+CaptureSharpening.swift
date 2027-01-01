@@ -52,7 +52,7 @@ extension EditorModel {
     ) -> CaptureSharpeningSettings {
         guard !RenderEngine.isRasterInput(url),
               !RenderEngine.isX3fInput(url),
-              candidate.processing == .v4 else {
+              candidate.processing.supportsRawFrontEndV4 else {
             return .v4LegacyDefault
         }
         if let restored,
@@ -71,7 +71,7 @@ extension EditorModel {
         )
         if !RenderEngine.isRasterInput(url),
            !RenderEngine.isX3fInput(url),
-           defaults.processing == .v4 {
+           defaults.processing.supportsRawFrontEndV4 {
             defaults.captureSharpening = openBaselineCaptureSharpening
         }
         return defaults
@@ -137,7 +137,7 @@ extension EditorModel {
             !RenderEngine.isX3fInput(file) &&
             effectiveRawSourceSupportsDetail &&
             (!settings.isHDREditing || sourceIsBayerHDR) &&
-            settings.processing != .v4
+            !settings.processing.supportsRawFrontEndV4
     }
 
     var showsCaptureSharpeningCard: Bool {

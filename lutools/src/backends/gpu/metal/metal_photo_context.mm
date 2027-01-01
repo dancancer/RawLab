@@ -80,16 +80,19 @@ void populatePhotoCurvesAndGrading(PhotoParams& params, const RenderParams& rend
 }
 
 void populatePhotoBasicToneField(PhotoParams& params, uint32_t srcWidth, uint32_t srcHeight,
-                                 const RenderParams& renderParams) {
+                                 const RenderParams& renderParams,
+                                 const BasicToneGuideQuantiles* basicQuantiles) {
     params.basicV3 = renderParams.basicV3 ? 1u : 0u;
     const bool hasCpuField = renderParams.basicToneField && !renderParams.basicToneField->empty();
+    const bool needField = renderParamsNeedBasicToneField(renderParams) &&
+        (hasCpuField || renderParams.computeBasicToneFieldOnGpu);
     const bool bt = renderParams.basicV3 && renderParams.basicTone.active() &&
         (hasCpuField || renderParams.computeBasicToneFieldOnGpu);
     params.basicToneActive = bt ? 1u : 0u;
-    if (bt && hasCpuField) {
+    if (needField && hasCpuField) {
         params.basicFieldWidth = static_cast<uint32_t>(renderParams.basicToneField->width);
         params.basicFieldHeight = static_cast<uint32_t>(renderParams.basicToneField->height);
-    } else if (bt) {
+    } else if (needField) {
         const int diagW = renderParams.atmosphereSourceWidth > 0
             ? renderParams.atmosphereSourceWidth : static_cast<int>(srcWidth);
         const int diagH = renderParams.atmosphereSourceHeight > 0
@@ -106,6 +109,15 @@ void populatePhotoBasicToneField(PhotoParams& params, uint32_t srcWidth, uint32_
     params.fullWorkHeight = srcHeight;
     params.basicHighlights = bt ? std::clamp(renderParams.basicTone.highlights, -1.0f, 1.0f) : 0.0f;
     params.basicShadows = bt ? std::clamp(renderParams.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
+    const BasicToneGuideQuantiles q = basicQuantiles ? *basicQuantiles : BasicToneGuideQuantiles{};
+    const auto btV5 = resolveGpuBasicToneV5GainParams(renderParams, q);
+    params.basicToneV5[0] = btV5.sLo;
+    params.basicToneV5[1] = btV5.sSpan;
+    params.basicToneV5[2] = btV5.sCoeff;
+    params.basicToneV5[3] = btV5.hLo;
+    params.basicToneV5[4] = btV5.hSpan;
+    params.basicToneV5[5] = btV5.hCoeff;
+    params.basicToneV5[6] = btV5.displayMix;
 }
 
 }
@@ -195,13 +207,8 @@ bool setupBudgetAndLookBuffers(PhotoRenderState& state) {
     state.smallBufferBudget = static_cast<size_t>(std::min<uint64_t>(state.iosBudget.maxBufferBytes, SIZE_MAX));
     const uint32_t preInputW = static_cast<uint32_t>(state.inputSpan.width);
     const uint32_t preInputH = static_cast<uint32_t>(state.inputSpan.height);
-    const bool preEarlyResize = renderParams.intent == RenderIntent::Preview &&
-        renderParams.sharpening <= 0.0f && renderParams.noiseReduction <= 0.0f &&
-        !renderParams.effects.active() && renderParams.chromaDenoise == 0 &&
-        !renderParams.atmosphere.active() && !renderParams.defringe.active() &&
-        !renderParams.filmOptics.active() && !renderParams.preserveSourceResolution &&
-        !renderParams.roiMap.active() && !renderParams.applyGeometryOnGpu &&
-        (state.targetWidth != preInputW || state.targetHeight != preInputH);
+    const bool preEarlyResize = metalCanEarlyResize(
+        renderParams, preInputW, preInputH, state.targetWidth, state.targetHeight);
     const uint32_t preWorkW = preEarlyResize ? state.targetWidth : preInputW;
     const uint32_t preWorkH = preEarlyResize ? state.targetHeight : preInputH;
     uint32_t preGeomW = preWorkW;
@@ -215,7 +222,11 @@ bool setupBudgetAndLookBuffers(PhotoRenderState& state) {
     const GpuPlanSize iosPlanSize{
         preInputW, preInputH, preWorkW, preWorkH, preGeomW, preGeomH, state.targetWidth, state.targetHeight,
         static_cast<uint32_t>(renderParams.atmosphereSourceWidth > 0 ? renderParams.atmosphereSourceWidth : 0),
-        static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0)
+        static_cast<uint32_t>(renderParams.atmosphereSourceHeight > 0 ? renderParams.atmosphereSourceHeight : 0),
+        countSavedWeightLayersV5(renderParams.processingVersion, renderParams.localMasks, renderParams.displayInput),
+        usesBasicV5Controls(renderParams.processingVersion) &&
+            (state.targetWidth < preGeomW || state.targetHeight < preGeomH ||
+             state.targetWidth < preInputW || state.targetHeight < preInputH)
     };
     const GpuExecutionPlan iosPlan = planGpuExecution(iosStages, iosPlanSize, state.iosBudget);
     state.localReport.planned = true;
@@ -281,7 +292,7 @@ bool setupColorMatricesAndBasicField(PhotoRenderState& state) {
             error.what());
     }
 
-    if (renderParams.basicV3 && renderParams.basicTone.active()) {
+    if (renderParamsNeedBasicToneField(renderParams)) {
         if (!renderParams.computeBasicToneFieldOnGpu && renderParams.basicToneField && !renderParams.basicToneField->empty()) {
             const size_t fieldCount = renderParams.basicToneField->slope.size();
             const size_t fieldBytes = fieldCount * 2 * sizeof(float);
@@ -330,6 +341,10 @@ bool setupColorMatricesAndBasicField(PhotoRenderState& state) {
         std::memset(state.basicFieldBuffer.contents, 0, 2 * sizeof(float));
     }
 
+    state.resolvedBasicQuantiles = resolveGpuBasicToneGuideQuantilesForParams(
+        renderParams, state.inputSpan, state.toSRGB, state.sourceRevision,
+        state.session ? &state.session->basicQuantilesKey : nullptr,
+        state.session ? &state.session->basicQuantiles : nullptr);
     static_assert(sizeof(ColorScienceGpuParams) <= 4096,
                   "ColorScienceGpuParams must fit in Metal setBytes limit");
     state.csValues = colorScienceGpuParameters(renderParams);
@@ -401,6 +416,7 @@ bool ensureMetalSpatialPipelines(MetalContext& context) {
                 context.clarityPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialClarity");
                 context.textureBlurHPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialTextureBlurH");
                 context.textureApplyVPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialTextureApplyV");
+                context.textureV5ApplyPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialTextureV5Apply");
                 context.sharpenPrepHPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialSharpenPrepH");
                 context.sharpenPrepVPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialSharpenPrepV");
                 context.sharpenMaskHPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"spatialSharpenMaskH");
@@ -423,6 +439,11 @@ bool ensureMetalSpatialPipelines(MetalContext& context) {
                 context.atmoSelfGuidedCoeffPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoSelfGuidedCoeff");
                 context.atmoSelfGuidedVCoeffPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoSelfGuidedVCoeff");
                 context.atmoPackClarityFieldPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoPackClarityField");
+                context.atmoTexV5DownsamplePipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoTexV5Downsample");
+                context.atmoTexV5BoxHPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoTexV5BoxH");
+                context.atmoTexV5VarPrepVPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoTexV5VarPrepV");
+                context.atmoTexV5FinalHPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoTexV5FinalH");
+                context.atmoTexV5FinalVPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"atmoTexV5FinalV");
                 context.chromaRgbToLabPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"chromaRgbToLab");
                 context.chromaLabToRgbPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"chromaLabToRgb");
                 context.chromaEstimatePatchPipeline = makeMetalComputePipeline(context.device, spatialLoaded, @"chromaEstimatePatch");
@@ -450,7 +471,10 @@ bool ensureMetalSpatialPipelines(MetalContext& context) {
                 commitMetalBinaryArchive(spatialLoaded);
                 const bool ok = context.defringePipeline && context.dehazePipeline &&
                     context.clarityPipeline && context.textureBlurHPipeline &&
-                    context.textureApplyVPipeline && context.sharpenPrepHPipeline &&
+                    context.textureApplyVPipeline && context.textureV5ApplyPipeline &&
+                    context.atmoTexV5DownsamplePipeline && context.atmoTexV5BoxHPipeline &&
+                    context.atmoTexV5VarPrepVPipeline && context.atmoTexV5FinalHPipeline &&
+                    context.atmoTexV5FinalVPipeline && context.sharpenPrepHPipeline &&
                     context.sharpenPrepVPipeline && context.sharpenMaskHPipeline &&
                     context.sharpenApplyPipeline &&
                     context.spotHealCopyPipeline && context.spotHealApplyPipeline;
@@ -636,7 +660,7 @@ PhotoParams makeParams(
     uint32_t srcWidth, uint32_t srcHeight, uint32_t dstWidth, uint32_t dstHeight,
     ColorConverter::Matrix3x3 matrix, ColorConverter::Matrix3x3 lutMatrix,
     const RenderParams& renderParams, const CachedLUT* cachedLUT, float lutStrength,
-    bool includeOptionalCurves
+    bool includeOptionalCurves, const BasicToneGuideQuantiles* basicQuantiles
 ) {
     PhotoParams params{};
     params.srcWidth = srcWidth;
@@ -660,6 +684,8 @@ PhotoParams makeParams(
     params.wbR = renderParams.relativeWB.r;
     params.wbG = renderParams.relativeWB.g;
     params.wbB = renderParams.relativeWB.b;
+    params.displayV5ExpActive = renderParams.displayV5ExpWb.active ? 1u : 0u;
+    std::memcpy(params.displayV5Mat, renderParams.displayV5ExpWb.proPhotoMatrix.data(), sizeof(params.displayV5Mat));
     params.lutStrength = lutStrength;
     params.contrast = renderParams.contrast;
     params.saturation = renderParams.saturation;
@@ -668,12 +694,22 @@ PhotoParams makeParams(
     params.toneCurve = renderParams.toneCurve;
     populatePhotoCurvesAndGrading(params, renderParams, includeOptionalCurves);
     if (includeOptionalCurves) {
-        populatePhotoBasicToneField(params, srcWidth, srcHeight, renderParams);
+        populatePhotoBasicToneField(params, srcWidth, srcHeight, renderParams, basicQuantiles);
     }
     params.displayInput = renderParams.displayInput ? 1u : 0u;
     params.sceneGamutCompress = usesSceneGamutCompression(renderParams.processingVersion) ? 1u : 0u;
     params.targetGamut = static_cast<uint32_t>(targetGamutFromExportColorSpace(renderParams.exportColorSpace));
     params.convertSrgbDisplayToTarget = 0u;
+    const bool isBasicV5 = usesBasicV5Controls(renderParams.processingVersion);
+    const auto cv5 = isBasicV5
+        ? basicContrastV5Params(std::clamp(renderParams.contrast, 0.0f, 2.0f) - 1.0f)
+        : BasicContrastV5Params{};
+    params.basicV5 = isBasicV5 ? 1u : 0u;
+    params.contrastV5Exponent = cv5.exponent;
+    params.contrastV5PivotScale = cv5.pivotScale;
+    const auto vv5 = isBasicV5 ? basicVibranceV5Params(renderParams.toneControls.vibrance) : BasicVibranceV5Params{};
+    std::memcpy(params.vibranceV5A, vv5.coeffA, sizeof(params.vibranceV5A));
+    std::memcpy(params.vibranceV5B, vv5.coeffB, sizeof(params.vibranceV5B));
     float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(renderParams.roiMap, roiRect);
     params.roiOffsetX = roiRect[0];

@@ -362,6 +362,7 @@ class BshCliTests(unittest.TestCase):
         self.assertEqual(json.loads(bad3.stdout)["error"]["code"], "io_error")
 
 
+# 技能脚本用了 fcntl，Windows 上本来就不能运行。
 @unittest.skipIf(sys.platform == "win32", "rawlab-photo-agent does not run on Windows")
 class PhotoAgentSkillTests(unittest.TestCase):
     SCRIPT = pathlib.Path(__file__).resolve().parents[2] / ".agents" / "skills" / "rawlab-photo-agent" / "scripts" / "rawlab_agent.py"
@@ -373,6 +374,24 @@ class PhotoAgentSkillTests(unittest.TestCase):
         self.data = self.root / "data"
         self.photo = self.root / "photo.dng"
         self.photo.write_bytes((FIXTURES / "bayer-demosaic.dng").read_bytes())
+        capabilities = json.loads(subprocess.run([str(CLI), "--capabilities", "--json"], capture_output=True, check=True, timeout=120).stdout)
+        self.new_raw_wavelet = {"enabled": True, "luma": 0, "chroma": 10, "coarse": 0, "preset": "custom"} \
+            if capabilities["result"]["optional_features"]["wavelet_denoise"] else None
+
+    def agent(self, command, *args, spec=None, error=None):
+        extra = []
+        if spec is not None:
+            path = self.root / "spec.json"
+            path.write_text(json.dumps(spec), encoding="utf-8")
+            extra = ["--spec", str(path)]
+        proc = subprocess.run([sys.executable, str(self.SCRIPT), command, "--cli", str(CLI), "--data-dir", str(self.data), *map(str, args), *extra],
+                              capture_output=True, text=True, encoding="utf-8", timeout=120)
+        out = json.loads(proc.stdout)
+        if error is not None:
+            self.assertEqual(out["error"]["code"], error)
+            return out
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return out
 
     def save(self, adjustments):
         request = self.root / "save.json"
@@ -381,17 +400,79 @@ class PhotoAgentSkillTests(unittest.TestCase):
         proc = subprocess.run([str(CLI), "--sync-photo-edit", "--request", str(request), "--json"], capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
-    def sync(self, spec):
-        path = self.root / "spec.json"
-        path.write_text(json.dumps(spec), encoding="utf-8")
-        proc = subprocess.run([sys.executable, str(self.SCRIPT), "sync-edit", "--cli", str(CLI), "--data-dir", str(self.data),
-                               "--photo", str(self.photo), "--spec", str(path)], capture_output=True, text=True, encoding="utf-8", timeout=120)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-
     def saved(self):
         records = json.loads((self.data / "Edits" / "edits.json").read_text(encoding="utf-8"))["records"]
         self.assertEqual(len(records), 1)
         return next(iter(records.values()))["state"]["settings"]
+
+    def sync(self, spec):
+        self.agent("sync-edit", "--photo", self.photo, spec=spec)
+
+    def test_sync_edit_keeps_the_start_of_a_saved_photo(self):
+        wavelet = {"enabled": True, "luma": 5, "chroma": 30, "coarse": 7, "preset": "custom"}
+        for version in (3, 4, 5):
+            for writer in ((), ("--legacy-json-write",)) if sys.platform == "darwin" else ((),):
+                with self.subTest(version=version, writer=writer):
+                    self.save({"processing_version": version, "exposure_mode": "scene", "wavelet": wavelet})
+                    before = self.saved()
+                    self.agent("sync-edit", "--photo", self.photo, *writer, spec={"contrast": 12})
+                    after = self.saved()
+                    self.assertEqual(after["contrast"], 12)
+                    self.assertEqual(after["processing"]["version"], version)
+                    for key in ("exposureMode", "waveletNoiseReduction"):
+                        self.assertEqual(after[key], before[key])
+
+    def test_sync_edit_writes_what_the_spec_states(self):
+        self.save({"processing_version": 5})
+        self.agent("sync-edit", "--photo", self.photo, spec={
+            "processing_version": 3, "exposure_mode": "scene", "denoise": {"wavelet": {"enabled": False}}})
+        after = self.saved()
+        self.assertEqual(after["processing"]["version"], 3)
+        self.assertEqual(after["exposureMode"], "标准显影")
+        self.assertFalse(after["waveletNoiseReduction"]["enabled"])
+        self.agent("sync-edit", "--photo", self.photo, spec={"processing_version": 6}, error="invalid_spec")
+
+    def test_unsaved_photo_and_preset_start_like_the_editors(self):
+        self.agent("sync-edit", "--photo", self.photo, spec={"contrast": 12})
+        saved = self.saved()
+        self.assertEqual(saved["processing"]["version"], 5)
+        self.assertEqual(saved["exposureMode"], "preview_display")
+        self.assertEqual(saved.get("waveletNoiseReduction"), self.new_raw_wavelet)
+        for name, spec, version in (("新起点", {"contrast": 12}, 5), ("旧版本", {"processing_version": 3}, 3)):
+            self.agent("sync-preset", "--name", name, "--input", self.photo, spec=spec)
+            presets = json.loads((self.data / "Presets" / "presets.json").read_text(encoding="utf-8"))["presets"]
+            payload = next(p for p in presets if p["name"] == name)["payload"]
+            self.assertEqual(payload["source"]["processing_version"], version)
+
+    def test_untouched_spec_renders_like_the_editors(self):
+        expected = json.loads(subprocess.run([str(CLI), "--input", str(self.photo), "--analyze", "--long-edge", "64", "--json"],
+                                             capture_output=True, check=True, timeout=120).stdout)["result"]
+        recipe = self.root / "compiled.json"
+        out = self.agent("render", "--input", self.photo, "--recipe-out", recipe, "--diagnose", "--long-edge", "64", spec={})
+        self.assertEqual(out["warnings"], [])
+        self.assertEqual(out["diagnostics"]["luma_zones"], expected["luma_zones"])
+        compiled = json.loads(recipe.read_text(encoding="utf-8"))
+        self.assertEqual(compiled["processing"]["version"], 5)
+        self.assertEqual(compiled["edits"]["denoise"]["wavelet"]["enabled"], self.new_raw_wavelet is not None)
+        self.agent("render", "--input", self.photo, "--recipe-out", recipe, spec={"processing_version": 3})
+        compiled = json.loads(recipe.read_text(encoding="utf-8"))
+        self.assertEqual(compiled["processing"]["version"], 3)
+        self.assertFalse(compiled["edits"]["denoise"]["wavelet"]["enabled"])
+
+    def test_only_ordinary_raw_starts_with_noise_reduction(self):
+        recipe = {"schema_version": 25, "processing": {"family": "rawlab", "version": 4, "quality": "standard"},
+                  "input": {"path": "a.dng", "type": "raw"}, "edits": {"exposure": {"mode": "preview"}}}
+        # 单独起进程：本文件开头可能已经载入用户目录里另一份同名模块。
+        code = """
+import json, sys
+from agent_spec_norm import norm_from_edit_recipe, normalize_spec
+norms = [normalize_spec({}, name, [], {}) for name in ("a.dng", "a.jpg", "a.tif", "a.x3f")]
+norms.append(norm_from_edit_recipe(json.loads(sys.argv[1]), None, [], {}))
+print(json.dumps([[n["processing_version"], n["exposure_mode"], n["denoise"]["wavelet"]["enabled"]] for n in norms]))
+"""
+        out = subprocess.run([sys.executable, "-c", code, json.dumps(recipe)], cwd=self.SCRIPT.parent, capture_output=True, check=True, timeout=120).stdout
+        self.assertEqual(json.loads(out), [[5, "preview_display", True], [5, "sensor", False], [5, "sensor", False],
+                                           [5, "preview_display", False], [4, "preview", False]])
 
     def test_sync_edit_keeps_version_and_baseline_of_a_saved_photo(self):
         for version in (2, 3, 4):
@@ -412,6 +493,79 @@ class PhotoAgentSkillTests(unittest.TestCase):
         after = self.saved()
         self.assertNotEqual(after["exposureMode"], scene)
         self.assertEqual(after["processing"]["version"], 4)
+
+    def test_master_recipe_v6_preserves_base_and_analog_fields(self):
+        code = """
+import json
+from agent_discovery import load_catalog
+from agent_serializers import to_edit_json, to_sync_adjustments
+from agent_spec_norm import normalize_spec
+
+cat = load_catalog()
+norm_raw = normalize_spec({
+    "master_recipe": "iwona_fairy_tale",
+    "strength_pct": 50.0,
+    "exposure_ev": 0.4,
+    "highlights": -20.0,
+    "shadows": 15.0,
+    "white_balance": {"mode": "temperature", "temperature_kelvin": 5600, "tint": 4},
+}, "a.dng", [], cat)
+edit_50 = to_edit_json(norm_raw, "/tmp/out.jpg")
+sync_50 = to_sync_adjustments(norm_raw)
+
+norm_jpg = normalize_spec({
+    "master_recipe": "iwona_fairy_tale",
+    "strength_pct": 100.0,
+    "white_balance": {"mode": "relative", "temperature_kelvin": 5800, "tint": -5},
+}, "b.jpg", [], cat)
+edit_jpg = to_edit_json(norm_jpg, "/tmp/out.jpg")
+sync_jpg_unstated = to_sync_adjustments(normalize_spec({"master_recipe": "iwona_fairy_tale"}, "b.jpg", [], cat))
+
+retired_code = None
+try:
+    normalize_spec({"master_recipe": "cinestill_800t"}, "a.dng", [], cat)
+except Exception as exc:
+    retired_code = getattr(exc, "code", type(exc).__name__)
+selectable_ids = [r["id"] for r in cat["master_recipes"] if not r.get("retired")]
+
+print(json.dumps({
+    "base_exp": norm_raw["exposure_ev"],
+    "overlay": norm_raw["recipe_overlay"],
+    "edit_50_exp": edit_50["edits"]["exposure"]["ev"],
+    "edit_50_film_str": edit_50["edits"]["film_emulsion"]["strength"],
+    "edit_50_film_ev": edit_50["edits"]["film_emulsion"].get("exposure_ev"),
+    "sync_50_ver": sync_50["master_recipe_settings_version"],
+    "sync_50_overlay": sync_50["recipe_overlay"],
+    "sync_50_film_str": sync_50["film_emulsion"]["strength"],
+    "sync_50_film_ev": sync_50["film_emulsion"].get("exposure_ev"),
+    "jpg_overlay": norm_jpg["recipe_overlay"],
+    "jpg_wb": edit_jpg["edits"]["white_balance"],
+    "jpg_has_od": edit_jpg["edits"]["optical_diffusion"]["enabled"],
+    "unstated_has_base_exp": "exposure" in sync_jpg_unstated,
+    "unstated_has_base_wb": "white_balance_mode" in sync_jpg_unstated,
+    "retired_code": retired_code,
+    "selectable_count": len(selectable_ids),
+    "cinestill_in_selectable": "cinestill_800t" in selectable_ids,
+}))
+"""
+        out = subprocess.run([sys.executable, "-c", code], cwd=self.SCRIPT.parent, capture_output=True, check=True, timeout=120).stdout
+        res = json.loads(out)
+        self.assertAlmostEqual(res["base_exp"], 0.4, places=5)
+        self.assertEqual(res["overlay"]["id"], "iwona_fairy_tale")
+        self.assertAlmostEqual(res["edit_50_exp"], 0.4 + res["overlay"]["exposure"] * 0.5, places=4)
+        self.assertAlmostEqual(res["edit_50_film_str"], res["sync_50_film_str"] * 0.5, places=4)
+        self.assertEqual(res["edit_50_film_ev"], res["sync_50_film_ev"])
+        self.assertEqual(res["sync_50_ver"], 6)
+        self.assertEqual(res["sync_50_overlay"]["id"], "iwona_fairy_tale")
+        self.assertEqual(res["jpg_wb"]["mode"], "relative")
+        self.assertAlmostEqual(res["jpg_wb"]["relative_temperature"], 5800.0, places=2)
+        self.assertAlmostEqual(res["jpg_wb"]["relative_tint"], -5.0 + res["jpg_overlay"]["tint"], places=2)
+        self.assertTrue(res["jpg_has_od"])
+        self.assertFalse(res["unstated_has_base_exp"])
+        self.assertFalse(res["unstated_has_base_wb"])
+        self.assertEqual(res["retired_code"], "retired_recipe")
+        self.assertEqual(res["selectable_count"], 13)
+        self.assertFalse(res["cinestill_in_selectable"])
 
 
 if __name__ == "__main__":

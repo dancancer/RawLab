@@ -6,7 +6,16 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     private var legacyRecipe: MasterRecipe {
         let data = try! JSONEncoder().encode(MasterRecipe.recipe(for: "hamada_daylight_v2")!)
         var row = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
-        for key in ["settingsVersion", "tone", "atmosphere", "grading", "curve"] { row.removeValue(forKey: key) }
+        for key in ["settingsVersion", "tone", "atmosphere", "grading", "curve", "opticalDiffusion", "filmEmulsion"] { row.removeValue(forKey: key) }
+        return try! JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: row))
+    }
+
+    private var v5Recipe: MasterRecipe {
+        let data = try! JSONEncoder().encode(MasterRecipe.recipe(for: "hamada_daylight_v2")!)
+        var row = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+        row["settingsVersion"] = 5
+        row.removeValue(forKey: "opticalDiffusion")
+        row.removeValue(forKey: "filmEmulsion")
         return try! JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: row))
     }
 
@@ -39,7 +48,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     private func allTarget() -> RawSettings {
-        var s = RawSettings.default; s.exposure = 1.25; s.contrast = 1.2; s.geometrySettings.cropWidth = 0.8
+        var s = RawSettings.newRaw; s.exposure = 1.25; s.contrast = 1.2; s.geometrySettings.cropWidth = 0.8
         _ = s.hslSettings.setExact(.hue, channel: 0, value: 12.375); return s
     }
 
@@ -77,7 +86,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     func testAtmosphereControls() throws {
-        var source = RawSettings.default
+        var source = RawSettings.newRaw
         source.clarity = -37.251234; source.dehaze = 42.5
         let restored = try JSONDecoder().decode(RawSettings.self, from: JSONEncoder().encode(source))
         XCTAssertEqual(restored, source, "Atmosphere precision survives persistence")
@@ -132,7 +141,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     func testToneControls() throws {
-        var source = RawSettings.default
+        var source = RawSettings.newRaw
         source.blackPoint = -37.25; source.whitePoint = 42.5; source.vibrance = 18.125
         let restored = try JSONDecoder().decode(RawSettings.self, from: JSONEncoder().encode(source))
         XCTAssertEqual(restored, source, "Tone controls persist as one optional object")
@@ -207,7 +216,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     func testColorGrading() throws {
-        var source = RawSettings.default
+        var source = RawSettings.newRaw
         source.gradingSettings[.shadows] = ColorGradingWheel(hue: 231.25, saturation: 0)
         source.gradingSettings[.midtones] = ColorGradingWheel(hue: 110.125, saturation: 32.375)
         source.gradingSettings[.highlights] = ColorGradingWheel(hue: 359.999999, saturation: 99.5)
@@ -354,6 +363,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
 
     func testCopyFromV4DetailOffKeepsTargetProcessingIdentity() throws {
         var source = RawSettings.default
+        source.processing = .v4
         source.rawDetail = false
         source.exposure = 0.4
         let payload = try IOSAdjustmentTransfer.capture(scope: .all, snapshot: state(source), context: raw)
@@ -478,7 +488,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     func testScopes() throws {
-        var source = RawSettings.default
+        var source = RawSettings.newRaw
         source.exposure = 1.25; source.contrast = 1.2; source.geometrySettings.cropWidth = 0.8
         XCTAssertTrue(source.hslSettings.setExact(.hue, channel: 0, value: 12.375), "Fractional HSL fixture is valid")
         let standard = try IOSAdjustmentTransfer.capture(scope: .standard, snapshot: state(source), context: raw)
@@ -517,7 +527,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
     }
 
     func testRecipes() throws {
-        var source = RawSettings.default; source.applyMasterRecipe(MasterRecipe.recipe(for: "hamada_daylight_v2")!)
+        var source = RawSettings.default; source.applyMasterRecipe(v5Recipe)
         source.lutStrength = 0.5; source.exposure = 1.4; source.contrast = 1.4; source.tint = 0
         _ = source.hslSettings.setExact(.hue, channel: 0, value: 12.375)
         let copy = try IOSAdjustmentTransfer.capture(scope: .custom([.exposure, .contrast, .hslHueRed]), snapshot: state(source), context: raw)
@@ -528,7 +538,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
                 result.settings.hslSettings.hue[0] == 6.1875 && result.settings.masterRecipeID == nil,
             "Source recipe strength is applied once"
         )
-        target.applyMasterRecipe(MasterRecipe.recipe(for: "hamada_daylight_v2")!); target.lutStrength = 0.5
+        target.applyMasterRecipe(v5Recipe); target.lutStrength = 0.5
         let inverted = try IOSAdjustmentTransfer.prepare(payload: copy, target: state(target), context: raw)
         XCTAssertTrue(
             inverted.settings.exposure == 1.4 && inverted.settings.lutStrength == 0.5,
@@ -596,13 +606,21 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         var hdrContext = raw; hdrContext.isRaw = false; hdrContext.sourceIsHDR = true
         var hdrTarget = RawSettings.default; hdrTarget.hdr = HDRSettings()
         for strength in [0.5, 1.0] {
-            var source = RawSettings.default; source.applyMasterRecipe(MasterRecipe.recipe(for: "hamada_daylight_v2")!)
+            var source = RawSettings.default; source.applyMasterRecipe(v5Recipe)
             source.lutStrength = strength; source.exposure = 1; source.contrast = 1.4
             let copy = try IOSAdjustmentTransfer.capture(scope: .custom([.exposure, .contrast]), snapshot: state(source), context: raw)
             let applied = try IOSAdjustmentTransfer.prepare(payload: copy, target: state(hdrTarget), context: hdrContext).settings.hdr!
             XCTAssertTrue(
                 applied.exposure == strength && abs(applied.contrast - 40 * strength) < 1e-9,
-                "Recipe source strength is applied once on an HDR target at \(strength)"
+                "Legacy v5 recipe source strength is applied once on an HDR target at \(strength)"
+            )
+            var v6Source = RawSettings.default; v6Source.applyMasterRecipe(.hamadaDaylightV2)
+            v6Source.lutStrength = strength; v6Source.exposure = 1; v6Source.contrast = 1.4
+            let v6Copy = try IOSAdjustmentTransfer.capture(scope: .custom([.exposure, .contrast]), snapshot: state(v6Source), context: raw)
+            let v6Applied = try IOSAdjustmentTransfer.prepare(payload: v6Copy, target: state(hdrTarget), context: hdrContext).settings.hdr!
+            XCTAssertTrue(
+                v6Applied.exposure == 1.0 && abs(v6Applied.contrast - 40 * strength) < 1e-9,
+                "v6 recipe preserves unscaled base exposure while scaling contrast on an HDR target at \(strength)"
             )
         }
     }
@@ -636,7 +654,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         var raster = raw; raster.isRaw = false
         var target = RawSettings.default
         target.exposureMode = .sensor
-        target.applyMasterRecipe(MasterRecipe.recipe(for: "hamada_daylight_v2")!)
+        target.applyMasterRecipe(v5Recipe)
         var source = target; source.whiteBalanceMode = .camera; source.tint = 0
         let complete = try IOSAdjustmentTransfer.capture(scope: .standard, snapshot: state(source), context: raw)
         let applied = try IOSAdjustmentTransfer.prepare(payload: complete, target: state(target), context: raster)
@@ -658,8 +676,8 @@ final class IOSAdjustmentTransferTests: XCTestCase {
 
     func testBuiltinRawRecipesOnRaster() throws {
         var raster = raw; raster.isRaw = false
-        raster.availableLookIDs.formUnion(MasterRecipe.allRecipes.map { "recipe:\($0.id)" })
-        for recipe in MasterRecipe.allRecipes {
+        raster.availableLookIDs.formUnion(MasterRecipe.selectableRecipes.map { "recipe:\($0.id)" })
+        for recipe in MasterRecipe.selectableRecipes {
             for strength in [0.0, 0.5, 1.0, 2.0] {
                 var source = RawSettings.default; source.applyMasterRecipe(recipe)
                 source.lutStrength = strength
@@ -684,17 +702,20 @@ final class IOSAdjustmentTransferTests: XCTestCase {
                         "Repeating builtin RAW recipe is unchanged"
                     )
                 }
-                source.tint = recipe.tintDelta + 1
-                let edited = try IOSAdjustmentTransfer.capture(scope: .standard, snapshot: state(source), context: raw)
-                assertRejects("Manually edited full recipe tint remains incompatible with raster") {
-                    _ = try IOSAdjustmentTransfer.prepare(payload: edited, target: state(previous), context: raster)
-                }
-                source.tint = recipe.tintDelta; source.whiteBalanceMode = .custom; source.temperature = 5400
+                source.whiteBalanceMode = .custom; source.temperature = 5400; source.tint = 5
                 let fixed = try IOSAdjustmentTransfer.capture(scope: .standard, snapshot: state(source), context: raw)
-                assertRejects("Full recipe with fixed WB remains incompatible with raster") {
+                assertRejects("Full recipe with fixed RAW WB remains incompatible with raster") {
                     _ = try IOSAdjustmentTransfer.prepare(payload: fixed, target: state(previous), context: raster)
                 }
             }
+        }
+        var legacySource = RawSettings.default; legacySource.applyMasterRecipe(v5Recipe)
+        legacySource.tint = v5Recipe.tintDelta + 1
+        var legacyPrevious = RawSettings.default; legacyPrevious.exposureMode = .sensor
+        legacyPrevious.applyMasterRecipe(v5Recipe)
+        let editedLegacy = try IOSAdjustmentTransfer.capture(scope: .standard, snapshot: state(legacySource), context: raw)
+        assertRejects("Manually edited legacy v5 full recipe tint remains incompatible with raster") {
+            _ = try IOSAdjustmentTransfer.prepare(payload: editedLegacy, target: state(legacyPrevious), context: raster)
         }
     }
 
@@ -973,14 +994,14 @@ final class IOSAdjustmentTransferTests: XCTestCase {
         )
 
         var recipeTarget = RawSettings.default
-        recipeTarget.applyMasterRecipe(MasterRecipe.recipe(for: "hamada_daylight_v2")!); recipeTarget.lutStrength = 1
+        recipeTarget.applyMasterRecipe(v5Recipe); recipeTarget.lutStrength = 1
         var lutJpeg = RawSettings.default; lutJpeg.exposureMode = .sensor; lutJpeg.lutID = "PROVIA"
         let lutRaster = try IOSAdjustmentTransfer.capture(scope: .standard, snapshot: state(lutJpeg), context: raster)
         let detached = try IOSAdjustmentTransfer.prepare(payload: lutRaster, target: state(recipeTarget), context: rawLens)
         XCTAssertTrue(
             detached.settings.whiteBalanceMode == .custom && detached.settings.temperature == 5200 &&
-                detached.settings.tint == 10 + MasterRecipe.hamadaDaylightV2.tintDelta,
-            "Detaching RAW recipe with non-recipe raster paste preserves effective target WB instead of resetting to camera"
+                detached.settings.tint == 10 + v5Recipe.tintDelta,
+            "Detaching legacy RAW recipe with non-recipe raster paste preserves effective target WB instead of resetting to camera"
         )
     }
 
@@ -1026,7 +1047,7 @@ final class IOSAdjustmentTransferTests: XCTestCase {
                 builtinLookIDs: builtins,
                 cameraTemperature: kind == "sdr_raw" ? asShot?[0] : nil,
                 cameraTint: kind == "sdr_raw" ? asShot?[1] : nil,
-                defaultExposureMode: kind == "sdr_raw" ? .preview : .sensor,
+                defaultExposureMode: kind == "sdr_raw" ? .previewDisplay : .sensor,
                 validateLensRequest: lensValid ? { _ in } : nil
             )
             var targetState = state(initialSettings)
@@ -1035,6 +1056,9 @@ final class IOSAdjustmentTransferTests: XCTestCase {
                 var seedContext = context
                 seedContext.validateLensRequest = { _ in }
                 targetState = try IOSAdjustmentTransfer.prepare(payload: seedPayload, target: targetState, context: seedContext)
+                if kind == "sdr_raw", let rawMode = seedPayload[.exposureMode]?.string, let seededMode = RawExposureMode(rawValue: rawMode) {
+                    targetState.settings.exposureMode = seededMode
+                }
             }
 
             let payload = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: JSONSerialization.data(withJSONObject: scenario["payload"]!))
@@ -1127,5 +1151,24 @@ final class IOSAdjustmentTransferTests: XCTestCase {
             _ = try IOSAdjustmentTransfer.prepare(payload: enabled, target: state(), context: permissive)
         }
         XCTAssertFalse(validated, "Missing manual profile rejects before target validation")
+    }
+
+    func testPreviewDisplayRoundTripsThroughIOSTransfer() throws {
+        var source = RawSettings.default
+        source.exposureMode = .previewDisplay
+        let payload = try IOSAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(source), context: raw)
+        XCTAssertEqual(payload[.exposureMode], .string("preview_display"))
+        let restored = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: JSONEncoder().encode(payload))
+        var target = RawSettings.default
+        target.exposureMode = .scene
+        let applied = try IOSAdjustmentTransfer.prepare(payload: restored, target: state(target), context: raw)
+        XCTAssertEqual(applied.settings.exposureMode, .previewDisplay)
+
+        var legacySource = RawSettings.default
+        legacySource.exposureMode = .preview
+        let legacyPayload = try IOSAdjustmentTransfer.capture(scope: .custom([.exposureMode]), snapshot: state(legacySource), context: raw)
+        XCTAssertEqual(legacyPayload[.exposureMode], .string("preview"))
+        let appliedLegacy = try IOSAdjustmentTransfer.prepare(payload: legacyPayload, target: state(source), context: raw)
+        XCTAssertEqual(appliedLegacy.settings.exposureMode, .previewDisplay)
     }
 }

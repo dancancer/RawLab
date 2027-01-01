@@ -107,7 +107,7 @@ public enum WhiteBalanceMode: String, CaseIterable, Identifiable, Codable, Senda
     public init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer().decode(String.self)
         switch value {
-        case "camera", "拍摄时设置": self = .camera
+        case "camera", "拍摄时设置", "relative", "none": self = .camera
         case "custom", "自定义": self = .custom
         default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid WhiteBalanceMode: \(value)"))
         }
@@ -122,13 +122,17 @@ public enum WhiteBalanceMode: String, CaseIterable, Identifiable, Codable, Senda
 public typealias RawWhiteBalanceMode = WhiteBalanceMode
 
 public enum ExposureMode: String, CaseIterable, Identifiable, Codable, Sendable {
-    case scene, preview, sensor
+    case scene
+    case previewDisplay = "preview_display"
+    case sensor
+    case preview
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .scene: return L10n.text("标准显影")
-        case .preview: return L10n.text("匹配内嵌预览")
+        case .previewDisplay: return L10n.text("匹配内嵌预览")
         case .sensor: return L10n.text("传感器基准")
+        case .preview: return L10n.text("匹配内嵌预览（旧版）")
         }
     }
 
@@ -139,11 +143,12 @@ public enum ExposureMode: String, CaseIterable, Identifiable, Codable, Sendable 
             case "scene", "标准显影": self = .scene
             case "preview", "匹配内嵌预览": self = .preview
             case "sensor", "传感器基准": self = .sensor
+            case "preview_display": self = .previewDisplay
             default: throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid ExposureMode: \(text)"))
             }
             return
         }
-        if let code = try? c.decode(Int.self), let mode = [Self.scene, .preview, .sensor][safe: code] {
+        if let code = try? c.decode(Int.self), let mode = [Self.scene, .preview, .sensor, .previewDisplay][safe: code] {
             self = mode; return
         }
         throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid ExposureMode"))
@@ -156,6 +161,7 @@ public enum ExposureMode: String, CaseIterable, Identifiable, Codable, Sendable 
             case .scene: try c.encode("标准显影")
             case .preview: try c.encode("匹配内嵌预览")
             case .sensor: try c.encode("传感器基准")
+            case .previewDisplay: try c.encode("preview_display")
             }
         } else { try c.encode(rawValue) }
     }
@@ -195,6 +201,13 @@ public enum DenoisePreset: String, Codable, CaseIterable, Identifiable, Sendable
 }
 public typealias RawDenoisePreset = DenoisePreset
 
+/// 界面展示与按钮用的降噪预设（含“轻微”）；仅由数值推导，不写入持久化/传输文件。
+public enum DenoiseDisplayPreset: String, CaseIterable, Identifiable, Sendable {
+    case light, detail, clean, custom
+    public var id: String { rawValue }
+    public var title: String { L10n.text(self == .light ? "轻微" : self == .detail ? "细节优先" : self == .clean ? "去噪优先" : "自定义") }
+}
+
 public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
     public var enabled = false, preset = DenoisePreset.detail
     public var luma = 0.0 { didSet { preset = Self.computedPreset(luma: luma, chroma: chroma, coarse: coarse) } }
@@ -204,16 +217,64 @@ public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
         self.enabled = enabled; self.luma = luma; self.chroma = chroma; self.coarse = coarse
         self.preset = preset ?? Self.computedPreset(luma: luma, chroma: chroma, coarse: coarse)
     }
+    public static func newRawDefault(waveletAvailable: Bool = RawLabCoreBackends.waveletDenoiseAvailable) -> WaveletDenoiseSettings {
+        guard waveletAvailable else { return WaveletDenoiseSettings() }
+        let spec = AdjustmentFieldSpec.SubFields.WaveletDenoise.self
+        return WaveletDenoiseSettings(
+            enabled: spec.newRawDefaultEnabled,
+            luma: spec.newRawDefaultLuma,
+            chroma: spec.newRawDefaultChroma,
+            coarse: spec.newRawDefaultCoarse
+        )
+    }
+    /// 按处理版本与照片类型确定小波降噪基线（不看已保存数值、不猜旧记录）：
+    /// 仅处理版本 >= 规格起始版本（5）的普通 SDR RAW（非 X3F、非 HDR 编辑、核心支持小波降噪）为轻微彩色降噪；其余一律为关闭态默认值。
+    public static func baseline(
+        forProcessingVersion version: Int,
+        isRaw: Bool,
+        isX3f: Bool,
+        isHDREditing: Bool,
+        waveletAvailable: Bool = RawLabCoreBackends.waveletDenoiseAvailable
+    ) -> WaveletDenoiseSettings {
+        guard isRaw, !isX3f, !isHDREditing,
+              version >= AdjustmentFieldSpec.SubFields.WaveletDenoise.newRawDefaultMinProcessingVersion else {
+            return WaveletDenoiseSettings()
+        }
+        return newRawDefault(waveletAvailable: waveletAvailable)
+    }
     public var isValid: Bool { [luma, chroma, coarse].allSatisfy { $0.isFinite && (0...100).contains($0) } }
     public static func computedPreset(luma: Double, chroma: Double, coarse: Double) -> DenoisePreset {
         if luma == 0 && chroma == 46 && coarse == 50 { return .detail }
         if luma == 10 && chroma == 72 && coarse == 100 { return .clean }
         return .custom
     }
+    public static func isLightPreset(luma: Double, chroma: Double, coarse: Double) -> Bool {
+        let s = AdjustmentFieldSpec.SubFields.WaveletDenoise.self
+        return luma == s.newRawDefaultLuma && chroma == s.newRawDefaultChroma && coarse == s.newRawDefaultCoarse
+    }
+    public static func displayPreset(luma: Double, chroma: Double, coarse: Double) -> DenoiseDisplayPreset {
+        if isLightPreset(luma: luma, chroma: chroma, coarse: coarse) { return .light }
+        switch computedPreset(luma: luma, chroma: chroma, coarse: coarse) {
+        case .detail: return .detail
+        case .clean: return .clean
+        case .custom: return .custom
+        }
+    }
+    public var displayPreset: DenoiseDisplayPreset { Self.displayPreset(luma: luma, chroma: chroma, coarse: coarse) }
     public mutating func apply(_ preset: DenoisePreset) {
         switch preset {
         case .detail: self = Self(enabled: true, luma: 0, chroma: 46, coarse: 50, preset: .detail)
         case .clean: self = Self(enabled: true, luma: 10, chroma: 72, coarse: 100, preset: .clean)
+        case .custom: break
+        }
+    }
+    public mutating func applyDisplayPreset(_ preset: DenoiseDisplayPreset) {
+        switch preset {
+        case .light:
+            let s = AdjustmentFieldSpec.SubFields.WaveletDenoise.self
+            self = Self(enabled: true, luma: s.newRawDefaultLuma, chroma: s.newRawDefaultChroma, coarse: s.newRawDefaultCoarse)
+        case .detail: apply(.detail)
+        case .clean: apply(.clean)
         case .custom: break
         }
     }
@@ -228,6 +289,13 @@ public struct WaveletDenoiseSettings: Equatable, Codable, Sendable {
     }
 }
 public typealias RawDenoiseSettings = WaveletDenoiseSettings
+
+public extension Adjustments {
+    mutating func applyDenoiseDisplayPreset(_ preset: DenoiseDisplayPreset) {
+        guard preset != .custom else { return }
+        var s = WaveletDenoiseSettings(); s.applyDisplayPreset(preset); waveletNoiseReduction = s; rawNoiseReduction = 0; chromaNoiseReduction = 0
+    }
+}
 
 public enum DenoiseParameter: String, CaseIterable, Identifiable, Sendable {
     case luma, chroma, coarse
@@ -439,11 +507,13 @@ public struct AdjustmentSpec {
     public func text(_ value: Double) -> String {
         let displayed = displayValue(value)
         let places = decimals == 1 && abs(displayed - displayed.rounded()) < 0.0000001 ? 0 : decimals
-        return String(format: "%.*f", locale: Locale(identifier: "en_US_POSIX"), places, displayed == 0 ? 0 : displayed)
+        let normalized = places == 0 ? (displayed.rounded() == 0 ? 0 : displayed.rounded()) : (displayed == 0 ? 0 : displayed)
+        return String(format: "%.*f", locale: Locale(identifier: "en_US_POSIX"), places, normalized)
     }
     public func display(_ value: Double) -> String {
         let displayed = displayValue(value)
-        let number = (displayRange.lowerBound < 0 && displayed > 0 ? "+" : "") + text(value)
+        let effective = decimals == 0 ? displayed.rounded() : displayed
+        let number = (displayRange.lowerBound < 0 && effective > 0 ? "+" : "") + text(value)
         return unit.isEmpty || unit == "%" ? number + unit : number + " " + unit
     }
     public func parse(_ text: String) -> Double? {
@@ -504,7 +574,7 @@ public enum AdjustmentParameter: String, CaseIterable, Identifiable, Sendable {
                               decimals: decimals ?? (model.quantization == .discrete ? 0 : 1), reciprocalScale: reciprocalScale,
                               displayValue: displayValue, modelValue: modelValue)
     }
-    public func spec(for settings: Adjustments) -> AdjustmentSpec {
+    public func spec(for settings: Adjustments, isRaw: Bool) -> AdjustmentSpec {
         var value = spec
         if settings.isHDREditing {
             if self == .denoiseMode {
@@ -524,12 +594,16 @@ public enum AdjustmentParameter: String, CaseIterable, Identifiable, Sendable {
             }
             return value
         }
+        if DisplayV5RelativeWhiteBalance.usesRelativeSlider(settings: settings, isRaw: isRaw) {
+            if self == .temperature { return DisplayV5RelativeWhiteBalance.makeTemperatureSpec(title: value.title) }
+            if self == .tint { return DisplayV5RelativeWhiteBalance.makeTintSpec(title: value.title) }
+        }
         if self == .temperature {
             value.defaultValue = settings.asShotWhiteBalance?.temperature ?? AdjustmentFieldSpec.Fields.colorWhiteBalanceTemperatureKelvin.macosModel.defaultValue.numberValue!
             value.displayDefault = value.displayValue(value.defaultValue)
         } else if self == .tint {
             let d = AdjustmentFieldSpec.Fields.colorWhiteBalanceTint.macosModel.defaultValue.numberValue!
-            value.defaultValue = settings.masterRecipe != nil ? d : (settings.asShotWhiteBalance?.tint ?? d)
+            value.defaultValue = settings.hasLegacyRecipeTint ? d : (settings.asShotWhiteBalance?.tint ?? d)
             value.displayDefault = value.displayValue(value.defaultValue)
         }
         return value
@@ -704,11 +778,11 @@ public enum AdjustmentKind: String, CaseIterable, Identifiable, Codable, Sendabl
     }
     public static func asShotCaption(temperature: Double, tint: Double) -> String { L10n.format("拍摄时：%.0f K · 色调 %+.0f", temperature, tint) }
     public static func asShotNote(for settings: Adjustments, cameraTemperature: Double, cameraTint: Double) -> String? {
-        (settings.whiteBalanceMode == .camera && settings.masterRecipeID == nil) ? nil : asShotCaption(temperature: cameraTemperature, tint: cameraTint)
+        (settings.whiteBalanceMode == .camera && !settings.hasLegacyRecipeTint) ? nil : asShotCaption(temperature: cameraTemperature, tint: cameraTint)
     }
     public static func resetWhiteBalance(in settings: inout Adjustments, cameraTemperature: Double?, cameraTint: Double?) {
         settings.temperature = cameraTemperature ?? Adjustments.default.temperature
-        settings.tint = settings.masterRecipeID == nil ? (cameraTint ?? Adjustments.default.tint) : Adjustments.default.tint
+        settings.tint = !settings.hasLegacyRecipeTint ? (cameraTint ?? Adjustments.default.tint) : Adjustments.default.tint
         settings.whiteBalanceMode = .camera
     }
     public func reset(in settings: inout Adjustments) {

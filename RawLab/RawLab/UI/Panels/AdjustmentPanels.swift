@@ -474,7 +474,7 @@ extension ContentView {
 
     var whiteBalancePanel: some View {
         let isRaster = viewModel.sourceKind == .raster && !workingSettings.isHDREditing
-        let rasterRecipeLocked = isRaster && workingSettings.masterRecipeID != nil
+        let rasterRecipeLocked = isRaster && workingSettings.hasLegacyRecipeTint
         let canUseEyedropper = coordinator.canUseWBProbe
         return VStack(alignment: .leading, spacing: 12) {
             if workingSettings.isHDREditing || isRaster {
@@ -514,20 +514,30 @@ extension ContentView {
                 }
             }
 
+            let isV5Relative = usesDisplayV5RelativeWbSlider
             AdjustmentControl(title: L10n.text("色温"), value: whiteBalanceTemperatureBinding,
-                              range: RawSettings.temperatureRange, step: 10,
+                              range: isV5Relative ? DisplayV5RelativeWhiteBalance.sliderRange : RawSettings.temperatureRange,
+                              step: isV5Relative ? 1 : 10,
                               defaultValue: whiteBalanceTemperatureDefault,
-                              unit: "K", formatter: { String(format: "%.0f", locale: L10n.locale, $0) },
-                              reciprocal: true, identifier: "whiteBalance.temperature",
+                              unit: isV5Relative ? "" : "K",
+                              formatter: isV5Relative
+                                  ? { DisplayV5RelativeWhiteBalance.formattedSlider($0, locale: L10n.locale) }
+                                  : { String(format: "%.0f", locale: L10n.locale, $0) },
+                              reciprocal: !isV5Relative, identifier: "whiteBalance.temperature",
+                              roundDisplayToStep: isV5Relative,
                               onEditingChanged: setSliderEditing)
+                .id("whiteBalance.temperature.\(workingSettings.processing.version).\(isV5Relative)")
                 .disabled((viewModel.sourceKind == .raw && viewModel.rawWhiteBalance == nil) || rasterRecipeLocked)
-            AdjustmentControl(title: L10n.text(workingSettings.masterRecipeID == nil ? "色调" : "色调偏移"), value: whiteBalanceTintBinding,
-                              range: RawSettings.tintRange, step: 1,
+            AdjustmentControl(title: L10n.text(workingSettings.hasLegacyRecipeTint ? "色调偏移" : "色调"), value: whiteBalanceTintBinding,
+                              range: isV5Relative ? DisplayV5RelativeWhiteBalance.tintRange : RawSettings.tintRange, step: 1,
                               defaultValue: whiteBalanceTintDefault,
-                              formatter: { String(format: $0 == 0 ? "%.0f" : "%+.0f", locale: L10n.locale, $0) },
-                              identifier: "whiteBalance.tint", onEditingChanged: setSliderEditing)
+                              formatter: { String(format: $0.rounded() == 0 ? "%.0f" : "%+.0f", locale: L10n.locale, $0.rounded() == 0 ? 0 : $0.rounded()) },
+                              identifier: "whiteBalance.tint",
+                              roundDisplayToStep: isV5Relative,
+                              onEditingChanged: setSliderEditing)
+                .id("whiteBalance.tint.\(workingSettings.processing.version).\(isV5Relative)")
                 .disabled((viewModel.sourceKind == .raw && viewModel.rawWhiteBalance == nil) ||
-                          (viewModel.sourceKind == .raw && workingSettings.whiteBalanceMode == .camera && workingSettings.masterRecipeID == nil) ||
+                          (viewModel.sourceKind == .raw && workingSettings.whiteBalanceMode == .camera && !workingSettings.hasLegacyRecipeTint) ||
                           rasterRecipeLocked)
 
             if let note = whiteBalanceNote {
@@ -559,7 +569,27 @@ extension ContentView {
         return AdjustmentKind.asShotNote(for: workingSettings, cameraTemperature: camera.temperature, cameraTint: camera.tint)
     }
 
+    private var usesDisplayV5RelativeWbSlider: Bool {
+        DisplayV5RelativeWhiteBalance.usesRelativeSlider(settings: workingSettings, isRaw: viewModel.sourceKind == .raw)
+    }
+
     private var whiteBalanceTemperatureBinding: Binding<Double> {
+        if usesDisplayV5RelativeWbSlider {
+            return Binding(
+                get: { DisplayV5RelativeWhiteBalance.sliderFromKelvin(displayedTemperature) },
+                set: { value in
+                    guard value.isFinite else { return }
+                    let u = min(max(value.rounded(), DisplayV5RelativeWhiteBalance.sliderMin), DisplayV5RelativeWhiteBalance.sliderMax)
+                    if u == 0 {
+                        reset(.temperature)
+                    } else {
+                        var updated = manualWhiteBalanceSettings
+                        updated.temperature = DisplayV5RelativeWhiteBalance.kelvinFromSlider(u)
+                        applySettingsChange(updated)
+                    }
+                }
+            )
+        }
         let number = temperatureNumberBinding()
         return Binding(get: { number.wrappedValue }, set: { value in
             if value == whiteBalanceTemperatureDefault {
@@ -571,24 +601,28 @@ extension ContentView {
     }
 
     private var whiteBalanceTemperatureDefault: Double {
-        viewModel.rawWhiteBalance?.temperature ?? RawSettings.default.temperature
+        if usesDisplayV5RelativeWbSlider { return 0 }
+        return viewModel.rawWhiteBalance?.temperature ?? RawSettings.default.temperature
     }
 
     private var whiteBalanceTintDefault: Double {
+        if usesDisplayV5RelativeWbSlider { return 0 }
         guard let whiteBalance = viewModel.rawWhiteBalance else { return 0 }
-        return workingSettings.masterRecipeID == nil ? whiteBalance.tint : 0
+        return workingSettings.hasLegacyRecipeTint ? 0 : whiteBalance.tint
     }
 
     private var whiteBalanceTintBinding: Binding<Double> {
-        Binding(get: { displayedTint }, set: { value in
+        let isV5Relative = usesDisplayV5RelativeWbSlider
+        let activeRange = isV5Relative ? DisplayV5RelativeWhiteBalance.tintRange : RawSettings.tintRange
+        return Binding(get: { isV5Relative ? DisplayV5RelativeWhiteBalance.clampedTint(displayedTint) : displayedTint }, set: { value in
             guard value.isFinite else { return }
             if value == whiteBalanceTintDefault {
                 reset(.tint)
                 return
             }
             var updated = workingSettings
-            AdjustmentKind.tint.setValue(min(max(value.rounded(),RawSettings.tintRange.lowerBound),RawSettings.tintRange.upperBound),in:&updated)
-            if !workingSettings.isHDREditing, viewModel.sourceKind == .raw, updated.masterRecipeID == nil {
+            AdjustmentKind.tint.setValue(min(max(value.rounded(), activeRange.lowerBound), activeRange.upperBound), in: &updated)
+            if !workingSettings.isHDREditing, viewModel.sourceKind == .raw, !updated.hasLegacyRecipeTint {
                 updated.whiteBalanceMode = .custom
             }
             applySettingsChange(updated)

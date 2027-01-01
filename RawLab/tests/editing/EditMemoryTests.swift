@@ -25,7 +25,7 @@ struct EditMemoryTests {
     static func main() throws {
         RawLabCoreBackends.fileDetect = CoreFileDetectBackendImpl()
         let defaultObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RawSettings.default)) as! [String: Any]
-        check((defaultObject["processing"] as? [String: Any])?["version"] as? Int == 4,
+        check((defaultObject["processing"] as? [String: Any])?["version"] as? Int == ProcessingIdentity.current.version,
               "new settings persist current processing identity")
         check(defaultObject["x3fMode"] as? String == "normal-v1", "fresh settings select normal X3F rendering")
         var oldObject = defaultObject
@@ -242,8 +242,8 @@ struct EditMemoryTests {
         check(try scopedStore.state(for: resetIdentity)?.settings.processing == .legacy,
               "scoped legacy reset survives save and reopen")
         check(try reopened.state(for: first)?.settings.processing == .current, "processing identity survives restart")
-        check(ProcessingIdentity.current.version == 4, "new edits use processing v4")
-        for version in [1, 2, 3, 4] {
+        check(ProcessingIdentity.current.version == 5, "new edits use processing v5")
+        for version in [1, 2, 3, 4, 5] {
             var versioned = defaultObject
             versioned["processing"] = ["family": "rawlab", "version": version, "quality": "standard"]
             var settings = try JSONDecoder().decode(RawSettings.self,
@@ -253,7 +253,7 @@ struct EditMemoryTests {
             check(settings.processing.version == version, "reset preserves every supported processing version")
         }
         for identity: Any in [NSNull(), ["family": "other", "version": 2, "quality": "standard"],
-                             ["family": "rawlab", "version": 5, "quality": "standard"],
+                             ["family": "rawlab", "version": 6, "quality": "standard"],
                              ["family": "rawlab", "version": 2, "quality": "fast"],
                              ["family": "rawlab", "version": 2, "quality": "standard", "future": true]] {
             var invalid = defaultObject
@@ -397,9 +397,9 @@ extension EditMemoryTests {
         check(EditorAdjustmentRules.groupFor(.adjustment(.tint)) == .color &&
               !visibleTools.contains(.adjustment(.tint)),
               "legacy tint maps to color without becoming a second visible WB tool")
-        let context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview,
+        let context = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay,
                                               cameraTemperature: 5200, cameraTint: 8, analogAvailable: true)
-        let noCamera = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .preview, analogAvailable: true)
+        let noCamera = EditorAdjustmentContext(isRaw: true, defaultExposureMode: .previewDisplay, analogAvailable: true)
         let raster = EditorAdjustmentContext(isRaw: false, defaultExposureMode: .sensor, analogAvailable: true)
         let rasterDefault = PhotoEditState(settings: .default)
         for scope in [EditorAdjustmentScope.all, .group(.light), .group(.color)] {
@@ -432,11 +432,19 @@ extension EditMemoryTests {
                   "raster relative WB resets cleanly to 6500/0")
         } else { fatalError("raster relative WB reset failed") }
         var rasterRecipe = RawSettings.default
-        rasterRecipe.masterRecipeID = "fixture-recipe"; rasterRecipe.tint = 18
+        rasterRecipe.masterRecipeID = MasterRecipe.hamadaDaylightV2.id
+        rasterRecipe.masterRecipeSettingsVersion = 5
+        rasterRecipe.recipeOverlay = nil
+        rasterRecipe.tint = 18
         check(!EditorAdjustmentRules.isModified(.group(.color), snapshot: PhotoEditState(settings: rasterRecipe), context: raster),
               "raster recipe tint does not mark the color group as modified")
         check(EditorAdjustmentRules.isModified(.group(.color), snapshot: PhotoEditState(settings: rasterRecipe), context: context),
               "RAW recipe tint still marks the color group as modified")
+        var v6RasterRecipe = RawSettings.default
+        v6RasterRecipe.applyMasterRecipe(.hamadaDaylightV2, fromOriginal: false, isRaw: false)
+        v6RasterRecipe.tint = 18
+        check(EditorAdjustmentRules.isModified(.group(.color), snapshot: PhotoEditState(settings: v6RasterRecipe), context: raster),
+              "v6 raster recipe base tint marks the color group as modified")
         var rasterAuxiliary = rasterWB
         rasterAuxiliary.effectSettings.grainSize = 61
         rasterAuxiliary.denoise.chroma = 72
@@ -462,9 +470,10 @@ extension EditMemoryTests {
             if case .blocked = EditorAdjustmentRules.prepareReset(scope, snapshot: state(settings), context: context) { return true }
             return false
         }
-        check(!EditorAdjustmentRules.isModified(.group(.color), snapshot: state(.default, film: nil), context: context),
+        var newRaw = RawSettings.default; newRaw.waveletNoiseReduction = .newRawDefault()
+        check(!EditorAdjustmentRules.isModified(.group(.color), snapshot: state(newRaw, film: nil), context: context),
               "RAW camera WB placeholder fields do not claim adjustment against real calibration")
-        if case .unchanged = EditorAdjustmentRules.prepareReset(.all, snapshot: state(.default, film: nil), context: context) {
+        if case .unchanged = EditorAdjustmentRules.prepareReset(.all, snapshot: state(newRaw, film: nil), context: context) {
             check(true, "neutral RAW camera snapshot remains unchanged with actual calibration")
         } else { fatalError("neutral RAW produced a save candidate") }
         var settings = RawSettings.default
@@ -496,7 +505,7 @@ extension EditMemoryTests {
         check(!EditorAdjustmentRules.isModified(.group(.hdrRendition), snapshot: original, context: context),
               "SDR snapshot does not mark hidden hdrRendition group")
         let toolExpectations: [(EditorToolSelection, (inout RawSettings) -> Void)] = [
-            (.adjustment(.exposure), { $0.exposure = 0; $0.exposureMode = .preview }),
+            (.adjustment(.exposure), { $0.exposure = 0; $0.exposureMode = .previewDisplay }),
             (.adjustment(.highlights), { $0.highlights = 0 }),
             (.adjustment(.shadows), { $0.shadows = 0 }),
             (.adjustment(.contrast), { $0.contrast = 1 }),
@@ -521,7 +530,7 @@ extension EditMemoryTests {
                 optics.resetBloom()
                 $0.filmOptics = optics.isDefault ? nil : optics
             }),
-            (.adjustment(.noiseReduction), { $0.denoise = RawDenoiseSettings(); $0.displayChromaDenoise = 0 }),
+            (.adjustment(.noiseReduction), { $0.denoise = newRaw.denoise; $0.displayChromaDenoise = 0 }),
             (.adjustment(.sharpening), { $0.sharpening = 0 }),
             (.geometry, { $0.geometrySettings = GeometrySettings() }),
             (.lens, { $0.lensCorrection = nil })
@@ -554,10 +563,10 @@ extension EditMemoryTests {
             check(true, "unselected recipe reset is NoChange even when other appearance fields differ")
         } else { fatalError("recipe reset without recipe changed unrelated identity") }
         let light = candidate(.group(.light), original)
-        check(light.settings.exposure == 0 && light.settings.exposureMode == .preview && light.settings.contrast == 1 && light.settings.toneCurve == 0 && light.settings.highlights == 0 && light.settings.shadows == 0,
+        check(light.settings.exposure == 0 && light.settings.exposureMode == .previewDisplay && light.settings.contrast == 1 && light.settings.toneCurve == 0 && light.settings.highlights == 0 && light.settings.shadows == 0,
               "light reset restores every owned value and effective exposure default")
         var expected = settings
-        expected.exposure = 0; expected.exposureMode = .preview; expected.highlights = 0
+        expected.exposure = 0; expected.exposureMode = .previewDisplay; expected.highlights = 0
         expected.shadows = 0; expected.contrast = 1; expected.toneCurve = 0
         check(light.settings == expected && light.filmID == "external", "light reset preserves all unselected values and identity")
         let color = candidate(.group(.color), original)
@@ -566,7 +575,7 @@ extension EditMemoryTests {
         let effects = candidate(.group(.effects), original)
         check(effects.settings.effectSettings == PhotoEffectsSettings() && effects.settings.filmOptics == nil && effects.settings.denoise == settings.denoise, "effects reset includes disabled auxiliary values and film optics")
         let detail = candidate(.group(.detail), original)
-        check(detail.settings.denoise == RawDenoiseSettings() && detail.settings.displayChromaDenoise == 0 && detail.settings.sharpening == 0, "detail reset clears modern and legacy complete noise settings")
+        check(detail.settings.denoise == newRaw.denoise && detail.settings.displayChromaDenoise == 0 && detail.settings.sharpening == 0, "detail reset clears modern and legacy complete noise settings")
         let geometry = candidate(.group(.geometry), original)
         check(geometry.settings.geometrySettings.isIdentity && geometry.settings.lensCorrection == nil && geometry.settings.hslSettings == settings.hslSettings, "geometry reset includes complete disabled lens configuration")
         let channel = candidate(.hslChannel(0), original)
@@ -574,7 +583,7 @@ extension EditMemoryTests {
               "HSL channel reset isolates three axes and preserves other fractional channels")
         check(candidate(.allHSL, original).settings.hslSettings.isIdentity, "all HSL reset clears 24 values")
         let all = candidate(.all, original)
-        var defaults = RawSettings.default; defaults.temperature = 5200; defaults.tint = 8
+        var defaults = newRaw; defaults.temperature = 5200; defaults.tint = 8
         check(all.settings == defaults && all.filmID == nil, "all reset restores effective defaults and clears identities")
         let roundTrip = try JSONDecoder().decode(PhotoEditState.self, from: JSONEncoder().encode(channel))
         check(roundTrip == channel, "candidate JSON round trip preserves fractional HSL and timestamp")
@@ -645,8 +654,8 @@ extension EditMemoryTests {
         check(EditorAdjustmentRules.isModified(.group(.light), snapshot: state(legacy, film: nil), context: context),
               "legacy scene differs from the caller's explicit preview default")
         let legacyExposureReset = candidate(.all, state(legacy, film: nil))
-        check(legacyExposureReset.settings.exposureMode == .preview && legacyExposureReset.settings.processing == .legacy,
-              "all restores explicit preview default while preserving legacy processing")
+        check(legacyExposureReset.settings.exposureMode == .previewDisplay && legacyExposureReset.settings.processing == .legacy,
+              "all restores explicit preview_display default while preserving legacy processing")
         var legacyChanged = legacy; legacyChanged.hslSettings.set(.hue, channel: 1, value: 5)
         check(candidate(.allHSL, state(legacyChanged), noCamera).settings.exposureMode == .scene,
               "legacy missing exposure mode stays scene for unrelated reset")

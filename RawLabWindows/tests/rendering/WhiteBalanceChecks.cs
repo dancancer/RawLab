@@ -20,7 +20,8 @@ internal static class WhiteBalanceChecks
             Native.CancellationCallback countCalls=_=>{Interlocked.Increment(ref polls);return 0;};
             engine.CancellationCallback=countCalls;
             Native.Check(Native.sony2fuji_session_set_cancellation_callback(session,countCalls,IntPtr.Zero), session);
-            var recipe=new Adjustments();recipe.ApplyMasterRecipe(MasterRecipe.All[0]);
+            var legacySpec = MasterRecipe.All[0] with { SettingsVersion = 5, OpticalDiffusion = null, FilmEmulsion = null };
+            var recipe=new Adjustments();recipe.ApplyMasterRecipe(legacySpec);
             recipe.Set(Parameter.Strength,1);recipe.Set(Parameter.Tint,10);
             var firstPrepared=engine.PrepareRecipe(source,recipe);
             var first=firstPrepared.Settings;
@@ -40,7 +41,7 @@ internal static class WhiteBalanceChecks
             var x3fSource=Path.Combine(directory,"normal-recipe.X3F");
             File.WriteAllBytes(x3fSource,[(byte)'F',(byte)'O',(byte)'V',(byte)'b',0,0,0,0]);
             var x3fRecipe=new Adjustments{X3fMode=X3fMode.Normal};
-            x3fRecipe.ApplyMasterRecipe(MasterRecipe.All[0]);
+            x3fRecipe.ApplyMasterRecipe(legacySpec);
             x3fRecipe.Set(Parameter.Tint,20);
             x3fRecipe.Set(Parameter.Strength,.5);
             polls=0;
@@ -58,7 +59,7 @@ internal static class WhiteBalanceChecks
             check(original.WhiteBalance!=null && original.WhiteBalance==updated.WhiteBalance &&
                 updated.WhiteBalance==expected.WhiteBalance && updated.Histogram.SequenceEqual(expected.Histogram),
                 "Real recipe previews use the same camera calibration and output as a fresh render across edits and sizes");
-            var cold=new Adjustments();cold.ApplyMasterRecipe(MasterRecipe.All[0]);
+            var cold=new Adjustments();cold.ApplyMasterRecipe(legacySpec);
             cold.Set(Parameter.Tint,7);cold.Set(Parameter.Strength,.75);
             var coldFrame=engine.RenderPreview(source,cold,lut,384,false,false,false);
             var resolvedCold=cold.Clone();
@@ -72,6 +73,21 @@ internal static class WhiteBalanceChecks
             if(Math.Round(coldFrame.Result.WhiteBalance!.Value.Temperature)!=6500)
                 check(!ReferenceEquals(coldFrame,custom6500Frame),
                     "Cold recipe PreviewKey uses core camera temperature instead of colliding on uncalibrated 6500K");
+
+            var v6Spec = MasterRecipe.All.First(r => r.TintDelta != 0);
+            var v6Camera = new Adjustments();
+            v6Camera.ApplyMasterRecipe(v6Spec);
+            v6Camera.Set(Parameter.Strength, 0.5);
+            var v6Prepared = engine.PrepareRecipe(source, v6Camera);
+            check(v6Prepared.Settings.AsShot != null && v6Prepared.WhiteBalance is { WbMode: 3 },
+                "V6 camera-WB recipe resolves core WB from RecipeOverlay.Tint");
+            var v6Custom = v6Camera.Clone();
+            v6Custom.Set(Parameter.Temperature, 5600);
+            v6Custom.Set(Parameter.Tint, 9);
+            var v6CustomPrepared = engine.PrepareRecipe(source, v6Custom);
+            check(v6CustomPrepared.WhiteBalance == null && !v6CustomPrepared.Settings.CameraWhiteBalance &&
+                v6CustomPrepared.Settings[Parameter.Temperature] == 5600 && v6CustomPrepared.Settings[Parameter.Tint] == 9,
+                "V6 custom-WB recipe preserves unstacked base WB for core stacking");
         }
         finally { Directory.Delete(directory,true); }
     }
@@ -81,6 +97,7 @@ internal static class WhiteBalanceChecks
 
     internal static void Run(Action<bool,string> check)
     {
+        var legacySpec = MasterRecipe.All[0] with { SettingsVersion = 5, OpticalDiffusion = null, FilmEmulsion = null };
         foreach(var sample in new[] {
             (Temperature:5000.5f,Tint:12.5f,Offset:5.0,Strength:1.0,CameraTemperature:5001.0,CameraTint:13.0,RequestTint:18.0f),
             (Temperature:5000.5f,Tint:-12.5f,Offset:-5.0,Strength:1.5,CameraTemperature:5001.0,CameraTint:-13.0,RequestTint:-20.5f),
@@ -91,7 +108,7 @@ internal static class WhiteBalanceChecks
         {
             var camera=RoundWb(sample.Temperature,sample.Tint);
             var settings=new Adjustments();
-            settings.ApplyMasterRecipe(MasterRecipe.All[0]);
+            settings.ApplyMasterRecipe(legacySpec);
             settings.Set(Parameter.Tint,sample.Offset);
             settings.Set(Parameter.Strength,sample.Strength);
             settings.ResolveWhiteBalance(camera);
@@ -114,7 +131,7 @@ internal static class WhiteBalanceChecks
             check(settings.Request("target.ARW",null,32,null).WbMode==0,"Zero recipe offset retains original camera gains");
         }
         var mismatched=new Adjustments();
-        mismatched.ApplyMasterRecipe(MasterRecipe.All[0]);
+        mismatched.ApplyMasterRecipe(legacySpec);
         mismatched.ResolveWhiteBalance((3200.0,-40.0));
         mismatched.Set(Parameter.Tint,20.0);
         mismatched.Set(Parameter.Strength,.5);
@@ -160,9 +177,10 @@ internal static class WhiteBalanceChecks
                     "Fresh camera metadata preserves explicit edits and original-gain camera mode");
                 check(before.SequenceEqual(File.ReadAllBytes(path)),"Reading and resolving WB never silently rewrites stored records");
             }
+            var legacySpec = MasterRecipe.All[0] with { SettingsVersion = 5, OpticalDiffusion = null, FilmEmulsion = null };
             foreach(var custom in new[]{false,true})
             {
-                var recipe=new Adjustments();recipe.ApplyMasterRecipe(MasterRecipe.All[0]);
+                var recipe=new Adjustments();recipe.ApplyMasterRecipe(legacySpec);
                 recipe.ResolveWhiteBalance((5000,12));recipe.Set(Parameter.Tint,5);
                 if(custom)recipe.Set(Parameter.Temperature,4500);
                 var job=BatchJob.Create(input,recipe.Capture(),null,"WB rounding");

@@ -1,4 +1,5 @@
 #include "domain/recipe/params_binary_tlv.h"
+#include "domain/recipe/master_recipe_overlay.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/local_masks_recipe.h"
 
@@ -138,7 +139,8 @@ bool isLowerHex64(const std::string& value) noexcept {
 
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
     return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u ||
-           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u || v == 26u || v == 27u || v == 28u;
+           v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u || v == 26u || v == 27u || v == 28u ||
+           v == kPreviewDisplaySchemaVersion;
 }
 
 inline constexpr uint32_t kLocalMasksBlobVersion = 1u;
@@ -722,7 +724,7 @@ std::vector<uint8_t> FrameBuilder::build() const {
 std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     FrameBuilder fb(FrameOp::FullSnapshot, state.isHdr ? FrameMode::Hdr : FrameMode::Sdr);
 
-    fb.addU32(Tag::SchemaVersion, hasRasterMask(state.localMasks) ? kRasterMaskSchemaVersion : state.schemaVersion);
+    fb.addU32(Tag::SchemaVersion, hasRasterMask(state.localMasks) ? std::max<uint32_t>(kRasterMaskSchemaVersion, state.schemaVersion) : state.schemaVersion);
     if (!state.isHdr) {
         fb.addU32(Tag::ProcessingVersion, static_cast<uint32_t>(state.processingVersion));
         fb.addU32(Tag::X3fMode, static_cast<uint32_t>(state.x3fMode));
@@ -771,12 +773,7 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     fb.addF32(Tag::LookStrength, state.lookStrength);
 
     if (!state.isHdr) {
-        fb.addBool(Tag::MasterRecipeActive, state.masterRecipe.active);
-        fb.addF32(Tag::MasterRecipeStrength, state.masterRecipe.strength);
-        fb.addBool(Tag::MasterRecipeCustomWb, state.masterRecipe.customWb);
-        fb.addF32(Tag::MasterRecipeTempKelvin, state.masterRecipe.temperatureKelvin);
-        fb.addF32(Tag::MasterRecipeTint, state.masterRecipe.tint);
-        fb.addU32(Tag::MasterRecipeWbPolicy, static_cast<uint32_t>(state.masterRecipe.uncalibratedFallback));
+        appendMasterRecipeTlv(fb, state.masterRecipe);
     }
 
     fb.addF32(Tag::ExposureEv, state.exposureEv);
@@ -1094,7 +1091,7 @@ bool decodeEditStateBinaryFrame(
                 t == Tag::ExportColorSpace ||
                 (tag >= 0x000Eu && tag <= 0x0019u) ||
                 t == Tag::RasterInput ||
-                (tag >= 0x0102u && tag <= 0x0107u) ||
+                (tag >= 0x0102u && tag <= 0x010Cu) ||
                 t == Tag::ExposureMode ||
                 t == Tag::Brightness ||
                 (tag >= 0x0300u && tag <= 0x0302u) ||
@@ -1129,8 +1126,8 @@ bool decodeEditStateBinaryFrame(
         case Tag::ProcessingVersion: {
             uint32_t v = 0;
             if (!readU32Val(v)) return fail("Invalid TAG_PROCESSING_VERSION");
+            if (!validProcessingVersion(static_cast<int64_t>(v))) return fail("Out-of-range processing_version");
             const auto pv = static_cast<ProcessingVersion>(v);
-            if (!validProcessingVersion(pv)) return fail("Out-of-range processing_version");
             candidate.processingVersion = pv;
             candidate.wavelet.processingVersion = pv;
             break;
@@ -1273,32 +1270,15 @@ bool decodeEditStateBinaryFrame(
             if (!readF32Val(candidate.lookStrength, 0.0f, 2.0f)) return fail("Invalid TAG_LOOK_STRENGTH");
             break;
         }
-        case Tag::MasterRecipeActive: {
-            if (!readBoolVal(candidate.masterRecipe.active)) return fail("Invalid TAG_MASTER_RECIPE_ACTIVE");
-            break;
-        }
-        case Tag::MasterRecipeStrength: {
-            if (!readF32Val(candidate.masterRecipe.strength, 0.0f, 2.0f)) return fail("Invalid TAG_MASTER_RECIPE_STRENGTH");
-            break;
-        }
-        case Tag::MasterRecipeCustomWb: {
-            if (!readBoolVal(candidate.masterRecipe.customWb)) return fail("Invalid TAG_MASTER_RECIPE_CUSTOM_WB");
-            break;
-        }
-        case Tag::MasterRecipeTempKelvin: {
-            if (!readF32Val(candidate.masterRecipe.temperatureKelvin, 2000.0f, 50000.0f)) {
-                return fail("Invalid TAG_MASTER_RECIPE_TEMP_KELVIN");
+        case Tag::MasterRecipeActive: case Tag::MasterRecipeStrength: case Tag::MasterRecipeCustomWb:
+        case Tag::MasterRecipeTempKelvin: case Tag::MasterRecipeTint: case Tag::MasterRecipeWbPolicy:
+        case Tag::MasterRecipeStacksBase: case Tag::MasterRecipeExposureDeltaEv:
+        case Tag::MasterRecipeHighlightsDelta: case Tag::MasterRecipeShadowsDelta:
+        case Tag::MasterRecipeTintDelta: {
+            const char* mrErr = nullptr;
+            if (!decodeMasterRecipeTlvTag(tag, valueType, isNull, payload, valueLen, candidate.masterRecipe, mrErr)) {
+                return fail(mrErr);
             }
-            break;
-        }
-        case Tag::MasterRecipeTint: {
-            if (!readF32Val(candidate.masterRecipe.tint, -150.0f, 150.0f)) return fail("Invalid TAG_MASTER_RECIPE_TINT");
-            break;
-        }
-        case Tag::MasterRecipeWbPolicy: {
-            uint32_t v = 0;
-            if (!readU32Val(v) || v > 1u) return fail("Invalid TAG_MASTER_RECIPE_WB_POLICY");
-            candidate.masterRecipe.uncalibratedFallback = static_cast<UncalibratedWbPolicy>(v);
             break;
         }
         case Tag::ExposureEv: {
@@ -1308,7 +1288,7 @@ bool decodeEditStateBinaryFrame(
         }
         case Tag::ExposureMode: {
             uint32_t v = 0;
-            if (!readU32Val(v) || v > 2u) return fail("Invalid TAG_EXPOSURE_MODE");
+            if (!readU32Val(v) || v > 3u) return fail("Invalid TAG_EXPOSURE_MODE");
             candidate.exposureMode = static_cast<RawExposureMode>(v);
             sawExposureMode = true;
             break;
@@ -2075,8 +2055,8 @@ bool decodeEditStateBinaryFrame(
             } else {
                 uint32_t v = 0;
                 if (!readU32Val(v)) return fail("Invalid TAG_HDR_CAMDEV_PROCESSING_VERSION");
+                if (!validProcessingVersion(static_cast<int64_t>(v))) return fail("Out-of-range camera_development processing_version");
                 const auto pv = static_cast<ProcessingVersion>(v);
-                if (!validProcessingVersion(pv)) return fail("Out-of-range camera_development processing_version");
                 candidate.hdr.cameraDevelopment.hasProcessingVersion = true;
                 candidate.hdr.cameraDevelopment.processingVersion = pv;
             }

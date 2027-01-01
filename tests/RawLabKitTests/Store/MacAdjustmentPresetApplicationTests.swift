@@ -59,7 +59,7 @@ final class MacAdjustmentPresetApplicationTests: XCTestCase {
         XCTAssertThrowsError(
             try MacAdjustmentTransfer.previewCapture(
                 scope: .modified,
-                snapshot: MacPhotoEditState(settings: Adjustments(), filmID: ""),
+                snapshot: MacPhotoEditState(settings: .newRaw, filmID: ""),
                 committed: nil,
                 context: context
             ),

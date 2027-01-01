@@ -18,10 +18,47 @@ internal static class AgentRecipeTestTool
         var calibration=state.RenderCalibration;calibration.Validate();
         var selectiveColor=state.RenderSelectiveColor;selectiveColor.Validate();
         var filmOptics=state.RenderFilmOptics;filmOptics.Validate();
-        object whiteBalance=raster ? new {mode="none"} : request.WbMode==3
-            ? new {mode="temperature",temperature_kelvin=request.Temperature,tint=request.Tint}
-            : new {mode="camera"};
-        var exposure=state.ExposureMode switch{0=>"scene",1=>"preview",2=>"sensor",_=>throw new ArgumentOutOfRangeException(nameof(settings))};
+        var isOverlay = state.IsOverlayRecipeActive;
+        var overlay = state.RecipeOverlay?.Normalized();
+        var overlayStrength = isOverlay ? (float)Math.Clamp(state[Parameter.Strength], 0.0, 2.0) : 0f;
+        var effectiveExposureEv = isOverlay
+            ? Math.Clamp(request.ExposureEv + (float)overlay!.Exposure * overlayStrength, -20.0f, 20.0f)
+            : request.ExposureEv;
+        var effectiveHighlights = isOverlay
+            ? Math.Clamp(request.Highlights + (float)overlay!.Highlights * overlayStrength, -1.0f, 1.0f)
+            : Math.Clamp(request.Highlights, -1f, 1f);
+        var effectiveShadows = isOverlay
+            ? Math.Clamp(request.Shadows + (float)overlay!.Shadows * overlayStrength, -1.0f, 1.0f)
+            : Math.Clamp(request.Shadows, -1f, 1f);
+        var rasterRelativeWb = false;
+        object whiteBalance;
+        if (raster)
+        {
+            var baseTemp = state[Parameter.Temperature];
+            var baseTint = state[Parameter.Tint];
+            var effTint = isOverlay ? Math.Clamp(baseTint + overlay!.Tint * overlayStrength, -150.0, 150.0) : baseTint;
+            if (!state.IsLegacyMasterRecipeActive && (Math.Abs(baseTemp - 6500.0) > 1e-6 || Math.Abs(effTint) > 1e-6))
+            {
+                rasterRelativeWb = true;
+                whiteBalance = new { mode = "relative", relative_temperature = baseTemp, relative_tint = effTint };
+            }
+            else
+            {
+                whiteBalance = new { mode = "none" };
+            }
+        }
+        else if (isOverlay && !state.CameraWhiteBalance)
+        {
+            var effTint = (float)Math.Clamp(state[Parameter.Tint] + overlay!.Tint * overlayStrength, -150.0, 150.0);
+            whiteBalance = new { mode = "temperature", temperature_kelvin = (float)state[Parameter.Temperature], tint = effTint };
+        }
+        else
+        {
+            whiteBalance = request.WbMode == 3
+                ? new { mode = "temperature", temperature_kelvin = request.Temperature, tint = request.Tint }
+                : new { mode = "camera" };
+        }
+        var exposure=state.ExposureMode switch{0=>"scene",1=>"preview",2=>"sensor",3=>"preview_display",_=>throw new ArgumentOutOfRangeException(nameof(settings))};
         var format=ExportFormatExtensions.FromPath(output) switch{ExportFormat.Jpeg=>"jpeg",ExportFormat.Png=>"png",ExportFormat.RenderedDng=>"dng",_=>throw new ArgumentOutOfRangeException(nameof(output))};
         object size=longEdge is {} edge ? new{mode="limit_long_edge",long_edge=edge} : new{mode="native"};
         var atmosphereSettings=state.RenderAtmosphere;
@@ -29,7 +66,7 @@ internal static class AgentRecipeTestTool
         var toneControls=state.RenderToneControls.NativeConfig();
         var tone=new Dictionary<string,object> {
             ["contrast"]=Math.Clamp(request.Contrast,0,2),["saturation"]=Math.Clamp(request.Saturation,0,2),
-            ["highlights"]=Math.Clamp(request.Highlights,-1,1),["shadows"]=Math.Clamp(request.Shadows,-1,1),["s_curve"]=Math.Clamp(request.ToneCurve,-1,1)
+            ["highlights"]=effectiveHighlights,["shadows"]=effectiveShadows,["s_curve"]=Math.Clamp(request.ToneCurve,-1,1)
         };
         tone["curve"] = state.RenderCurve;
         if(toneControls.BlackPoint!=0)tone["black_point"]=toneControls.BlackPoint;
@@ -39,7 +76,7 @@ internal static class AgentRecipeTestTool
             processing=ProcessingIdentity.Require(state.Processing),
             input=new{path=Path.GetFullPath(path),type=raster ? "raster" : "raw"},
             edits=new{
-                exposure=new{mode=exposure,ev=request.ExposureEv,brightness=request.Brightness},
+                exposure=new{mode=exposure,ev=effectiveExposureEv,brightness=request.Brightness},
                 white_balance=whiteBalance,
                 look=new{path=look==null ? null : Path.GetFullPath(look),strength=look==null ? 1f : (float)Math.Clamp(state[Parameter.Strength],0,2)},
                 tone,
@@ -70,18 +107,29 @@ internal static class AgentRecipeTestTool
             !state.BwMixer.IsDefault || !state.SharpenV2.IsDefault || !filmOptics.IsDefault ||
             atmosphereSettings.Texture!=0 || renderEffects.GrainToneCurve!=GrainToneCurve.Legacy ||
             renderEffects.GrainFormatPreset!=GrainFormatPreset.Custom || state.Lens.HasDefringeSettings;
+        var opticalDiffusion = state.RenderOpticalDiffusion();
+        var filmEmulsion = state.RenderFilmEmulsion();
+        var hasV21Analog = opticalDiffusion.HasValue || filmEmulsion.HasValue;
         var v2Schema=state.RenderCurve.HasFreeEndpointX ? 18 : 17;
-        if(!x3f && !hasV2Curve && !hasV2Grading && !hasV14Features && toneControls.Vibrance==0 && state.RenderGrading.IsDefault)return json;
+        if(!x3f && !hasV2Curve && !hasV2Grading && !hasV14Features && !hasV21Analog && !rasterRelativeWb && toneControls.Vibrance==0 && state.RenderGrading.IsDefault && exposure!="preview_display")return json;
         var result=System.Text.Json.Nodes.JsonNode.Parse(json)!;
-        if(hasV14Features) {
+        if(exposure=="preview_display") {
+            result["schema_version"]=29;
+        } else if(hasV21Analog) {
+            result["schema_version"]=21;
+        } else if(hasV14Features) {
             result["schema_version"]=20;
-        } else if(hasV2Curve || hasV2Grading) {
+        } else if(hasV2Curve || hasV2Grading || rasterRelativeWb) {
             result["schema_version"]=v2Schema;
         }
         if(x3f) {
-            result["schema_version"]=hasV14Features ? 20 : (hasV2Curve || hasV2Grading) ? v2Schema : 7;
+            result["schema_version"]=exposure=="preview_display" ? 29 : hasV21Analog ? 21 : hasV14Features ? 20 : (hasV2Curve || hasV2Grading) ? v2Schema : 7;
             result["x3f_mode"]=state.X3fMode switch { X3fMode.Normal => "normal-v1", X3fMode.Legacy => "legacy", _ => throw new InvalidDataException("Invalid X3F rendering mode") };
         }
+        if (opticalDiffusion.HasValue)
+            result["edits"]!["optical_diffusion"] = System.Text.Json.Nodes.JsonNode.Parse(opticalDiffusion.Value.GetRawText());
+        if (filmEmulsion.HasValue)
+            result["edits"]!["film_emulsion"] = System.Text.Json.Nodes.JsonNode.Parse(filmEmulsion.Value.GetRawText());
         if(toneControls.Vibrance!=0 || !calibration.IsDefault || !selectiveColor.IsDefault) {
             var color=new System.Text.Json.Nodes.JsonObject { ["vibrance"]=toneControls.Vibrance };
             if(!calibration.IsDefault) {

@@ -229,7 +229,7 @@ extension Sony2FujiProcessor {
             let inputType = info.isCameraRAW ? SONY2FUJI_INPUT_RAW : SONY2FUJI_INPUT_DISPLAY_BUFFER
             let effectiveSharpening: OutputSharpening = previewLongEdge == nil ? outputSharpening : .off
             let useBinaryChannel = interactive && previewLongEdge != nil && exportLongEdge == nil
-            let effectiveCaptureSharpening: CaptureSharpeningSettings = info.cameraProcessingVersion == SONY2FUJI_PROCESSING_FRONTEND_V4
+            let effectiveCaptureSharpening: CaptureSharpeningSettings = info.cameraProcessingVersion.supportsRawFrontEndV4
                 ? (captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail))
                 : .v4LegacyDefault
             let reportKey: PreviewSession.HDRCaptureSharpeningReportKey? = info.isCameraRAW ? previewLongEdge.map {

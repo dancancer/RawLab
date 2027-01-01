@@ -483,7 +483,7 @@ public sealed partial class EditStore
                     };
                     var expMode = 0;
                     if (sEl.TryGetProperty("exposureMode", out var emEl) && emEl.ValueKind == JsonValueKind.String)
-                        expMode = emEl.GetString() switch { "preview" => 1, "sensor" => 2, _ => 0 };
+                        expMode = emEl.GetString() switch { "preview" => 1, "sensor" => 2, "preview_display" => 3, _ => 0 };
                     winSettings["ExposureMode"] = expMode;
                     var camWb = true;
                     if (sEl.TryGetProperty("whiteBalanceMode", out var wbEl) && wbEl.ValueKind == JsonValueKind.String)
@@ -647,6 +647,9 @@ public sealed partial class EditStore
         if ((sEl.TryGetProperty("captureSharpening", out var cs) || sEl.TryGetProperty("capture_sharpening", out cs)) &&
             cs.ValueKind == JsonValueKind.Object)
             winSettings["CaptureSharpening"] = CaptureSharpeningSettings.FromStoredJson(cs);
+        if (sEl.TryGetProperty("recipeOverlay", out var ro) && ro.ValueKind == JsonValueKind.Object &&
+            RecipeOverlay.TryParseCanonical(ro) is { } parsedOverlay)
+            winSettings["RecipeOverlay"] = parsedOverlay.ToWindowsJsonObject();
     }
 
     private PhotoEditState SaveStateNative(

@@ -129,11 +129,43 @@ QString AdjustmentTransferBridge::extractTransferError(sony2fuji_blob& errBlob, 
     return QString::fromUtf8(msg != nullptr ? msg : "transfer error");
 }
 
-QStringList TransferModuleScope::selectedTransferFields(bool includeRecipeRefinements) const {
+QStringList TransferModuleScope::selectedTransferFields(
+    bool includeRecipeRefinements,
+    bool includeV6RecipeStyle
+) const {
     QStringList f;
     if (looks) {
         f << QStringLiteral("looks.reference") << QStringLiteral("looks.strength")
           << QStringLiteral("looks.optical_diffusion") << QStringLiteral("looks.film_emulsion");
+    }
+    if (includeV6RecipeStyle) {
+        f << QStringLiteral("light.contrast") << QStringLiteral("light.s_curve")
+          << QStringLiteral("tone.black_point") << QStringLiteral("tone.white_point")
+          << QStringLiteral("light.curve") << QStringLiteral("light.curve.apply_to_luminosity")
+          << QStringLiteral("color.vibrance") << QStringLiteral("color.saturation")
+          << QStringLiteral("color.grading.shadows") << QStringLiteral("color.grading.midtones")
+          << QStringLiteral("color.grading.highlights")
+          << QStringLiteral("color.grading.blending") << QStringLiteral("color.grading.balance")
+          << QStringLiteral("color.calibration.shadow_tint")
+          << QStringLiteral("color.calibration.red_hue") << QStringLiteral("color.calibration.red_saturation")
+          << QStringLiteral("color.calibration.green_hue") << QStringLiteral("color.calibration.green_saturation")
+          << QStringLiteral("color.calibration.blue_hue") << QStringLiteral("color.calibration.blue_saturation")
+          << QStringLiteral("color.selective_color")
+          << QStringLiteral("effects.texture") << QStringLiteral("effects.clarity") << QStringLiteral("effects.dehaze")
+          << QStringLiteral("effects.grain.amount") << QStringLiteral("effects.grain.size")
+          << QStringLiteral("effects.grain.roughness") << QStringLiteral("effects.grain.tone_curve")
+          << QStringLiteral("effects.grain.format_preset")
+          << QStringLiteral("effects.halation.amount") << QStringLiteral("effects.halation.threshold")
+          << QStringLiteral("effects.halation.radius") << QStringLiteral("effects.halation.hue")
+          << QStringLiteral("effects.bloom.amount") << QStringLiteral("effects.bloom.threshold")
+          << QStringLiteral("effects.bloom.radius");
+        static constexpr const char* kCh[8] = {"red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"};
+        for (const char* c : kCh) {
+            const QString s = QString::fromLatin1(c);
+            f << (QStringLiteral("color.hsl.hue.") + s)
+              << (QStringLiteral("color.hsl.saturation.") + s)
+              << (QStringLiteral("color.hsl.lightness.") + s);
+        }
     }
     if (light) {
         f << QStringLiteral("light.exposure") << QStringLiteral("light.exposure_mode")
@@ -206,6 +238,7 @@ QStringList TransferModuleScope::selectedTransferFields(bool includeRecipeRefine
           << QStringLiteral("geometry.lens.defringe_purple_hue") << QStringLiteral("geometry.lens.defringe_green_amount")
           << QStringLiteral("geometry.lens.defringe_green_hue");
     }
+    f.removeDuplicates();
     return f;
 }
 
@@ -248,14 +281,16 @@ bool AdjustmentTransferBridge::buildFullTransferPayload(
     QString* errorOut
 ) {
     const bool hasRecipe = (state.lookKind == QStringLiteral("recipe") && !state.lookId.isEmpty());
+    const bool hasOverlay = state.hasActiveRecipeOverlay();
     // Use a neutral-look copy so CanonicalRecipeBuilder emits unscaled UI scalars.
     DarkroomState unscaled = state;
     unscaled.lookKind = QStringLiteral("neutral");
     unscaled.lookId.clear();
+    unscaled.recipeOverlay.reset();
     unscaled.params.lookPath.clear();
     unscaled.params.rasterInput = isRaster;
-    if (isRaster && hasRecipe) {
-        // Keep raster WB mode "none" instead of triggering neutral raster-relative WB.
+    if (isRaster && hasRecipe && !hasOverlay) {
+        // Legacy raster recipe keeps WB mode "none" instead of triggering neutral raster-relative WB.
         unscaled.params.wbTempKelvin = 6500.0f;
         unscaled.params.wbTint = 0.0f;
     }
@@ -287,14 +322,16 @@ bool AdjustmentTransferBridge::buildFullTransferPayload(
 
     int effRecipeVer = state.masterRecipeSettingsVersion;
     if (hasRecipe) {
-        if (isRaster) {
-            values.insert(QStringLiteral("color.white_balance.mode"), QStringLiteral("none"));
-            values.insert(QStringLiteral("color.white_balance.temperature_kelvin"), QJsonValue::Null);
-            values.insert(QStringLiteral("color.white_balance.tint"),
-                          static_cast<double>(std::clamp(state.params.wbTint, -150.0f, 150.0f)));
-        } else if (values.value(QStringLiteral("color.white_balance.tint")).isNull()) {
-            values.insert(QStringLiteral("color.white_balance.tint"),
-                          static_cast<double>(std::clamp(state.params.wbTint, -150.0f, 150.0f)));
+        if (!hasOverlay) {
+            if (isRaster) {
+                values.insert(QStringLiteral("color.white_balance.mode"), QStringLiteral("none"));
+                values.insert(QStringLiteral("color.white_balance.temperature_kelvin"), QJsonValue::Null);
+                values.insert(QStringLiteral("color.white_balance.tint"),
+                              static_cast<double>(std::clamp(state.params.wbTint, -150.0f, 150.0f)));
+            } else if (values.value(QStringLiteral("color.white_balance.tint")).isNull()) {
+                values.insert(QStringLiteral("color.white_balance.tint"),
+                              static_cast<double>(std::clamp(state.params.wbTint, -150.0f, 150.0f)));
+            }
         }
         if (const MasterRecipeInfo* mr = catalog.findMasterRecipe(state.lookId)) {
             effRecipeVer = state.masterRecipeSettingsVersion > 0 ? state.masterRecipeSettingsVersion : mr->settingsVersion;
@@ -308,13 +345,18 @@ bool AdjustmentTransferBridge::buildFullTransferPayload(
     QJsonObject src = payload.value(QStringLiteral("source")).toObject();
     src.insert(QStringLiteral("identifier"), photoPath.isEmpty() ? QStringLiteral("photo") : photoPath);
     src.insert(QStringLiteral("is_raw"), !isRaster);
-    src.insert(QStringLiteral("processing_version"), static_cast<int>(std::clamp<uint32_t>(state.params.processingVersion, 1u, 4u)));
+    src.insert(QStringLiteral("processing_version"), static_cast<int>(std::clamp<uint32_t>(state.params.processingVersion, 1u, kMaxProcessingVersion)));
     if (hasRecipe) {
-        src.insert(QStringLiteral("recipe"), QJsonObject{
-            {QStringLiteral("id"), state.lookId},
-            {QStringLiteral("strength"), static_cast<double>(state.params.lookStrength)},
-            {QStringLiteral("settings_version"), effRecipeVer}
-        });
+        QJsonObject rc;
+        rc.insert(QStringLiteral("id"), state.lookId);
+        rc.insert(QStringLiteral("strength"), static_cast<double>(state.params.lookStrength));
+        if (hasOverlay) {
+            rc.insert(QStringLiteral("settings_version"), std::max(effRecipeVer, 6));
+            rc.insert(QStringLiteral("recipe_overlay"), state.recipeOverlay->toJson());
+        } else {
+            rc.insert(QStringLiteral("settings_version"), std::clamp(effRecipeVer, 2, 5));
+        }
+        src.insert(QStringLiteral("recipe"), rc);
     } else {
         src.remove(QStringLiteral("recipe"));
     }
@@ -341,11 +383,15 @@ bool AdjustmentTransferBridge::captureTransferPayload(
         return false;
     }
 
-    const bool includeRecipeDeps =
-        (state.lookKind == QStringLiteral("recipe") && !state.lookId.isEmpty() &&
-         scope.looks && scope.light && scope.curve && scope.wb && scope.color && scope.effects);
+    const bool hasRecipe = (state.lookKind == QStringLiteral("recipe") && !state.lookId.isEmpty());
+    const bool hasOverlay = state.hasActiveRecipeOverlay();
+    const bool includeV6Style = hasOverlay && scope.looks;
+    const bool includeRecipeDeps = hasRecipe && (
+        includeV6Style ||
+        (scope.looks && scope.light && scope.curve && scope.wb && scope.color && scope.effects)
+    );
     QJsonArray fieldsArr;
-    for (const QString& fid : scope.selectedTransferFields(includeRecipeDeps)) {
+    for (const QString& fid : scope.selectedTransferFields(includeRecipeDeps, includeV6Style)) {
         fieldsArr.append(fid);
     }
 
@@ -353,7 +399,7 @@ bool AdjustmentTransferBridge::captureTransferPayload(
     req.insert(QStringLiteral("is_hdr"), false);
     req.insert(QStringLiteral("is_raw"), !isRaster);
     req.insert(QStringLiteral("identifier"), photoPath.isEmpty() ? QStringLiteral("capture") : photoPath);
-    req.insert(QStringLiteral("processing_version"), static_cast<int>(std::clamp<uint32_t>(state.params.processingVersion, 1u, 4u)));
+    req.insert(QStringLiteral("processing_version"), static_cast<int>(std::clamp<uint32_t>(state.params.processingVersion, 1u, kMaxProcessingVersion)));
     req.insert(QStringLiteral("scope"), QStringLiteral("custom"));
     req.insert(QStringLiteral("fields"), fieldsArr);
     req.insert(QStringLiteral("values"), fullPayload.value(QStringLiteral("values")).toObject());

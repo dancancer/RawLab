@@ -83,6 +83,8 @@ namespace HDRCameraDevelopment {
 namespace WaveletDenoise {
     inline constexpr auto kAllowedPresets = std::array<std::string_view, 3>{{"detail", "clean", "custom"}};
     inline constexpr double kLumaMin = 0.0, kLumaMax = 100.0, kChromaMin = 0.0, kChromaMax = 100.0, kCoarseMin = 0.0, kCoarseMax = 100.0;
+    inline constexpr int kNewRawDefaultMinProcessingVersion = 5; inline constexpr bool kNewRawDefaultEnabled = true;
+    inline constexpr double kNewRawDefaultLuma = 0.0, kNewRawDefaultChroma = 10.0, kNewRawDefaultCoarse = 0.0;
 }
 namespace PointColor {
     inline constexpr int kMaxSwatches = 8;
@@ -104,6 +106,9 @@ namespace BwMixer {
     inline constexpr auto kAllowedChannels = std::array<std::string_view, 8>{{"red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"}};
     inline constexpr double kChannelMin = -100.0, kChannelMax = 100.0, kChannelDefault = 0.0;
 }
+namespace DisplayV5RelativeWb {
+    inline constexpr double kZeroKelvin = 6500.0, kMiredPerUnit = 1.3, kSliderMin = -100.0, kSliderMax = 100.0;
+}
 } // namespace SubFields
 
 namespace detail {
@@ -113,7 +118,7 @@ inline constexpr std::string_view kS2[] = {"enabled"};
 inline constexpr std::string_view kS3[] = {"edge_gain", "edge_mode", "family", "focal_mm", "highlight_boost_ev", "highlight_recovery", "intensity", "preset"};
 inline constexpr std::string_view kS4[] = {"acutance", "exposure_ev", "format", "grain", "halation", "lab", "negative_scan", "output_mode", "print_profile", "stock", "strength"};
 inline constexpr std::string_view kS5[] = {"sdr", "hdr"};
-inline constexpr std::string_view kS6[] = {"scene", "preview", "sensor"};
+inline constexpr std::string_view kS6[] = {"scene", "preview", "sensor", "preview_display"};
 inline constexpr std::string_view kS7[] = {"mode", "points"};
 inline constexpr std::string_view kS8[] = {"channels"};
 inline constexpr SubStep kSub0[] = {{"coordinate", 0.001}, {"hdr_coordinate_ev", 0.01}};
@@ -145,7 +150,7 @@ inline constexpr std::array<FieldDefinition, 120> kAllFields = {{
     {"looks.optical_diffusion", "looks", {true, ProtocolValueType::Object, WirePrecision::Object, true, std::nullopt, std::nullopt, false, false, nullptr, 0, nullptr, 0, detail::kS2, 1, detail::kS3, 8, false, false, false}, {true, detail::kS1, 1, "object", true, std::nullopt, std::nullopt, {DefaultKind::None, 0.0, false, {}}, "p", ModelQuantization::Continuous, std::nullopt, std::nullopt, std::nullopt, std::nullopt}, {true, detail::kS1, 1, std::nullopt, std::nullopt, std::nullopt, {DefaultKind::None, 0.0, false, {}}, std::nullopt, nullptr, 0, std::nullopt, std::nullopt, std::nullopt}},
     {"looks.film_emulsion", "looks", {true, ProtocolValueType::Object, WirePrecision::Object, true, std::nullopt, std::nullopt, false, false, nullptr, 0, nullptr, 0, detail::kS2, 1, detail::kS4, 11, false, false, false}, {true, detail::kS1, 1, "object", true, std::nullopt, std::nullopt, {DefaultKind::None, 0.0, false, {}}, "p", ModelQuantization::Continuous, std::nullopt, std::nullopt, std::nullopt, std::nullopt}, {true, detail::kS1, 1, std::nullopt, std::nullopt, std::nullopt, {DefaultKind::None, 0.0, false, {}}, std::nullopt, nullptr, 0, std::nullopt, std::nullopt, std::nullopt}},
     {"light.exposure", "light", {true, ProtocolValueType::Number, WirePrecision::ContinuousDouble, false, -20.0, 20.0, false, false, nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0, false, false, false}, {true, detail::kS5, 2, "double", false, -5.0, 5.0, {DefaultKind::Number, 0.0, false, {}}, "p", ModelQuantization::Continuous, -4.0, 4.0, std::nullopt, std::nullopt}, {true, detail::kS5, 2, "EV", -5.0, 5.0, {DefaultKind::Number, 0.0, false, {}}, 0.01, nullptr, 0, std::nullopt, -4.0, 4.0}},
-    {"light.exposure_mode", "light", {true, ProtocolValueType::String, WirePrecision::EnumString, false, std::nullopt, std::nullopt, false, false, detail::kS6, 3, nullptr, 0, nullptr, 0, nullptr, 0, false, false, false}, {true, detail::kS1, 1, "enum", false, std::nullopt, std::nullopt, {DefaultKind::String, 0.0, false, "preview"}, "p", ModelQuantization::Discrete, std::nullopt, std::nullopt, std::nullopt, std::nullopt}, {true, detail::kS1, 1, std::nullopt, std::nullopt, std::nullopt, {DefaultKind::String, 0.0, false, "preview"}, std::nullopt, nullptr, 0, std::nullopt, std::nullopt, std::nullopt}},
+    {"light.exposure_mode", "light", {true, ProtocolValueType::String, WirePrecision::EnumString, false, std::nullopt, std::nullopt, false, false, detail::kS6, 4, nullptr, 0, nullptr, 0, nullptr, 0, false, false, false}, {true, detail::kS1, 1, "enum", false, std::nullopt, std::nullopt, {DefaultKind::String, 0.0, false, "preview_display"}, "p", ModelQuantization::Discrete, std::nullopt, std::nullopt, std::nullopt, std::nullopt}, {true, detail::kS1, 1, std::nullopt, std::nullopt, std::nullopt, {DefaultKind::String, 0.0, false, "preview_display"}, std::nullopt, nullptr, 0, std::nullopt, std::nullopt, std::nullopt}},
     {"light.contrast", "light", {true, ProtocolValueType::Number, WirePrecision::ContinuousDouble, false, 0.0, 2.0, false, false, nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0, false, false, false}, {true, detail::kS5, 2, "double", false, 0.0, 2.0, {DefaultKind::Number, 1.0, false, {}}, "p", ModelQuantization::Continuous, -100.0, 100.0, 0.0, "(p - 1) * 100"}, {true, detail::kS5, 2, "%", -100.0, 100.0, {DefaultKind::Number, 0.0, false, {}}, 0.1, nullptr, 0, std::nullopt, std::nullopt, std::nullopt}},
     {"light.highlights", "light", {true, ProtocolValueType::Number, WirePrecision::ContinuousDouble, false, -1.0, 1.0, false, false, nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0, false, false, false}, {true, detail::kS5, 2, "double", false, -1.0, 1.0, {DefaultKind::Number, 0.0, false, {}}, "p", ModelQuantization::Continuous, -100.0, 100.0, 0.0, "-p * 100"}, {true, detail::kS5, 2, "%", -100.0, 100.0, {DefaultKind::Number, 0.0, false, {}}, 0.1, nullptr, 0, std::nullopt, std::nullopt, std::nullopt}},
     {"light.shadows", "light", {true, ProtocolValueType::Number, WirePrecision::ContinuousDouble, false, -1.0, 1.0, false, false, nullptr, 0, nullptr, 0, nullptr, 0, nullptr, 0, false, false, false}, {true, detail::kS5, 2, "double", false, -1.0, 1.0, {DefaultKind::Number, 0.0, false, {}}, "p", ModelQuantization::Continuous, -100.0, 100.0, 0.0, "p * 100"}, {true, detail::kS5, 2, "%", -100.0, 100.0, {DefaultKind::Number, 0.0, false, {}}, 0.1, nullptr, 0, std::nullopt, std::nullopt, std::nullopt}},

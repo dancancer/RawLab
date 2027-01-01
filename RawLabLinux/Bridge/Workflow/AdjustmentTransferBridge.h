@@ -41,7 +41,7 @@ struct TransferModuleScope {
                geometry || optics || localMasks || spotHeal;
     }
 
-    QStringList selectedTransferFields(bool includeRecipeRefinements = false) const;
+    QStringList selectedTransferFields(bool includeRecipeRefinements = false, bool includeV6RecipeStyle = false) const;
     QVariantMap toVariantMap() const;
     static TransferModuleScope fromVariantMap(const QVariantMap& map);
 };

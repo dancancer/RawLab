@@ -38,11 +38,17 @@ bool validatePhotoRenderInputs(
         return false;
     }
     setup.defringeActive = params.defringe.active();
-    setup.dehazeActive = params.atmosphere.dehaze != 0.0f;
-    setup.clarityActive = params.atmosphere.clarity != 0.0f;
-    setup.textureActive = params.atmosphere.texture != 0.0f;
+    setup.maskDehazeV5Active = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
+    setup.maskContrastV5Active = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
+    setup.maskClarityV5Active = localMasksNeedBasicV5Clarity(params.processingVersion, params.localMasks);
+    setup.maskTextureV5Active = localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
+    setup.postLookMaskReadsColor = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks, params.displayInput);
+    setup.dehazeActive = (params.atmosphere.dehaze != 0.0f) || setup.maskDehazeV5Active;
+    setup.clarityActive = (params.atmosphere.clarity != 0.0f) || setup.maskClarityV5Active;
+    setup.textureActive = (params.atmosphere.texture != 0.0f) || setup.maskTextureV5Active;
     setup.sharpenV2Active = params.sharpening > 0.0f && params.sharpenV2.luminanceV2;
-    setup.otherNativeFilters = setup.defringeActive || params.atmosphere.active() || setup.sharpenV2Active ||
+    setup.otherNativeFilters = setup.defringeActive || params.atmosphere.active() ||
+        localMasksNeedBasicV5PostLook(params.processingVersion, params.localMasks) || setup.sharpenV2Active ||
         params.effects.active() || params.filmOptics.active() || params.chromaDenoise != 0 ||
         params.noiseReduction > 0 || params.sharpening > 0 || params.preserveSourceResolution ||
         params.roiMap.active();
@@ -130,11 +136,48 @@ bool openSharedPhotoSurface(
     return true;
 }
 
+BasicToneGuideQuantiles fillD3D11BasicV5Params(const RenderParams& params, const GpuSourceSpan& input,
+                            const ColorConverter::Matrix3x3& toSrgb, uint64_t revision,
+                            uint64_t* qKey, BasicToneGuideQuantiles* qCache,
+                            float contrastOut[4], float toneAOut[4], float toneBOut[4],
+                            float vibAOut[4], float vibBOut[4]) {
+    const bool isBasicV5 = usesBasicV5Controls(params.processingVersion);
+    const auto cv5 = isBasicV5
+        ? basicContrastV5Params(std::clamp(params.contrast, 0.0f, 2.0f) - 1.0f)
+        : BasicContrastV5Params{};
+    const auto btQ = resolveGpuBasicToneGuideQuantilesForParams(params, input, toSrgb, revision, qKey, qCache);
+    const auto btV5 = resolveGpuBasicToneV5GainParams(params, btQ);
+    const auto vv5 = isBasicV5 ? basicVibranceV5Params(params.toneControls.vibrance) : BasicVibranceV5Params{};
+    contrastOut[0] = isBasicV5 ? 1.0f : 0.0f;
+    contrastOut[1] = cv5.exponent;
+    contrastOut[2] = cv5.pivotScale;
+    contrastOut[3] = 0.0f;
+    toneAOut[0] = btV5.sLo;
+    toneAOut[1] = btV5.sSpan;
+    toneAOut[2] = btV5.sCoeff;
+    toneAOut[3] = btV5.hLo;
+    toneBOut[0] = btV5.hSpan;
+    toneBOut[1] = btV5.hCoeff;
+    toneBOut[2] = btV5.displayMix;
+    toneBOut[3] = 0.0f;
+    std::memcpy(vibAOut, vv5.coeffA, sizeof(vv5.coeffA));
+    std::memcpy(vibBOut, vv5.coeffB, sizeof(vv5.coeffB));
+    return btQ;
+}
+
+}
+
+void fillDisplayV5Params(const RenderParams& params, d3d11_detail::Parameters& p) noexcept {
+    const auto& dv5m = params.displayV5ExpWb.proPhotoMatrix;
+    p.displayV5Mat[0][0] = dv5m[0]; p.displayV5Mat[0][1] = dv5m[1]; p.displayV5Mat[0][2] = dv5m[2];
+    p.displayV5Mat[0][3] = params.displayV5ExpWb.active ? 1.0f : 0.0f;
+    p.displayV5Mat[1][0] = dv5m[3]; p.displayV5Mat[1][1] = dv5m[4]; p.displayV5Mat[1][2] = dv5m[5];
+    p.displayV5Mat[2][0] = dv5m[6]; p.displayV5Mat[2][1] = dv5m[7]; p.displayV5Mat[2][2] = dv5m[8];
 }
 
 void D3D11PhotoRenderer::Impl::prepareShaderParams(
     const GpuSourceSpan& input, ColorSpace inputSpace, const RenderParams& params,
-    uint32_t width, uint32_t height, PhotoPreparedSetup& setup) {
+    uint32_t width, uint32_t height, uint64_t revision, PhotoPreparedSetup& setup) {
     Parameters& p = setup.p;
     p = {};
     const ColorConverter::Matrix3x3 identity{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
@@ -153,6 +196,7 @@ void D3D11PhotoRenderer::Impl::prepareShaderParams(
     p.exposureStrength[0] = params.relativeWB.r * setup.exposure;
     p.exposureStrength[1] = params.relativeWB.g * setup.exposure;
     p.exposureStrength[2] = params.relativeWB.b * setup.exposure;
+    fillDisplayV5Params(params, p);
     p.exposureStrength[3] = std::clamp(params.lutStrength, 0.f, 2.f);
     p.tone[0] = std::clamp(params.contrast, 0.f, 2.f);
     p.tone[1] = std::clamp(params.saturation, 0.f, 2.f);
@@ -194,9 +238,9 @@ void D3D11PhotoRenderer::Impl::prepareShaderParams(
     float roiRect[4]{0.0f, 0.0f, 1.0f, 1.0f};
     fillRoiNormalizedRect(params.roiMap, roiRect);
 
-    bool btActive = false;
-    if (params.basicV3 && params.basicTone.active()) {
-        btActive = true;
+    const bool needBasicField = renderParamsNeedBasicToneField(params);
+    const bool btActive = params.basicV3 && params.basicTone.active();
+    if (needBasicField) {
         if (!params.computeBasicToneFieldOnGpu && params.basicToneField && !params.basicToneField->empty()) {
             setup.gpuBasicFieldW = static_cast<uint32_t>(params.basicToneField->width);
             setup.gpuBasicFieldH = static_cast<uint32_t>(params.basicToneField->height);
@@ -206,22 +250,22 @@ void D3D11PhotoRenderer::Impl::prepareShaderParams(
             const int diagW = params.atmosphereSourceWidth > 0 ? params.atmosphereSourceWidth : input.width;
             const int diagH = params.atmosphereSourceHeight > 0 ? params.atmosphereSourceHeight : input.height;
             const double scale = std::min(1.0, 768.0 / std::max(1, std::max(diagW, diagH)));
-            setup.gpuBasicFieldW = static_cast<uint32_t>(
-                std::max(1, std::min(input.width, static_cast<int>(std::lround(diagW * scale)))));
-            setup.gpuBasicFieldH = static_cast<uint32_t>(
-                std::max(1, std::min(input.height, static_cast<int>(std::lround(diagH * scale)))));
+            setup.gpuBasicFieldW = static_cast<uint32_t>(std::max(1, std::min(input.width, static_cast<int>(std::lround(diagW * scale)))));
+            setup.gpuBasicFieldH = static_cast<uint32_t>(std::max(1, std::min(input.height, static_cast<int>(std::lround(diagH * scale)))));
         }
     } else {
         setBasicToneField(params);
     }
     p.basicV3[0] = params.basicV3 ? 1u : 0u;
     p.basicV3[1] = btActive ? 1u : 0u;
-    p.basicV3[2] = btActive ? setup.gpuBasicFieldW : 1u;
-    p.basicV3[3] = btActive ? setup.gpuBasicFieldH : 1u;
+    p.basicV3[2] = needBasicField ? setup.gpuBasicFieldW : 1u;
+    p.basicV3[3] = needBasicField ? setup.gpuBasicFieldH : 1u;
     p.basicTone[0] = btActive ? std::clamp(params.basicTone.highlights, -1.0f, 1.0f) : 0.0f;
     p.basicTone[1] = btActive ? std::clamp(params.basicTone.shadows, -1.0f, 1.0f) : 0.0f;
-    p.basicTone[2] = roiRect[0];
-    p.basicTone[3] = roiRect[1];
+    p.basicTone[2] = roiRect[0]; p.basicTone[3] = roiRect[1];
+    setup.resolvedBasicQuantiles = fillD3D11BasicV5Params(params, input, setup.toSrgb, revision,
+        &basicQuantilesKey, &basicQuantiles, p.contrastV5, p.basicToneV5A, p.basicToneV5B,
+        p.vibranceV5A, p.vibranceV5B);
 
     setup.csParams = colorScienceGpuParameters(params);
     context->UpdateSubresource(colorScienceConstants.Get(), 0, nullptr, &setup.csParams, 0, 0);
@@ -388,6 +432,10 @@ uint64_t D3D11PhotoRenderer::readbackCount() const noexcept {
     return impl_ ? impl_->readbacks : 0u;
 }
 
+uint64_t D3D11PhotoRenderer::textureV5FieldBuilds() const noexcept {
+    return impl_ ? impl_->texV5FieldBuilds : 0u;
+}
+
 size_t D3D11PhotoRenderer::residentBudgetBytes() const noexcept {
     return impl_ ? static_cast<size_t>(impl_->budget.residentBudgetBytes) : 0u;
 }
@@ -501,6 +549,9 @@ bool D3D11PhotoRenderer::Impl::buildAndCheckExecutionPlan(
     planSize.outputHeight = height;
     planSize.analysisWidth = params.atmosphereSourceWidth > 0 ? static_cast<uint32_t>(params.atmosphereSourceWidth) : setup.inputW;
     planSize.analysisHeight = params.atmosphereSourceHeight > 0 ? static_cast<uint32_t>(params.atmosphereSourceHeight) : setup.inputH;
+    planSize.maskWeightLayers = countSavedWeightLayersV5(params.processingVersion, params.localMasks, params.displayInput);
+    planSize.areaDownscale = usesBasicV5Controls(params.processingVersion) &&
+        (width < setup.geomW || height < setup.geomH || width < setup.inputW || height < setup.inputH);
     budget = currentBudget();
     const GpuStageSet stages = photoGpuStages(params, setup.geomW != width || setup.geomH != height);
     lastPlan = planGpuExecution(stages, planSize, budget, tierFloor);
@@ -580,7 +631,7 @@ bool D3D11PhotoRenderer::renderImpl(const GpuSourceSpan& input, ColorSpace input
             c.ownedFilterCtx.nativeQueue = c.context.Get();
             localFilterScope = std::make_unique<ScopedFilterContext>(&c.ownedFilterCtx);
         }
-        c.prepareShaderParams(input, inputSpace, params, width, height, setup);
+        c.prepareShaderParams(input, inputSpace, params, width, height, revision, setup);
         if (!c.buildAndCheckExecutionPlan(params, width, height, tierFloor_, setup, outcome)) {
             return false;
         }

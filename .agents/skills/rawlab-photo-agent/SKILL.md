@@ -1,6 +1,6 @@
 ---
 name: rawlab-photo-agent
-description: Operate RawLab (sony2fuji CLI, Edit JSON v25/v5/v7, native --analyze, SQLite WAL sync/snapshots, live desktop window takeover IPC, 55 built-in looks/master recipes, Presets/presets.json, and Edits/edits.db) to inspect, quantitatively diagnose (B->S->H), grade, export, and GUI-sync RAW/DNG/ARW/CR3/RAF/NEF/X3F and raster photos. Use whenever the user asks to tune, color-grade, fix exposure/skin/highlights, apply Japanese/film/landscape/night/monochrome/Song-Wabi-Sabi looks, create RawLab presets, or batch-process photos with RawLab.
+description: Operate RawLab (sony2fuji CLI, Edit JSON v25/v5/v7, native --analyze, SQLite WAL sync/snapshots, live desktop window takeover IPC, 54 built-in looks/master recipes, Presets/presets.json, and Edits/edits.db) to inspect, quantitatively diagnose (B->S->H), grade, export, and GUI-sync RAW/DNG/ARW/CR3/RAF/NEF/X3F and raster photos. Use whenever the user asks to tune, color-grade, fix exposure/skin/highlights, apply Japanese/film/landscape/night/monochrome/Song-Wabi-Sabi looks, create RawLab presets, or batch-process photos with RawLab.
 ---
 
 # RawLab Photo Agent (`v25` Edition)
@@ -41,7 +41,7 @@ Pick the highest-fidelity mode available:
 3. **Select Scene Playbook & Compile `v25` Spec**:
    - Read [references/02-quantitative-diagnosis-bsh.md](references/02-quantitative-diagnosis-bsh.md) for diagnosis rules & East Asian / Cold-White skin windows.
    - Read [references/03-genre-grading-playbooks.md](references/03-genre-grading-playbooks.md) (8 playbooks: Portrait Clean Film, Japanese Airy Daylight, Landscape Golden Hour, Vintage Analog Film, Night Cinema/Cyberpunk, Minimalist Monochrome Zen, Song/Wabi-Sabi/Morandi, Misty Forest 5-Stage Spatial Depth).
-   - Read [references/04-looks-and-master-recipes.md](references/04-looks-and-master-recipes.md) for the exact 55-look catalog (14 native v5 master recipes, 16 F-Log2, 24 bundled, 1 HDR Silver).
+   - Read [references/04-looks-and-master-recipes.md](references/04-looks-and-master-recipes.md) for the exact 54-look selectable catalog (13 active v6 master recipes, 16 F-Log2, 24 bundled, 1 HDR Silver).
    - Read [references/01-rawlab-parameter-mapping.md](references/01-rawlab-parameter-mapping.md) for exact UI ↔ Edit JSON v25 ↔ `sync_photo_edit` ↔ `presets.json` units and sign inversions (`highlights`!).
 4. **Render Preview & Validate Recipe**:
    ```bash
@@ -64,6 +64,6 @@ Pick the highest-fidelity mode available:
 - [references/01-rawlab-parameter-mapping.md](references/01-rawlab-parameter-mapping.md) — Full `v25` Rosetta Stone (including `calibration`, `color_grading` v2 `luminance`/`global`/`blending`/`balance`, `curve` `apply_to_luminosity`/`parametric`, `point_color`, `selective_color`, `bw.mixer`, `halation`/`bloom`, `grain`, `sharpen_v2`, `defringe`, `local_masks`).
 - [references/02-quantitative-diagnosis-bsh.md](references/02-quantitative-diagnosis-bsh.md) — KB Vol 01–04 rules, RGB↔HSB physics, Weber-Fechner grayness paradox, Visual Fuse rescue, skin & Cold-White anchors.
 - [references/03-genre-grading-playbooks.md](references/03-genre-grading-playbooks.md) — 8 scene grading playbooks (`v25`).
-- [references/04-looks-and-master-recipes.md](references/04-looks-and-master-recipes.md) — Exact 55-look catalog (14 native v5 master recipes + 16 F-Log2 + 24 bundled + 1 HDR Silver).
+- [references/04-looks-and-master-recipes.md](references/04-looks-and-master-recipes.md) — Exact 54-look selectable catalog (13 active v6 master recipes + 16 F-Log2 + 24 bundled + 1 HDR Silver).
 - [references/05-pitfalls-and-anti-patterns.md](references/05-pitfalls-and-anti-patterns.md) — Top 20 KB pitfalls & anti-patterns.
 - `examples/` — `japanese-airy-daylight-spec.json`, `landscape-golden-hour-spec.json`, `portrait-clean-film-spec.json` (v25 ready).

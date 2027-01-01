@@ -101,6 +101,7 @@ final class CanonicalEditRecipeTests: XCTestCase {
 
     func testUnpinnedCurveEndpointsEmitSchemaVersion17WhilePinnedStaysLegacy() throws {
         var pinned = RawSettings.default
+        pinned.exposureMode = .preview
         pinned.toneCurveConfig = ToneCurveSettings(
             mode: .custom,
             points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.6), .init(x: 1, y: 1)]
@@ -116,6 +117,7 @@ final class CanonicalEditRecipeTests: XCTestCase {
         XCTAssertEqual(pinnedRasterRoot["schema_version"] as? Int, 5)
 
         var unpinnedMaster = RawSettings.default
+        unpinnedMaster.exposureMode = .preview
         unpinnedMaster.toneCurveConfig = ToneCurveSettings(
             mode: .custom,
             points: [.init(x: 0, y: 0.2), .init(x: 1, y: 0.8)]
@@ -140,6 +142,7 @@ final class CanonicalEditRecipeTests: XCTestCase {
     func testFreeEndpointXEmitsSchemaVersion18AndHDRSchema19() throws {
         func schema(_ curve: ToneCurveSettings, isRaster: Bool = false) throws -> Int? {
             var settings = RawSettings.default
+            settings.exposureMode = .preview
             settings.toneCurveConfig = curve
             let root = try XCTUnwrap(try JSONSerialization.jsonObject(
                 with: XCTUnwrap(settings.canonicalParamsJSON(isRaster: isRaster).data(using: .utf8))
@@ -165,6 +168,7 @@ final class CanonicalEditRecipeTests: XCTestCase {
         XCTAssertEqual(hdrSession["schema_version"] as? Int, 19)
         XCTAssertEqual((hdrSession["processing"] as? [String: Any])?["version"] as? Int, 10)
         var sdr = RawSettings.default
+        sdr.exposureMode = .preview
         sdr.toneCurveConfig = ToneCurveSettings(mode: .custom, points: [.init(x: 0.15, y: 0), .init(x: 0.85, y: 1)])
         let sdrSession = try XCTUnwrap(try JSONSerialization.jsonObject(
             with: XCTUnwrap(sdr.sdrSessionStateJSON().data(using: .utf8))) as? [String: Any])
@@ -288,13 +292,15 @@ final class CanonicalEditRecipeTests: XCTestCase {
     }
 
     func testEncodeV20SdrExtensionsAndDefaultEmitBelow20() throws {
-        let base = Adjustments()
+        var base = Adjustments()
+        base.exposureMode = .preview
         let baseRoot = try XCTUnwrap(try JSONSerialization.jsonObject(
             with: XCTUnwrap(base.canonicalParamsJSON(isRaster: false).data(using: .utf8))
         ) as? [String: Any])
         XCTAssertLessThanOrEqual(baseRoot["schema_version"] as? Int ?? 99, 18)
 
         var active = Adjustments()
+        active.exposureMode = .preview
         active.calibrationSettings = CameraCalibrationSettings(shadowTint: -10, redHue: 15, blueSaturation: -20)
         active.pointColorSettings = PointColorSettings(swatches: [PointColorSwatch(srcHue: 200, hueShift: 12, range: 60)])
         active.selectiveColorSettings = SelectiveColorSettings(method: .absolute, bands: .init(reds: .init(cyan: -15, magenta: 20)))
@@ -330,5 +336,39 @@ final class CanonicalEditRecipeTests: XCTestCase {
             let lens = try XCTUnwrap(edits["lens_correction"] as? [String: Any])
             XCTAssertEqual(lens["defringe_purple_amount"] as? Double ?? 0, 6, accuracy: 1e-6)
         }
+    }
+
+    func testPreviewDisplayEmitsSchemaVersion29AndRasterStaysSensor() throws {
+        let fresh = Adjustments()
+        XCTAssertEqual(fresh.exposureMode, .previewDisplay)
+
+        for json in [try fresh.canonicalParamsJSON(isRaster: false), try fresh.sdrSessionStateJSON(isRaster: false)] {
+            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            XCTAssertEqual(root["schema_version"] as? Int, 29)
+            let edits = try XCTUnwrap(root["edits"] as? [String: Any])
+            let exposure = try XCTUnwrap(edits["exposure"] as? [String: Any])
+            XCTAssertEqual(exposure["mode"] as? String, "preview_display")
+        }
+
+        var withRasterMaskAndSharpening = fresh
+        withRasterMaskAndSharpening.captureSharpening = CaptureSharpeningSettings(enabled: true, iterations: 6)
+        withRasterMaskAndSharpening.localMaskSettings = LocalMaskStackSettings(layers: [
+            LocalMaskLayer(id: "r1", components: [
+                LocalMaskComponent(id: "c1", payload: .raster(try XCTUnwrap(LocalMaskRaster(width: 4, height: 4, data: "eJxjYGBg"))))
+            ])
+        ])
+        for json in [
+            try withRasterMaskAndSharpening.canonicalParamsJSON(isRaster: false, outputFormat: .tiff),
+            try withRasterMaskAndSharpening.sdrSessionStateJSON(isRaster: false, outputFormat: .tiff)
+        ] {
+            let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            XCTAssertEqual(root["schema_version"] as? Int, 29)
+        }
+
+        let rasterJSON = try fresh.canonicalParamsJSON(isRaster: true)
+        let rasterRoot = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(rasterJSON.utf8)) as? [String: Any])
+        XCTAssertEqual(rasterRoot["schema_version"] as? Int, 5)
+        let rasterExposure = try XCTUnwrap((rasterRoot["edits"] as? [String: Any])?["exposure"] as? [String: Any])
+        XCTAssertEqual(rasterExposure["mode"] as? String, "sensor")
     }
 }

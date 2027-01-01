@@ -481,7 +481,7 @@ class EditRecipeSchema(unittest.TestCase):
         schema = json.loads((ROOT / "docs" / "edit-json-v5.schema.json").read_text())
         document = self.full()
         document["schema_version"] = 5
-        for version in (1, 2, 3, 4):
+        for version in (1, 2, 3, 4, 5):
             document["processing"] = {"family": "rawlab", "version": version, "quality": "standard"}
             normalized = self.normalize(document)
             self.assertEqual(normalized["processing"], document["processing"])
@@ -494,7 +494,7 @@ class EditRecipeSchema(unittest.TestCase):
         for identity in (
             None, {}, {"family": "other", "version": 1, "quality": "standard"},
             {"family": "rawlab", "version": 0, "quality": "standard"},
-            {"family": "rawlab", "version": 5, "quality": "standard"},
+            {"family": "rawlab", "version": 6, "quality": "standard"},
             {"family": "rawlab", "version": 99, "quality": "standard"},
             {"family": "rawlab", "version": True, "quality": "standard"},
             {"family": "rawlab", "version": 1, "quality": "fast"},
@@ -942,9 +942,17 @@ class EditRecipeSchema(unittest.TestCase):
             validator.validate(normalized_v4)
         v5 = copy.deepcopy(v4)
         v5["processing"]["version"] = 5
-        self.reject(v5, "processing")
+        normalized_v5 = self.normalize(v5)
+        self.assertEqual(normalized_v5["schema_version"], 21)
+        self.assertEqual(normalized_v5["processing"], v5["processing"])
         if validator is not None:
-            self.assertFalse(validator.is_valid(v5))
+            validator.validate(v5)
+            validator.validate(normalized_v5)
+        v6 = copy.deepcopy(v4)
+        v6["processing"]["version"] = 6
+        self.reject(v6, "processing")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(v6))
 
         missing_enabled = copy.deepcopy(doc)
         del missing_enabled["edits"]["optical_diffusion"]["enabled"]
@@ -985,16 +993,23 @@ class EditRecipeSchema(unittest.TestCase):
         normalized = self.normalize(doc)
         self.assertEqual(normalized["schema_version"], 22)
         self.assertEqual(normalized["processing"], doc["processing"])
+        v5 = copy.deepcopy(doc)
+        v5["processing"]["version"] = 5
+        normalized_v5 = self.normalize(v5)
+        self.assertEqual(normalized_v5["schema_version"], 22)
+        self.assertEqual(normalized_v5["processing"], v5["processing"])
         if jsonschema is not None:
             validator = jsonschema.Draft202012Validator(
                 json.loads((ROOT / "docs/edit-json-v22.schema.json").read_text(encoding="utf-8")))
             validator.validate(doc)
             validator.validate(normalized)
+            validator.validate(v5)
+            validator.validate(normalized_v5)
             bad = copy.deepcopy(doc)
-            bad["processing"]["version"] = 5
+            bad["processing"]["version"] = 6
             self.assertFalse(validator.is_valid(bad))
         bad = copy.deepcopy(doc)
-        bad["processing"]["version"] = 5
+        bad["processing"]["version"] = 6
         self.reject(bad, "processing")
 
     def test_v23_raw_detail_toggle(self):
@@ -1309,6 +1324,30 @@ class EditRecipeSchema(unittest.TestCase):
             {"kind": "luminance_range", "op": "add", "luminance_range": {"low": 0.2, "high": 0.8, "low_feather": 0.1, "high_feather": 0.1}}
         ]
         self.assertLess(self.normalize(plain)["schema_version"], 28)
+
+    def test_v29_preview_display_exposure_schema_and_round_trip(self):
+        doc = copy.deepcopy(self.base())
+        doc["schema_version"] = 29
+        doc["processing"] = {"family": "rawlab", "version": 4, "quality": "standard"}
+        doc["edits"]["exposure"] = {"mode": "preview_display", "ev": 0.5}
+        normalized = self.normalize(doc)
+        self.assertEqual((normalized["schema_version"], normalized["edits"]["exposure"]["mode"]), (29, "preview_display"))
+        self.assertEqual(self.normalize(normalized), normalized)
+        if jsonschema is not None:
+            schema = json.loads((ROOT / "docs/edit-json-v29.schema.json").read_text(encoding="utf-8"))
+            jsonschema.Draft202012Validator.check_schema(schema)
+            validator = jsonschema.Draft202012Validator(schema)
+            validator.validate(doc)
+            validator.validate(normalized)
+
+        older = copy.deepcopy(doc)
+        older["schema_version"] = 28
+        self.reject(older, "preview_display requires schema_version 29")
+        saved = copy.deepcopy(doc)
+        saved["edits"]["exposure"]["mode"] = "preview"
+        kept = self.normalize(saved)
+        self.assertEqual(kept["edits"]["exposure"]["mode"], "preview")
+        self.assertLess(kept["schema_version"], 29)
 
     def test_v27_capture_sharpening_schema_and_round_trip(self):
         doc = copy.deepcopy(self.base())

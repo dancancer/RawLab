@@ -245,6 +245,7 @@
     <string name="denoise_coarse">"粗色斑抑制"</string>
     <string name="denoise_custom">"自定义"</string>
     <string name="denoise_detail">"细节优先"</string>
+    <string name="denoise_light">"轻微"</string>
     <string name="denoise_luma">"亮度降噪"</string>
     <string name="diagnostics_clear">"清除日志"</string>
     <string name="diagnostics_cleared">"已清除本地诊断日志。"</string>
@@ -286,6 +287,7 @@
     <string name="exposure">"曝光"</string>
     <string name="exposure_basis">"曝光基准"</string>
     <string name="exposure_preview">"匹配内嵌预览"</string>
+    <string name="exposure_preview_legacy">"匹配内嵌预览（旧版）"</string>
     <string name="exposure_scene">"标准显影"</string>
     <string name="exposure_sensor">"传感器基准"</string>
     <string name="film">"胶片"</string>
@@ -510,9 +512,9 @@
     <string name="recipe_subtitle_hamada_daylight_v2">"日系青空 · 高调日光"</string>
     <string name="recipe_subtitle_ivan_ivanchenko_twilight">"暮色黄昏 · 相邻色过渡"</string>
     <string name="recipe_subtitle_iwona_fairy_tale">"童话油画 · 梦幻微光"</string>
-    <string name="recipe_subtitle_jungraphy_neon">"霓虹都市 · 冷青粉紫"</string>
+    <string name="recipe_subtitle_jungraphy_neon">"东京雨夜 · 电青炽橘"</string>
     <string name="recipe_subtitle_luizclas_portrait">"暖金光影 · 质感人像"</string>
-    <string name="recipe_subtitle_rkrkrk_cyberpunk">"赛博朋克 · 极致反差"</string>
+    <string name="recipe_subtitle_rkrkrk_cyberpunk">"冷硬都市 · 钢蓝猩红"</string>
     <string name="recipe_subtitle_samalive_vintage">"油润复古 · 城市胶片"</string>
     <string name="recipe_subtitle_takahiro_sakai_blue">"空气清透 · 少女淡蓝"</string>
     <string name="recipe_subtitle_takashi_yasui_zen">"极简禅意 · 日系街拍"</string>

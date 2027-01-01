@@ -178,6 +178,8 @@ void applySdrScaledScalars(
     SdrPrepareState& ctx,
     const TransferPayload& parsed,
     const std::map<std::string, double>& beforeEff) {
+    const bool legacyToV6 = ctx.targetRecipe.has_value() && !ctx.targetRecipe->stacksBase() &&
+                            ctx.resultRecipe.has_value() && ctx.resultRecipe->stacksBase();
     for (const auto& f : adjustment_field_spec::kTransferFields) {
         const std::string fid = f.id;
         if (!(detail::isPrimaryRecipeScaledScalar(fid) || detail::isRefinementScalar(fid) ||
@@ -192,6 +194,8 @@ void applySdrScaledScalars(
                 const double eff = detail::sourceEffectiveScalar(val, fid, parsed.source.recipe);
                 ctx.state[fid] = detail::assignEffectiveScalar(eff, fid, ctx.targetScale, ctx.targetRecipeSettingsVer);
             }
+        } else if (legacyToV6 && detail::isBaseOverlayScalar(fid)) {
+            ctx.state[fid] = 0.0;
         } else if (ctx.contextChanged) {
             auto it = beforeEff.find(fid);
             if (it != beforeEff.end()) {
@@ -222,7 +226,8 @@ void applyWbRawToRaster(SdrPrepareState& ctx, const TransferPayload& parsed) {
     if (ctx.fullRecipe) {
         ctx.state["color.white_balance.mode"] = "none";
         ctx.state["color.white_balance.temperature_kelvin"] = nullptr;
-        ctx.state["color.white_balance.tint"] = tintV.is_number() ? tintV : Json(0.0);
+        const bool legacyDst = ctx.resultRecipe.has_value() && !ctx.resultRecipe->stacksBase();
+        ctx.state["color.white_balance.tint"] = legacyDst ? (tintV.is_number() ? tintV : Json(0.0)) : Json(nullptr);
     }
 }
 
@@ -239,7 +244,8 @@ void applyWbRasterToRaster(SdrPrepareState& ctx, const TransferPayload& parsed) 
             }
         } else {
             ctx.state["color.white_balance.temperature_kelvin"] = nullptr;
-            ctx.state["color.white_balance.tint"] = ctx.resultRecipe.has_value() ? Json(0.0) : Json(nullptr);
+            const bool legacyDst = ctx.resultRecipe.has_value() && !ctx.resultRecipe->stacksBase();
+            ctx.state["color.white_balance.tint"] = legacyDst ? Json(0.0) : Json(nullptr);
         }
     } else {
         if (parsed.values.contains("color.white_balance.temperature_kelvin") &&
@@ -265,16 +271,17 @@ void applyWbToRawTarget(SdrPrepareState& ctx, const TransferPayload& parsed) {
     const Json tempV = hasTemp ? parsed.values.at("color.white_balance.temperature_kelvin") : Json(nullptr);
     const Json tintV = hasTint ? parsed.values.at("color.white_balance.tint") : Json(nullptr);
 
+    const bool srcLegacyRecipe = parsed.source.recipe.has_value() && !parsed.source.recipe->stacksBase();
+    const bool dstLegacyRecipe = ctx.resultRecipe.has_value() && !ctx.resultRecipe->stacksBase();
     if (hasTemp && (cameraMode ? !tempV.is_null() : !tempV.is_number())) {
         throw TransferError(TransferErrorReason::Incompatible, "select white balance mode with temperature");
     }
-    if (hasTint && (cameraMode ? (tintV.is_number() && !parsed.source.recipe.has_value()) : !tintV.is_number())) {
+    if (hasTint && (cameraMode ? (tintV.is_number() && !srcLegacyRecipe) : !tintV.is_number())) {
         throw TransferError(TransferErrorReason::Incompatible, "select white balance mode with tint");
     }
     if (cameraMode) {
-        const double offset = hasTint
-            ? (tintV.is_number() ? tintV.get<double>() : 0.0) * (parsed.source.recipe ? parsed.source.recipe->strength : 1.0)
-            : 0.0;
+        const double offset = (hasTint && srcLegacyRecipe)
+            ? (tintV.is_number() ? tintV.get<double>() : 0.0) * parsed.source.recipe->strength : 0.0;
         if (offset != 0.0 && !ctx.asShotTint.has_value()) {
             throw TransferError(TransferErrorReason::Incompatible, "target camera white balance unavailable");
         }
@@ -283,7 +290,7 @@ void applyWbToRawTarget(SdrPrepareState& ctx, const TransferPayload& parsed) {
             if (resolvedTint < -150.0 || resolvedTint > 150.0) {
                 throw TransferError(TransferErrorReason::Unrepresentable, "color.white_balance.tint");
             }
-            ctx.state["color.white_balance.mode"] = ctx.resultRecipe.has_value() ? "camera" : "temperature";
+            ctx.state["color.white_balance.mode"] = dstLegacyRecipe ? "camera" : "temperature";
             if (ctx.state["color.white_balance.mode"] == "temperature") {
                 ctx.state["color.white_balance.temperature_kelvin"] = ctx.asShotTemp.value_or(6500.0);
                 ctx.state["color.white_balance.tint"] = resolvedTint;
@@ -294,13 +301,13 @@ void applyWbToRawTarget(SdrPrepareState& ctx, const TransferPayload& parsed) {
         } else {
             ctx.state["color.white_balance.mode"] = "camera";
             ctx.state["color.white_balance.temperature_kelvin"] = nullptr;
-            ctx.state["color.white_balance.tint"] = (ctx.resultRecipe.has_value() && tintV.is_number())
+            ctx.state["color.white_balance.tint"] = (dstLegacyRecipe && tintV.is_number())
                 ? Json(0.0) : Json(nullptr);
         }
     } else {
         const double t = hasTemp ? tempV.get<double>() : ctx.state.value("color.white_balance.temperature_kelvin", ctx.asShotTemp.value_or(6500.0));
         double n = hasTint ? tintV.get<double>() : ctx.state.value("color.white_balance.tint", ctx.asShotTint.value_or(0.0));
-        if (hasTint && parsed.source.recipe.has_value()) {
+        if (hasTint && srcLegacyRecipe) {
             if (!ctx.asShotTint.has_value()) {
                 throw TransferError(TransferErrorReason::Incompatible, "target camera white balance unavailable");
             }
@@ -354,9 +361,25 @@ void applySdrWhiteBalance(SdrPrepareState& ctx, const TransferPayload& parsed) {
     for (const char* k : {"color.white_balance.mode", "color.white_balance.temperature_kelvin", "color.white_balance.tint"}) {
         if (parsed.values.contains(k)) wbSelected.insert(k);
     }
-    if (!parsed.source.isRaw && ctx.targetIsRaw &&
-        (!parsed.source.recipe.has_value() || wbSelected.count("color.white_balance.tint") == 0)) {
-        wbSelected.clear();
+    if (!parsed.source.isRaw && ctx.targetIsRaw) {
+        const std::string wbMode = parsed.values.contains("color.white_balance.mode") &&
+                                   parsed.values.at("color.white_balance.mode").is_string()
+            ? parsed.values.at("color.white_balance.mode").get<std::string>()
+            : std::string();
+        const bool hasNumTemp = parsed.values.contains("color.white_balance.temperature_kelvin") &&
+                                parsed.values.at("color.white_balance.temperature_kelvin").is_number();
+        const bool hasNumTint = parsed.values.contains("color.white_balance.tint") &&
+                                parsed.values.at("color.white_balance.tint").is_number();
+        if (wbMode == "relative" || hasNumTemp) {
+            const double relTemp = hasNumTemp ? parsed.values.at("color.white_balance.temperature_kelvin").get<double>() : 6500.0;
+            const double relTint = hasNumTint ? parsed.values.at("color.white_balance.tint").get<double>() : 0.0;
+            if (std::abs(relTemp - 6500.0) > 1e-6 || std::abs(relTint) > 1e-6) {
+                addUniqueNotice(ctx.notices, TransferNotice::IgnoredRelativeWhiteBalance);
+            }
+            wbSelected.clear();
+        } else if (!parsed.source.recipe.has_value() || wbSelected.count("color.white_balance.tint") == 0) {
+            wbSelected.clear();
+        }
     }
     if (!wbSelected.empty()) {
         if (!ctx.targetIsRaw && parsed.source.isRaw) {
@@ -366,10 +389,14 @@ void applySdrWhiteBalance(SdrPrepareState& ctx, const TransferPayload& parsed) {
         } else {
             applyWbToRawTarget(ctx, parsed);
         }
-    } else if (ctx.contextChanged && ctx.targetIsRaw &&
-               ctx.state.contains("color.white_balance.tint") &&
-               ctx.state.at("color.white_balance.tint").is_number()) {
-        adjustRawWbForContextChange(ctx);
+    } else if (ctx.contextChanged) {
+        const bool targetWasLegacy = ctx.targetRecipe.has_value() && !ctx.targetRecipe->stacksBase();
+        if (targetWasLegacy && ctx.resultRecipe.has_value() && ctx.resultRecipe->stacksBase()) {
+            detail::resetLegacyWbOnV6Switch(ctx.state, ctx.targetIsRaw);
+        } else if (targetWasLegacy && ctx.targetIsRaw &&
+                   ctx.state.contains("color.white_balance.tint") && ctx.state.at("color.white_balance.tint").is_number()) {
+            adjustRawWbForContextChange(ctx);
+        }
     }
 }
 
@@ -430,7 +457,12 @@ void applySdrDirectAndDenoiseFields(
             detail::isLensField(k)) {
             continue;
         }
-        ctx.state[k] = v;
+        if (!ctx.fullRecipe && parsed.source.recipe.has_value() && parsed.source.recipe->stacksBase() &&
+            (k == "looks.optical_diffusion" || k == "looks.film_emulsion")) {
+            ctx.state[k] = detail::scaleAnalogObject(k, v, parsed.source.recipe->strength);
+        } else {
+            ctx.state[k] = v;
+        }
     }
 
     if (parsed.values.contains("detail.denoise.raw_level")) {
@@ -520,7 +552,7 @@ void applySdrLensFields(SdrPrepareState& ctx, const TransferPayload& parsed, con
 }
 
 Json buildSdrTransferResult(SdrPrepareState& ctx, const TransferPayload& parsed, const Json& targetDoc) {
-    const bool changed = !detail::jsonNumbersEqual(ctx.state, ctx.initialState);
+    const bool changed = !detail::jsonNumbersEqual(ctx.state, ctx.initialState) || !(ctx.resultRecipe == ctx.targetRecipe);
     bool masksChanged = false;
     bool healChanged = false;
     Json initialLocalMasks = {{"layers", Json::array()}};
@@ -561,6 +593,9 @@ Json buildSdrTransferResult(SdrPrepareState& ctx, const TransferPayload& parsed,
         {"effective", std::move(effective)},
         {"notices", std::move(ctx.notices)},
     };
+    if (ctx.resultRecipe.has_value() && ctx.resultRecipe->stacksBase()) {
+        out["recipe"] = detail::serializeRecipeContextToJson(*ctx.resultRecipe);
+    }
     if (parsed.localMasks.has_value()) {
         out["local_masks"] = *parsed.localMasks;
     }
@@ -670,7 +705,8 @@ Json prepareHdrTransferJson(const Json& payloadDoc, const Json& targetDoc, bool 
     for (const auto& [k, val] : payload.values.items()) {
         if (detail::isHdrCommonField(k) && k != "hdr.relative_temperature" && k != "hdr.relative_tint") {
             double num = val.get<double>();
-            if (payload.source.recipe.has_value() && recipeScale != 1.0) {
+            if (payload.source.recipe.has_value() && recipeScale != 1.0 &&
+                !(payload.source.recipe->stacksBase() && detail::isBaseOverlayScalar(k))) {
                 num = (k == "light.contrast" || k == "color.saturation")
                     ? 1.0 + (num - 1.0) * recipeScale
                     : num * recipeScale;
@@ -735,7 +771,16 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
     if (parsed.values.contains("light.exposure_mode")) {
         if (parsed.source.isRaw || !targetIsRaw) {
             const std::string mode = parsed.values.at("light.exposure_mode").get<std::string>();
-            ctx.state["light.exposure_mode"] = targetIsRaw ? mode : std::string("sensor");
+            if (!targetIsRaw) {
+                ctx.state["light.exposure_mode"] = std::string("sensor");
+            } else if (mode == "preview" || mode == "preview_display") {
+                const std::string cur = ctx.state.value("light.exposure_mode", std::string("preview_display"));
+                if (cur != "preview" && cur != "preview_display") {
+                    ctx.state["light.exposure_mode"] = std::string("preview_display");
+                }
+            } else {
+                ctx.state["light.exposure_mode"] = mode;
+            }
         }
     }
 

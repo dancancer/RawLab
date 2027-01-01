@@ -898,9 +898,16 @@ struct EditorCoordinatorTests {
               "raster without master recipe keeps WB probe enabled")
 
         coordinator.selectEditorTool(.recipe)
-        coordinator.workingSettings.masterRecipeID = "classic-chrome"
+        coordinator.workingSettings.masterRecipeID = MasterRecipe.hamadaDaylightV2.id
+        coordinator.workingSettings.masterRecipeSettingsVersion = 5
+        coordinator.workingSettings.recipeOverlay = nil
         check(!coordinator.canUseWBProbe,
-              "raster with locked master recipe in workingSettings disables WB probe")
+              "raster with locked legacy master recipe in workingSettings disables WB probe")
+        var v6Raster = RawSettings.default
+        v6Raster.applyMasterRecipe(.hamadaDaylightV2, fromOriginal: false, isRaw: false)
+        coordinator.workingSettings = v6Raster
+        check(coordinator.canUseWBProbe,
+              "raster with v6 master recipe overlay keeps WB probe enabled")
         coordinator.cancelEditorDraft()
 
         coordinator.settings.hdr = HDRSettings()
@@ -1118,49 +1125,86 @@ struct EditorCoordinatorTests {
               "Restoring look availability re-enables coordinator.requestAdjustmentAction(.copy)")
         coordinator.adjustmentSheet = nil
 
-        var v5Base = RawSettings.default
-        v5Base.setExactEditingEffect(.vignetteAmount, to: -22)
-        coordinator.settings = v5Base
+        var v6Base = RawSettings.default
+        v6Base.exposure = 0.55
+        v6Base.highlights = -0.18
+        v6Base.shadows = 0.14
+        v6Base.setExactEditingEffect(.vignetteAmount, to: -22)
+        coordinator.settings = v6Base
         coordinator.selectEditorTool(.recipe)
-        let cinestill = MasterRecipe.recipe(for: "cinestill_800t")!
+        let iwona = MasterRecipe.recipe(for: "iwona_fairy_tale")!
+        let rkrkrk = MasterRecipe.recipe(for: "rkrkrk_cyberpunk")!
         let sakai = MasterRecipe.recipe(for: "takahiro_sakai_blue")!
-        var applyCinestill = coordinator.workingSettings
-        applyCinestill.applyMasterRecipe(cinestill)
-        coordinator.workingSettings = applyCinestill
-        check(coordinator.workingSettings.masterRecipeID == cinestill.id &&
-              coordinator.workingSettings.masterRecipeSettingsVersion == 5 &&
-              coordinator.workingSettings.calibrationSettings == (cinestill.calibration ?? CameraCalibrationSettings()) &&
-              coordinator.workingSettings.selectiveColorSettings == (cinestill.selectiveColor ?? SelectiveColorSettings()) &&
-              coordinator.workingSettings.filmOpticsSettings == (cinestill.filmOptics ?? FilmOpticsSettings()) &&
-              coordinator.workingSettings.effectSettings.grainAmount == (cinestill.grain?.amount ?? 0) &&
-              coordinator.workingSettings.effectSettings.grainSize == (cinestill.grain?.size ?? 25) &&
-              coordinator.workingSettings.effectSettings.grainRoughness == (cinestill.grain?.roughness ?? 50) &&
-              coordinator.workingSettings.effectSettings.grainToneCurve == (cinestill.grain?.toneCurve ?? .legacy) &&
-              coordinator.workingSettings.effectSettings.grainFormatPreset == (cinestill.grain?.formatPreset ?? .custom) &&
+        let retired = MasterRecipe.recipe(for: "cinestill_800t")!
+        var tryRetired = coordinator.workingSettings
+        check(!tryRetired.applyMasterRecipe(retired, fromOriginal: false, isRaw: true) &&
+              tryRetired.masterRecipeID == nil,
+              "Retired cinestill_800t is rejected on new apply")
+
+        var applyIwona = coordinator.workingSettings
+        applyIwona.applyMasterRecipe(iwona)
+        coordinator.workingSettings = applyIwona
+        check(coordinator.workingSettings.masterRecipeID == iwona.id &&
+              coordinator.workingSettings.masterRecipeSettingsVersion == 6 &&
+              coordinator.workingSettings.recipeOverlay == iwona.overlay &&
+              coordinator.workingSettings.exposure == 0.55 &&
+              coordinator.workingSettings.highlights == -0.18 &&
+              coordinator.workingSettings.shadows == 0.14 &&
+              coordinator.workingSettings.calibrationSettings == (iwona.calibration ?? CameraCalibrationSettings()) &&
+              coordinator.workingSettings.selectiveColorSettings == (iwona.selectiveColor ?? SelectiveColorSettings()) &&
+              coordinator.workingSettings.filmOpticsSettings == (iwona.filmOptics ?? FilmOpticsSettings()) &&
+              coordinator.workingSettings.opticalDiffusionSettings == (iwona.opticalDiffusion ?? OpticalDiffusionSettings()) &&
+              coordinator.workingSettings.filmEmulsionSettings == (iwona.filmEmulsion ?? FilmEmulsionSettings()) &&
+              coordinator.workingSettings.effectSettings.grainAmount == (iwona.grain?.amount ?? 0) &&
               coordinator.workingSettings.effectSettings.vignetteAmount == -22,
-              "Applying v5 master recipe in .recipe draft projects calibration, selectiveColor, filmOptics, and grain while preserving vignette")
+              "Applying v6 master recipe in .recipe draft projects recipeOverlay, opticalDiffusion, filmEmulsion and style while preserving base values and vignette")
 
         var switchSakai = coordinator.workingSettings
         switchSakai.applyMasterRecipe(sakai)
         coordinator.workingSettings = switchSakai
         check(coordinator.workingSettings.masterRecipeID == sakai.id &&
+              coordinator.workingSettings.recipeOverlay == sakai.overlay &&
+              coordinator.workingSettings.exposure == 0.55 &&
+              coordinator.workingSettings.opticalDiffusionSettings == (sakai.opticalDiffusion ?? OpticalDiffusionSettings()) &&
+              coordinator.workingSettings.filmEmulsionSettings == (sakai.filmEmulsion ?? FilmEmulsionSettings()) &&
               coordinator.workingSettings.filmOpticsSettings == (sakai.filmOptics ?? FilmOpticsSettings()) &&
               coordinator.workingSettings.effectSettings.grainAmount == (sakai.grain?.amount ?? 0) &&
               coordinator.workingSettings.effectSettings.vignetteAmount == -22,
-              "Switching between v5 recipes inside one .recipe draft does not leak prior recipe's filmOptics or grain")
+              "Switching between v6 recipes inside one .recipe draft does not accumulate base values or leak prior Analog/filmOptics")
 
-        var reapplyCinestill = coordinator.workingSettings
-        reapplyCinestill.applyMasterRecipe(cinestill)
-        coordinator.workingSettings = reapplyCinestill
+        var applyRkrkrk = coordinator.workingSettings
+        applyRkrkrk.applyMasterRecipe(rkrkrk)
+        coordinator.workingSettings = applyRkrkrk
         coordinator.applyEditorDraft()
-        check(coordinator.settings.calibrationSettings == (cinestill.calibration ?? CameraCalibrationSettings()) &&
-              coordinator.settings.selectiveColorSettings == (cinestill.selectiveColor ?? SelectiveColorSettings()) &&
-              coordinator.settings.filmOpticsSettings == (cinestill.filmOptics ?? FilmOpticsSettings()) &&
-              coordinator.settings.effectSettings.grainAmount == (cinestill.grain?.amount ?? 0) &&
+        check(coordinator.settings.masterRecipeID == rkrkrk.id &&
+              coordinator.settings.recipeOverlay == rkrkrk.overlay &&
+              coordinator.settings.exposure == 0.55 &&
+              coordinator.settings.calibrationSettings == (rkrkrk.calibration ?? CameraCalibrationSettings()) &&
+              coordinator.settings.selectiveColorSettings == (rkrkrk.selectiveColor ?? SelectiveColorSettings()) &&
+              coordinator.settings.filmOpticsSettings == (rkrkrk.filmOptics ?? FilmOpticsSettings()) &&
+              coordinator.settings.effectSettings.grainAmount == (rkrkrk.grain?.amount ?? 0) &&
               coordinator.settings.effectSettings.vignetteAmount == -22,
-              "Committing .recipe draft persists all v5 fields while preserving vignette")
+              "Committing .recipe draft persists v6 recipeOverlay and all style fields while preserving base values and vignette")
 
-        coordinator.settings.strength = 0.5
+        var fromOrig = coordinator.settings
+        check(fromOrig.canApplyRecipeFromOriginal(isRaw: true) &&
+              fromOrig.applyCurrentRecipeFromOriginal(isRaw: true) &&
+              fromOrig.exposure == 0 && fromOrig.highlights == 0 && fromOrig.shadows == 0 &&
+              fromOrig.masterRecipeID == rkrkrk.id && fromOrig.recipeOverlay == rkrkrk.overlay,
+              "applyCurrentRecipeFromOriginal resets five base values and reapplies active v6 recipe")
+
+        // 旧版 v5 配方取消时仍保持无损写回兼容行为。
+        let legacyData = try! JSONEncoder().encode(rkrkrk)
+        var legacyRow = try! JSONSerialization.jsonObject(with: legacyData) as! [String: Any]
+        legacyRow["settingsVersion"] = 5
+        legacyRow.removeValue(forKey: "opticalDiffusion")
+        legacyRow.removeValue(forKey: "filmEmulsion")
+        let legacyV5 = try! JSONDecoder().decode(MasterRecipe.self, from: JSONSerialization.data(withJSONObject: legacyRow))
+        var v5Settings = RawSettings.default
+        v5Settings.setExactEditingEffect(.vignetteAmount, to: -22)
+        v5Settings.applyMasterRecipe(legacyV5)
+        v5Settings.strength = 0.5
+        coordinator.settings = v5Settings
         let expectedScaledCal = coordinator.settings.renderCalibrationSettings
         let expectedScaledSC = coordinator.settings.renderSelectiveColorSettings
         let expectedScaledOptics = coordinator.settings.renderFilmOpticsSettings
@@ -1170,7 +1214,7 @@ struct EditorCoordinatorTests {
         let resetCtx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: RawSettings.default.exposureMode,
                                                cameraTemperature: 5500, cameraTint: 0, analogAvailable: true)
         check(detachToFilm.clearMasterRecipe(context: resetCtx) == nil,
-              "clearMasterRecipe succeeds for v5 recipe at strength=0.5")
+              "clearMasterRecipe succeeds for legacy v5 recipe at strength=0.5")
         detachToFilm.lutID = "builtin:provia"
         coordinator.workingSettings = detachToFilm
         coordinator.applyEditorDraft()
@@ -1181,7 +1225,7 @@ struct EditorCoordinatorTests {
               coordinator.settings.filmOpticsSettings == expectedScaledOptics &&
               abs(coordinator.settings.effectSettings.grainAmount - expectedScaledGrain) < 1e-6 &&
               coordinator.settings.effectSettings.vignetteAmount == -22,
-              "Detaching v5 recipe at strength=0.5 inside .film draft preserves materialized calibration, selectiveColor, filmOptics, grain, and untouched vignette")
+              "Detaching legacy v5 recipe at strength=0.5 inside .film draft preserves materialized calibration, selectiveColor, filmOptics, grain, and untouched vignette")
     }
 
     static func testProcessingVersionPickerAndRawDetailToggle() {
@@ -1200,12 +1244,19 @@ struct EditorCoordinatorTests {
         coordinator.setRawDetail(false)
         check(coordinator.settings.rawDetail, "Hidden RAW detail toggle ignores setRawDetail(false)")
         backend.rawSourceSupportsDetail = true
-        check(coordinator.settings.processing == .v4 && coordinator.settings.rawDetail,
-              "Fresh RAW defaults to processing v4 with RAW detail on")
+        check(coordinator.settings.processing == .v5 && coordinator.settings.rawDetail,
+              "Fresh RAW defaults to processing v5 with RAW detail on")
+        coordinator.selectProcessingVersion(.v4)
         check(coordinator.showsProcessingVersionPicker && coordinator.canChangeProcessingVersion,
               "v4 RAW shows enabled processing version picker")
         check(coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
               "v4 RAW shows enabled RAW detail toggle")
+
+        coordinator.selectProcessingVersion(.v5)
+        check(coordinator.settings.processing == .v5 && coordinator.showsRawDetailToggle && coordinator.canToggleRawDetail,
+              "v5 RAW preserves enabled RAW detail toggle")
+        coordinator.selectProcessingVersion(.v4)
+        check(coordinator.settings.processing == .v4, "v5 -> v4 switch returns cleanly")
 
         backend.savedSettingsHistory.removeAll()
         backend.previewUpdates.removeAll()
@@ -1561,6 +1612,22 @@ struct EditorCoordinatorTests {
         let legacyFallback = RawEditorViewModel.neutralComparisonSettings(for: freshAuto)
         check(legacyFallback.captureSharpening == .v4LegacyDefault && legacyFallback != freshAuto,
               "iOS neutralComparisonSettings defaults baseline to v4LegacyDefault rather than copying Auto")
+
+        var legacyPreview = RawSettings.default
+        legacyPreview.exposureMode = .preview
+        let legacyPreviewNeutral = RawEditorViewModel.neutralComparisonSettings(for: legacyPreview)
+        check(legacyPreviewNeutral.exposureMode == .preview && legacyPreviewNeutral == legacyPreview,
+              "iOS neutralComparisonSettings follows legacy preview baseline so unmodified old edits deduplicate")
+
+        var sceneEdit = RawSettings.default
+        sceneEdit.exposureMode = .scene
+        check(RawEditorViewModel.neutralComparisonSettings(for: sceneEdit).exposureMode == .previewDisplay,
+              "iOS neutralComparisonSettings keeps preview_display baseline for scene edits")
+
+        var sensorEdit = RawSettings.default
+        sensorEdit.exposureMode = .sensor
+        check(RawEditorViewModel.neutralComparisonSettings(for: sensorEdit).exposureMode == .previewDisplay,
+              "iOS neutralComparisonSettings keeps preview_display baseline for sensor edits")
         print("PASS: iOS neutralComparisonSettings aligns with Auto Capture Sharpening baseline")
     }
 }

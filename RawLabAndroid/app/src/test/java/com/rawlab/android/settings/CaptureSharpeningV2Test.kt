@@ -234,12 +234,12 @@ class CaptureSharpeningV2Test {
             return root
         }
 
-        val baseSdr = validateWithPaths(EditSettings().toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
+        val baseSdr = validateWithPaths(EditSettings(exposureMode = 1).toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
         assertTrue(baseSdr.getInt("schema_version") <= 18)
         assertFalse(baseSdr.has("raw_detail"))
         assertFalse(baseSdr.getJSONObject("edits").has("capture_sharpening"))
 
-        val simpleOffSdr = validateWithPaths(EditSettings(rawDetail = false).toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
+        val simpleOffSdr = validateWithPaths(EditSettings(exposureMode = 1, rawDetail = false).toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
         assertEquals(23, simpleOffSdr.getInt("schema_version"))
         assertEquals("off", simpleOffSdr.getString("raw_detail"))
         assertFalse(simpleOffSdr.getJSONObject("edits").has("capture_sharpening"))
@@ -254,7 +254,7 @@ class CaptureSharpeningV2Test {
             antiRinging = false,
             cornerBoost = 0.20f,
         )
-        val v27Sdr = validateWithPaths(EditSettings().withCaptureSharpening(autoCs).toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
+        val v27Sdr = validateWithPaths(EditSettings(exposureMode = 1).withCaptureSharpening(autoCs).toCanonicalRecipeJson(outputFormat = ExportFormat.JPEG))
         assertEquals(27, v27Sdr.getInt("schema_version"))
         val csObj = v27Sdr.getJSONObject("edits").getJSONObject("capture_sharpening")
         assertTrue(csObj.getBoolean("enabled"))
@@ -407,7 +407,7 @@ class CaptureSharpeningV2Test {
         val afterDetailGroup = (EditorAdjustmentRules.prepareReset(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), editedDetail, ctx) as EditorResetResult.Ready).candidate
         assertEquals(CaptureSharpeningSettings(), afterDetailGroup.captureSharpening)
         assertEquals(0f, afterDetailGroup.sharpening, 1e-6f)
-        assertEquals(DenoiseSettings(), afterDetailGroup.denoise)
+        assertEquals(EditSettings().asNewRaw().denoise, afterDetailGroup.denoise)
     }
 
     @Test
@@ -507,7 +507,7 @@ class CaptureSharpeningV2Test {
         val modOnlyAtDefaultErr = assertThrows(AdjustmentTransferException::class.java) {
             AdjustmentTransfer.capture(
                 AdjustmentScope.Full(modifiedOnly = true, includeCaptureSharpening = true),
-                EditSettings().withCaptureSharpening(autoDefault),
+                EditSettings().asNewRaw().withCaptureSharpening(autoDefault),
                 rawCtx,
             )
         }
@@ -515,7 +515,7 @@ class CaptureSharpeningV2Test {
 
         val modEditedCsOnly = AdjustmentTransfer.capture(
             AdjustmentScope.Full(modifiedOnly = true, includeCaptureSharpening = true),
-            EditSettings().withCaptureSharpening(customCs),
+            EditSettings().asNewRaw().withCaptureSharpening(customCs),
             rawCtx,
         )
         assertEquals(customCs, modEditedCsOnly.captureSharpening)
@@ -668,5 +668,144 @@ class CaptureSharpeningV2Test {
         val x3fAllReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.All, x3fHdr, x3fCtx) as EditorResetResult.Ready).candidate
         assertEquals(customCs, x3fAllReset.captureSharpening)
         assertEquals(0f, x3fAllReset.exposure, 1e-6f)
+    }
+
+    @Test
+    fun newRawDefaultColorNoiseBaselineResetTransferAndLegacyRoundtrip() {
+        val legacyOff = DenoiseSettings(enabled = false, luma = 0f, chroma = 46f, coarse = 50f)
+        val expectedV5Raw = DenoiseSettings(enabled = true, luma = 0f, chroma = 10f, coarse = 0f)
+        assertEquals(legacyOff, DenoiseSettings())
+        assertEquals(expectedV5Raw, DenoiseSettings.newRawDefault(waveletAvailable = true))
+        assertEquals(legacyOff, DenoiseSettings.newRawDefault(waveletAvailable = false))
+
+        // Version 1..4 NEVER get default wavelet denoise.
+        for (v in listOf(1, 2, 3, 4)) {
+            assertEquals(legacyOff, DenoiseSettings.baseline(v, PhotoInputKind.RAW, isX3f = false, isHDREditing = false, waveletAvailable = true))
+        }
+        val v5RawDefaults = sourceDefaultSettings(false, inputKind = PhotoInputKind.RAW, isX3f = false, waveletAvailable = true)
+        assertEquals(5, v5RawDefaults.processing.version)
+        assertEquals(expectedV5Raw, v5RawDefaults.denoise)
+        val v4RawDefaults = v5RawDefaults.copy(processing = ProcessingIdentity(version = 4), denoise = legacyOff)
+
+        // Version 5 ordinary SDR RAW gets (true, 0, 10, 0); JPG/TIFF/X3F/HDR/unavailable stay off.
+        assertEquals(expectedV5Raw, DenoiseSettings.baseline(5, PhotoInputKind.RAW, isX3f = false, isHDREditing = false, waveletAvailable = true))
+        assertEquals(legacyOff, DenoiseSettings.baseline(5, PhotoInputKind.RASTER, isX3f = false, isHDREditing = false, waveletAvailable = true))
+        assertEquals(legacyOff, DenoiseSettings.baseline(5, PhotoInputKind.RAW, isX3f = true, isHDREditing = false, waveletAvailable = true))
+        assertEquals(legacyOff, DenoiseSettings.baseline(5, PhotoInputKind.RAW, isX3f = false, isHDREditing = true, waveletAvailable = true))
+        assertEquals(legacyOff, DenoiseSettings.baseline(5, PhotoInputKind.RAW, isX3f = false, isHDREditing = false, waveletAvailable = false))
+
+        // Old v4 record decodes OFF and round-trips unchanged; untouched v4 RAW is not edited.
+        val legacyEncoded = StructuredSettingsCodec.encode(v4RawDefaults.copy(exposure = 0.5f), "photo_edit")
+        val legacyDecoded = StructuredSettingsCodec.decode(legacyEncoded, "photo_edit")
+        assertEquals(legacyOff, legacyDecoded.denoise)
+        assertEquals(legacyEncoded, StructuredSettingsCodec.encode(legacyDecoded, "photo_edit"))
+
+        // Untouched v5 RAW is NOT modified (no edit badge, no record written on open).
+        val rawCtx = EditorResetContext(PhotoInputKind.RAW, v4RawDefaults)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, v5RawDefaults, rawCtx))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), v5RawDefaults, rawCtx))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(11), v5RawDefaults, rawCtx))
+        assertFalse(com.rawlab.android.photo.EditedPhotoPreviewKey.isEdited(v5RawDefaults, PhotoInputKind.RAW, isX3f = false))
+        assertTrue(EditorAdjustmentRules.prepareReset(EditorResetScope.All, v5RawDefaults, rawCtx) is EditorResetResult.NoChange)
+
+        // Select "detail" preset then turn OFF -> exact struct default (false, 0, 46, 50) on v5:
+        // must be marked edited (editor & library), persist all 4 fields, reopen OFF, survive exposure->0,
+        // reset to (true, 0, 10, 0), and copy OFF in modified transfer.
+        val v5DetailThenOff = v5RawDefaults.copy(denoise = v5RawDefaults.denoise.withPreset(DenoisePreset.DETAIL).copy(enabled = false))
+        assertEquals(legacyOff, v5DetailThenOff.denoise)
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(11), v5DetailThenOff, rawCtx))
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.All, v5DetailThenOff, rawCtx))
+        assertTrue(com.rawlab.android.photo.EditedPhotoPreviewKey.isEdited(v5DetailThenOff, PhotoInputKind.RAW, isX3f = false))
+
+        // Drag exposure and back to 0: still marked edited (record kept).
+        val afterExpZero = v5DetailThenOff.copy(exposure = 0.5f).copy(exposure = 0f)
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.All, afterExpZero, rawCtx))
+        assertTrue(com.rawlab.android.photo.EditedPhotoPreviewKey.isEdited(afterExpZero, PhotoInputKind.RAW, isX3f = false))
+
+        // Canonical record JSON on v5 writes all 4 wavelet fields even when OFF; missing key still reads as OFF.
+        val v5Canonical = CanonicalStateCodec.encodeRecordJson(v5DetailThenOff)
+        val v5StateObj = org.json.JSONObject(v5Canonical).getJSONObject("state")
+        val wavObj = v5StateObj.getJSONObject("settings").getJSONObject("waveletNoiseReduction")
+        assertFalse(wavObj.getBoolean("enabled"))
+        assertEquals(0.0, wavObj.getDouble("luma"), 1e-6)
+        assertEquals(46.0, wavObj.getDouble("chroma"), 1e-6)
+        assertEquals(50.0, wavObj.getDouble("coarse"), 1e-6)
+        assertEquals(legacyOff, CanonicalStateCodec.decodeStateJson(v5StateObj).denoise)
+        v5StateObj.getJSONObject("settings").remove("waveletNoiseReduction")
+        assertEquals(legacyOff, CanonicalStateCodec.decodeStateJson(v5StateObj).denoise)
+
+        // Reset (tool, detail group, all) on v5 restores (true, 0, 10, 0).
+        val resetTool = (EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(11), v5DetailThenOff, rawCtx) as EditorResetResult.Ready).candidate
+        assertEquals(expectedV5Raw, resetTool.denoise)
+        val resetGroup = (EditorAdjustmentRules.prepareReset(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), v5DetailThenOff, rawCtx) as EditorResetResult.Ready).candidate
+        assertEquals(expectedV5Raw, resetGroup.denoise)
+        val resetAll = (EditorAdjustmentRules.prepareReset(EditorResetScope.All, v5DetailThenOff.copy(exposure = 0.4f), rawCtx) as EditorResetResult.Ready).candidate
+        assertEquals(expectedV5Raw, resetAll.denoise)
+        assertEquals(0f, resetAll.exposure, 1e-6f)
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.All, resetAll, rawCtx))
+
+        // v4 -> v5 upgrade keeps existing OFF value; subsequent reset goes to v5 baseline; switching back to v4 uses legacyOff.
+        val upgraded = v4RawDefaults.copy(processing = ProcessingIdentity(version = 5))
+        assertEquals(legacyOff, upgraded.denoise)
+        assertTrue(EditorAdjustmentRules.isModified(EditorResetScope.Tool(11), upgraded, rawCtx))
+        val afterUpgradeReset = (EditorAdjustmentRules.prepareReset(EditorResetScope.Tool(11), upgraded, rawCtx) as EditorResetResult.Ready).candidate
+        assertEquals(expectedV5Raw, afterUpgradeReset.denoise)
+        val backToV4 = upgraded.copy(processing = ProcessingIdentity(version = 4))
+        assertFalse(EditorAdjustmentRules.isModified(EditorResetScope.Tool(11), backToV4, rawCtx))
+
+        // Transfer: modified capture from v5 exposure-only RAW omits baseline wavelet; modified capture from v5 OFF RAW includes OFF.
+        val rawTransferCtx = AdjustmentTransferContext("raw-1", isRaw = true, cameraTemperature = 5200f, cameraTint = 2f)
+        val expPayload = AdjustmentTransfer.capture(AdjustmentScope.Modified, v5RawDefaults.copy(exposure = 0.5f), rawTransferCtx)
+        assertEquals(null, expPayload[AdjustmentField.WAVELET_DENOISE])
+        val pastedExp = AdjustmentTransfer.prepare(expPayload, v5RawDefaults, rawTransferCtx)
+        assertEquals(expectedV5Raw, pastedExp.denoise)
+        assertEquals(0.5f, pastedExp.exposure, 1e-6f)
+
+        val offPayload = AdjustmentTransfer.capture(AdjustmentScope.Modified, v5DetailThenOff, rawTransferCtx)
+        assertTrue(offPayload[AdjustmentField.WAVELET_DENOISE] != null)
+        val pastedOff = AdjustmentTransfer.prepare(offPayload, v5RawDefaults, rawTransferCtx)
+        assertEquals(legacyOff, pastedOff.denoise)
+    }
+
+    @Test
+    fun lightDenoiseDisplayPresetWireCustomAndSummary() {
+        val spec = com.rawlab.android.adjustments.AdjustmentFieldSpec.SubFields.WaveletDenoise
+        val light = DenoiseSettings().withDisplayPreset(DenoiseDisplayPreset.LIGHT)
+        assertTrue(light.enabled)
+        assertEquals(spec.newRawDefaultLuma.toFloat(), light.luma, 1e-6f)
+        assertEquals(spec.newRawDefaultChroma.toFloat(), light.chroma, 1e-6f)
+        assertEquals(spec.newRawDefaultCoarse.toFloat(), light.coarse, 1e-6f)
+        assertEquals(DenoiseDisplayPreset.LIGHT, light.displayPreset)
+        assertEquals(DenoisePreset.CUSTOM, light.preset)
+
+        // Serialized record and transfer payload keep wire preset = "custom"; reopened still displays LIGHT.
+        val lightSettings = EditSettings(denoise = light)
+        val encoded = CanonicalStateCodec.encodeRecordJson(lightSettings)
+        val stateObj = org.json.JSONObject(encoded).getJSONObject("state")
+        val reopened = CanonicalStateCodec.decodeStateJson(stateObj)
+        assertEquals(DenoisePreset.CUSTOM, reopened.denoise.preset)
+        assertEquals(DenoiseDisplayPreset.LIGHT, reopened.denoise.displayPreset)
+
+        val ctx = AdjustmentTransferContext("raw-light", isRaw = true, cameraTemperature = 5200f, cameraTint = 0f)
+        val payload = AdjustmentTransfer.capture(AdjustmentScope.Custom(setOf(AdjustmentField.WAVELET_DENOISE)), lightSettings, ctx)
+        assertEquals("custom", payload[AdjustmentField.WAVELET_DENOISE]?.objectValue?.get("preset")?.text)
+        val pasted = AdjustmentTransfer.prepare(payload, EditSettings(), ctx)
+        assertEquals(DenoiseDisplayPreset.LIGHT, pasted.denoise.displayPreset)
+
+        val summary = AdjustmentSummary(payload, java.util.Locale.SIMPLIFIED_CHINESE) { it }
+        val wavText = summary.valueText(AdjustmentField.WAVELET_DENOISE)
+        assertTrue("Expected 轻微 in summary, got: $wavText", wavText.endsWith("轻微"))
+
+        // Tweaking any slider turns displayPreset into CUSTOM; DETAIL and CLEAN remain unchanged.
+        assertEquals(DenoiseDisplayPreset.CUSTOM, light.copy(luma = 1f).displayPreset)
+        assertEquals(DenoiseDisplayPreset.CUSTOM, light.copy(chroma = 11f).displayPreset)
+        assertEquals(DenoiseDisplayPreset.CUSTOM, light.copy(coarse = 1f).displayPreset)
+
+        val detail = DenoiseSettings().withDisplayPreset(DenoiseDisplayPreset.DETAIL)
+        assertEquals(DenoiseDisplayPreset.DETAIL, detail.displayPreset)
+        assertEquals(DenoisePreset.DETAIL, detail.preset)
+        val clean = DenoiseSettings().withDisplayPreset(DenoiseDisplayPreset.CLEAN)
+        assertEquals(DenoiseDisplayPreset.CLEAN, clean.displayPreset)
+        assertEquals(DenoisePreset.CLEAN, clean.preset)
     }
 }

@@ -22,8 +22,21 @@ struct Pipeline::MaskOverlaySource {
     const PageAlignedRgbBuffer* sessionRaw = nullptr;
     std::string reducedKey;  // 刚解码的 RAW 缩小后按这个键留着
 
-    ImageData resized(uint32_t width, uint32_t height) const;
+    ImageData resized(uint32_t width, uint32_t height, ProcessingVersion version = ProcessingVersion::Legacy) const;
     ImageData region(const RoiSubRect& rect) const;
+    BasicToneV3Field buildBasicToneField(
+        const RGB& buildWb, const CameraCalibrationOptions& cal, bool fieldAfterCal,
+        ProcessingVersion pv, bool displayInput,
+        const DisplayV5ExposureWbParams& displayV5ExpWb = {}) const;
 };
+
+RenderStatus writeMaskOverlayOutput(
+    const std::vector<float>& outWeights,
+    uint32_t outW,
+    uint32_t outH,
+    const Pipeline::MaskOverlayOptions& overlayOptions,
+    const Pipeline::MaskOverlayBaseView* baseImage,
+    OwnedPixelBuffer& outOverlay
+);
 
 }

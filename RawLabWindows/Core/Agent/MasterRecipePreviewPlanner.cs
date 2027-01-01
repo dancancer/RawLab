@@ -15,12 +15,18 @@ public sealed record MasterRecipePreviewKey(
     LensSettings Lens,
     bool RawDetail = true,
     CameraInputProfileSettings? InputProfile = null,
-    CaptureSharpeningSettings? CaptureSharpening = null);
+    CaptureSharpeningSettings? CaptureSharpening = null,
+    double BaseExposure = 0.0,
+    double BaseHighlights = 0.0,
+    double BaseShadows = 0.0,
+    double? CustomTint = null);
 
 public static class MasterRecipePreviewPlanner
 {
     public const int ThumbnailLongEdge = 192;
     public const int RefreshDebounceMs = 200;
+
+    private static double NormZero(double v) => v == 0.0 ? 0.0 : v;
 
     public static MasterRecipePreviewKey? MakeKey(string? sourceId, AdjustmentSnapshot settings, bool isRaw)
     {
@@ -28,12 +34,27 @@ public static class MasterRecipePreviewPlanner
         if (string.IsNullOrEmpty(sourceId) || settings.HDR is { Mode: HDRMode.Hdr })
             return null;
 
+        var legacy = settings.IsLegacyMasterRecipeActive;
+        var exposure = !legacy && settings.Values.Length > (int)Parameter.Exposure
+            ? NormZero(settings.Values[(int)Parameter.Exposure]) : 0.0;
+        var highlights = !legacy && settings.Values.Length > (int)Parameter.Highlights
+            ? NormZero(settings.Values[(int)Parameter.Highlights]) : 0.0;
+        var shadows = !legacy && settings.Values.Length > (int)Parameter.Shadows
+            ? NormZero(settings.Values[(int)Parameter.Shadows]) : 0.0;
         var temperature = settings.Values.Length > (int)Parameter.Temperature
             ? settings.Values[(int)Parameter.Temperature]
             : 6500.0;
+        var tint = settings.Values.Length > (int)Parameter.Tint
+            ? settings.Values[(int)Parameter.Tint]
+            : 0.0;
         var customTemperature = isRaw
             ? (settings.CameraWhiteBalance ? (double?)null : temperature)
-            : (temperature != 6500.0 ? temperature : (double?)null);
+            : (!legacy && temperature != 6500.0 ? temperature : (double?)null);
+        var customTint = legacy
+            ? (double?)null
+            : isRaw
+                ? (settings.CameraWhiteBalance ? (double?)null : NormZero(tint))
+                : (tint != 0.0 ? NormZero(tint) : (double?)null);
 
         var processing = ProcessingIdentity.Require(settings.Processing);
         return new MasterRecipePreviewKey(
@@ -45,9 +66,13 @@ public static class MasterRecipePreviewPlanner
             RawNoiseReduction: 0.0,
             Geometry: settings.Geometry ?? new GeometrySettings(),
             Lens: isRaw ? (settings.Lens ?? new LensSettings()) : new LensSettings(),
-            RawDetail: isRaw && processing.Version == 4 ? settings.EffectiveRawDetail : true,
-            InputProfile: isRaw && processing.Version == 4 ? settings.EffectiveInputProfile : null,
-            CaptureSharpening: isRaw && processing.Version == 4 ? settings.EffectiveCaptureSharpening : CaptureSharpeningSettings.Default);
+            RawDetail: isRaw && processing.SupportsRawFrontEndV4 ? settings.EffectiveRawDetail : true,
+            InputProfile: isRaw && processing.SupportsRawFrontEndV4 ? settings.EffectiveInputProfile : null,
+            CaptureSharpening: isRaw && processing.SupportsRawFrontEndV4 ? settings.EffectiveCaptureSharpening : CaptureSharpeningSettings.Default,
+            BaseExposure: exposure,
+            BaseHighlights: highlights,
+            BaseShadows: shadows,
+            CustomTint: customTint);
     }
 
     public static MasterRecipePreviewKey? MakeKey(string? sourceId, Adjustments settings, bool isRaw)
@@ -56,10 +81,20 @@ public static class MasterRecipePreviewPlanner
         if (string.IsNullOrEmpty(sourceId) || settings.IsHDREditing)
             return null;
 
+        var legacy = settings.IsLegacyMasterRecipeActive;
+        var exposure = legacy ? 0.0 : NormZero(settings[Parameter.Exposure]);
+        var highlights = legacy ? 0.0 : NormZero(settings[Parameter.Highlights]);
+        var shadows = legacy ? 0.0 : NormZero(settings[Parameter.Shadows]);
         var temperature = settings[Parameter.Temperature];
+        var tint = settings[Parameter.Tint];
         var customTemperature = isRaw
             ? (settings.CameraWhiteBalance ? (double?)null : temperature)
-            : (temperature != 6500.0 ? temperature : (double?)null);
+            : (!legacy && temperature != 6500.0 ? temperature : (double?)null);
+        var customTint = legacy
+            ? (double?)null
+            : isRaw
+                ? (settings.CameraWhiteBalance ? (double?)null : NormZero(tint))
+                : (tint != 0.0 ? NormZero(tint) : (double?)null);
 
         var processing = ProcessingIdentity.Require(settings.Processing);
         return new MasterRecipePreviewKey(
@@ -71,9 +106,13 @@ public static class MasterRecipePreviewPlanner
             RawNoiseReduction: 0.0,
             Geometry: settings.Geometry,
             Lens: isRaw ? settings.Lens : new LensSettings(),
-            RawDetail: isRaw && processing.Version == 4 ? settings.RawDetail : true,
-            InputProfile: isRaw && processing.Version == 4 ? settings.InputProfile : null,
-            CaptureSharpening: isRaw && processing.Version == 4 ? settings.CaptureSharpening : CaptureSharpeningSettings.Default);
+            RawDetail: isRaw && processing.SupportsRawFrontEndV4 ? settings.RawDetail : true,
+            InputProfile: isRaw && processing.SupportsRawFrontEndV4 ? settings.InputProfile : null,
+            CaptureSharpening: isRaw && processing.SupportsRawFrontEndV4 ? settings.CaptureSharpening : CaptureSharpeningSettings.Default,
+            BaseExposure: exposure,
+            BaseHighlights: highlights,
+            BaseShadows: shadows,
+            CustomTint: customTint);
     }
 
     /// <summary>
@@ -83,7 +122,7 @@ public static class MasterRecipePreviewPlanner
     /// spot heal, point color, selective color, calibration, B&amp;W mixer, film optics, Analog optical diffusion /
     /// film emulsion, and photo effects) before applying the recipe's own v5 parameters.
     /// </summary>
-    public static Adjustments BuildPreviewSettings(Adjustments baseSettings, MasterRecipe recipe)
+    public static Adjustments BuildPreviewSettings(Adjustments baseSettings, MasterRecipe recipe, bool isRaw = true)
     {
         ArgumentNullException.ThrowIfNull(baseSettings);
         ArgumentNullException.ThrowIfNull(recipe);
@@ -112,7 +151,7 @@ public static class MasterRecipePreviewPlanner
         result.Atmosphere = new AtmosphereSettings();
         result.ColorGrading = new ColorGradingSettings();
         result.Curve = new ToneCurveSettings();
-        result.ApplyMasterRecipe(recipe);
+        result.ApplyMasterRecipe(recipe, isRaw);
         return result;
     }
 }

@@ -171,10 +171,12 @@ class ResetScenarioTest {
             availableLookIDs = looks, builtinLookIDs = builtins,
             cameraTemperature = if (rawTarget) asShot?.getDouble(0)?.toFloat() else null,
             cameraTint = if (rawTarget) asShot?.getDouble(1)?.toFloat() else null,
-            defaultExposureMode = if (rawTarget) 1 else 2,
+            defaultExposureMode = if (rawTarget) 3 else 2,
             validateLens = if (lensValid) ({ _ -> }) else null,
             sourceSupportsCameraHDR = kind == "hdr")
-        val base = if (kind == "hdr") EditSettings().withHDRMode(true, true) else EditSettings()
+        // 共享场景按默认不降噪的版本 4 写成；版本 5 的 RAW 会重置到默认彩色降噪。
+        val blank = EditSettings(processing = ProcessingIdentity.V4)
+        val base = if (kind == "hdr") blank.withHDRMode(true, true) else blank
         val seeded = AdjustmentTransfer.prepare(
             AdjustmentPayload.decode(target.getJSONObject("seed_payload").toString()), base,
             context.copy(validateLens = { _ -> }))

@@ -9,9 +9,15 @@ import java.security.MessageDigest
 enum class HDRMode { SDR, HDR }
 
 fun sourceDefaultSettings(isHDRSource: Boolean, cameraRaw: Boolean = false,
-    inputKind: com.rawlab.android.format.PhotoInputKind = com.rawlab.android.format.PhotoInputKind.RAW): EditSettings {
-    val defaults = EditSettings(exposureMode = if (inputKind == com.rawlab.android.format.PhotoInputKind.RASTER) 2 else 1)
-    return if (isHDRSource && !cameraRaw) defaults.withHDRMode(true, true) else defaults
+    inputKind: com.rawlab.android.format.PhotoInputKind = com.rawlab.android.format.PhotoInputKind.RAW,
+    isX3f: Boolean = false,
+    waveletAvailable: Boolean = com.rawlab.android.engine.NativeProcessor.waveletDenoiseAvailable()): EditSettings {
+    val isHdr = isHDRSource && !cameraRaw
+    val base = EditSettings(exposureMode = if (inputKind == com.rawlab.android.format.PhotoInputKind.RASTER) 2 else 3)
+    val defaults = base.copy(
+        denoise = DenoiseSettings.baseline(base.processing.version, inputKind, isX3f, isHdr, waveletAvailable),
+    )
+    return if (isHdr) defaults.withHDRMode(true, true) else defaults
 }
 
 sealed class HDRModeError(message: String) : IllegalArgumentException(message) {

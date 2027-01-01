@@ -1,4 +1,4 @@
-using System.Globalization;
+using RawLab.Windows.Tests; using System.Globalization;
 using System.Text.Json;
 using RawLab.Windows;
 using F = RawLab.Windows.AdjustmentField;
@@ -39,7 +39,7 @@ internal static class AdjustmentSummaryChecks
             Check(summary.RecipeNote == note, id + " recipe note");
         }
         var identity = new OriginalIdentity("scope.arw", 1, 2, 3);
-        var settings = new Adjustments(); settings.Set(Parameter.Exposure, 0.7);
+        var settings = NewPhoto.Raw(); settings.Set(Parameter.Exposure, 0.7);
         var saved = new SavedEdit(identity, settings.Capture(), null);
         var context = new AdjustmentTransferContext("scope.arw", true);
         var preview = AdjustmentTransfer.PreviewCapture(AdjustmentScope.Modified, saved, saved, context);
@@ -47,7 +47,7 @@ internal static class AdjustmentSummaryChecks
         settings.Set(Parameter.Exposure, 0.8);
         try { _ = AdjustmentTransfer.PreviewCapture(AdjustmentScope.All, saved with { Settings = settings.Capture() }, saved, context); throw new Exception("Unsaved preview accepted"); }
         catch (AdjustmentTransferException error) { Check(error.Failure == AdjustmentFailure.Draft, "Unsaved preview rejected"); }
-        var empty = saved with { Settings = new Adjustments().Capture() };
+        var empty = saved with { Settings = NewPhoto.Raw().Capture() };
         try { _ = AdjustmentTransfer.PreviewCapture(AdjustmentScope.Modified, empty, empty, context); throw new Exception("Empty preview accepted"); }
         catch (AdjustmentTransferException error) { Check(error.Failure == AdjustmentFailure.EmptyScope, "Empty modified scope remains distinct"); }
         var german = new AdjustmentSummary(preview, CultureInfo.GetCultureInfo("de-DE"), key => key);

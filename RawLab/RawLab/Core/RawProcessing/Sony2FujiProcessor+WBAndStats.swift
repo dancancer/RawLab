@@ -136,7 +136,7 @@ extension Sony2FujiProcessor {
                 interactive: interactive,
                 viewportPreview: true
             )
-            let hasAnalog = settings.opticalDiffusionSettings.enabled || settings.filmEmulsionSettings.enabled
+            let hasAnalog = settings.renderOpticalDiffusionSettings.enabled || settings.renderFilmEmulsionSettings.enabled
             if interactive && !hasAnalog {
                 let snapshot = try encodeSessionSnapshot(settings, inputType: inputType, lutPath: lutURL?.path)
                 let applyStatus = paramChannel.apply(snapshot) { ptr, count in

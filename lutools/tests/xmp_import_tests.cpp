@@ -2,9 +2,12 @@
 
 #include "base/sha256.h"
 #include "codecs/raster/xmp_import.h"
+#include "domain/recipe/edit_recipe_params.h"
+#include "pipeline/sdr/pipeline.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "sony2fuji/gui_store.h"
 #include "sony2fuji/lut_parser.h"
+#include "sony2fuji/processing_version.h"
 #include "../third_party/nlohmann/json.hpp"
 
 #include <zlib.h>
@@ -373,7 +376,7 @@ void testParametricPresetAndSqliteBridge() {
     check(hasSkippedKeyWithReason(report, "crs:PointColors", "unsupported_point_color_encoding"), "PointColors skipped");
     check(hasSkippedKeyWithReason(report, "crs:UnknownFutureTag", "unsupported_xmp_tag"), "UnknownFutureTag skipped");
     check(payload.at("source").at("is_raw") == true, "temperature WB marks source.is_raw=true");
-    check(payload.at("source").at("processing_version") == 3, "source.processing_version == 3");
+    check(payload.at("source").at("processing_version") == 5, "source.processing_version == 5");
     check(report.contains("warnings") && report.at("warnings").is_array() && !report.at("warnings").empty(),
           "temperature WB records warning");
 
@@ -417,7 +420,7 @@ void testParametricPresetAndSqliteBridge() {
     const Json secPayload = secReport.at("preset_payload");
     const Json secVals = secPayload.at("values");
     check(secPayload.at("source").at("is_raw") == false, "As Shot sets source.is_raw=false");
-    check(secPayload.at("source").at("processing_version") == 3, "As Shot sets source.processing_version=3");
+    check(secPayload.at("source").at("processing_version") == 5, "As Shot sets source.processing_version=5");
     check(!secVals.contains("color.white_balance.mode"), "As Shot omits color.white_balance.mode");
     check(!hasSkippedKey(secReport, "crs:PostCropVignetteStyle"), "PostCropVignetteStyle=1 not skipped");
     check(isNear(secVals.at("light.highlights").get<double>(), -0.6), "Highlights2012 +60 -> -0.6");
@@ -452,8 +455,8 @@ void testParametricPresetAndSqliteBridge() {
     check(!wbEdgeVals.contains("color.white_balance.mode"), "named WB with Temperature does not emit WB");
     check(hasSkippedKeyWithReason(wbEdgeReport, "crs:WhiteBalance", "unsupported_named_white_balance"),
           "named WhiteBalance=Daylight skipped with unsupported_named_white_balance");
-    check(hasSkippedKeyWithReason(wbEdgeReport, "crs:IncrementalTemperature", "unsupported_relative_wb"),
-          "IncrementalTemperature skipped with unsupported_relative_wb");
+    check(hasSkippedKeyWithReason(wbEdgeReport, "crs:IncrementalTemperature", "conflicting_relative_wb"),
+          "IncrementalTemperature skipped with conflicting_relative_wb when Temperature also present");
     check(hasSkippedKeyWithReason(wbEdgeReport, "crs:LuminanceSmoothing", "unsupported_geometry_or_denoise"),
           "LuminanceSmoothing skipped with unsupported_geometry_or_denoise");
     check(hasSkippedKeyWithReason(wbEdgeReport, "crs:LensProfileEnable", "unsupported_geometry_or_denoise"),
@@ -1133,6 +1136,267 @@ void testNonWbAndAsShotRasterCompatibility() {
     check(savedRaster.ok, "As Shot preset must save cleanly for raster targets (is_raw=false): " + savedRaster.message);
 }
 
+void testV5IncrementalWbConflictAndEndToEndRender() {
+    TempDirGuard guard("rawlab-xmp-v5-e2e");
+    const std::string dataDir = (guard.dir / "appdata").u8string();
+
+    // 1. Both zero or missing Incremental* omits WB fields.
+    {
+        const std::string zeroXml = wrapXmp(
+            "    crs:Name=\"ZeroInc\" crs:Exposure2012=\"0.2\" crs:IncrementalTemperature=\"0\" crs:IncrementalTint=\"0\">\n");
+        const XmpOutcome out = inspectXmpBytes(zeroXml.data(), zeroXml.size(), "zero.xmp");
+        require(out.ok, "zero Incremental* inspect failed");
+        const Json payload = Json::parse(out.value.reportJson).at("preset_payload");
+        check(payload.at("source").at("processing_version") == 5, "zero inc source.processing_version == 5");
+        check(payload.at("source").at("is_raw") == false, "zero inc source.is_raw == false");
+        check(!payload.at("values").contains("color.white_balance.mode"), "both-zero Incremental* omits WB mode");
+    }
+
+    // 2. IncrementalTemperature / IncrementalTint mapping at +-100, +-50, 0 and clamping.
+    for (double u : {-100.0, -50.0, 50.0, 100.0}) {
+        const std::string xml = wrapXmp(
+            "    crs:Name=\"IncScale\" crs:WhiteBalance=\"Custom\" crs:IncrementalTemperature=\"" +
+            std::to_string(u) + "\" crs:IncrementalTint=\"" + std::to_string(-u) + "\">\n");
+        const XmpOutcome out = inspectXmpBytes(xml.data(), xml.size(), "inc.xmp");
+        require(out.ok, "Incremental* scale inspect failed");
+        const Json report = Json::parse(out.value.reportJson);
+        const Json payload = report.at("preset_payload");
+        const Json vals = payload.at("values");
+        check(payload.at("source").at("is_raw") == false, "Incremental* sets is_raw=false");
+        check(payload.at("source").at("processing_version") == 5, "Incremental* sets processing_version=5");
+        check(vals.at("color.white_balance.mode") == "relative", "Incremental* sets mode=relative");
+        check(isNear(vals.at("color.white_balance.temperature_kelvin").get<double>(),
+                     static_cast<double>(displayV5RelativeWbKelvinFromSlider(u)), 1e-2),
+              "IncrementalTemperature kelvin uses displayV5RelativeWbKelvinFromSlider");
+        check(isNear(vals.at("color.white_balance.tint").get<double>(), -u, 1e-4), "IncrementalTint value");
+        check(!hasSkippedKey(report, "crs:WhiteBalance"), "Custom WB with Incremental* not skipped");
+    }
+    {
+        const std::string clampXml = wrapXmp(
+            "    crs:Name=\"ClampInc\" crs:IncrementalTemperature=\"150\" crs:IncrementalTint=\"-140\">\n");
+        const XmpOutcome out = inspectXmpBytes(clampXml.data(), clampXml.size(), "clamp.xmp");
+        require(out.ok, "clamped Incremental* inspect failed");
+        const Json vals = Json::parse(out.value.reportJson).at("preset_payload").at("values");
+        check(isNear(vals.at("color.white_balance.temperature_kelvin").get<double>(),
+                     static_cast<double>(displayV5RelativeWbKelvinFromSlider(100.0)), 1e-2),
+              "IncrementalTemperature clamped to +100");
+        check(isNear(vals.at("color.white_balance.tint").get<double>(), -100.0, 1e-4),
+              "IncrementalTint clamped to -100");
+    }
+
+    // 3. Conflict: both RAW Temperature and Incremental* -> keep Temperature, skip Incremental* with reason.
+    {
+        const std::string conflictXml = wrapXmp(
+            "    crs:Name=\"ConflictWB\" crs:WhiteBalance=\"Custom\" crs:Temperature=\"5600\" crs:Tint=\"-10\"\n"
+            "    crs:IncrementalTemperature=\"25\" crs:IncrementalTint=\"15\">\n");
+        const XmpOutcome out = inspectXmpBytes(conflictXml.data(), conflictXml.size(), "conflict.xmp");
+        require(out.ok, "conflict WB inspect failed");
+        const Json report = Json::parse(out.value.reportJson);
+        const Json payload = report.at("preset_payload");
+        const Json vals = payload.at("values");
+        check(payload.at("source").at("is_raw") == true, "conflict keeps RAW is_raw=true");
+        check(vals.at("color.white_balance.mode") == "temperature", "conflict keeps mode=temperature");
+        check(isNear(vals.at("color.white_balance.temperature_kelvin").get<double>(), 5600.0), "conflict keeps Temperature");
+        check(isNear(vals.at("color.white_balance.tint").get<double>(), -10.0), "conflict keeps Tint");
+        check(hasSkippedKeyWithReason(report, "crs:IncrementalTemperature", "conflicting_relative_wb"),
+              "conflict skips IncrementalTemperature");
+        check(hasSkippedKeyWithReason(report, "crs:IncrementalTint", "conflicting_relative_wb"),
+              "conflict skips IncrementalTint");
+    }
+
+    // 4. End-to-end synthetic XMP with all 11 basic sliders + IncrementalTemperature/IncrementalTint.
+    const std::string fullV5Xml = wrapXmp(
+        "    crs:PresetType=\"Normal\" crs:ProcessVersion=\"15.4\" crs:Name=\"Synthetic V5 Basic\"\n"
+        "    crs:Exposure2012=\"+0.5\" crs:Contrast2012=\"20\" crs:Highlights2012=\"-40\" crs:Shadows2012=\"30\"\n"
+        "    crs:Whites2012=\"15\" crs:Blacks2012=\"-10\" crs:Clarity2012=\"25\" crs:Dehaze=\"12\" crs:Texture=\"18\"\n"
+        "    crs:Vibrance=\"22\" crs:Saturation=\"-15\"\n"
+        "    crs:IncrementalTemperature=\"25\" crs:IncrementalTint=\"-12\">\n");
+    const XmpOutcome fullOut = inspectXmpBytes(fullV5Xml.data(), fullV5Xml.size(), "synthetic_v5.xmp");
+    require(fullOut.ok, "full synthetic v5 XMP inspect failed: " + fullOut.errorMessage);
+    const Json fullReport = Json::parse(fullOut.value.reportJson);
+    const Json importedPayload = fullReport.at("preset_payload");
+    check(importedPayload.at("source").at("processing_version") == 5, "full v5 XMP processing_version == 5");
+    check(importedPayload.at("source").at("is_raw") == false, "full v5 XMP is_raw == false");
+
+    // Save to SQLite preset store and read back.
+    const Json saveReq = {
+        {"data_dir", dataDir},
+        {"name", "Synthetic V5 Basic"},
+        {"values", importedPayload.at("values")},
+        {"is_raw", importedPayload.at("source").at("is_raw")},
+        {"processing_version", importedPayload.at("source").at("processing_version")},
+        {"overwrite", false},
+    };
+    const GuiStoreResult saved = savePresetFromRequestJson(saveReq.dump());
+    require(saved.ok, "savePresetFromRequestJson v5 failed: " + saved.message);
+    const std::string savedId = Json::parse(saved.resultJson).at("id").get<std::string>();
+
+    sony2fuji_store* store = nullptr;
+    require(sony2fuji_store_open(dataDir.c_str(), SONY2FUJI_STORE_PLATFORM_CANONICAL, &store) == SONY2FUJI_STATUS_OK && store,
+            "sony2fuji_store_open for v5 e2e");
+    int32_t foundPreset = 0;
+    sony2fuji_blob blob{};
+    require(sony2fuji_presets_get(store, savedId.c_str(), 0, &foundPreset, &blob) == SONY2FUJI_STATUS_OK && foundPreset == 1,
+            "sony2fuji_presets_get v5 e2e");
+    const Json savedPreset = Json::parse(std::string(static_cast<const char*>(blob.data), blob.size_bytes));
+    sony2fuji_release_blob(&blob);
+    sony2fuji_store_close(store);
+    const Json presetPayload = savedPreset.at("payload");
+    check(presetPayload.at("source").at("processing_version") == 5, "stored preset keeps processing_version == 5");
+
+    auto prepareViaCAbi = [](const Json& payloadDoc, const Json& targetDoc) -> Json {
+        const std::string pStr = payloadDoc.dump();
+        const std::string tStr = targetDoc.dump();
+        sony2fuji_blob outBlob{};
+        sony2fuji_blob errBlob{};
+        const sony2fuji_status st = sony2fuji_transfer_prepare_json(pStr.c_str(), tStr.c_str(), &outBlob, &errBlob);
+        std::string errMsg;
+        if (errBlob.data && errBlob.size_bytes > 0) {
+            errMsg.assign(static_cast<const char*>(errBlob.data), errBlob.size_bytes);
+        }
+        sony2fuji_release_blob(&errBlob);
+        require(st == SONY2FUJI_STATUS_OK, "sony2fuji_transfer_prepare_json failed: " + errMsg);
+        const std::string outStr(static_cast<const char*>(outBlob.data), outBlob.size_bytes);
+        sony2fuji_release_blob(&outBlob);
+        return Json::parse(outStr);
+    };
+
+    // Apply preset to v5 raster target -> no version notice, and bit-identical render to direct recipe.
+    const Json rasterTargetV5 = {
+        {"kind", "sdr_raster"},
+        {"platform", "macos"},
+        {"processing_version", 5},
+        {"lens_valid", false},
+        {"supports_raw_denoise", false},
+        {"available_looks", Json::array()},
+        {"seed_payload", nullptr},
+    };
+    const Json rasterRes = prepareViaCAbi(presetPayload, rasterTargetV5);
+    check(rasterRes.at("status") == "applied", "v5 raster transfer status applied");
+    check(rasterRes.at("notices").empty(), "v5 preset on v5 raster emits no notices");
+    const Json& st = rasterRes.at("state");
+
+    auto buildEditFromState = [](const Json& s) {
+        CanonicalEditState e{};
+        e.processingVersion = ProcessingVersion::BasicV5;
+        e.rasterInput = true;
+        e.exposureEv = static_cast<float>(s.at("light.exposure").get<double>());
+        e.contrast = static_cast<float>(s.at("light.contrast").get<double>());
+        e.highlights = static_cast<float>(s.at("light.highlights").get<double>());
+        e.shadows = static_cast<float>(s.at("light.shadows").get<double>());
+        e.toneControls.whitePoint = static_cast<float>(s.at("tone.white_point").get<double>() / 100.0);
+        e.toneControls.blackPoint = static_cast<float>(s.at("tone.black_point").get<double>() / 100.0);
+        e.atmosphere.clarity = static_cast<float>(s.at("effects.clarity").get<double>() / 100.0);
+        e.atmosphere.dehaze = static_cast<float>(s.at("effects.dehaze").get<double>() / 100.0);
+        e.atmosphere.texture = static_cast<float>(s.at("effects.texture").get<double>() / 100.0);
+        e.toneControls.vibrance = static_cast<float>(s.at("color.vibrance").get<double>() / 100.0);
+        e.saturation = static_cast<float>(s.at("color.saturation").get<double>());
+        if (s.at("color.white_balance.mode") == "relative") {
+            e.whiteBalanceMode = RenderWhiteBalanceMode::Relative;
+            e.temperatureKelvin = static_cast<float>(s.at("color.white_balance.temperature_kelvin").get<double>());
+            e.tint = static_cast<float>(s.at("color.white_balance.tint").get<double>());
+        }
+        return e;
+    };
+
+    CanonicalEditState directEdit{};
+    directEdit.processingVersion = ProcessingVersion::BasicV5;
+    directEdit.rasterInput = true;
+    directEdit.exposureEv = 0.5f;
+    directEdit.contrast = 1.2f;
+    directEdit.highlights = 0.4f;
+    directEdit.shadows = 0.3f;
+    directEdit.toneControls.whitePoint = 0.15f;
+    directEdit.toneControls.blackPoint = -0.10f;
+    directEdit.atmosphere.clarity = 0.25f;
+    directEdit.atmosphere.dehaze = 0.12f;
+    directEdit.atmosphere.texture = 0.18f;
+    directEdit.toneControls.vibrance = 0.22f;
+    directEdit.saturation = 0.85f;
+    directEdit.whiteBalanceMode = RenderWhiteBalanceMode::Relative;
+    directEdit.temperatureKelvin = displayV5RelativeWbKelvinFromSlider(25.0);
+    directEdit.tint = -12.0f;
+
+    const int w = 64, h = 48;
+    std::vector<uint8_t> img(static_cast<size_t>(w) * h * 3u);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            const size_t idx = (static_cast<size_t>(y) * w + x) * 3u;
+            img[idx + 0] = static_cast<uint8_t>(30 + (x * 190) / (w - 1));
+            img[idx + 1] = static_cast<uint8_t>(40 + (y * 170) / (h - 1));
+            img[idx + 2] = static_cast<uint8_t>(60 + ((x + y) * 140) / (w + h - 2));
+        }
+    }
+    Pipeline::RenderExecutionOptions opt{};
+    opt.inputType = RenderInputType::DisplayBuffer;
+    opt.inputPixelFormat = PixelBufferFormat::RGB8;
+    opt.inputPixels = img.data();
+    opt.inputWidth = static_cast<uint32_t>(w);
+    opt.inputHeight = static_cast<uint32_t>(h);
+    opt.inputColorSpace = ColorSpace::sRGB;
+    opt.inputIsLinear = false;
+    opt.intent = RenderIntent::Final;
+    opt.sizeMode = RenderSizeMode::Native;
+    opt.outputTarget = RenderOutputTarget::Buffer;
+    opt.outputFormat = RenderOutputFormat::RGB8;
+
+    Pipeline pipe;
+    OwnedPixelBuffer outFromXmp{};
+    OwnedPixelBuffer outDirect{};
+    require(pipe.applyEditState(buildEditFromState(st)) == RenderStatus::Ok &&
+            pipe.renderWithOptions(opt, nullptr, &outFromXmp) == RenderStatus::Ok,
+            "render from imported XMP preset failed");
+    require(pipe.applyEditState(directEdit) == RenderStatus::Ok &&
+            pipe.renderWithOptions(opt, nullptr, &outDirect) == RenderStatus::Ok,
+            "render from direct recipe failed");
+    require(outFromXmp.data && outDirect.data &&
+            outFromXmp.width == outDirect.width && outFromXmp.height == outDirect.height &&
+            outFromXmp.strideBytes == outDirect.strideBytes,
+            "rendered buffer dimensions must match");
+    const size_t nBytes = static_cast<size_t>(outFromXmp.height) * static_cast<size_t>(outFromXmp.strideBytes);
+    check(std::memcmp(outFromXmp.data, outDirect.data, nBytes) == 0,
+          "E2E XMP->preset->v5 raster render must be bit-identical to direct same-value recipe");
+
+    // Apply exact same preset to v5 RAW target -> WB skipped with notice, all 11 basic sliders applied, no version notice.
+    const Json rawTargetV5 = {
+        {"kind", "sdr_raw"},
+        {"platform", "macos"},
+        {"processing_version", 5},
+        {"as_shot_wb", Json::array({5200.0, 8.0})},
+        {"lens_valid", true},
+        {"supports_raw_denoise", true},
+        {"available_looks", Json::array()},
+        {"seed_payload", nullptr},
+    };
+    const Json rawRes = prepareViaCAbi(presetPayload, rawTargetV5);
+    check(rawRes.at("status") == "applied", "v5 preset on v5 RAW applied");
+    check(rawRes.at("notices") == Json::array({"ignored_relative_white_balance"}),
+          "v5 preset on v5 RAW emits only ignored_relative_white_balance notice");
+    const Json& rawSt = rawRes.at("state");
+    check(rawSt.at("color.white_balance.mode") == "camera", "RAW target WB mode untouched");
+    check(rawSt.at("color.white_balance.temperature_kelvin").is_null(), "RAW target WB kelvin untouched");
+    check(rawSt.at("color.white_balance.tint").is_null(), "RAW target WB tint untouched");
+    check(isNear(rawSt.at("light.exposure").get<double>(), 0.5), "RAW target got exposure");
+    check(isNear(rawSt.at("light.contrast").get<double>(), 1.2), "RAW target got contrast");
+    check(isNear(rawSt.at("light.highlights").get<double>(), 0.4), "RAW target got highlights");
+    check(isNear(rawSt.at("light.shadows").get<double>(), 0.3), "RAW target got shadows");
+    check(isNear(rawSt.at("tone.white_point").get<double>(), 15.0), "RAW target got white_point");
+    check(isNear(rawSt.at("tone.black_point").get<double>(), -10.0), "RAW target got black_point");
+    check(isNear(rawSt.at("effects.clarity").get<double>(), 25.0), "RAW target got clarity");
+    check(isNear(rawSt.at("effects.dehaze").get<double>(), 12.0), "RAW target got dehaze");
+    check(isNear(rawSt.at("effects.texture").get<double>(), 18.0), "RAW target got texture");
+    check(isNear(rawSt.at("color.vibrance").get<double>(), 22.0), "RAW target got vibrance");
+    check(isNear(rawSt.at("color.saturation").get<double>(), 0.85), "RAW target got saturation");
+
+    // Apply same preset to v4 raster target -> retains target version and emits retained_target_processing_version.
+    Json rasterTargetV4 = rasterTargetV5;
+    rasterTargetV4["processing_version"] = 4;
+    const Json v4Res = prepareViaCAbi(presetPayload, rasterTargetV4);
+    check(v4Res.at("status") == "applied", "v5 preset on v4 raster applied");
+    check(v4Res.at("notices") == Json::array({"retained_target_processing_version"}),
+          "v5 preset on v4 target emits retained_target_processing_version notice");
+}
+
 }
 
 TEST_MAIN(
@@ -1146,4 +1410,5 @@ TEST_MAIN(
     testAdversarialSecurityAndBoundaryProbes();
     testDcTitleAndStructuredWarnings();
     testNonWbAndAsShotRasterCompatibility();
+    testV5IncrementalWbConflictAndEndToEndRender();
 )

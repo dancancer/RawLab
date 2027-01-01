@@ -68,7 +68,7 @@ private func image(_ url: URL) throws -> CGImage {
         let cliOutput = work.appendingPathComponent("cli.png")
         let recipe = try engine.agentRecipe(source, settings: settings, lut: nil, output: cliOutput)
         let object = try JSONSerialization.jsonObject(with: recipe) as! [String: Any]
-        try require(object["schema_version"] as? Int == 7 && object["x3f_mode"] as? String == "normal-v1",
+        try require(object["schema_version"] as? Int == 29 && object["x3f_mode"] as? String == "normal-v1",
                     "Agent recipe carries explicit X3F identity")
         let recipeURL = work.appendingPathComponent("recipe.json")
         try recipe.write(to: recipeURL)

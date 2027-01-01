@@ -83,14 +83,14 @@ public sealed class LocalMaskRasterTests
     {
         static int Schema(Adjustments settings, bool isRaster) =>
             JsonNode.Parse(CanonicalEditRecipe.Encode(settings, isRaster))!["schema_version"]!.GetValue<int>();
-        var masked = new Adjustments { LocalMasks = Stack(Component(Raster()).With(enabled: false)) };
+        var masked = new Adjustments { ExposureMode = 1, LocalMasks = Stack(Component(Raster()).With(enabled: false)) };
         foreach (var isRaster in new[] { false, true })
         {
             Assert.Equal(28, Schema(masked, isRaster));
             Assert.Equal(28u, ParamsBinaryTlv.SdrSnapshot.FromSdr(masked, isRaster).SchemaVersion);
         }
 
-        var brush = new Adjustments { LocalMasks = Stack(new LocalMaskComponent(LocalMaskComponentKind.Brush, id: "c1")) };
+        var brush = new Adjustments { ExposureMode = 1, LocalMasks = Stack(new LocalMaskComponent(LocalMaskComponentKind.Brush, id: "c1")) };
         Assert.Equal(22, Schema(brush, false));
         Assert.Equal(22u, ParamsBinaryTlv.SdrSnapshot.FromSdr(brush, isRaster: false).SchemaVersion);
         Assert.DoesNotContain("raster", JsonSerializer.Serialize(brush.LocalMasks));

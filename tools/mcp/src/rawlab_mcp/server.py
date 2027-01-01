@@ -9,9 +9,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from .adapter import AdapterError, CliAdapter, Envelope, failure, load_agent_spec_v25
 from .config import ServerConfig
+from .gui_sync import NEW_PHOTO_PROCESSING_VERSION
 
 
 _AGENT_SPEC_V25 = load_agent_spec_v25()
+MAX_PROCESSING_VERSION = 5
 _V25_CAPABILITIES = _AGENT_SPEC_V25["capabilities"]
 _V25_PARAMETERS = _AGENT_SPEC_V25["parameters"]
 _V25_TRANSFERABLE_FIELDS = tuple(
@@ -137,9 +139,12 @@ class SavePresetArguments(Arguments):
         },
     )
     is_raw: bool | None = Field(default=None, description="Whether source adjustments came from a RAW image (defaults to false for HDR presets, true for SDR)")
-    processing_version: int = Field(default=3, ge=1, le=4, description="RawLab SDR processing version of the source (1..4)")
+    processing_version: int = Field(default=NEW_PHOTO_PROCESSING_VERSION, ge=1, le=MAX_PROCESSING_VERSION, description=f"RawLab SDR processing version of the source (1..{MAX_PROCESSING_VERSION})")
     overwrite: bool = Field(default=False, description="Allow overwriting an existing preset with the same normalized name")
-    recipe_context: dict[str, Any] | None = Field(default=None, description="Optional recipe context {id, strength, settings_version}")
+    recipe_context: dict[str, Any] | None = Field(
+        default=None,
+        description="Optional recipe context {id, strength, settings_version (2..6), recipe_overlay? ({id, exposure, highlights, shadows, tint} required when settings_version >= 6)}",
+    )
     hdr_processing_version: int | None = Field(default=None, ge=1, le=10, description="Optional HDR processing version when saving an HDR preset (1..10)")
 
 
@@ -156,10 +161,13 @@ class SyncPhotoEditArguments(Arguments):
             "film_optics ({halation_amount, halation_threshold, halation_radius, halation_hue, bloom_amount, bloom_threshold, bloom_radius}), "
             "photo_effects (including grain_tone_curve, grain_format_preset), "
             "lens_correction (including defringe_purple_amount/hue, defringe_green_amount/hue), "
-            "master_recipe_settings_version (2, 3, 4, or 5; defaults to 5 for new/switched master recipes and preserves existing version on same-recipe incremental updates), and "
+            "optical_diffusion, film_emulsion, "
+            "master_recipe_settings_version (2..6; defaults to 6 for new/switched master recipes and preserves existing version on same-recipe incremental updates), "
+            "recipe_overlay ({id, exposure [-5,5], highlights [-1,1], shadows [-1,1], tint [-150,150]} or null; requires matching master_recipe_id and version >= 6), and "
             "v0.16.0 SDR v22 keys: local_masks ({layers: [...] }) and spot_heal ({items: [...] }). "
-            "processing_version is 1..4 (macOS and Windows desktop stores); raw_detail ('on'|'off', default 'on') "
-            "applies to RAW photos at processing_version 4 only and is reset to 'on' when the version moves away from 4."
+            "processing_version is 1..5 (macOS and Windows desktop stores); when omitted, an existing edit keeps its version and "
+            "a photo without one starts like a new photo in the editors (version 5, plus light color noise reduction on RAW except X3F); raw_detail ('on'|'off', default 'on') "
+            "applies to RAW photos at processing_version >= 4 only and is reset to 'on' when the version moves below 4."
         ),
         json_schema_extra={
             "x_v014_adjustment_keys": list(_V014_ADJUSTMENT_KEYS),
@@ -169,6 +177,10 @@ class SyncPhotoEditArguments(Arguments):
     )
     film_id: str = Field(default="", description="Optional film LUT identifier (empty, builtin:<name>, or managed UUID)")
     master_recipe_id: str | None = Field(default=None, description="Optional MasterRecipe ID (e.g. hamada_daylight_v2)")
+    from_original: bool = Field(
+        default=False,
+        description="Reset the 5 base adjustments (exposure, temperature, tint, highlights, shadows) to photo defaults before applying the recipe/adjustments",
+    )
     source_kind: Literal["user", "agent_mcp", "agent_cli", "agent_assistant"] = Field(
         default="agent_mcp",
         description="Provenance source_kind recorded on edit_records (defaults to 'agent_mcp')",
@@ -218,7 +230,7 @@ class CreateEditSnapshotArguments(Arguments):
     rendition: Literal["sdr", "hdr"] = Field(description="Snapshot rendition: 'sdr' or 'hdr'")
     name: str = Field(min_length=1, description="User-visible snapshot name (trimmed and normalized to NFC)")
     payload: dict[str, Any] = Field(min_length=1, description="Canonical V2, Apple PhotoEditState, or Windows SavedEdit payload object")
-    schema_version: int = Field(default=23, ge=1, le=28, description="Edit/Transfer schema version (1..28)")
+    schema_version: int = Field(default=23, ge=1, le=29, description="Edit/Transfer schema version (1..29)")
     snapshot_id: str | None = Field(default=None, description="Optional lowercase UUIDv4 snapshot_id")
     platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
 
@@ -253,13 +265,13 @@ class ImportXmpPresetArguments(Arguments):
     xmp_path: str = Field(min_length=1, description="Absolute path to a read-only Adobe parametric .xmp preset within an allowed read root")
     name: str | None = Field(default=None, description="Optional preset name override (defaults to XMP name or filename stem)")
     is_raw: bool | None = Field(default=None, description="Optional RAW target override (defaults to inspected preset_payload.source.is_raw)")
-    processing_version: int | None = Field(default=None, ge=1, le=4, description="Optional desktop processing version (1..4; defaults to inspected preset_payload.source.processing_version = 3)")
+    processing_version: int | None = Field(default=None, ge=1, le=MAX_PROCESSING_VERSION, description=f"Optional desktop processing version (1..{MAX_PROCESSING_VERSION}; defaults to inspected preset_payload.source.processing_version = 5)")
     overwrite: bool = Field(default=False, description="Allow overwriting an existing preset of the same name")
 
 
 READ_ONLY_TOOL_SPECS = {
     "capabilities": (Arguments, "capabilities", "Read negotiated capabilities of the configured RawLab CLI."),
-    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v28, including capture_sharpening, camera input_profile, 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
+    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v29, including capture_sharpening, camera input_profile, 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
     "image_info": (InfoArguments, "info", "Read image metadata (including RAW focus_point coordinates and availability status) without rendering or modifying the image."),
     "render_preview": (PreviewArguments, "preview", "Render a recipe preview into a new file without overwriting an existing output."),
     "export_photo": (RecipeArguments, "export", "Export a recipe into its output path without overwriting an existing output."),

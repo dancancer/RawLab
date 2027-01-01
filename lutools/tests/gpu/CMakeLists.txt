@@ -202,20 +202,27 @@ if(NOT IOS AND NOT ANDROID)
             src/domain/color/color_converter.cpp src/domain/color/photo_color.cpp src/domain/effects/photo_effects.cpp
             src/domain/tone/photo_tone_controls.cpp src/domain/tone/photo_basic_controls_v3.cpp
             src/domain/color/dcp_look.cpp src/base/pinned_source_file.cpp
-            src/domain/effects/photo_atmosphere.cpp src/backends/cpu_hwy/simd_hwy.cpp src/domain/color/photo_color_grading.cpp src/domain/tone/photo_tone_curve.cpp
+            src/domain/effects/photo_atmosphere.cpp src/domain/effects/photo_dehaze_v5.cpp src/domain/effects/photo_clarity_v5.cpp src/domain/effects/photo_texture_v5.cpp src/backends/cpu_hwy/simd_hwy.cpp src/domain/color/photo_color_grading.cpp src/domain/tone/photo_tone_curve.cpp
             src/domain/color/photo_calibration.cpp src/domain/color/photo_point_color.cpp src/domain/color/photo_selective_color.cpp
             src/domain/color/photo_bw_mixer.cpp src/domain/effects/photo_sharpen_v2.cpp src/domain/effects/photo_defringe.cpp
-            src/domain/effects/photo_film_optics.cpp src/domain/effects/photo_local_masks.cpp src/domain/effects/photo_local_masks_brush_cache.cpp src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp src/domain/effects/photo_spot_heal.cpp
+            src/domain/effects/photo_film_optics.cpp src/domain/effects/photo_local_masks.cpp src/domain/effects/photo_local_masks_models.cpp src/domain/effects/photo_local_masks_brush_cache.cpp src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp src/domain/effects/photo_spot_heal.cpp
             src/domain/geometry/photo_geometry.cpp src/pipeline/sdr/analog_registry.cpp src/pipeline/sdr/analog_loader.cpp
             src/base/gpu_memory_budget.cpp src/domain/gpu_plan/gpu_execution_plan.cpp src/domain/gpu_plan/photo_gpu_stages.cpp)
         rawlab_add_test(
             NAME gpu_gles_photo_pixel
             TARGET gles_photo_pixel_tests
             SOURCES tests/gles_photo_pixel_tests.cpp ${gles_photo_sources}
+            ARGS --skip-basic-v5
             INCLUDES tests/gles_stub third_party
             LIBRARIES ${gles_stub_libs}
             DEFINES ${gles_stub_defs} RAWLAB_GLSLANG_PATH="${RAWLAB_GLSLANG}"
             COMPILE_OPTIONS ${gles_photo_opts}
+            LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
+        )
+        # 版本 5 的对比单独登记：两部分合在一起会超过 ctest 默认的 1500 秒，分开还能并行。
+        rawlab_add_test(
+            NAME gpu_gles_photo_pixel_v5
+            COMMAND gles_photo_pixel_tests --only-basic-v5
             LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
         )
         rawlab_add_test(
@@ -310,7 +317,7 @@ if(NOT IOS AND NOT ANDROID)
             LABELS gpu gles_shader ci_macos_arm64 ci_macos_x86_64
         )
     elseif(RAWLAB_SHADER_PYTHON)
-        foreach(gles_skip_test gpu_gles_photo_pixel gpu_gles_hw_photo gpu_d3d11_hw_photo)
+        foreach(gles_skip_test gpu_gles_photo_pixel gpu_gles_photo_pixel_v5 gpu_gles_hw_photo gpu_d3d11_hw_photo)
             rawlab_add_test(
                 NAME ${gles_skip_test}
                 COMMAND "${RAWLAB_SHADER_PYTHON}" -c

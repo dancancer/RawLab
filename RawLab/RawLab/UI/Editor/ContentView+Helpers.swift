@@ -23,7 +23,7 @@ extension ContentView {
             if viewModel.sourceKind == .raw && viewModel.rawWhiteBalance == nil {
                 return L10n.text("此照片没有可用的相机白平衡校准。")
             }
-            if viewModel.sourceKind == .raster && workingSettings.masterRecipeID != nil {
+            if viewModel.sourceKind == .raster && workingSettings.hasLegacyRecipeTint {
                 return L10n.text("缺少拍摄时白平衡数据，无法保留配方效果。")
             }
         }
@@ -109,8 +109,7 @@ extension ContentView {
         var next = settings
         if next.masterRecipeID != nil {
             if next.clearMasterRecipe(context: resetContext) != nil {
-                next.masterRecipeID = nil
-                next.masterRecipeSettingsVersion = 3
+                next.masterRecipeID = nil; next.masterRecipeSettingsVersion = 3; next.recipeOverlay = nil
             }
         }
         next.lutID = nil
@@ -138,7 +137,7 @@ extension ContentView {
     func adjustmentProgress(_ adjustment: AdjustmentKind) -> Double {
         if settings.isHDREditing { return adjustment.progress(in:settings) }
         if viewModel.sourceKind == .raster && (adjustment == .temperature || adjustment == .tint) {
-            return 0
+            return DisplayV5RelativeWhiteBalance.rasterAdjustmentProgress(adjustment, in: settings)
         }
         if adjustment == .temperature {
             if viewModel.sourceKind == .raw, settings.whiteBalanceMode == .custom,
@@ -157,11 +156,11 @@ extension ContentView {
                 return abs(temperatureProgress) >= abs(tintProgress) ? temperatureProgress : tintProgress
             }
             if viewModel.sourceKind == .raw {
-                return settings.masterRecipeID == nil ? 0 : settings.tint / 150
+                return settings.hasLegacyRecipeTint ? settings.tint / 150 : 0
             }
             return adjustment.progress(in: settings)
         }
-        if adjustment == .tint && settings.masterRecipeID != nil { return settings.tint / 150 }
+        if adjustment == .tint && settings.hasLegacyRecipeTint { return settings.tint / 150 }
         if viewModel.sourceKind == .raw, adjustment == .tint {
             guard settings.whiteBalanceMode == .custom, let camera = viewModel.rawWhiteBalance else { return 0 }
             let origin = (camera.tint + 150) / 300
@@ -244,11 +243,11 @@ extension ContentView {
         Binding(
             get: { adjustment.value(from: workingSettings) },
             set: { value in
-                var updated = !workingSettings.isHDREditing && viewModel.sourceKind == .raw && (adjustment == .temperature || (adjustment == .tint && workingSettings.masterRecipeID == nil))
+                var updated = !workingSettings.isHDREditing && viewModel.sourceKind == .raw && (adjustment == .temperature || (adjustment == .tint && !workingSettings.hasLegacyRecipeTint))
                     ? manualWhiteBalanceSettings : workingSettings
                 adjustment.setValue(value, in: &updated)
                 if !workingSettings.isHDREditing, viewModel.sourceKind == .raw,
-                   (adjustment == .temperature || adjustment == .tint) && !(updated.masterRecipeID != nil && adjustment == .tint) {
+                   (adjustment == .temperature || adjustment == .tint) && !(updated.hasLegacyRecipeTint && adjustment == .tint) {
                     updated.whiteBalanceMode = .custom
                 }
                 applySettingsChange(updated)
@@ -263,8 +262,8 @@ extension ContentView {
            adjustment == .temperature || adjustment == .tint {
             if let whiteBalance = viewModel.rawWhiteBalance {
                 if adjustment == .temperature { updated.temperature = whiteBalance.temperature }
-                else { updated.tint = updated.masterRecipeID == nil ? whiteBalance.tint : 0 }
-                if updated.masterRecipeID != nil {
+                else { updated.tint = updated.hasLegacyRecipeTint ? 0 : whiteBalance.tint }
+                if updated.hasLegacyRecipeTint {
                     if adjustment == .temperature { updated.whiteBalanceMode = .camera }
                 } else {
                     updated.whiteBalanceMode = updated.temperature == whiteBalance.temperature && updated.tint == whiteBalance.tint ? .camera : .custom
@@ -293,12 +292,12 @@ extension ContentView {
            workingSettings.whiteBalanceMode == .camera,
            let whiteBalance = viewModel.rawWhiteBalance {
             updated.temperature = whiteBalance.temperature
-            if updated.masterRecipeID == nil { updated.tint = whiteBalance.tint }
+            if !updated.hasLegacyRecipeTint { updated.tint = whiteBalance.tint }
         }
         updated.whiteBalanceMode = mode
         if mode == .camera, let whiteBalance = viewModel.rawWhiteBalance {
             updated.temperature = whiteBalance.temperature
-            updated.tint = updated.masterRecipeID == nil ? whiteBalance.tint : 0
+            updated.tint = updated.hasLegacyRecipeTint ? 0 : whiteBalance.tint
         }
         applySettingsChange(updated)
     }
@@ -315,7 +314,7 @@ extension ContentView {
 
     var displayedTint: Double {
         if workingSettings.isHDREditing { return workingSettings.hdr!.tint }
-        if workingSettings.masterRecipeID != nil { return workingSettings.tint }
+        if workingSettings.hasLegacyRecipeTint { return workingSettings.tint }
         if viewModel.sourceKind == .raw,
            workingSettings.whiteBalanceMode == .camera,
            let whiteBalance = viewModel.rawWhiteBalance {

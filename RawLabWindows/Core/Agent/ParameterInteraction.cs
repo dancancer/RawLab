@@ -3,7 +3,7 @@ using System.Globalization;
 namespace RawLab.Windows;
 
 public sealed record NumericRange(double Min, double Max, double Grid = .1, double Wheel = 1,
-    double FineWheel = .1, bool Reciprocal = false, int FixedDecimals = -1, bool CompactPercent = false, bool AllowOffGrid = false)
+    double FineWheel = .1, bool Reciprocal = false, int FixedDecimals = -1, bool CompactPercent = false, bool AllowOffGrid = false, bool SignedPlus = false)
 {
     public double Clamp(double value) => Math.Clamp(Math.Round(value / Grid, MidpointRounding.AwayFromZero) * Grid, Min, Max);
     public double Position(double value) => Max<=Min ? 0 : Reciprocal
@@ -27,10 +27,24 @@ public sealed record NumericRange(double Min, double Max, double Grid = .1, doub
     public string Format(double value)
     {
         var culture=CultureInfo.GetCultureInfo(Loc.Language);
+        if (SignedPlus)
+        {
+            var decimals = FixedDecimals >= 0 ? Math.Min(2, FixedDecimals) : 0;
+            var rounded = Math.Round(value, decimals, MidpointRounding.AwayFromZero);
+            var cleanSigned = Math.Abs(rounded) < 1e-9 ? 0 : rounded;
+            var text = cleanSigned.ToString(decimals == 0 ? "0" : "F" + decimals, culture);
+            return cleanSigned > 0 ? "+" + text : text;
+        }
         var clean=Math.Abs(value)<.005 ? 0 : value;
         return clean.ToString(!CompactPercent && FixedDecimals>=0 ? "F"+Math.Min(2,FixedDecimals) : "0.##",culture);
     }
-    public string StepText(double step) => step==.001 ? "1/1000" : Format(step);
+    public string StepText(double step)
+    {
+        if (step == .001) return "1/1000";
+        var culture = CultureInfo.GetCultureInfo(Loc.Language);
+        var clean = Math.Abs(step) < .005 ? 0 : step;
+        return clean.ToString(!CompactPercent && FixedDecimals >= 0 ? "F" + Math.Min(2, FixedDecimals) : "0.##", culture);
+    }
 
     public (double Start,double End) Fill(double origin,double current) => (Math.Min(Position(origin),Position(current)),Math.Max(Position(origin),Position(current)));
     public static NumericRange For(ParameterSpec spec) => new(spec.DisplayMin, spec.DisplayMax, spec.Step,

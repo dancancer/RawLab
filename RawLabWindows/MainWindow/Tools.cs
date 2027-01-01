@@ -1079,17 +1079,7 @@ public partial class MainWindow
                     selectedAtmosphereParameter == null && selectedParameter == Parameter.Exposure);
 
                 FilmPanel.Visibility = filmSelected ? Visibility.Visible : Visibility.Collapsed;
-                MasterRecipePanel.Visibility = recipeSelected ? Visibility.Visible : Visibility.Collapsed;
-                MasterRecipeCategory.Tag = recipeSelected ? "selected" : null;
-                MasterRecipeCategoryRing.Selected = recipeSelected;
-                MasterRecipeCategoryRing.Progress = settings.MasterRecipeID == null ? 0 : 1;
-                MasterRecipeCategoryRing.InvalidateVisual();
-                foreach (var pair in toolPaletteBuilder.RecipeButtons)
-                {
-                    var selected = pair.Key == (settings.MasterRecipeID ?? "");
-                    pair.Value.Tag = selected ? "selected" : null;
-                    AutomationProperties.SetItemStatus(pair.Value, selected ? Loc.Text("已应用") : "");
-                }
+                RefreshMasterRecipePanel(settings, file, effectiveBlocked, recipeSelected);
                 ParameterPanel.Visibility = multiActive || inspectorController.IsLocalCategoryActive || InspectorExpansionRules.IsInlineSingleParameter(currentTool) || currentTool is EditorAdjustmentTool.Strength or EditorAdjustmentTool.ToneCurve || toolMode != EditorToolMode.Parameter
                     ? Visibility.Collapsed : Visibility.Visible;
                 var canUseLensPanel = file != null && !hdrEditing && !effectiveBlocked && !PhotoInput.IsNormalX3f(file, settings);
@@ -1163,7 +1153,7 @@ public partial class MainWindow
                 if (toolPaletteBuilder.ImportLookButton != null) toolPaletteBuilder.ImportLookButton.IsEnabled = !exporting;
                 UnreadableLooksPanel.IsEnabled = !exporting && !canvasController.Transform.Active;
                 if (toolPaletteBuilder.PresetLibraryButton != null) toolPaletteBuilder.PresetLibraryButton.IsEnabled = !exporting && !inspectorController.TransferPreparing;
-                ExposureMode.SelectedIndex = settings.ExposureMode;
+                ExposureMode.SelectedIndex = ExposureModeOrder.DisplayIndexForMode(settings.ExposureMode);
                 ProcessingVersion.SelectedIndex = settings.Processing.Version - 1;
                 ProcessingVersion.IsEnabled = file != null && !exporting && !canvasController.Transform.Active && inspectorController.PendingAllReset == null;
                 var isRawSource = file != null && PhotoInput.IsRaw(file);
@@ -1242,15 +1232,7 @@ public partial class MainWindow
                 if (toolMode == EditorToolMode.WhiteBalance || !dragFastPath)
                 {
                     WhiteBalanceCategoryRing.Selected = ToolSelected(EditorAdjustmentTool.WhiteBalance, toolMode == EditorToolMode.WhiteBalance);
-                    var temperatureSpec = ParameterSpec.All[(int)Parameter.Temperature];
-                    var temperatureOrigin = temperatureSpec.Position(settings.Default(Parameter.Temperature));
-                    var temperatureOffset = temperatureSpec.Position(settings[Parameter.Temperature]) - temperatureOrigin;
-                    var temperatureProgress = temperatureOffset == 0 ? 0 : temperatureOffset / (temperatureOffset < 0 ? temperatureOrigin : 1 - temperatureOrigin);
-                    var tintSpec = ParameterSpec.All[(int)Parameter.Tint];
-                    var tintOrigin = tintSpec.Position(settings.Default(Parameter.Tint));
-                    var tintOffset = tintSpec.Position(settings[Parameter.Tint]) - tintOrigin;
-                    var tintProgress = tintOffset == 0 ? 0 : tintOffset / (tintOffset < 0 ? tintOrigin : 1 - tintOrigin);
-                    WhiteBalanceCategoryRing.Progress = Math.Abs(temperatureProgress) >= Math.Abs(tintProgress) ? temperatureProgress : tintProgress;
+                    WhiteBalanceCategoryRing.Progress = DisplayV5RelativeWhiteBalance.RingProgress(settings, isRaw: !raster);
                     WhiteBalanceCategoryRing.InvalidateVisual();
                 }
                 if (toolMode == EditorToolMode.Denoise || !dragFastPath)
@@ -1338,7 +1320,7 @@ public partial class MainWindow
                 }
                 foreach (var (id, controls) in toolPaletteBuilder.ToolButtons)
                     ToolPaletteBuilder.UpdateParameterToolRing(id, controls, file != null, exporting, hdrEditing, toolMode, selectedHdrRenditionParameter, selectedToneParameter, selectedAtmosphereParameter, selectedParameter, settings,
-                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(id)) : null);
+                        isRaw: !raster, selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(id)) : null);
                 foreach (var (id, controls) in toolPaletteBuilder.ToneToolButtons)
                     ToolPaletteBuilder.UpdateToneToolRing(id, controls, currentTool, file != null, exporting, hdrEditing, settings,
                         selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(id)) : null);
@@ -1387,7 +1369,7 @@ public partial class MainWindow
                         selectedOverride: multiActive ? inspectorController.IsToolExpanded(EditorAdjustmentRules.ToolFor(toneId)) : null);
                 else if (toolPaletteBuilder.ToolButtons.TryGetValue(selectedParameter, out var toolControls))
                     ToolPaletteBuilder.UpdateParameterToolRing(selectedParameter, toolControls, file != null, exporting, hdrEditing, toolMode, selectedHdrRenditionParameter, selectedToneParameter, selectedAtmosphereParameter, selectedParameter, settings,
-                        selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(selectedParameter)) : null);
+                        isRaw: !raster, selectedOverride: multiActive ? inspectorController.IsToolExpanded(InspectorToolController.ToolFor(selectedParameter)) : null);
             }
             ResetParameterButton.IsEnabled = ResetGroupButton.IsEnabled = canAdjust;
             ResetAllButton.IsEnabled = file != null && !effectiveBlocked;

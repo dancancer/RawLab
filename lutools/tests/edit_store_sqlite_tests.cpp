@@ -247,12 +247,14 @@ void testProcessingV4RawDetailRecords() {
         record("/P/V3Off.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "3}, \"rawDetail\": false}") + "," +
         record("/P/V4Str.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "4}, \"rawDetail\": \"off\"}") + "," +
         record("/P/NoProcOff.ARW", "{\"settingsVersion\": 2, \"rawDetail\": false}") + "," +
-        record("/P/V5.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "5}}") +
+        record("/P/V5Off.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "5}, \"rawDetail\": false}") + "," +
+        record("/P/V6.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "6}}") + "," +
+        record("/P/V5Overflow.ARW", "{\"settingsVersion\": 2, \"processing\": " + proc + "4294967301}}") +
         "}}";
     writeRaw(dataDir / "Edits" / "edits.json", macRaw);
     auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
     const auto sum = store->migrateLegacy();
-    assert(sum.editsMigrated && sum.migratedEditCount == 6);
+    assert(sum.editsMigrated && sum.migratedEditCount == 8);
 
     EditRecordEntry e;
     assert(store->getEdit("/P/V4Off.ARW", false, e) && !e.isUnusable);
@@ -261,6 +263,10 @@ void testProcessingV4RawDetailRecords() {
     assert(off.at("rawDetail") == false);
     const Json offUnknown = Json::parse(e.unknownSlicesJson);
     assert(!offUnknown.contains("settings") || !offUnknown.at("settings").contains("rawDetail"));
+
+    assert(store->getEdit("/P/V5Off.ARW", false, e) && !e.isUnusable);
+    const Json v5Off = Json::parse(e.canonicalStateJson).at("settings");
+    assert(v5Off.at("processing").at("version") == 5 && v5Off.at("rawDetail") == false);
 
     assert(store->getEdit("/P/V4.ARW", false, e) && !e.isUnusable);
     const Json on = Json::parse(e.canonicalStateJson).at("settings");
@@ -273,7 +279,7 @@ void testProcessingV4RawDetailRecords() {
         const Json slices = Json::parse(r.unknownSlicesJson);
         assert(slices.at("raw_bridge_slice").get<std::string>().find("\"rawDetail\": false") != std::string::npos);
     }
-    for (const char* unusable : {"/P/V4Str.ARW", "/P/V5.ARW"}) {
+    for (const char* unusable : {"/P/V4Str.ARW", "/P/V6.ARW", "/P/V5Overflow.ARW"}) {
         EditRecordEntry u;
         assert(store->getEdit(unusable, false, u));
         assert(u.isUnusable);
@@ -296,12 +302,14 @@ void testWindowsProcessingV4RawDetailRecords() {
         record("C:/P/V3Off.ARW", "{" + baseVals + "\"Processing\": " + proc + "3}, \"RawDetail\": false}") + "," +
         record("C:/P/NoProcOff.ARW", "{" + baseVals + "\"RawDetail\": false}") + "," +
         record("C:/P/V4Str.ARW", "{" + baseVals + "\"Processing\": " + proc + "4}, \"RawDetail\": \"off\"}") + "," +
-        record("C:/P/V5.ARW", "{" + baseVals + "\"Processing\": " + proc + "5}}") +
+        record("C:/P/V5Off.ARW", "{" + baseVals + "\"Processing\": " + proc + "5}, \"RawDetail\": false}") + "," +
+        record("C:/P/V6.ARW", "{" + baseVals + "\"Processing\": " + proc + "6}}") + "," +
+        record("C:/P/V5Overflow.ARW", "{" + baseVals + "\"Processing\": " + proc + "4294967301}}") +
         "}}";
     writeRaw(dataDir / "Edits" / "edits.json", winRaw);
     auto store = EditStoreSqlite::open(dataDir, StorePlatform::Windows);
     const auto sum = store->migrateLegacy();
-    assert(sum.editsMigrated && sum.migratedEditCount == 6);
+    assert(sum.editsMigrated && sum.migratedEditCount == 8);
 
     EditRecordEntry e;
     assert(store->getEdit("C:/P/V4Off.ARW", true, e) && !e.isUnusable);
@@ -310,6 +318,10 @@ void testWindowsProcessingV4RawDetailRecords() {
     assert(off.at("rawDetail") == false);
     const Json offUnknown = Json::parse(e.unknownSlicesJson);
     assert(!offUnknown.contains("settings") || !offUnknown.at("settings").contains("RawDetail"));
+
+    assert(store->getEdit("C:/P/V5Off.ARW", true, e) && !e.isUnusable);
+    const Json v5Off = Json::parse(e.canonicalStateJson).at("settings");
+    assert(v5Off.at("processing").at("version") == 5 && v5Off.at("rawDetail") == false);
 
     assert(store->getEdit("C:/P/V4On.ARW", true, e) && !e.isUnusable);
     const Json on = Json::parse(e.canonicalStateJson).at("settings");
@@ -320,7 +332,7 @@ void testWindowsProcessingV4RawDetailRecords() {
         assert(store->getEdit(repaired, true, r) && !r.isUnusable);
         assert(!Json::parse(r.canonicalStateJson).at("settings").contains("rawDetail"));
     }
-    for (const char* unusable : {"C:/P/V4Str.ARW", "C:/P/V5.ARW"}) {
+    for (const char* unusable : {"C:/P/V4Str.ARW", "C:/P/V6.ARW", "C:/P/V5Overflow.ARW"}) {
         EditRecordEntry u;
         assert(store->getEdit(unusable, true, u));
         assert(u.isUnusable);
@@ -2020,7 +2032,7 @@ void testWave2LocalMasksSpotHealPersistenceAndUnknownSlices() {
 void testAndroidStructuredRawDetailMigration() {
     TempDirGuard guard("rawlab-sqlite-android-rawdetail");
     const auto dataDir = guard.dir / "data";
-    auto makeEnvelope = [](int procVer, const Json* rawDetailVal) {
+    auto makeEnvelope = [](int64_t procVer, const Json* rawDetailVal) {
         Json s = {
             {"film", "neutral"},
             {"strength", 1.0},
@@ -2052,12 +2064,14 @@ void testAndroidStructuredRawDetailMigration() {
     const std::string idV4Off = "content://media/external/v4_off";
     const std::string idV3Stale = "content://media/external/v3_stale";
     const std::string idBadType = "content://media/external/bad_rawdetail";
+    const std::string idOverflow = "content://media/external/v5_overflow";
     const Json jFalse = false;
     const Json jBad = "off";
     const std::string props = "format.version=1\n"
         "record." + base64UrlNoPad(idV4Off) + ".values=v3:" + makeEnvelope(4, &jFalse).dump() + "\n"
         "record." + base64UrlNoPad(idV3Stale) + ".values=v3:" + makeEnvelope(3, &jFalse).dump() + "\n"
-        "record." + base64UrlNoPad(idBadType) + ".values=v3:" + makeEnvelope(4, &jBad).dump() + "\n";
+        "record." + base64UrlNoPad(idBadType) + ".values=v3:" + makeEnvelope(4, &jBad).dump() + "\n"
+        "record." + base64UrlNoPad(idOverflow) + ".values=v3:" + makeEnvelope(int64_t{4294967301LL}, nullptr).dump() + "\n";
     writeRaw(dataDir / "Edits" / "edits.properties", props);
 
     auto store = EditStoreSqlite::open(dataDir, StorePlatform::Android);
@@ -2075,6 +2089,7 @@ void testAndroidStructuredRawDetailMigration() {
     assert(!unkV3.contains("settings") || !unkV3.at("settings").contains("rawDetail"));
 
     assert(store->getEdit(idBadType, false, e) && e.isUnusable);
+    assert(store->getEdit(idOverflow, false, e) && e.isUnusable);
 }
 
 void testSnapshotSchemaV1ToV2MigrationIdempotent() {
@@ -2243,9 +2258,18 @@ void testSnapshotSdrHdrIndependenceAndV4RawDetail() {
     assert(listBoth.at("rendition").is_null());
     assert(listBoth.at("snapshots").size() == 2);
 
+    const Json v5SnapReq = {
+        {"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "GoodV5"},
+        {"payload", {{"settings", {{"settingsVersion", 2}, {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 5}}}}}}}
+    };
+    const Json v5Created = Json::parse(store->createEditSnapshotJson(v5SnapReq.dump()));
+    assert(store->deleteEditSnapshot(v5Created.at("snapshot_id").get<std::string>()));
+
     for (const Json& badReq : {
-        Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadV5"},
-             {"payload", {{"settings", {{"settingsVersion", 2}, {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 5}}}}}}}},
+        Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadV6"},
+             {"payload", {{"settings", {{"settingsVersion", 2}, {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", 6}}}}}}}},
+        Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadV5Overflow"},
+             {"payload", {{"settings", {{"settingsVersion", 2}, {"processing", {{"family", "rawlab"}, {"quality", "standard"}, {"version", int64_t{4294967301LL}}}}}}}}},
         Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "sdr"}, {"name", "BadSdrActiveHdr"},
              {"payload", {{"settings", {{"settingsVersion", 2}, {"hdr", {{"mode", "hdr"}}}}}}}},
         Json{{"photo_key", "/Photos/Snap.ARW"}, {"rendition", "hdr"}, {"name", "BadHdrNoObj"},
@@ -3016,6 +3040,112 @@ void testPreAgentAutoSnapshotSessionAndStandalone() {
     assert(neutralSnaps.at("snapshots").size() == 1);
 }
 
+void testLegacyQuarantinedV5SnapshotAutoRecovery() {
+    TempDirGuard guard("rawlab-sqlite-snapshot-auto-recover");
+    const auto dataDir = guard.dir / "data";
+    auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    const std::string photoKey = "/Photos/V5Recover.ARW";
+    const Json v5Payload = {
+        {"filmID", ""},
+        {"masterRecipeID", "hamada_daylight_v2"},
+        {"settings", {
+            {"settingsVersion", 2},
+            {"schemaVersion", 29},
+            {"processing", {{"family", "rawlab"}, {"version", 5}, {"quality", "standard"}}},
+            {"exposureMode", "preview_display"},
+            {"exposure", 0.35},
+            {"masterRecipeSettingsVersion", 6},
+            {"recipeOverlay", {
+                {"id", "hamada_daylight_v2"},
+                {"exposure", 0.1},
+                {"temperatureDelta", 0.0},
+                {"tintDelta", 0.0},
+                {"highlightsDelta", -5.0},
+                {"shadowsDelta", 10.0}
+            }}
+        }}
+    };
+
+    const Json snapList = Json::parse(store->createEditSnapshotJson(Json{
+        {"photo_key", photoKey}, {"rendition", "sdr"}, {"name", "V5ForList"}, {"payload", v5Payload},
+    }.dump()));
+    const Json snapGet = Json::parse(store->createEditSnapshotJson(Json{
+        {"photo_key", photoKey}, {"rendition", "sdr"}, {"name", "V5ForGet"}, {"payload", v5Payload},
+    }.dump()));
+    const std::string listId = snapList.at("snapshot_id").get<std::string>();
+    const std::string getId = snapGet.at("snapshot_id").get<std::string>();
+    const std::string corruptId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    // Simulate 0.19.2 reading both 0.20.0 snapshots and marking them is_unusable = 1 with raw_unusable_blob,
+    // alongside one genuinely corrupt quarantined row.
+    {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) == SQLITE_OK);
+        const char* markSql = "UPDATE edit_snapshots SET is_unusable = 1, raw_unusable_blob = '{\"reason\":\"unsupported_settings\"}' WHERE snapshot_id = ?1;";
+        for (const std::string& sid : {listId, getId}) {
+            sqlite3_stmt* st = nullptr;
+            assert(sqlite3_prepare_v2(db, markSql, -1, &st, nullptr) == SQLITE_OK);
+            sqlite3_bind_text(st, 1, sid.c_str(), static_cast<int>(sid.size()), SQLITE_TRANSIENT);
+            assert(sqlite3_step(st) == SQLITE_DONE);
+            sqlite3_finalize(st);
+        }
+        sqlite3_stmt* ins = nullptr;
+        assert(sqlite3_prepare_v2(db,
+            "INSERT INTO edit_snapshots(snapshot_id, photo_key, lookup_key, rendition, name, schema_version, payload_json, created_at, updated_at, is_unusable, raw_unusable_blob) "
+            "VALUES(?1, ?2, ?2, 'sdr', 'CorruptStays', 29, '{bad json', 1000, 1000, 1, '{bad json');",
+            -1, &ins, nullptr) == SQLITE_OK);
+        sqlite3_bind_text(ins, 1, corruptId.c_str(), static_cast<int>(corruptId.size()), SQLITE_TRANSIENT);
+        sqlite3_bind_text(ins, 2, photoKey.c_str(), static_cast<int>(photoKey.size()), SQLITE_TRANSIENT);
+        assert(sqlite3_step(ins) == SQLITE_DONE);
+        sqlite3_finalize(ins);
+        sqlite3_close(db);
+    }
+
+    auto readFlagAndBlob = [&](const std::string& sid) -> std::pair<int, bool> {
+        sqlite3* db = nullptr;
+        assert(sqlite3_open_v2(pathToUtf8(dataDir / "Edits" / "edits.db").c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+        sqlite3_stmt* st = nullptr;
+        assert(sqlite3_prepare_v2(db, "SELECT is_unusable, raw_unusable_blob IS NULL FROM edit_snapshots WHERE snapshot_id = ?1;", -1, &st, nullptr) == SQLITE_OK);
+        sqlite3_bind_text(st, 1, sid.c_str(), static_cast<int>(sid.size()), SQLITE_TRANSIENT);
+        assert(sqlite3_step(st) == SQLITE_ROW);
+        const int flag = sqlite3_column_int(st, 0);
+        const bool blobNull = sqlite3_column_int(st, 1) != 0;
+        sqlite3_finalize(st);
+        sqlite3_close(db);
+        return {flag, blobNull};
+    };
+
+    // 1. Single get recovers valid row and clears is_unusable + raw_unusable_blob.
+    std::string gotJson;
+    assert(store->getEditSnapshotJson(getId, gotJson));
+    const Json got = Json::parse(gotJson);
+    assert(got.at("snapshot_id") == getId);
+    assert(got.at("payload").at("settings").at("processing").at("version") == 5);
+    assert(readFlagAndBlob(getId) == std::make_pair(0, true));
+
+    // 2. List recovers remaining valid row, clears its flag, and keeps genuinely corrupt row quarantined.
+    const Json listed = Json::parse(store->listEditSnapshotsJson(photoKey, "sdr"));
+    assert(listed.at("snapshots").size() == 2);
+    assert(listed.at("quarantined").size() == 1);
+    assert(listed.at("quarantined")[0].at("snapshot_id") == corruptId);
+    assert(readFlagAndBlob(listId) == std::make_pair(0, true));
+    assert(readFlagAndBlob(corruptId) == std::make_pair(1, false));
+
+    // 3. Second list is idempotent (no further notify bump) and corrupt get still throws.
+    const uint64_t seqAfter = store->notifySequence(StoreDomain::Edits);
+    const Json listedAgain = Json::parse(store->listEditSnapshotsJson(photoKey, "sdr"));
+    assert(listedAgain.at("snapshots").size() == 2 && listedAgain.at("quarantined").size() == 1);
+    assert(store->notifySequence(StoreDomain::Edits) == seqAfter);
+    bool corruptThrew = false;
+    try {
+        std::string tmp;
+        (void)store->getEditSnapshotJson(corruptId, tmp);
+    } catch (const StoreError& e) {
+        corruptThrew = (e.status == 3 && e.code == "io_error");
+    }
+    assert(corruptThrew);
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -3055,6 +3185,7 @@ int main(int argc, char** argv) {
     testWp4InputProfilePersistenceAndUnknownSlices();
     testProvenanceAdditiveMigrationValidationAndCApiRoundTrip();
     testPreAgentAutoSnapshotSessionAndStandalone();
+    testLegacyQuarantinedV5SnapshotAutoRecovery();
     std::cout << "edit_store_sqlite_tests passed\n";
     return 0;
 }

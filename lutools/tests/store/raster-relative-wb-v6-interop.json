@@ -1,0 +1,163 @@
+{
+  "description": "Shared cross-platform JPG relative WB interop fixtures for Mac/MCP, Windows, Android, Linux, and lutools core",
+  "expected": {
+    "temperature": 4400.0,
+    "tint": 24.0,
+    "exposure": 0.25,
+    "masterRecipeID": "hamada_daylight_v2",
+    "masterRecipeSettingsVersion": 6,
+    "recipeOverlay": {
+      "id": "hamada_daylight_v2",
+      "exposure": 0.16,
+      "highlights": 0.42,
+      "shadows": 0.2,
+      "tint": 3.0
+    }
+  },
+  "mac_mcp_and_linux_record": {
+    "identity": {
+      "path": "/photos/sample.jpg",
+      "size": 1024,
+      "modified": 1710000100.0,
+      "fileNumber": 9101
+    },
+    "state": {
+      "filmID": "",
+      "masterRecipeID": "hamada_daylight_v2",
+      "settings": {
+        "processing": { "family": "rawlab", "quality": "standard", "version": 5 },
+        "x3fMode": "legacy",
+        "exposureMode": "传感器基准",
+        "exposure": 0.25,
+        "temperature": 4400.0,
+        "tint": 24.0,
+        "whiteBalanceMode": "拍摄时设置",
+        "strength": 1.0,
+        "contrast": -6.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "toneCurve": 0.0,
+        "saturation": 0.0,
+        "sharpening": 0.0,
+        "rawNoiseReduction": 0.0,
+        "aiDenoiseEnabled": false,
+        "supportsRawNoiseReduction": false,
+        "masterRecipeID": "hamada_daylight_v2",
+        "masterRecipeSettingsVersion": 6,
+        "recipeOverlay": {
+          "id": "hamada_daylight_v2",
+          "exposure": 0.16,
+          "highlights": 0.42,
+          "shadows": 0.2,
+          "tint": 3.0
+        }
+      }
+    }
+  },
+  "canonical_record": {
+    "filmID": "",
+    "masterRecipeID": "hamada_daylight_v2",
+    "settings": {
+      "settingsVersion": 2,
+      "processing": { "family": "rawlab", "quality": "standard", "version": 5 },
+      "x3fMode": "legacy",
+      "exposureMode": "sensor",
+      "exposure": 0.25,
+      "temperature": 4400.0,
+      "tint": 24.0,
+      "whiteBalanceMode": "camera",
+      "strength": 1.0,
+      "contrast": 0.94,
+      "highlights": 0.0,
+      "shadows": 0.0,
+      "toneCurve": 0.0,
+      "saturation": 1.0,
+      "sharpening": 0.0,
+      "rawNoiseReduction": 0.0,
+      "chromaNoiseReduction": 0,
+      "waveletNoiseReduction": { "enabled": false, "luma": 0.0, "chroma": 46.0, "coarse": 50.0, "preset": "detail" },
+      "aiDenoiseEnabled": false,
+      "supportsRawNoiseReduction": false,
+      "masterRecipeID": "hamada_daylight_v2",
+      "masterRecipeSettingsVersion": 6,
+      "recipeOverlay": {
+        "id": "hamada_daylight_v2",
+        "exposure": 0.16,
+        "highlights": 0.42,
+        "shadows": 0.2,
+        "tint": 3.0
+      }
+    }
+  },
+  "windows_record": {
+    "Identity": {
+      "Path": "C:\\Photos\\sample.jpg",
+      "Length": 1024,
+      "Modified": 638500000000000000,
+      "Created": 638400000000000000
+    },
+    "Settings": {
+      "SettingsVersion": 2,
+      "Values": [1.0, 0.25, 4400.0, 24.0, 0.94, 0.0, 0.0, 0.0, 1.0, 0.0],
+      "ExposureMode": 2,
+      "CameraWhiteBalance": true,
+      "AsShotTemperature": null,
+      "AsShotTint": null,
+      "DisplayChromaDenoise": 0,
+      "MasterRecipeID": "hamada_daylight_v2",
+      "MasterRecipeSettingsVersion": 6,
+      "RecipeOverlay": {
+        "Id": "hamada_daylight_v2",
+        "Exposure": 0.16,
+        "Highlights": 0.42,
+        "Shadows": 0.2,
+        "Tint": 3.0
+      },
+      "Processing": { "family": "rawlab", "version": 5, "quality": "standard" },
+      "X3fMode": "legacy",
+      "AIDenoiseEnabled": false
+    },
+    "Look": null
+  },
+  "legacy_linux_custom_wb_record": {
+    "identity": {
+      "path": "/photos/sample.jpg",
+      "size": 1024,
+      "modified": 1710000100.0,
+      "fileNumber": 9101
+    },
+    "state": {
+      "filmID": "",
+      "masterRecipeID": "hamada_daylight_v2",
+      "settings": {
+        "processing": { "family": "rawlab", "quality": "standard", "version": 5 },
+        "x3fMode": "legacy",
+        "exposureMode": "传感器基准",
+        "exposure": 0.25,
+        "temperature": 4400.0,
+        "tint": 24.0,
+        "whiteBalanceMode": "自定义",
+        "strength": 1.0,
+        "contrast": -6.0,
+        "highlights": 0.0,
+        "shadows": 0.0,
+        "toneCurve": 0.0,
+        "saturation": 0.0,
+        "sharpening": 0.0,
+        "rawNoiseReduction": 0.0,
+        "aiDenoiseEnabled": false,
+        "supportsRawNoiseReduction": false,
+        "masterRecipeID": "hamada_daylight_v2",
+        "masterRecipeSettingsVersion": 6,
+        "recipeOverlay": {
+          "id": "hamada_daylight_v2",
+          "exposure": 0.16,
+          "highlights": 0.42,
+          "shadows": 0.2,
+          "tint": 3.0
+        }
+      }
+    }
+  },
+  "legacy_relative_wb_modes": ["relative", "none"]
+}

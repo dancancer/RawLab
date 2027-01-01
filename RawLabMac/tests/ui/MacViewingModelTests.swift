@@ -153,6 +153,7 @@ import Observation
         let engine = try RenderEngine()
         var expectedSettings = model.settings.neutralGeometrySettings
         expectedSettings.captureSharpening = model.openBaselineCaptureSharpening
+        expectedSettings.waveletNoiseReduction = .newRawDefault()
         let expected = try engine.render(file, settings: expectedSettings, lut: nil, edge: nil,
                                          referenceLongEdge: MacReferenceFramePolicy.longEdgeCap)!
         try check(model.neutral!.image.width == expected.image.width && model.neutral!.image.height == expected.image.height,

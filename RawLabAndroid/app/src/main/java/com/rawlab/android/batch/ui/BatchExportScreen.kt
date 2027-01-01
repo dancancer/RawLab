@@ -290,7 +290,7 @@ private fun BatchConfirmContent(
                 Text(AppStrings.text(R.string.message_all_adjustments), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 TextButton(onClick = { showSettings = !showSettings }) { Text(if (showSettings) AppStrings.text(R.string.message_collapse) else AppStrings.text(R.string.message_expand)) }
             }
-            if (showSettings) SettingsSummary(state.job.source.settings, sourceLookName)
+            if (showSettings) SettingsSummary(state.job.source.settings, sourceLookName, state.job.source.inputKind == com.rawlab.android.format.PhotoInputKind.RAW)
         }
         item {
             Text(AppStrings.text(R.string.message_output), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(20.dp, 16.dp, 20.dp, 4.dp))
@@ -457,12 +457,18 @@ private fun BatchRowLine(row: BatchRow, reduceMotion: Boolean = false) {
 }
 
 @Composable
-internal fun SettingsSummary(settings: EditSettings, lookName: String) {
+internal fun SettingsSummary(settings: EditSettings, lookName: String, isRaw: Boolean = true) {
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         SettingLine(AppStrings.text(R.string.message_film), lookName)
         SettingLine(AppStrings.text(R.string.grain_amount), String.format(java.util.Locale.ROOT, "%.0f%%", settings.strength * 100))
         SettingLine(AppStrings.text(R.string.message_exposure), String.format(java.util.Locale.ROOT, "%+.2f EV", settings.exposure))
-        SettingLine(AppStrings.text(R.string.exposure_basis), listOf(AppStrings.text(R.string.exposure_scene), AppStrings.text(R.string.exposure_preview), AppStrings.text(R.string.exposure_sensor))[settings.exposureMode])
+        val exposureLabels = listOf(
+            AppStrings.text(R.string.exposure_scene),
+            AppStrings.text(R.string.exposure_preview),
+            AppStrings.text(R.string.exposure_sensor),
+            AppStrings.text(R.string.exposure_preview_legacy),
+        )
+        SettingLine(AppStrings.text(R.string.exposure_basis), exposureLabels[com.rawlab.android.settings.ExposureModeOrder.displayIndexForMode(settings.exposureMode)])
         com.rawlab.android.settings.ColorGradingZone.entries.forEach { zone ->
             val title = AppStrings.text(R.string.color_grading) + " · " + AppStrings.text(com.rawlab.android.editor.ui.gradingZoneTitle(zone))
             SettingLine(title, String.format(androidx.compose.ui.platform.LocalConfiguration.current.locales[0], "%.1f° · %.1f%%",
@@ -498,10 +504,18 @@ internal fun SettingsSummary(settings: EditSettings, lookName: String) {
         SettingLine(AppStrings.text(R.string.clarity), formatAdjustment(settings.clarity, 1f) + "%")
         SettingLine(AppStrings.text(R.string.dehaze), formatAdjustment(settings.dehaze, 1f) + "%")
         SettingLine(AppStrings.text(R.string.message_saturation), String.format(java.util.Locale.ROOT, "%+.0f%%", ((settings.saturation - 1f) * 100).canonicalZero()))
-        SettingLine(AppStrings.text(R.string.message_white_balance), if (settings.customWb) AppStrings.text(R.string.message_custom) else AppStrings.text(R.string.message_as_shot_for_each_photo))
-        if (settings.customWb) {
-            SettingLine(AppStrings.text(R.string.message_temperature), String.format(java.util.Locale.ROOT, "%.0f K", settings.temperature))
-            SettingLine(AppStrings.text(R.string.message_tint), String.format(java.util.Locale.ROOT, "%+.0f", settings.tint))
+        val isV5RelativeWb = com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.usesRelativeSlider(settings, isRaw)
+        if (isV5RelativeWb) {
+            val wb = com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance
+            SettingLine(AppStrings.text(R.string.message_white_balance), AppStrings.text(R.string.adjustment_summary_relative_white_balance))
+            SettingLine(AppStrings.text(R.string.message_temperature), wb.formattedSlider(wb.sliderFromKelvin(settings.temperature)))
+            SettingLine(AppStrings.text(R.string.message_tint), wb.formattedSlider(wb.clampedTint(settings.tint)))
+        } else {
+            SettingLine(AppStrings.text(R.string.message_white_balance), if (settings.customWb) AppStrings.text(R.string.message_custom) else AppStrings.text(R.string.message_as_shot_for_each_photo))
+            if (settings.customWb) {
+                SettingLine(AppStrings.text(R.string.message_temperature), String.format(java.util.Locale.ROOT, "%.0f K", settings.temperature))
+                SettingLine(AppStrings.text(R.string.message_tint), String.format(java.util.Locale.ROOT, "%+.0f", settings.tint))
+            }
         }
         SettingLine(AppStrings.text(R.string.message_sharpening), String.format(java.util.Locale.ROOT, "%.0f%%", settings.sharpening * 100))
         SettingLine(AppStrings.text(R.string.message_denoise), if (settings.denoise.enabled) AppStrings.text(R.string.message_on) else AppStrings.text(R.string.disabled))
@@ -586,7 +600,7 @@ private fun FrozenBatchContent(state: BatchExportState, onInspect: (BatchRow) ->
             items(state.job.rows, key = { it.id }) { row ->
                 var expanded by remember { mutableStateOf(false) }
                 TextButton(onClick = { expanded = !expanded }) { Text(row.target.displayName) }
-                if (expanded) SettingsSummary(row.target.frozen!!.settings, row.target.frozen!!.settings.film)
+                if (expanded) SettingsSummary(row.target.frozen!!.settings, row.target.frozen!!.settings.film, row.target.inputKind == com.rawlab.android.format.PhotoInputKind.RAW)
                 TextButton(onClick = { onInspect(row) }) { Text(AppStrings.text(R.string.message_view)) }
             }
         }

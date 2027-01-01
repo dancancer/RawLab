@@ -12,6 +12,8 @@ import com.rawlab.android.settings.LocalMaskSpotHealJson
 import com.rawlab.android.settings.LocalMaskStackSettings
 import com.rawlab.android.settings.PointColorSettings
 import com.rawlab.android.settings.PointColorSwatch
+import com.rawlab.android.settings.ProcessingIdentity
+import com.rawlab.android.settings.RecipeOverlay
 import com.rawlab.android.settings.SelectiveColorBand
 import com.rawlab.android.settings.SelectiveColorBands
 import com.rawlab.android.settings.SelectiveColorMethod
@@ -43,9 +45,20 @@ sealed interface AdjustmentValue {
     }
 }
 
-data class AdjustmentRecipeContext(val id: String, val strength: Double, val settingsVersion: Int = 3) {
+data class AdjustmentRecipeContext(
+    val id: String,
+    val strength: Double,
+    val settingsVersion: Int = 3,
+    val overlay: RecipeOverlay? = null,
+) {
     val refinementScale get() = if (settingsVersion >= 4) strength else 1.0
     val v5RefinementScale get() = if (settingsVersion >= 5) strength else 1.0
+    val stacksBase get() = settingsVersion >= 6 && overlay != null && overlay.id == id
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("strength", strength)
+        .put("settings_version", settingsVersion)
+        .apply { overlay?.let { put("recipe_overlay", it.toJson()) } }
 }
 data class AdjustmentSource(val identifier: String, val isRaw: Boolean, val processingVersion: Int,
     val recipe: AdjustmentRecipeContext? = null, val hdrProcessingVersion: Int? = null) {
@@ -107,14 +120,16 @@ data class AdjustmentPayload private constructor(
             valid(fields.none { it.isHDROnly }, "hdr context")
         }
         captureSharpening?.let {
-            valid(!source.isHDR && source.isRaw && source.processingVersion == 4 && it.isValid(), "capture_sharpening")
+            valid(!source.isHDR && source.isRaw && ProcessingIdentity.supportsRawFrontEndV4(source.processingVersion) && it.isValid(), "capture_sharpening")
         }
         if (values.isEmpty() && localMasks == null && spotHeal == null && captureSharpening == null) {
             throw AdjustmentTransferException(AdjustmentFailure.EMPTY_SCOPE)
         }
-        valid(source.identifier.isNotEmpty() && source.processingVersion in 1..4, "source")
+        valid(source.identifier.isNotEmpty() && ProcessingIdentity.isSupportedVersion(source.processingVersion), "source")
         source.recipe?.let {
-            valid(it.id.isNotEmpty() && it.strength.isFinite() && it.strength in 0.0..2.0 && it.settingsVersion in 2..5, "recipe")
+            valid(it.id.isNotEmpty() && it.strength.isFinite() && it.strength in 0.0..2.0 && it.settingsVersion in 2..6, "recipe")
+            if (it.settingsVersion >= 6) valid(it.overlay != null && it.overlay.id == it.id, "recipe.recipe_overlay")
+            else valid(it.overlay == null, "recipe.recipe_overlay")
             valid(this[AdjustmentField.STRENGTH]?.number?.let { strength -> strength == it.strength } != false, "recipe.strength")
         }
         values.forEach { (field, value) -> valid(validValue(field, value), field.id) }
@@ -123,19 +138,20 @@ data class AdjustmentPayload private constructor(
         val mode = this[AdjustmentField.WHITE_BALANCE_MODE]?.text
         val temperature = this[AdjustmentField.TEMPERATURE]
         val tint = this[AdjustmentField.TINT]
+        val legacyRecipe = source.recipe != null && !source.recipe.stacksBase
         if (mode != null) valid(if (source.isRaw) mode in setOf("camera", "temperature") else mode in setOf("none", "relative"), "white_balance.mode")
         if (!source.isRaw) {
             if (mode == "relative") {
                 valid(temperature != AdjustmentValue.Null && tint != AdjustmentValue.Null, "white_balance values conflict with mode")
             } else {
-                valid(temperature?.number == null && (source.recipe != null || tint?.number == null), "raster.white_balance")
+                valid(temperature?.number == null && (legacyRecipe || tint?.number == null), "raster.white_balance")
             }
             valid(this[AdjustmentField.EXPOSURE_MODE].let { it == null || it == AdjustmentValue.Text("sensor") } &&
                 this[AdjustmentField.RAW_DENOISE].let { it == null || it == AdjustmentValue.Number(0.0) } &&
                 (source.isHDR || this[AdjustmentField.POST_RGB_DENOISE].let { it == null || it == AdjustmentValue.Number(0.0) }), "raster request")
         }
-        if (source.recipe != null) valid(tint != AdjustmentValue.Null, "recipe.white_balance.tint")
-        if (mode == "camera") valid(temperature?.number == null && (source.recipe != null || tint?.number == null), "white_balance values conflict with mode")
+        if (legacyRecipe) valid(tint != AdjustmentValue.Null, "recipe.white_balance.tint")
+        if (mode == "camera") valid(temperature?.number == null && (legacyRecipe || tint?.number == null), "white_balance values conflict with mode")
         if (mode == "temperature") valid(temperature != AdjustmentValue.Null && tint != AdjustmentValue.Null, "white_balance values conflict with mode")
     }
 
@@ -146,7 +162,7 @@ data class AdjustmentPayload private constructor(
     private fun encodeJsonObject(includeCaptureSharpening: Boolean): JSONObject = JSONObject().apply {
         val sourceJSON = JSONObject().put("identifier", source.identifier).put("is_raw", source.isRaw)
             .put("processing_version", source.processingVersion)
-        source.recipe?.let { sourceJSON.put("recipe", JSONObject().put("id", it.id).put("strength", it.strength).put("settings_version", it.settingsVersion)) }
+        source.recipe?.let { sourceJSON.put("recipe", it.toJson()) }
         if (source.isHDR) sourceJSON.put("hdr_processing_version", source.hdrProcessingVersion)
         put("payload_version", payloadVersion).put("scope_version", scopeVersion)
             .put("source", sourceJSON).put("values", JSONObject().also { objectValue ->
@@ -211,8 +227,11 @@ data class AdjustmentPayload private constructor(
             rejectUnknown(source, setOf("identifier", "is_raw", "processing_version", "recipe", "hdr_processing_version"))
             val recipe = source.opt("recipe").takeUnless { it == null || it == JSONObject.NULL }?.let { raw ->
                 val value = objectValue(raw)
-                rejectUnknown(value, setOf("id", "strength", "settings_version"))
-                AdjustmentRecipeContext(text(value.get("id")), number(value.get("strength")), integer(value.get("settings_version")))
+                rejectUnknown(value, setOf("id", "strength", "settings_version", "recipe_overlay"))
+                val overlay = value.opt("recipe_overlay").takeUnless { it == null || it == JSONObject.NULL }?.let {
+                    RecipeOverlay.decode(objectValue(it))
+                }
+                AdjustmentRecipeContext(text(value.get("id")), number(value.get("strength")), integer(value.get("settings_version")), overlay)
             }
             val values = objectValue(root.get("values"))
             skipNativeValidation.set(true)

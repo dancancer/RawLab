@@ -19,7 +19,8 @@ internal enum RFB1CaptureSharpening {
         rawDetail: Bool,
         captureSharpening: CaptureSharpeningSettings?
     ) -> CaptureSharpeningSettings {
-        guard cameraPresent, min(4, max(1, processingVersion ?? 3)) == 4 else {
+        let clampedVersion = min(ProcessingIdentity.maxSupportedVersion, max(1, processingVersion ?? 3))
+        guard cameraPresent, ProcessingIdentity.supportsRawFrontEndV4(clampedVersion) else {
             return .v4LegacyDefault
         }
         return captureSharpening ?? CaptureSharpeningSettings(enabled: rawDetail)

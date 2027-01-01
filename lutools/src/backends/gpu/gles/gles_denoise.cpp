@@ -553,9 +553,7 @@ public:
             throw GpuCapabilityLimitError("GLES C5 EAW buffer exceeds device limit");
         }
         if (!input) return;
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, static_cast<Buffer&>(buffer.underlying()).name);
-        glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0, static_cast<GLsizeiptr>(count * sizeof(float)), input);
-        checked();
+        overwriteSsbo(static_cast<Buffer&>(buffer.underlying()).name, input, count * sizeof(float));
     }
 
     void read(FilterBuffer& buffer, size_t count, float* output) override {

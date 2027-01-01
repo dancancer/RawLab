@@ -20,7 +20,8 @@ void printUsage(const char* programName) {
     std::cout << "Sony to Fuji LUT Tool v" << getVersionString() << "\n\n";
     std::cout << "用法:\n";
     std::cout << "  " << programName << " <输入RAW文件> -o <输出文件> [选项]\n\n";
-    std::cout << "  " << programName << " --recipe <编辑JSON文件> [--print-recipe]\n";
+    std::cout << "  " << programName << " --recipe <编辑JSON文件> [--print-recipe] [--lens-database <path>]\n";
+    std::cout << "      [--ai-denoise <quality|fast> [--ai-strength <0..1>] [--ai-model-dir <dir>] [--ai-cache-dir <dir>]]\n";
     std::cout << "  " << programName << " --capabilities --json\n";
     std::cout << "  --json 输出结构化结果和错误 (与 --recipe 配合)\n";
     std::cout << "  " << programName << " --info <image> --json\n";
@@ -32,7 +33,11 @@ void printUsage(const char* programName) {
     std::cout << "  " << programName << " --import-xmp <file.xmp> [--output-look <out.cube>] [--save-preset] [--name <name>] [--overwrite] [--json]\n";
     std::cout << "  " << programName << " --probe-input-profile <file.dcp> [--input <raw>] [--json]\n";
     std::cout << "  " << programName << " --list-dng-profiles <file.dng> [--json]\n";
-    std::cout << "  --print-recipe 校验并输出补全默认值的配方，不处理图片\n\n";
+    std::cout << "  --print-recipe 校验并输出补全默认值的配方，不处理图片\n";
+    std::cout << "  --ai-denoise <quality|fast>  启用 AI 降噪 (仅支持 SDR RAW; 打开时普通降噪和捕获锐化会让位; 镜头校正请配合 --lens-database)\n";
+    std::cout << "  --ai-strength <0..1>         AI 降噪强度 (默认 1.0，需配合 --ai-denoise)\n";
+    std::cout << "  --ai-model-dir <dir>         AI 模型目录 (未指定时读取环境变量 RAWLAB_AI_MODEL_DIR)\n";
+    std::cout << "  --ai-cache-dir <dir>         AI 推理缓存目录 (默认系统临时目录下的 rawlab-cli-ai-cache)\n\n";
     std::cout << "必需参数:\n";
     std::cout << "  <输入RAW文件>        Sony RAW 文件路径 (.ARW)\n";
     std::cout << "  -o, --output <file>  输出文件路径 (.jpg、.png、渲染型 .dng 或 16-bit .tif/.tiff)\n\n";
@@ -370,6 +375,8 @@ static int runMain(int argc, char* argv[]) {
             arg == "--snapshots-get" || arg == "--snapshots-rename" ||
             arg == "--snapshots-delete" || arg == "--request" ||
             arg == "--takeover" || arg == "--worker" ||
+            arg == "--ai-denoise" || arg == "--ai-strength" ||
+            arg == "--ai-model-dir" || arg == "--ai-cache-dir" ||
             (i == 1 && (arg == "--recipe" || arg == "--lens-database" || arg == "--print-recipe" || arg == "--input")))
             return runAgentCommands(argc, argv);
         if (arg == "-o" || arg == "--output" || arg == "-l" || arg == "--lut" ||

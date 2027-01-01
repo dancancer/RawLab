@@ -187,7 +187,7 @@ internal sealed partial class EditorDocumentController : IDisposable
     internal string? CurrentLookIdentity(LookLibrary? lookLibrary)
     {
         if (settings.Recipe is { } recipe) return "recipe:" + recipe.Id;
-        if (lut != null && MasterRecipe.All.FirstOrDefault(r =>
+        if (lut != null && MasterRecipe.AllIncludingRetired.FirstOrDefault(r =>
                 (r.LutPath != null && StringComparer.OrdinalIgnoreCase.Equals(r.LutPath, lut)) ||
                 (r.LegacyLutPath != null && StringComparer.OrdinalIgnoreCase.Equals(r.LegacyLutPath, lut))) is { } independent)
             return "recipe-lut:" + independent.Id;

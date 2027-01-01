@@ -47,6 +47,16 @@ class AgentContractsV25Tests(unittest.TestCase):
             self.assertEqual(desc["model"]["macos"], entry["model"]["macos"])
             self.assertEqual(desc["model"]["windows"], entry["model"]["windows"])
 
+        wb_spec = next(f for f in source["fields"] if f["field_id"] == "color.white_balance.temperature_kelvin")
+        self.assertEqual(params["color.white_balance.temperature_kelvin"]["display_v5_relative_scale"],
+                         wb_spec["display_v5_relative_scale"])
+        fixture_wb = json.loads((ROOT / "Shared/fixtures/display-v5-wb-scale-v1.json").read_text(encoding="utf-8"))
+        self.assertEqual(params["color.white_balance.temperature_kelvin"]["display_v5_relative_scale"], fixture_wb["scale"])
+        note = params["color.white_balance.temperature_kelvin"].get("display_v5_relative_note", "")
+        self.assertIn("Kelvin", note)
+        self.assertIn("-100..100", note)
+        self.assertIn("1.3", note)
+
     def test_ipc_v1_fixture_contracts(self) -> None:
         ipc = json.loads(IPC_FIXTURE_PATH.read_text(encoding="utf-8"))
         self.assertEqual(ipc["schema_version"], 1)

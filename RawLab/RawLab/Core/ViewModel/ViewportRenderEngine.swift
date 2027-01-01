@@ -476,6 +476,7 @@ final class ViewportRenderEngine {
         neutral.captureSharpening = baselineCaptureSharpening
         neutral.x3fMode = referenceSettings.x3fMode
         neutral.inputProfile = referenceSettings.inputProfile
+        if referenceSettings.exposureMode == .preview { neutral.exposureMode = .preview }
         neutral.lensCorrection = referenceSettings.lensSettings
         return neutral
     }
@@ -503,9 +504,9 @@ final class ViewportRenderEngine {
         rhs.toneControls = rhs.toneSettings
         if sourceKind != .raw {
             lhs.exposureMode = .sensor; rhs.exposureMode = .sensor
-            if lhs.masterRecipeID != nil || lhs.whiteBalanceMode != .camera { lhs.whiteBalanceMode = .camera; lhs.temperature = 6500; lhs.tint = 0 }
+            if lhs.hasLegacyRecipeTint || lhs.whiteBalanceMode != .camera { lhs.whiteBalanceMode = .camera; lhs.temperature = 6500; lhs.tint = 0 }
             rhs.whiteBalanceMode = .camera; rhs.temperature = 6500; rhs.tint = 0
-        } else if lhs.masterRecipeID == nil && lhs.whiteBalanceMode == .camera && rhs.whiteBalanceMode == .camera {
+        } else if !lhs.hasLegacyRecipeTint && lhs.whiteBalanceMode == .camera && rhs.whiteBalanceMode == .camera {
             lhs.temperature = 6500
             rhs.temperature = 6500
             lhs.tint = 0

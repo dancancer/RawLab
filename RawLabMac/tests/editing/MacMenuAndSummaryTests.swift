@@ -163,6 +163,31 @@ struct MacMenuAndSummaryTests {
               MacBatchSettingsSummaryView.summaryParameters(for: hdr, omitTopSummaryFields: true).contains(.exposure),
               "HDR summary retains HDR exposure parameter regardless of omitTopSummaryFields")
 
+        var rasterV5 = Adjustments()
+        rasterV5.processing = .v5
+        rasterV5.whiteBalanceMode = .asShot
+        rasterV5.temperature = DisplayV5RelativeWhiteBalance.kelvinFromSlider(37)
+        rasterV5.tint = 12.4
+        check(MacBatchSettingsSummaryView.displayValue(for: .temperature, settings: rasterV5, isRaw: false, perPhotoAdaptive: true) == "+37" &&
+              MacBatchSettingsSummaryView.displayValue(for: .tint, settings: rasterV5, isRaw: false, perPhotoAdaptive: true) == "+12.4",
+              "Mac batch summary formats v5 ordinary photo WB as -100..100 and 1-decimal tint even in single-source mode")
+        rasterV5.tint = 130
+        check(MacBatchSettingsSummaryView.displayValue(for: .tint, settings: rasterV5, isRaw: false, perPhotoAdaptive: false) == "+100",
+              "Mac batch summary clamps out-of-range v5 ordinary photo tint to +100")
+        var rasterV4 = Adjustments()
+        rasterV4.processing = .v4
+        rasterV4.whiteBalanceMode = .asShot
+        rasterV4.temperature = 7200
+        rasterV4.tint = -12
+        check(MacBatchSettingsSummaryView.displayValue(for: .temperature, settings: rasterV4, isRaw: false, perPhotoAdaptive: true) == "7200 K" &&
+              MacBatchSettingsSummaryView.displayValue(for: .tint, settings: rasterV4, isRaw: false, perPhotoAdaptive: true) == "-12",
+              "Mac batch summary displays actual Kelvin/tint for v4 ordinary photos instead of Per Photo")
+        var rawV5 = Adjustments()
+        rawV5.processing = .v5
+        rawV5.whiteBalanceMode = .asShot
+        check(MacBatchSettingsSummaryView.displayValue(for: .temperature, settings: rawV5, isRaw: true, perPhotoAdaptive: true) == L10n.text("按每张照片"),
+              "Mac batch summary preserves Per Photo adaptive WB for RAW as-shot sources")
+
         var localSource = Adjustments()
         localSource.exposure = 0.5
         localSource.localMaskSettings = LocalMaskStackSettings(layers: [

@@ -45,7 +45,7 @@ public enum CameraInputProfileErrorCode: UInt32, Error, Equatable, Hashable, Sen
         case .unsupportedSource:
             return L10n.text("当前照片不支持相机输入配置（仅支持普通三色 RAW）。")
         case .unsupportedProcessingVersion:
-            return L10n.text("相机输入配置仅支持处理版本 v4。")
+            return L10n.text("相机输入配置仅支持处理版本 v4 及以上。")
         case .nonIdentityDngCalibration:
             return L10n.text("当前 DNG 包含非单位相机校准矩阵，暂不支持相机输入配置。")
         case .dngVersionTooNew:

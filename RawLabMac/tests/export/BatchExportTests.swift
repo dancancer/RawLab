@@ -592,13 +592,33 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
             try Data("mixed".utf8).write(to: destination)
         }
         try check(resolved?.whiteBalanceMode == .asShot && resolved?.temperature == 6500 &&
-                  resolved?.tint == dormant.tint && resolved?.exposureMode == .preview &&
+                  resolved?.tint == 0 && resolved?.recipeOverlay == dormant.recipeOverlay &&
+                  resolved?.recipeOverlay != nil && resolved?.exposureMode == .previewDisplay &&
                   resolved?.rawNoiseReduction == 0 && resolved?.lensSettings == LensCorrectionSettings(),
-                  "raster-source batch cannot apply dormant camera controls to a RAW target")
+                  "raster-source v6 batch cannot apply dormant camera controls to a RAW target and preserves recipeOverlay")
         try check(resolved?.masterRecipeID == dormant.masterRecipeID && resolved?.strength == dormant.strength &&
                   resolved?.exposure == dormant.exposure && resolved?.renderHSLSettings == dormant.renderHSLSettings &&
                   rasterJob.settings == dormant,
                   "mixed batch preserves common style and the immutable source snapshot")
+        var legacyDormant = dormant
+        legacyDormant.masterRecipeSettingsVersion = 5
+        legacyDormant.recipeOverlay = nil
+        var legacyRasterJob = MacBatchExportJob(source: rasterSource, settings: legacyDormant, look: nil, lookName: "LegacyMixed")
+        legacyRasterJob.outputDirectory = output
+        var legacyRawTarget = try MacBatchExportItem(url: inputs[0])
+        legacyRawTarget.selected = true
+        legacyRasterJob.items = [legacyRawTarget]
+        var legacyResolved: Adjustments?
+        let legacyMixedJournal = MacBatchJournal(directory: root.appendingPathComponent("legacy-mixed-journal"))
+        try MacBatchExportRunner.run(job: &legacyRasterJob, journal: legacyMixedJournal, scope: .unfinished,
+                                     shouldCancel: { false }) { _, snapshot, _, destination in
+            legacyResolved = snapshot
+            try Data("legacy-mixed".utf8).write(to: destination)
+        }
+        try check(legacyResolved?.whiteBalanceMode == .asShot && legacyResolved?.temperature == 6500 &&
+                  legacyResolved?.tint == legacyDormant.tint && legacyResolved?.exposureMode == .previewDisplay &&
+                  legacyResolved?.rawNoiseReduction == 0 && legacyResolved?.lensSettings == LensCorrectionSettings(),
+                  "raster-source legacy batch keeps recipe-relative tint while stripping dormant camera controls")
         var independentSettings = dormant
         independentSettings.masterRecipeID = nil
         let independentRasterJob = MacBatchExportJob(source: rasterSource, settings: independentSettings,
@@ -761,8 +781,8 @@ private func journalWriteAmplification(root: URL, inputs: [URL], output: URL) th
             case .job: return 3
             case .frozen: return 1
             case .frozenSettings: return 1
-            case .processing: return ProcessingIdentity.current.version
-            case .masterRecipeSettings: return 5
+            case .processing: return ProcessingIdentity.maxSupportedVersion
+            case .masterRecipeSettings: return 6
             case .hdrProcessing: return maxHDR.processingVersion
             case .hdrRecord: return maxHDR.recordVersion
             case .hdrCameraDevelopment: return HDRCameraDevelopmentSettings().version

@@ -37,7 +37,7 @@ internal object HDRSourceCache {
         info.cameraStamp?.let { expected ->
             require(expected == HDRSourceInfo.CameraStamp(file.length(), file.lastModified())) { "HDR source changed" }
         }
-        val effectiveCs = if (info.isCameraRaw && !info.isProRAW && info.cameraProcessingVersion == 4) {
+        val effectiveCs = if (info.isCameraRaw && !info.isProRAW && com.rawlab.android.settings.ProcessingIdentity.supportsRawFrontEndV4(info.cameraProcessingVersion)) {
             (captureSharpening ?: CaptureSharpeningSettings(enabled = rawDetail)).canonicalZeros()
         } else CaptureSharpeningSettings()
         val path=file.canonicalPath

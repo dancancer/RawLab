@@ -39,6 +39,7 @@ struct MacNeutralReferenceKey: Equatable {
     let captureSharpening: CaptureSharpeningSettings
     let inputProfile: CameraInputProfileSettings?
     let x3fMode: X3fMode
+    let exposureMode: ExposureMode
     let geometry: GeometrySettings
     let lens: LensCorrectionSettings
     let edge: Int?
@@ -51,6 +52,7 @@ struct MacNeutralReferenceKey: Equatable {
         self.source = source; processing = settings.processing; captureSharpening = settings.captureSharpening
         inputProfile = settings.inputProfile
         x3fMode = settings.x3fMode
+        exposureMode = settings.exposureMode
         geometry = settings.geometrySettings; lens = settings.lensSettings; self.edge = edge
         hdrMode=settings.hdr?.mode; hdrVersion=settings.hdr?.processingVersion
         hdrCamera = settings.isHDREditing ? settings.hdr?.neutralGeometrySettings.cameraDevelopmentSettings : nil
@@ -60,6 +62,7 @@ struct MacNeutralReferenceKey: Equatable {
         source == requested.source && processing == requested.processing && captureSharpening == requested.captureSharpening &&
             inputProfile == requested.inputProfile &&
             x3fMode == requested.x3fMode &&
+            exposureMode == requested.exposureMode &&
             geometry == requested.geometry && lens == requested.lens &&
             hdrMode == requested.hdrMode && hdrVersion == requested.hdrVersion && hdrCamera == requested.hdrCamera && proRAWDecodeVersion == requested.proRAWDecodeVersion &&
             (edge == requested.edge || fullResolution)

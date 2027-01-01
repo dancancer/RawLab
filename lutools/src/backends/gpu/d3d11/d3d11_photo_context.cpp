@@ -192,6 +192,11 @@ void D3D11PhotoRenderer::Impl::ensureAtmoShaders() {
     compileShaderEntry(device.Get(), atmoSelfCoeffShader, "RawLab atmo shader", kD3DAtmoShader, "atmoSelfGuidedCoeff");
     compileShaderEntry(device.Get(), atmoSelfVCoeffShader, "RawLab atmo shader", kD3DAtmoShader, "atmoSelfGuidedVCoeff");
     compileShaderEntry(device.Get(), atmoPackClarityShader, "RawLab atmo shader", kD3DAtmoShader, "atmoPackClarityField");
+    compileShaderEntry(device.Get(), atmoTexV5DownsampleShader, "RawLab atmo shader", kD3DAtmoShader, "atmoTexV5Downsample");
+    compileShaderEntry(device.Get(), atmoTexV5BoxHShader, "RawLab atmo shader", kD3DAtmoShader, "atmoTexV5BoxH");
+    compileShaderEntry(device.Get(), atmoTexV5VarPrepVShader, "RawLab atmo shader", kD3DAtmoShader, "atmoTexV5VarPrepV");
+    compileShaderEntry(device.Get(), atmoTexV5FinalHShader, "RawLab atmo shader", kD3DAtmoShader, "atmoTexV5FinalH");
+    compileShaderEntry(device.Get(), atmoTexV5FinalVShader, "RawLab atmo shader", kD3DAtmoShader, "atmoTexV5FinalV");
 }
 
 void D3D11PhotoRenderer::Impl::ensureSpotHealShader() {
@@ -340,7 +345,7 @@ size_t D3D11PhotoRenderer::Impl::workspaceBytes() const noexcept {
         filterProxyCore.bytes + filterProxyTail.bytes + filterGlowCombined.bytes +
         atmoAnalysis.bytes + atmoDark.bytes + atmoLuma.bytes + atmoTmp1.bytes +
         atmoTmp4A.bytes + atmoTmp4B.bytes + atmoHist.bytes + atmoState.bytes +
-        atmoPartials.bytes + dehazeField.bytes + clarityField.bytes +
+        atmoPartials.bytes + dehazeField.bytes + clarityField.bytes + maskClarityField.bytes + texV5Field.bytes +
         chromaLab.bytes + chromaAb.bytes + chromaDelta.bytes + chromaCand.bytes +
         chromaTmp2.bytes + chromaTmp3.bytes + chromaScA.bytes + chromaScB.bytes +
         chromaGuidedA.bytes + chromaGuidedB.bytes + chromaPatchWork.bytes +
@@ -372,8 +377,12 @@ void D3D11PhotoRenderer::Impl::releaseSourceCache() noexcept {
     localMaskBuildDesc = {};
     localMaskBrushPool.clear();
     basicFieldGpuKey = 0;
+    basicQuantilesKey = 0;
+    basicQuantiles = {};
     dehazeGpuKey = 0;
     clarityGpuKey = 0;
+    maskClarityGpuKey = 0;
+    texV5GpuKey = 0;
     if (hadSource) {
         trimDxgi();
     }
@@ -421,8 +430,12 @@ void D3D11PhotoRenderer::Impl::releaseTransientAnalysisAndProxyBuffers() noexcep
     atmoPartials = {};
     dehazeField = {};
     clarityField = {};
+    maskClarityField = {};
+    texV5Field = {};
     dehazeGpuKey = 0;
     clarityGpuKey = 0;
+    maskClarityGpuKey = 0;
+    texV5GpuKey = 0;
     filterProxyA = {};
     filterProxyTmp = {};
     filterProxyCore = {};
@@ -468,6 +481,8 @@ void D3D11PhotoRenderer::Impl::releaseWorkspace() noexcept {
     basicScratchField = {};
     cachedBasicField.reset();
     basicFieldGpuKey = 0;
+    basicQuantilesKey = 0;
+    basicQuantiles = {};
     dcpData = {};
     cachedDcp.reset();
     currentDcpUniforms = {};
@@ -494,10 +509,15 @@ void D3D11PhotoRenderer::Impl::releaseWorkspace() noexcept {
     atmoPartials = {};
     dehazeField = {};
     clarityField = {};
+    maskClarityField = {};
+    texV5Field = {};
     dehazeGpuKey = 0;
     clarityGpuKey = 0;
+    maskClarityGpuKey = 0;
+    texV5GpuKey = 0;
     dehazeParamsCache = {};
     clarityParamsCache = {};
+    maskClarityParamsCache = {};
     chromaLab = {};
     chromaAb = {};
     chromaDelta = {};

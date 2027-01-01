@@ -114,17 +114,18 @@ internal static class AdjustmentTransferValues
             && FilmEmulsionSettings.FromJson(fe).ToNormalizedJsonElement() is { } normFe
             ? normFe
             : Value<object?>(null);
-        Put(F.ExposureMode,context.IsRaw ? new[]{"scene","preview","sensor"}[s.ExposureMode] : "sensor");
+        Put(F.ExposureMode,context.IsRaw ? new[]{"scene","preview","sensor","preview_display"}[s.ExposureMode] : "sensor");
+        var legacyRecipe = s.IsLegacyMasterRecipeActive;
         if (!context.IsRaw) {
-            var rasterRelative = s.MasterRecipeID == null && (s.Values[(int)Parameter.Temperature] != 6500 || s.Values[(int)Parameter.Tint] != 0);
+            var rasterRelative = !legacyRecipe && (s.Values[(int)Parameter.Temperature] != 6500 || s.Values[(int)Parameter.Tint] != 0);
             Put(F.WhiteBalanceMode, rasterRelative ? "relative" : "none");
             Put(F.Temperature, rasterRelative ? s.Values[(int)Parameter.Temperature] : (double?)null);
-            Put(F.Tint, rasterRelative || s.MasterRecipeID != null ? s.Values[(int)Parameter.Tint] : (double?)null);
+            Put(F.Tint, rasterRelative || legacyRecipe ? s.Values[(int)Parameter.Tint] : (double?)null);
         } else {
             var camera = s.CameraWhiteBalance;
             Put(F.WhiteBalanceMode, camera ? "camera" : "temperature");
             Put(F.Temperature, camera ? (double?)null : s.Values[(int)Parameter.Temperature]);
-            Put(F.Tint, s.MasterRecipeID != null || !camera ? s.Values[(int)Parameter.Tint] : (double?)null);
+            Put(F.Tint, legacyRecipe || !camera ? s.Values[(int)Parameter.Tint] : (double?)null);
         }
         var grading = s.ColorGrading ?? new();
         foreach (var field in AdjustmentFields.All) if (field.GradingZone() is {} zone) {
@@ -186,7 +187,7 @@ internal static class AdjustmentTransferValues
         Put(F.LensDefringeGreenHue, actualLens.DefringeGreenHue);
         return result;
     }
-    internal static AdjustmentSnapshot ApplyObjects(AdjustmentPayload p,AdjustmentSnapshot s,AdjustmentTransferContext context)
+    internal static AdjustmentSnapshot ApplyObjects(AdjustmentPayload p,AdjustmentSnapshot s,AdjustmentTransferContext context,bool fullRecipe = false)
     {
         s = s.Normalized();
         double N(F f,double fallback)=>Number(p[f]) ?? fallback;
@@ -232,11 +233,19 @@ internal static class AdjustmentTransferValues
         if (p[F.PointColor] is {} pcElem && PointColorValue(pcElem) is {} pcVal) {
             s = s with { PointColor = pcVal.IsDefault ? null : pcVal };
         }
+        var scaleAnalog = !fullRecipe && p.Source.Recipe is { StacksBase: true };
+        var analogStrength = p.Source.Recipe?.Strength ?? 1.0;
         if (p[F.OpticalDiffusion] is {} odElem) {
-            s = s with { OpticalDiffusion = Null(odElem) ? null : OpticalDiffusionSettings.FromJson(odElem).ToNormalizedJsonElement() };
+            var effectiveOd = !Null(odElem) && scaleAnalog
+                ? Adjustments.ScaleAnalogObject(odElem, isFilmEmulsion: false, analogStrength) ?? odElem
+                : odElem;
+            s = s with { OpticalDiffusion = Null(odElem) ? null : OpticalDiffusionSettings.FromJson(effectiveOd).ToNormalizedJsonElement() };
         }
         if (p[F.FilmEmulsion] is {} feElem) {
-            s = s with { FilmEmulsion = Null(feElem) ? null : FilmEmulsionSettings.FromJson(feElem).ToNormalizedJsonElement() };
+            var effectiveFe = !Null(feElem) && scaleAnalog
+                ? Adjustments.ScaleAnalogObject(feElem, isFilmEmulsion: true, analogStrength) ?? feElem
+                : feElem;
+            s = s with { FilmEmulsion = Null(feElem) ? null : FilmEmulsionSettings.FromJson(effectiveFe).ToNormalizedJsonElement() };
         }
         if (p[F.BwEnabled] != null || p[F.BwMixer] != null) {
             var bw = s.BwMixer ?? new();

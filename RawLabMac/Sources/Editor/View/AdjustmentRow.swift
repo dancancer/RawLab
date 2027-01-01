@@ -212,7 +212,7 @@ struct ParameterRow: View {
             .modifier(ParameterResetGesture(action: reset))
             .accessibilityLabel(accessibilityTitle ?? title)
             .accessibilityIdentifier(controlIdentifier("slider"))
-            .accessibilityValue(precision.text(value) + " " + unit + " · " + L10n.text(value == defaultValue ? "未调整" : "已调整"))
+            .accessibilityValue((precision.text(value, signed: range.lowerBound < 0) + (unit.isEmpty ? "" : " " + unit)) + " · " + L10n.text(value == defaultValue ? "未调整" : "已调整"))
             .accessibilityAction(named: L10n.format("重置%@", title), reset)
             .help(metadata + " " + directionHelp + " " + pointerHelp)
     }
@@ -281,7 +281,7 @@ struct AdjustmentRow: View {
     private var precision: ParameterPrecision {
         switch parameter {
         case .exposure: return .exposure
-        case .temperature: return .temperature
+        case .temperature: return spec.reciprocalScale ? .temperature : .relativeTemperature
         default: return .standard
         }
     }

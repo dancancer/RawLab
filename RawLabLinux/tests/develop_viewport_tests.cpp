@@ -161,7 +161,7 @@ bool exportViaCli(
 
     QJsonObject processing;
     processing[QStringLiteral("family")] = QStringLiteral("rawlab");
-    processing[QStringLiteral("version")] = 4;
+    processing[QStringLiteral("version")] = static_cast<int>(rawlab::kDefaultProcessingVersion);
     processing[QStringLiteral("quality")] = QStringLiteral("standard");
 
     QJsonObject input;
@@ -450,7 +450,7 @@ void DevelopViewportTests::testViewportMatchesCliWithin2Dn() {
     };
 
     const ParityCase cases[] = {
-        {"RAW bayer-demosaic.dng (+0.75 EV, v4)", "bayer-demosaic.dng", false, 0.75},
+        {"RAW bayer-demosaic.dng (+0.75 EV)", "bayer-demosaic.dng", false, 0.75},
         {"Raster golden-raster.png (+0.50 EV)", "golden-raster.png", true, 0.50}
     };
 

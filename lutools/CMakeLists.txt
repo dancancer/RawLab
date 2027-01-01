@@ -123,6 +123,7 @@ set(CORE_SOURCES
     src/codecs/raw/capture_sharpening.cpp
     src/codecs/raw/capture_sharpening_psf.cpp
     src/codecs/raw/dual_demosaic_weight.cpp
+    src/codecs/raw/dng_gain_map.cpp
     src/backends/cpu_hwy/eaw_hwy.cpp
     src/backends/cpu_hwy/simd_hwy.cpp
     src/domain/effects/photo_effects.cpp
@@ -139,9 +140,13 @@ set(CORE_SOURCES
     src/domain/color/photo_color.cpp
     src/domain/tone/photo_tone_controls.cpp
     src/domain/tone/photo_basic_controls_v3.cpp
+    src/domain/tone/photo_display_v5_exposure.cpp
     src/domain/tone/photo_auto_adjust.cpp
     src/domain/recipe/processing_migration.cpp
     src/domain/effects/photo_atmosphere.cpp
+    src/domain/effects/photo_dehaze_v5.cpp
+    src/domain/effects/photo_clarity_v5.cpp
+    src/domain/effects/photo_texture_v5.cpp
     src/domain/color/photo_color_grading.cpp
     src/domain/color/photo_calibration.cpp
     src/domain/color/photo_point_color.cpp
@@ -153,6 +158,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/analog_registry.cpp
     src/pipeline/sdr/analog_loader.cpp
     src/domain/effects/photo_local_masks.cpp
+    src/domain/effects/photo_local_masks_models.cpp
     src/domain/effects/photo_local_masks_brush_cache.cpp
     src/backends/gpu/common/local_masks/gpu_brush_prefix_pool.cpp
     src/domain/effects/raster_mask_codec.cpp
@@ -179,6 +185,7 @@ set(CORE_SOURCES
     src/domain/recipe/edit_recipe_json.cpp
     src/domain/recipe/edit_recipe_params_convert.cpp
     src/domain/recipe/edit_recipe_validate.cpp
+    src/domain/recipe/master_recipe_overlay.cpp
     src/domain/recipe/params_binary_tlv.cpp
     src/domain/store/edit_store_android_props.cpp
     src/domain/store/edit_store_sqlite_raii.cpp
@@ -213,6 +220,7 @@ set(CORE_SOURCES
     src/pipeline/sdr/pipeline_helpers.cpp
     src/pipeline/sdr/pipeline_state.cpp
     src/pipeline/sdr/pipeline_query.cpp
+    src/pipeline/sdr/recipe/pipeline_recipe_wb.cpp
     src/pipeline/sdr/pipeline_raw.cpp
     src/pipeline/sdr/pipeline_capture_sharpening_mask.cpp
     src/pipeline/sdr/pipeline_roi.cpp
@@ -352,13 +360,32 @@ if(SONY2FUJI_ENABLE_GPU)
                 "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_metal_libraries.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tools/dump_metal_shaders.cpp"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/photo_metal_shaders.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_tone_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_tone_curve_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_color_grading_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_log_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/gpu_brush_prefix_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_spatial_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_dehaze_v5_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_clarity_v5_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_texture_v5_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/local_masks/photo_resize_v5_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_spot_heal_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_local_masks_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_film_optics_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_color_science_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/photo_gamut_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/common/dcp_look_shader.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/tone/photo_tone_math.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/tone/photo_tone_curve_math.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/tone/photo_basic_controls_v3.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/tone/photo_tone_controls.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/effects/photo_local_masks.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/effects/photo_dehaze_v5.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/effects/photo_clarity_v5.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/effects/photo_texture_v5.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/color/photo_log_math.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/domain/color/photo_gamut.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_denoise_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_eaw_shader.h"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/backends/gpu/metal/metal_dcp_shader.h"
@@ -575,7 +602,7 @@ if(BUILD_CLI)
     add_executable(rawlab_lut_probe tools/lut_contract_probe.cpp)
     target_include_directories(rawlab_lut_probe PRIVATE third_party)
     target_link_libraries(rawlab_lut_probe sony2fuji_core)
-    add_executable(sony2fuji_cli src/cli/main.cpp src/cli/agent_commands.cpp src/cli/agent_commands_auto.cpp src/cli/agent_commands_hdr.cpp src/cli/agent_commands_inspect.cpp src/cli/agent_commands_ops.cpp src/cli/bsh_cli_report.cpp src/cli/raw_info.cpp)
+    add_executable(sony2fuji_cli src/cli/main.cpp src/cli/agent_commands.cpp src/cli/agent_commands_ai.cpp src/cli/agent_commands_auto.cpp src/cli/agent_commands_hdr.cpp src/cli/agent_commands_inspect.cpp src/cli/agent_commands_ops.cpp src/cli/bsh_cli_report.cpp src/cli/raw_info.cpp)
     if(SONY2FUJI_ENABLE_DNGSDK)
         target_compile_definitions(sony2fuji_cli PRIVATE SONY2FUJI_ENABLE_DNGSDK)
     endif()

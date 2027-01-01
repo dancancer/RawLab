@@ -143,11 +143,27 @@ enum class Rfb1Tag : uint16_t {
     SpotHeal = 0x0A01u
 };
 
+// 没有编辑记录的照片使用的处理版本。
+inline constexpr uint32_t kDefaultProcessingVersion = static_cast<uint32_t>(SONY2FUJI_PROCESSING_BASIC_V5);
+// 已有编辑记录却没写版本号时的固定取值；不能跟着新照片默认值变，否则老照片会变样。
+inline constexpr uint32_t kUnversionedRecordProcessingVersion = static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4);
+inline constexpr uint32_t kMaxProcessingVersion = static_cast<uint32_t>(SONY2FUJI_PROCESSING_BASIC_V5);
+
+inline constexpr bool isSupportedProcessingVersion(uint32_t version) noexcept {
+    return version >= static_cast<uint32_t>(SONY2FUJI_PROCESSING_LEGACY) &&
+           version <= kMaxProcessingVersion;
+}
+
+inline constexpr bool supportsRawFrontEndV4(uint32_t version) noexcept {
+    return version >= static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4) &&
+           version <= kMaxProcessingVersion;
+}
+
 struct SdrDevelopParams {
     uint32_t schemaVersion = 7u;
-    uint32_t processingVersion = static_cast<uint32_t>(SONY2FUJI_PROCESSING_FRONTEND_V4);
+    uint32_t processingVersion = kDefaultProcessingVersion;
     uint32_t x3fMode = static_cast<uint32_t>(SONY2FUJI_X3F_LEGACY);
-    uint32_t exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW);
+    uint32_t exposureMode = static_cast<uint32_t>(SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY);
     bool rawDetail = true;
     CaptureSharpeningSettings captureSharpening{};
     bool rasterInput = false;

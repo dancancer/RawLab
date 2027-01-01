@@ -182,7 +182,7 @@ final class RenderEngine {
                 try? FileManager.default.removeItem(at: cleanupStaging)
             }
         }
-        let hasAnalog = plan.settings.opticalDiffusionSettings.enabled || plan.settings.filmEmulsionSettings.enabled
+        let hasAnalog = plan.settings.renderOpticalDiffusionSettings.enabled || plan.settings.renderFilmEmulsionSettings.enabled
         let useBinaryChannel = interactive && output == nil && !hasAnalog
         let binarySnapshot: RFB1Snapshot? = useBinaryChannel
             ? try encodeSessionSnapshot(plan.settings, isRaster: Self.isRasterInput(url), lut: lut,

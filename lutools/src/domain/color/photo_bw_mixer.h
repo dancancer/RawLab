@@ -3,6 +3,8 @@
 #include "sony2fuji/common.h"
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 
 namespace sony2fuji {
 
@@ -18,6 +20,16 @@ struct BwMixerOptions {
 
     bool operator==(const BwMixerOptions& other) const {
         return enabled == other.enabled && weights == other.weights;
+    }
+
+    uint64_t hash() const noexcept {
+        uint64_t h = enabled ? 14695981039346656037ull : 1099511628211ull;
+        if (!enabled) return h;
+        for (float w : weights) {
+            uint32_t b = 0; std::memcpy(&b, &w, sizeof(b));
+            h = (h ^ b) * 1099511628211ull;
+        }
+        return h;
     }
 };
 

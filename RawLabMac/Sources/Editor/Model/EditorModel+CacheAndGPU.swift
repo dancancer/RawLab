@@ -119,7 +119,7 @@ extension EditorModel {
         let effectiveNeutral = work.effectiveNeutralSettings
         let captureSharpeningDiffers = !work.source.raster
             && !RenderEngine.isX3fInput(work.file)
-            && work.settings.processing == .v4
+            && work.settings.processing.supportsRawFrontEndV4
             && work.settings.captureSharpening != effectiveNeutral.captureSharpening
         let rawCacheDiffersFromNeutral = !work.settings.usesAsShotWhiteBalance
             || work.settings.exposureMode != effectiveNeutral.exposureMode

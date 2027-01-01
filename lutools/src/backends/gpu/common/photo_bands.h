@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sony2fuji/common.h"
+#include "base/area_resample.h"
 #include "backends/gpu/common/photo_gpu.h"
 #include <algorithm>
 #include <stdexcept>
@@ -35,10 +36,11 @@ struct PhotoBand {
 class PhotoBands {
 public:
     PhotoBands(uint32_t sourceWidth, uint32_t sourceHeight, uint32_t width, uint32_t height,
-               size_t byteLimit, size_t dispatchLimit)
+               size_t byteLimit, size_t dispatchLimit, bool areaDownscale = false)
         : sourceHeight_(sourceHeight), height_(height), limit_(byteLimit),
           sourceRowBytes_(size_t(sourceWidth) * sizeof(RGB)),
-          scale_(height == 1 ? 0.f : float(sourceHeight - 1) / float(height - 1)) {
+          scale_(height == 1 ? 0.f : float(sourceHeight - 1) / float(height - 1)),
+          areaDownscale_(areaDownscale && sourceHeight > height) {
         const size_t outputRowBytes = size_t(width) * sizeof(RGB);
         if (!sourceWidth || !sourceHeight || !width || !height ||
             sourceRowBytes_ > limit_ / 2 || outputRowBytes > limit_ || width > dispatchLimit)
@@ -51,9 +53,13 @@ public:
         const uint32_t padBefore = 1u + halo;
         const uint32_t padAfter = 2u + halo;
         const uint32_t scaledStart = uint32_t(float(row) * scale_);
-        const uint32_t first = scaledStart > padBefore ? scaledStart - padBefore : 0u;
+        const uint32_t first = areaDownscale_
+            ? areaResizeSourceRowRange(row, 1u, sourceHeight_, height_, halo).first
+            : (scaledStart > padBefore ? scaledStart - padBefore : 0u);
         auto lastRow = [&](uint32_t n) {
-            return std::min(sourceHeight_ - 1, uint32_t(float(row + n - 1) * scale_) + padAfter);
+            return areaDownscale_
+                ? areaResizeSourceRowRange(row, n, sourceHeight_, height_, halo).second
+                : std::min(sourceHeight_ - 1, uint32_t(float(row + n - 1) * scale_) + padAfter);
         };
         while (rows > 1 && size_t(lastRow(rows) - first + 1) * sourceRowBytes_ > limit_) rows = (rows + 1) / 2;
         const auto last = lastRow(rows);
@@ -66,6 +72,7 @@ private:
     uint32_t sourceHeight_, height_, maxRows_;
     size_t limit_, sourceRowBytes_;
     float scale_;
+    bool areaDownscale_ = false;
 };
 
 }

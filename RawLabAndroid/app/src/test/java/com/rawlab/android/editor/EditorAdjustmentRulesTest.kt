@@ -1,5 +1,6 @@
 package com.rawlab.android.editor
 
+import com.rawlab.android.settings.asNewRaw
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.settings.*
@@ -93,18 +94,18 @@ class EditorAdjustmentRulesTest {
 
     @Test fun rawCameraWhiteBalanceMetadataDoesNotEnableResetScopes() {
         val ctx = context(shot = AsShotWhiteBalance(5200f, 8f))
-        val source = EditSettings()
+        val source = EditSettings().asNewRaw()
         for (scope in listOf(EditorResetScope.Tool(8), EditorResetScope.Tool(9),
             EditorResetScope.Group(EditorAdjustmentGroup.COLOR), EditorResetScope.All)) {
             assertFalse(scope.toString(), rules.isModified(scope, source, ctx))
             assertTrue(scope.toString(), rules.prepareReset(scope, source, ctx) is EditorResetResult.NoChange)
         }
-        assertEquals(EditSettings(), source)
+        assertEquals(EditSettings().asNewRaw(), source)
     }
 
     @Test fun rawCustomWhiteBalanceModeAndStoredRecipeTintRemainModified() {
         val ctx = context(shot = AsShotWhiteBalance(5200f, 8f))
-        val source = EditSettings(customWb = true, temperature = 5200f, tint = 8f)
+        val source = EditSettings(customWb = true, temperature = 5200f, tint = 8f).asNewRaw()
         for (scope in listOf(EditorResetScope.Tool(8), EditorResetScope.Tool(9),
             EditorResetScope.Group(EditorAdjustmentGroup.COLOR), EditorResetScope.All)) {
             assertTrue(scope.toString(), rules.isModified(scope, source, ctx))
@@ -149,18 +150,18 @@ class EditorAdjustmentRulesTest {
         assertEquals(wb, candidate(EditorResetScope.Tool(8), source, ctx))
         assertEquals(wb, candidate(EditorResetScope.Tool(9), source, ctx))
         assertEquals(wb.copy(saturation = 1f), candidate(EditorResetScope.Group(EditorAdjustmentGroup.COLOR), source, ctx))
-        assertEquals(EditSettings(temperature = 5200f, tint = 8f), candidate(EditorResetScope.All, source, ctx))
+        assertEquals(EditSettings(temperature = 5200f, tint = 8f).asNewRaw(), candidate(EditorResetScope.All, source, ctx))
         assertFalse(rules.isModified(EditorResetScope.Tool(8), wb, ctx))
         val recipe = source.copy(recipeID = recipeId, strength = 0f)
         assertEquals(recipe.copy(customWb = false, temperature = 5200f, tint = 0f), candidate(EditorResetScope.Tool(8), recipe, ctx))
-        assertEquals(EditSettings(temperature = 5200f, tint = 8f), candidate(EditorResetScope.All, recipe, ctx))
+        assertEquals(EditSettings(temperature = 5200f, tint = 8f).asNewRaw(), candidate(EditorResetScope.All, recipe, ctx))
     }
 
     @Test fun missingAsShotPreservesResolvedDefaultsAndDoesNotBlockUnrelatedScopes() {
         val ctx = context().copy(defaults = EditSettings(temperature = 5300f, tint = -6f, exposureMode = 0))
         val source = EditSettings(customWb = true, temperature = 4200f, tint = 18f, exposure = .5f)
         assertEquals(source.copy(customWb = false, temperature = 5300f, tint = -6f), candidate(EditorResetScope.Tool(8), source, ctx))
-        assertEquals(ctx.defaults, candidate(EditorResetScope.All, source, ctx))
+        assertEquals(ctx.defaults.asNewRaw(), candidate(EditorResetScope.All, source, ctx))
         assertEquals(source.copy(exposure = 0f, exposureMode = 0), candidate(EditorResetScope.Tool(2), source, ctx))
         val invalid = ctx.copy(asShot = AsShotWhiteBalance(Float.NaN, 8f))
         assertTrue(rules.prepareReset(EditorResetScope.Tool(8), source, invalid) is EditorResetResult.Blocked)
@@ -190,9 +191,9 @@ class EditorAdjustmentRulesTest {
             geometry = GeometrySettings(flipHorizontal = true))
         assertTrue(rules.isModified(EditorResetScope.Group(EditorAdjustmentGroup.EFFECTS), source, context()))
         assertEquals(source.copy(effects = PhotoEffectsSettings()), candidate(EditorResetScope.Group(EditorAdjustmentGroup.EFFECTS), source))
-        assertEquals(source.copy(denoise = DenoiseSettings(), sharpening = 0f, displayChromaDenoise = 0), candidate(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), source))
+        assertEquals(source.copy(sharpening = 0f, displayChromaDenoise = 0).asNewRaw(), candidate(EditorResetScope.Group(EditorAdjustmentGroup.DETAIL), source))
         assertEquals(source.copy(lens = LensSettings(), geometry = GeometrySettings()), candidate(EditorResetScope.Group(EditorAdjustmentGroup.GEOMETRY), source))
-        assertEquals(EditSettings(), candidate(EditorResetScope.All, source))
+        assertEquals(EditSettings().asNewRaw(), candidate(EditorResetScope.All, source))
     }
 
     @Test fun channelResetPreservesFractionalHslAndOtherFields() {
@@ -273,14 +274,14 @@ class EditorAdjustmentRulesTest {
         assertTrue(rules.prepareReset(EditorResetScope.Tool(15), source, context()) is EditorResetResult.Blocked)
         assertTrue(rules.prepareReset(EditorResetScope.Tool(2), source.copy(recipeID = "missing"), context()) is EditorResetResult.Blocked)
         assertEquals(source.copy(exposure = 0f), candidate(EditorResetScope.Group(EditorAdjustmentGroup.LIGHT), source))
-        assertEquals(EditSettings(), candidate(EditorResetScope.All, EditSettings(film = "imported")))
+        assertEquals(EditSettings().asNewRaw(), candidate(EditorResetScope.All, EditSettings(film = "imported")))
     }
 
     @Test fun defaultsAreRecipeAwareAndPreparationLeavesTheSourceUnchanged() {
         val ctx = context(shot = AsShotWhiteBalance(5100f, 8f)).copy(defaults = EditSettings(temperature = 5100f, tint = 8f))
         val source = EditSettings(recipeID = recipeId, temperature = 5100f)
         assertFalse(rules.isModified(EditorResetScope.Tool(8), source, ctx))
-        assertEquals(ctx.defaults, candidate(EditorResetScope.All, source, ctx))
+        assertEquals(ctx.defaults.asNewRaw(), candidate(EditorResetScope.All, source, ctx))
         val prepared = rules.prepareReset(EditorResetScope.Tool(15), source, ctx) as EditorResetResult.Ready
         assertEquals(EditSettings(recipeID = recipeId, temperature = 5100f), source)
         assertNull(prepared.candidate.recipeID)
@@ -326,7 +327,7 @@ class EditorAdjustmentRulesTest {
         val old = SettingsCodec.decode("neutral|1.0|0.5|0.0|0.0|0.0|0.0|0.0|false|6500.0|0.0|0.0")
         assertEquals(0, old.exposureMode)
         val result = candidate(EditorResetScope.Tool(2), old)
-        assertEquals(1, result.exposureMode)
+        assertEquals(3, result.exposureMode)
         val source = EditSettings(recipeID = recipeId, strength = .5f, hsl = HslSettings(List(24) { .5f }))
         val independent = candidate(EditorResetScope.Tool(15), source)
         assertEquals(.25f, independent.hsl.value(2, 7))

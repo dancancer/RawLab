@@ -23,7 +23,7 @@ internal sealed partial class RenderEngine : IDisposable
     private Native.CancellationCallback? cancellationCallback;
     private readonly StatisticsAnalyzer statisticsAnalyzer;
     private sealed record Stamp(string Path,long Length,long Time,long Created=0);
-    private sealed record PreviewKey(string? EditState,HDRSettings? HDR,int? ProRAWDecodeVersion,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,string? SourceFingerprint,bool EffectiveRawDetail = true,CaptureSharpeningSettings? EffectiveCaptureSharpening = null,CaptureSharpeningSettings? NeutralCaptureSharpening = null);
+    private sealed record PreviewKey(string? EditState,HDRSettings? HDR,int? ProRAWDecodeVersion,int Mode,OriginalIdentity Raw,OriginalIdentity? Lut,string? SourceFingerprint,bool EffectiveRawDetail = true,CaptureSharpeningSettings? EffectiveCaptureSharpening = null,CaptureSharpeningSettings? NeutralCaptureSharpening = null,DenoiseSettings? NeutralWaveletDenoise = null);
     private sealed record GeometrySizeKey(OriginalIdentity Raw,ProcessingIdentity Processing,GeometrySettings Geometry,LensSettings Lens,X3fMode X3fMode,int? ProRAWDecodeVersion,int Edge);
     private readonly string lensDatabase;
     private readonly AppPaths appPaths;
@@ -394,7 +394,7 @@ internal sealed partial class RenderEngine : IDisposable
     {
         degraded = false;
         if (PhotoInput.IsRaster(path) || PhotoInput.IsX3f(path) || settings.IsHDREditing ||
-            settings.Processing.Version != 4 || settings.InputProfile is not { IsValid: true } ip)
+            !settings.Processing.SupportsRawFrontEndV4 || settings.InputProfile is not { IsValid: true } ip)
         {
             return (null, false);
         }
@@ -572,6 +572,8 @@ internal sealed partial class RenderEngine : IDisposable
     {
         if (LibraryEntry.IsRaster(path)) return new(PrepareInputSettings(path, settings), null);
         if (settings.MasterRecipeID == null) return new(settings, null);
+        if (settings.IsOverlayRecipeActive && !settings.CameraWhiteBalance)
+            return new(settings, null);
         var req = new Native.RecipeWbRequest
         {
             Version = 1,
@@ -582,9 +584,9 @@ internal sealed partial class RenderEngine : IDisposable
             ExposureMode = settings.ExposureMode,
             RecipeActive = 1,
             RecipeStrength = (float)settings[Parameter.Strength],
-            CustomWb = settings.CameraWhiteBalance ? 0 : 1,
-            Temperature = (float)settings[Parameter.Temperature],
-            Tint = (float)settings[Parameter.Tint],
+            CustomWb = settings.IsOverlayRecipeActive ? 0 : (settings.CameraWhiteBalance ? 0 : 1),
+            Temperature = settings.IsOverlayRecipeActive ? 6500f : (float)settings[Parameter.Temperature],
+            Tint = settings.IsOverlayRecipeActive ? (float)settings.RecipeOverlay!.Tint : (float)settings[Parameter.Tint],
         };
         var status = Native.sony2fuji_session_resolve_recipe_wb(session, ref req, out var res);
         if (status == 2) throw new InvalidOperationException(Loc.Text("此 RAW 无法解析拍摄白平衡，不能应用配方色调。"));

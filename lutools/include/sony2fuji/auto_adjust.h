@@ -66,6 +66,9 @@ struct AutoAdjustReport {
     float darkShare = 0.0f;
     float brightShare = 0.0f;
     float nearWhiteShare = 0.0f;
+
+    // 界面方向的对比度增量，0 为不变；配方里的 tone.contrast 存 1 加这个值。目前只有第 5 版 RAW 会给。
+    float contrast = 0.0f;
 };
 
 // 以拍摄时白平衡和请求中的曝光基准测光，不渲染、不改变会话里的编辑。

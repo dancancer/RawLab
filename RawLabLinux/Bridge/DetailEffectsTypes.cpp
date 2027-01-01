@@ -1,4 +1,5 @@
 #include "DetailEffectsTypes.h"
+#include "Generated/AdjustmentFieldSpec.g.h"
 
 #include <QDir>
 #include <QFile>
@@ -405,6 +406,36 @@ bool SharpenV2State::operator==(const SharpenV2State& other) const noexcept {
            floatBitsEq(a.masking, b.masking);
 }
 
+bool WaveletDenoiseState::waveletAvailable() noexcept {
+    return sony2fuji_wavelet_denoise_available() != 0;
+}
+
+WaveletDenoiseState WaveletDenoiseState::newRawDefault(std::optional<bool> available) noexcept {
+    if (!available.value_or(waveletAvailable())) {
+        return legacyDefault();
+    }
+    WaveletDenoiseState out{};
+    out.enabled = rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultEnabled;
+    out.luma = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultLuma);
+    out.chroma = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultChroma);
+    out.coarse = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultCoarse);
+    return out.normalized();
+}
+
+WaveletDenoiseState WaveletDenoiseState::baseline(
+    uint32_t processingVersion,
+    bool isRaster,
+    bool isX3f,
+    bool isHdr,
+    std::optional<bool> available
+) noexcept {
+    if (processingVersion < static_cast<uint32_t>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultMinProcessingVersion) ||
+        isRaster || isX3f || isHdr) {
+        return legacyDefault();
+    }
+    return newRawDefault(available);
+}
+
 WaveletDenoiseState WaveletDenoiseState::normalized() const noexcept {
     WaveletDenoiseState out{};
     out.enabled = enabled;
@@ -422,6 +453,13 @@ bool WaveletDenoiseState::isDefault() const noexcept {
            std::abs(n.coarse - 50.0f) <= 1e-5f;
 }
 
+bool WaveletDenoiseState::isLightPreset() const noexcept {
+    const WaveletDenoiseState n = normalized();
+    return std::abs(n.luma - static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultLuma)) <= 1e-4f &&
+           std::abs(n.chroma - static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultChroma)) <= 1e-4f &&
+           std::abs(n.coarse - static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultCoarse)) <= 1e-4f;
+}
+
 QString WaveletDenoiseState::presetName() const {
     const WaveletDenoiseState n = normalized();
     if (std::abs(n.luma) <= 1e-4f && std::abs(n.chroma - 46.0f) <= 1e-4f && std::abs(n.coarse - 50.0f) <= 1e-4f) {
@@ -433,8 +471,17 @@ QString WaveletDenoiseState::presetName() const {
     return QStringLiteral("custom");
 }
 
+QString WaveletDenoiseState::displayPresetName() const {
+    return isLightPreset() ? QStringLiteral("light") : presetName();
+}
+
 void WaveletDenoiseState::applyPreset(const QString& preset) {
-    if (preset == QStringLiteral("detail")) {
+    if (preset == QStringLiteral("light")) {
+        enabled = true;
+        luma = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultLuma);
+        chroma = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultChroma);
+        coarse = static_cast<float>(rawlab::generated::SubFields::WaveletDenoise::kNewRawDefaultCoarse);
+    } else if (preset == QStringLiteral("detail")) {
         enabled = true;
         luma = 0.0f;
         chroma = 46.0f;

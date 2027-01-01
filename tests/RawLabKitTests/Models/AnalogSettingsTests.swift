@@ -8,6 +8,7 @@ final class AnalogSettingsTests: XCTestCase {
         XCTAssertTrue(settings.isDefault)
         XCTAssertTrue(settings.isAnalogDefault)
         XCTAssertFalse(settings.isAnalogActive)
+        settings.exposureMode = .preview
 
         let defaultJSON = try settings.sdrSessionStateJSON(isRaster: false)
         let defaultObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(defaultJSON.utf8)) as? [String: Any])
@@ -149,7 +150,7 @@ final class AnalogSettingsTests: XCTestCase {
             ])
         ])
         let ctx = AdjustmentTransferContext(identifier: "target.ARW", isRaw: true)
-        let applied = try MacAdjustmentTransfer.prepare(payload: transferPayload, target: PhotoEditState(settings: Adjustments()), context: ctx)
+        let applied = try MacAdjustmentTransfer.prepare(payload: transferPayload, target: PhotoEditState(settings: .newRaw), context: ctx)
         XCTAssertEqual(applied.settings.filmEmulsion?.stock, "Portra 400")
         XCTAssertEqual(applied.settings.filmEmulsion?.grain.enabled, false)
 

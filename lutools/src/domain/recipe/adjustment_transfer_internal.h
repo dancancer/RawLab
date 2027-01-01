@@ -177,6 +177,10 @@ inline bool isRefinementObject(const std::string& id) {
            id == "color.grading.midtones" || id == "color.grading.highlights";
 }
 
+inline bool isBaseOverlayScalar(const std::string& id) {
+    return id == "light.exposure" || id == "light.highlights" || id == "light.shadows";
+}
+
 inline bool isPrimaryRecipeScaledScalar(const std::string& id) {
     return id == "light.exposure" || id == "light.contrast" ||
            id == "light.highlights" || id == "light.shadows" ||
@@ -184,9 +188,60 @@ inline bool isPrimaryRecipeScaledScalar(const std::string& id) {
 }
 
 inline bool isRecipeScaledScalar(const std::string& id, int recipeSettingsVersion) {
+    if (recipeSettingsVersion >= 6 && isBaseOverlayScalar(id)) return false;
     return isPrimaryRecipeScaledScalar(id) ||
            (recipeSettingsVersion >= 4 && isRefinementScalar(id)) ||
            (recipeSettingsVersion >= 5 && isV5RefinementScalar(id));
+}
+
+inline RecipeContext parseRecipeContextFromJson(const Json& rcJson) {
+    RecipeContext rc;
+    rc.id = rcJson.at("id").get<std::string>();
+    rc.strength = rcJson.at("strength").get<double>();
+    rc.settingsVersion = static_cast<int>(rcJson.at("settings_version").get<int64_t>());
+    if (rcJson.contains("recipe_overlay") && !rcJson.at("recipe_overlay").is_null()) {
+        rc.overlay = parseRecipeOverlayStoreJson(rcJson.at("recipe_overlay"), "recipe.recipe_overlay", false);
+    }
+    return rc;
+}
+
+inline Json serializeRecipeContextToJson(const RecipeContext& rc) {
+    Json out = {
+        {"id", rc.id},
+        {"strength", rc.strength},
+        {"settings_version", rc.settingsVersion},
+    };
+    if (rc.overlay.has_value()) {
+        out["recipe_overlay"] = recipeOverlayToCanonicalJson(*rc.overlay);
+    }
+    return out;
+}
+
+inline Json scaleAnalogObject(const std::string& fieldId, const Json& val, double strength) {
+    if (!val.is_object() || !val.value("enabled", false) || strength == 1.0) return val;
+    Json out = val;
+    if (strength == 0.0) {
+        out["enabled"] = false;
+        if (fieldId == "looks.optical_diffusion" && out.contains("intensity")) out["intensity"] = 0.0;
+        if (fieldId == "looks.film_emulsion" && out.contains("strength")) out["strength"] = 0.0;
+        return out;
+    }
+    if (fieldId == "looks.optical_diffusion" && out.contains("intensity") && out.at("intensity").is_number()) {
+        out["intensity"] = clampRange(out.at("intensity").get<double>() * strength, 0.0, 3.0);
+    } else if (fieldId == "looks.film_emulsion" && out.contains("strength") && out.at("strength").is_number()) {
+        out["strength"] = clampRange(out.at("strength").get<double>() * strength, 0.0, 1.0);
+    }
+    return out;
+}
+
+inline void resetLegacyWbOnV6Switch(Json& state, bool targetIsRaw) {
+    if (targetIsRaw && state.value("color.white_balance.mode", "") == "temperature") {
+        state["color.white_balance.tint"] = 0.0;
+    } else {
+        state["color.white_balance.mode"] = targetIsRaw ? "camera" : "none";
+        state["color.white_balance.temperature_kelvin"] = nullptr;
+        state["color.white_balance.tint"] = nullptr;
+    }
 }
 
 inline double fieldIdentity(const std::string& id) {
@@ -285,7 +340,24 @@ inline std::optional<double> masterRecipeTintDelta(const std::string& recipeId, 
         {"ivan_ivanchenko_twilight", 3.0},
         {"jungraphy_neon", 6.0},
     }};
-    const auto& table = (settingsVersion >= 5) ? kCatalogV5 : kCatalogV4;
+    static constexpr std::array<std::pair<const char*, double>, 14> kCatalogV6 = {{
+        {"hamada_daylight_v2", 3.0},
+        {"takashi_yasui_zen", 0.0},
+        {"takahiro_sakai_blue", 1.0},
+        {"withluke_epic", 0.0},
+        {"daniel_casson_autumn", 0.0},
+        {"billy_dinh_cinema", 0.0},
+        {"rkrkrk_cyberpunk", -1.0},
+        {"samalive_vintage", 2.0},
+        {"iwona_fairy_tale", 2.0},
+        {"cinestill_800t", 0.0},
+        {"wilson_lee_golden", 1.0},
+        {"luizclas_portrait", 2.0},
+        {"ivan_ivanchenko_twilight", 1.0},
+        {"jungraphy_neon", -1.0},
+    }};
+    const auto& table = (settingsVersion >= 6) ? kCatalogV6
+        : ((settingsVersion >= 5) ? kCatalogV5 : kCatalogV4);
     for (const auto& entry : table) {
         if (recipeId == entry.first) return entry.second;
     }
@@ -403,7 +475,7 @@ inline Json defaultSdrNeutralValues(bool targetIsRaw) {
     v["looks.optical_diffusion"] = nullptr;
     v["looks.film_emulsion"] = nullptr;
     v["light.exposure"] = 0.0;
-    v["light.exposure_mode"] = targetIsRaw ? "preview" : "sensor";
+    v["light.exposure_mode"] = targetIsRaw ? "preview_display" : "sensor";
     v["light.contrast"] = 1.0;
     v["light.highlights"] = 0.0;
     v["light.shadows"] = 0.0;
@@ -549,6 +621,7 @@ inline constexpr std::array<const char*, 3> kCurveChannels = {"red", "green", "b
 
 inline double sourceEffectiveScalar(double value, const std::string& id, const std::optional<RecipeContext>& recipe) {
     if (!recipe.has_value()) return value;
+    if (recipe->stacksBase() && isBaseOverlayScalar(id)) return value;
     const double scale = recipe->strength;
     if (isHslField(id)) {
         const double hslScale = recipe->settingsVersion >= 3 ? scale : 1.0;
@@ -645,13 +718,20 @@ inline double assignEffectiveScalar(double effectiveVal, const std::string& id, 
 }
 
 inline bool hasFullRecipeDependencies(const TransferPayload& parsed, int ver) {
-    static const std::unordered_set<std::string> kBaseDeps = {
-        "looks.reference", "looks.strength", "light.exposure", "light.contrast",
-        "light.highlights", "light.shadows", "color.saturation",
-        "color.white_balance.mode", "color.white_balance.temperature_kelvin", "color.white_balance.tint"
-    };
-    for (const auto& dep : kBaseDeps) {
-        if (!parsed.values.contains(dep)) return false;
+    if (ver >= 6) {
+        if (!parsed.source.recipe.has_value() || !parsed.source.recipe->stacksBase()) return false;
+        for (const char* dep : {"looks.reference", "looks.strength", "light.contrast", "color.saturation"}) {
+            if (!parsed.values.contains(dep)) return false;
+        }
+    } else {
+        static const std::unordered_set<std::string> kBaseDeps = {
+            "looks.reference", "looks.strength", "light.exposure", "light.contrast",
+            "light.highlights", "light.shadows", "color.saturation",
+            "color.white_balance.mode", "color.white_balance.temperature_kelvin", "color.white_balance.tint"
+        };
+        for (const auto& dep : kBaseDeps) {
+            if (!parsed.values.contains(dep)) return false;
+        }
     }
     for (const auto& f : adjustment_field_spec::kTransferFields) {
         if (isHslField(f.id) && !parsed.values.contains(f.id)) return false;

@@ -509,7 +509,7 @@
                     </StackPanel>
                     <StackPanel x:Name="ProcessingVersionPanel" Margin="0,0,0,8">
                       <TextBlock Text="{DynamicResource '处理版本'}" Margin="0,0,0,4"/>
-                      <ComboBox x:Name="ProcessingVersion" SelectedIndex="3" SelectionChanged="ProcessingVersionChanged" AutomationProperties.Name="{DynamicResource '处理版本'}" AutomationProperties.AutomationId="processing.version"><ComboBoxItem Content="{DynamicResource '处理 v1（旧版）'}"/><ComboBoxItem Content="{DynamicResource '处理 v2'}"/><ComboBoxItem Content="{DynamicResource '处理 v3'}"/><ComboBoxItem Content="{DynamicResource '处理 v4'}"/></ComboBox>
+                      <ComboBox x:Name="ProcessingVersion" SelectedIndex="3" SelectionChanged="ProcessingVersionChanged" AutomationProperties.Name="{DynamicResource '处理版本'}" AutomationProperties.AutomationId="processing.version"><ComboBoxItem Content="{DynamicResource '处理 v1（旧版）'}"/><ComboBoxItem Content="{DynamicResource '处理 v2'}"/><ComboBoxItem Content="{DynamicResource '处理 v3'}"/><ComboBoxItem Content="{DynamicResource '处理 v4'}"/><ComboBoxItem Content="{DynamicResource '处理 v5'}"/></ComboBox>
                       <StackPanel x:Name="RawDetailPanel" Visibility="Collapsed" Margin="0,8,0,0">
                         <DockPanel>
                           <Button x:Name="JumpToCaptureSharpeningButton" DockPanel.Dock="Right" Content="{DynamicResource '前往细节'}" Click="JumpToCaptureSharpeningClicked" Style="{StaticResource QuietButton}" Padding="8,2" Margin="8,0,0,0" AutomationProperties.Name="{DynamicResource '前往细节'}" AutomationProperties.AutomationId="processing.rawDetail.jump"/>
@@ -549,7 +549,7 @@
                         <TextBlock x:Name="X3fDescription" Foreground="{DynamicResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap"/>
                       </StackPanel>
                       <TextBlock Text="{DynamicResource '曝光基准'}" Margin="0,10,0,4"/>
-                      <ComboBox x:Name="ExposureMode" SelectedIndex="0" SelectionChanged="ExposureModeChanged" AutomationProperties.Name="{DynamicResource '曝光基准'}"><ComboBoxItem Content="{DynamicResource '标准显影'}"/><ComboBoxItem Content="{DynamicResource '匹配内嵌预览'}"/><ComboBoxItem Content="{DynamicResource '传感器基准'}"/></ComboBox>
+                      <ComboBox x:Name="ExposureMode" SelectedIndex="0" SelectionChanged="ExposureModeChanged" AutomationProperties.Name="{DynamicResource '曝光基准'}"><ComboBoxItem Content="{DynamicResource '标准显影'}"/><ComboBoxItem Content="{DynamicResource '匹配内嵌预览'}"/><ComboBoxItem Content="{DynamicResource '传感器基准'}"/><ComboBoxItem Content="{DynamicResource '匹配内嵌预览（旧版）'}"/></ComboBox>
                       <TextBlock x:Name="BaselineLabel" Text="{DynamicResource '基础偏移 —'}" Foreground="{DynamicResource Muted}" Margin="0,8,0,0" TextWrapping="Wrap"/>
                       <Button Content="{DynamicResource '拍摄时白平衡'}" x:Name="AsShotButton" Click="AsShotClicked" Padding="8,3" Margin="0,10,0,0" Style="{StaticResource QuietButton}"/>
                     </StackPanel>
@@ -662,7 +662,10 @@
               </StackPanel>
             </Grid>
             <Border x:Name="MasterRecipePanel" Visibility="Collapsed">
-              <UniformGrid x:Name="RecipeStrip" Columns="3" VerticalAlignment="Top"/>
+              <StackPanel>
+                <Button x:Name="ApplyRecipeFromOriginalButton" Content="{DynamicResource '从原片套用'}" ToolTip="{DynamicResource '把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方'}" Click="ApplyRecipeFromOriginalClicked" HorizontalAlignment="Left" Style="{StaticResource ToolButton}" Margin="0,0,0,6" AutomationProperties.Name="{DynamicResource '从原片套用'}" AutomationProperties.AutomationId="recipe.applyFromOriginal"/>
+                <UniformGrid x:Name="RecipeStrip" Columns="3" VerticalAlignment="Top"/>
+              </StackPanel>
             </Border>
             <Border x:Name="DenoiseSurface" Visibility="Collapsed"><local:DenoisePanel x:Name="DenoiseEditor"/></Border>
             <Border x:Name="LensSurface" Visibility="Collapsed"><local:LensPanel x:Name="LensEditor"/></Border>

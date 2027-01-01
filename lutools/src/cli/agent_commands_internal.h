@@ -67,6 +67,7 @@ struct WorkerSessionState {
     std::string lensDatabase;
     bool hasGpuOverride = false;
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
+    bool aiDenoiseActive = false;
 
     WorkerSessionState() = default;
     WorkerSessionState(const WorkerSessionState&) = delete;
@@ -74,6 +75,7 @@ struct WorkerSessionState {
     ~WorkerSessionState() { reset(); }
 
     void reset() noexcept;
+    sony2fuji_status disableAiIfNeeded();
     sony2fuji_status ensureSession(
         const std::string& requestedLensDb,
         bool requestedHasGpu,
@@ -118,6 +120,17 @@ struct AgentCommandOptions {
     bool seenSourceNote = false;
     bool seenSourceTs = false;
     bool seenAutoSnap = false;
+    bool seenAiDenoise = false;
+    bool seenAiStrength = false;
+    bool aiDenoiseEnabled = false;
+    std::string aiDenoiseMode;
+    double aiStrength = 1.0;
+    std::string aiModelDir;
+    std::string aiCacheDir;
+
+    bool hasAnyAiFlag() const noexcept {
+        return seenAiDenoise || seenAiStrength || !aiModelDir.empty() || !aiCacheDir.empty();
+    }
 
     std::string recipeFile;
     std::string inputFile;
@@ -255,6 +268,33 @@ int prepareRenderRecipe(
     bool& outHandledEarly
 );
 
+struct AiRenderOutcome {
+    std::string errorCode;
+    std::string errorMessage;
+    sony2fuji_status status = SONY2FUJI_STATUS_OK;
+    std::string backend;
+};
+
+bool prepareCliAiDenoise(
+    const AgentCommandOptions& opts,
+    const EditRecipe& recipe,
+    sony2fuji_session* sessionPtr,
+    WorkerSessionState* workerSession,
+    const std::string& canonicalJson,
+    AiRenderOutcome& outOutcome
+);
+void classifyPostRenderAiError(
+    const AgentCommandOptions& opts,
+    sony2fuji_session* sessionPtr,
+    sony2fuji_status status,
+    AiRenderOutcome& outOutcome
+);
+Json buildCaptureSharpeningResult(
+    const AgentCommandOptions& opts,
+    const EditRecipe& recipe,
+    const sony2fuji_session* sessionPtr
+);
+
 int handleImportXmpCommand(const AgentCommandOptions& opts);
 int handleTakeoverCommand(const AgentCommandOptions& opts);
 int handleStoreCommand(const AgentCommandOptions& opts);
@@ -265,6 +305,8 @@ sony2fuji_status executeSdrRender(
     WorkerSessionState* workerSession,
     OwnedFfiBuffer& sdrDiagRgba16,
     Json& lensResult,
+    Json& captureSharpeningResult,
+    AiRenderOutcome& aiOutcome,
     std::string& sourceError
 );
 bool readPngSize(const std::string& path, uint32_t& width, uint32_t& height);

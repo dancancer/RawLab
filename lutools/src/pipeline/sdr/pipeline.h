@@ -195,6 +195,7 @@ public:
     HdrProgress getHdrProgress() const noexcept;
 
     void setGpuConfig(GpuMode mode);
+    static GpuMode resolveEffectiveGpuMode(GpuMode mode) noexcept;
     GpuMode gpuMode() const noexcept { return gpuConfig_.mode; }
 
     RenderStatus setProcessingVersion(ProcessingVersion version);
@@ -241,6 +242,9 @@ public:
     void didDecodeRaw() noexcept;
     uint64_t dehazeAnalysisBuilds() const noexcept;
     uint64_t clarityFieldBuilds() const noexcept;
+    uint64_t maskClarityFieldBuilds() const noexcept;
+    uint64_t textureV5FieldBuilds() const noexcept;
+    size_t textureV5FieldCapacityBytes() const noexcept;
     uint64_t viewportResizeBuilds() const noexcept;
     uint64_t metalSourceUploads() const noexcept;
     uint64_t metalCommandBuffers() const noexcept;
@@ -338,6 +342,7 @@ public:
     WaveletCacheDiagnostics waveletCacheDiagnostics() const;
     PreviewExposureDiagnostics previewExposureDiagnostics() const;
     uint64_t basicToneFieldBuildCount() const noexcept;
+    uint64_t basicToneFieldFullLoadCount() const noexcept;
 
     struct RenderExecutionOptions {
         RenderInputType inputType = RenderInputType::Raw;
@@ -549,6 +554,19 @@ private:
         ImageData& image, ColorSpace* space, bool* isLinear);
     static RenderStatus loadBufferImageDownsampled(const RenderParams& params, uint32_t maxLongEdge,
         ImageData& image, ColorSpace* space, bool* isLinear);
+    std::string buildFullResBasicToneFieldCacheKey(
+        uint64_t sourceIdentityKey, const RenderParams& local, const PipelineEditState& editState,
+        const ColorConverter::Matrix3x3& toSrgb, const RGB& wb, float exposure,
+        const CameraCalibrationOptions& cal, bool fieldAfterCal,
+        int canvasW, int canvasH, float varianceEps, bool unrollLuma,
+        bool& outScaleable, RGB& outBuildWb, float& outScalarExposure) const;
+    RenderStatus buildFullResBasicToneFieldForRoi(
+        uint64_t sourceIdentityKey, const RenderParams& local, ColorSpace rawColorSpace,
+        const ImageData& fullDisplayImage, const RGB& wb, float exposure, bool displayInput,
+        int canvasW, int canvasH, std::shared_ptr<const BasicToneV3Field>& outField) const;
+    std::shared_ptr<const BasicToneV3Field> resolveCachedMaskOverlayBasicToneField(
+        const RenderParams& local, const PipelineEditState& stateSnap,
+        const MaskOverlaySource& source, const RGB& wb, float exposure, bool displayInput) const;
     static ImageData extractImageSubRect(const ImageData& source, const RoiSubRect& rect);
     static ImageData extractImageSubRect(const RGB* pixels, int width, int height, const RoiSubRect& rect);
     static RenderStatus writeOutputFile(const RenderParams& params, const ImageData& image);

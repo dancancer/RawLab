@@ -1,29 +1,28 @@
-# 04 · Built-In Looks & Master Recipes Catalog (`55` Total)
+# 04 · Built-In Looks & Master Recipes Catalog (`54` Selectable)
 
 Synced directly from RawLab's `tools/mcp/src/rawlab_mcp/catalog_data.json` (`catalog_version: 2`).
 
-> **Important Update (`settingsVersion: 5`)**: All 14 **Master Recipes** are now pure **native v25 parameter presets** (`lutFileName: null`; legacy `.cube` filenames kept only for backward reference). When compiled via `rawlab_agent.py`, their full `calibration`, `grading` (v2), `curve` (`apply_to_luminosity`), `selectiveColor`, `grain`, and `filmOptics` fields are expanded automatically!
+> **Important Update (`settingsVersion: 6`)**: The 13 selectable **Master Recipes** use base-preserving `v6` overlays (`lutFileName: null`; legacy `.cube` filenames kept only for backward reference) and optional `opticalDiffusion` / `filmEmulsion` physical stages. `cinestill_800t` is **retired** (`"retired": true`, kept in catalog metadata only so existing legacy edits continue rendering unchanged; do NOT apply it to new photos).
 >
 > **Note**: The 5 legacy `RawLab_camera_*` LUTs (`contax_nd`, `lumix_s1r`, `pentax_k5`, `ricoh_gr2_*`) were removed from RawLab and must no longer be referenced.
 
-## 1. Master Recipes (14 Native v5 Parameter Recipes)
+## 1. Master Recipes (13 Active v6 Parameter Recipes)
 
-| ID | Name | Subtitle | Base Deltas (`EV / Con / Hi / Sh / Sat`) | Legacy LUT Ref |
-| :--- | :--- | :--- | :--- | :--- |
-| `hamada_daylight_v2` | 滨田英明 | 日系青空 · 高调日光 | `+0.18 / -8 / -38 / +26 / -8` | `hamada_daylight_pro_v2.cube` |
-| `takashi_yasui_zen` | 保井崇志 | 极简禅意 · 日系街拍 | `-0.06 / +14 / -26 / -14 / -14` | `takashi_yasui_zen.cube` |
-| `takahiro_sakai_blue` | 酒井贵弘 | 空气清透 · 少女淡蓝 | `+0.24 / -10 / -28 / +24 / -10` | `takahiro_sakai_blue.cube` |
-| `withluke_epic` | withluke | 史诗自然 · 雾气冷青 | `+0.02 / +8 / -38 / +16 / -12` | `withluke_epic.cube` |
-| `daniel_casson_autumn` | Daniel Casson | 乡村秋日 · 古典油画 | `+0.02 / +12 / -32 / +12 / -6` | `daniel_casson_autumn.cube` |
-| `billy_dinh_cinema` | Billy Dinh | 纽约电影 · 戏剧光影 | `-0.08 / +18 / -32 / -12 / -10` | `billy_dinh_cinema.cube` |
-| `rkrkrk_cyberpunk` | rkrkrk | 赛博朋克 · 极致反差 | `+0.02 / +22 / -42 / +14 / -4` | `rkrkrk_cyberpunk.cube` |
-| `samalive_vintage` | Samalive | 油润复古 · 城市胶片 | `+0.04 / +10 / -26 / +6 / -2` | `samalive_vintage.cube` |
-| `iwona_fairy_tale` | Iwona | 童话油画 · 梦幻微光 | `-0.02 / -8 / -24 / +10 / -6` | `iwona_fairy_tale.cube` |
-| `cinestill_800t` | CineStill 800T | 钨丝电影 · 红灯冷青 | `+0.02 / +12 / -36 / +14 / +2` | `cinestill_800t.cube` |
-| `wilson_lee_golden` | Wilson Lee | 暖调日系 · 漫射金光 | `+0.16 / -6 / -28 / +18 / -4` | `wilson_lee_golden.cube` |
-| `luizclas_portrait` | Luiz Clas | 暖金光影 · 质感人像 | `+0.04 / +10 / -30 / +12 / -2` | `luizclas_portrait.cube` |
-| `ivan_ivanchenko_twilight` | Ivan Ivanchenko | 暮色黄昏 · 相邻色过渡 | `+0.08 / -14 / -36 / +18 / -6` | `ivan_ivanchenko_twilight.cube` |
-| `jungraphy_neon` | Jungraphy | 霓虹都市 · 冷青粉紫 | `+0.02 / +18 / -38 / +12 / +2` | `jungraphy_neon.cube` |
+| ID | Name | Subtitle | Legacy LUT Ref |
+| :--- | :--- | :--- | :--- |
+| `hamada_daylight_v2` | 滨田英明 | 日系青空 · 高调日光 | `hamada_daylight_pro_v2.cube` |
+| `takashi_yasui_zen` | 保井崇志 | 极简禅意 · 日系街拍 | `takashi_yasui_zen.cube` |
+| `takahiro_sakai_blue` | 酒井贵弘 | 空气清透 · 少女淡蓝 | `takahiro_sakai_blue.cube` |
+| `withluke_epic` | withluke | 史诗自然 · 雾气冷青 | `withluke_epic.cube` |
+| `daniel_casson_autumn` | Daniel Casson | 乡村秋日 · 古典油画 | `daniel_casson_autumn.cube` |
+| `billy_dinh_cinema` | Billy Dinh | 纽约电影 · 戏剧光影 | `billy_dinh_cinema.cube` |
+| `rkrkrk_cyberpunk` | rkrkrk | 冷青猩红 · 电影霓虹 | `rkrkrk_cyberpunk.cube` |
+| `samalive_vintage` | Samalive | 油润复古 · 城市胶片 | `samalive_vintage.cube` |
+| `iwona_fairy_tale` | Iwona | 童话油画 · 梦幻微光 | `iwona_fairy_tale.cube` |
+| `wilson_lee_golden` | Wilson Lee | 暖调日系 · 漫射金光 | `wilson_lee_golden.cube` |
+| `luizclas_portrait` | Luiz Clas | 暖金光影 · 质感人像 | `luizclas_portrait.cube` |
+| `ivan_ivanchenko_twilight` | Ivan Ivanchenko | 暮色黄昏 · 相邻色过渡 | `ivan_ivanchenko_twilight.cube` |
+| `jungraphy_neon` | Jungraphy | 霓虹都市 · 电青暖橘 | `jungraphy_neon.cube` |
 
 ## 2. Fujifilm F-Log2 Film Simulation LUTs (16)
 

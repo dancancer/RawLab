@@ -116,7 +116,7 @@ enum BatchExportX3fTargetTests {
         let rasterToX3fJob = MacBatchExportJob(source: rasterSourceURL, settings: dormantRasterSource, look: nil, lookName: "Mixed")
         let rasterToLegacyX3f = try rasterToX3fJob.snapshot(for: legacyItem, resolveX3fMode: { _ in .legacy })
         try check(rasterToLegacyX3f.settings.x3fMode == .legacy &&
-                  rasterToLegacyX3f.settings.exposureMode == .preview &&
+                  rasterToLegacyX3f.settings.exposureMode == .previewDisplay &&
                   rasterToLegacyX3f.settings.whiteBalanceMode == .asShot &&
                   rasterToLegacyX3f.settings.temperature == 6500 &&
                   rasterToLegacyX3f.settings.tint == 0 &&

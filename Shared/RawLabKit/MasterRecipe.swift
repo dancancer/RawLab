@@ -1,5 +1,50 @@
 import Foundation
 
+public struct MasterRecipeOverlay: Hashable, Codable, Sendable {
+    public var id: String
+    public var exposure: Double
+    public var highlights: Double
+    public var shadows: Double
+    public var tint: Double
+
+    public init(id: String, exposure: Double, highlights: Double, shadows: Double, tint: Double) {
+        self.id = id
+        self.exposure = exposure == 0 ? 0 : exposure
+        self.highlights = highlights == 0 ? 0 : highlights
+        self.shadows = shadows == 0 ? 0 : shadows
+        self.tint = tint == 0 ? 0 : tint
+    }
+
+    public init(recipe: MasterRecipe) {
+        self.init(
+            id: recipe.id,
+            exposure: recipe.exposureDelta,
+            highlights: -recipe.highlightsDelta / 100.0,
+            shadows: recipe.shadowsDelta / 100.0,
+            tint: recipe.tintDelta
+        )
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try c.decode(String.self, forKey: .id)
+        let exposure = try c.decode(Double.self, forKey: .exposure)
+        let highlights = try c.decode(Double.self, forKey: .highlights)
+        let shadows = try c.decode(Double.self, forKey: .shadows)
+        let tint = try c.decode(Double.self, forKey: .tint)
+        self.init(id: id, exposure: exposure, highlights: highlights, shadows: shadows, tint: tint)
+    }
+
+    public var isValid: Bool {
+        !id.isEmpty && id.count <= 256
+            && !id.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 })
+            && exposure.isFinite && (-5.0...5.0).contains(exposure)
+            && highlights.isFinite && (-1.0...1.0).contains(highlights)
+            && shadows.isFinite && (-1.0...1.0).contains(shadows)
+            && tint.isFinite && (-150.0...150.0).contains(tint)
+    }
+}
+
 public struct MasterRecipe: Identifiable, Hashable, Codable {
     public let id: String
     public let name: String
@@ -23,6 +68,9 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
     public let selectiveColor: SelectiveColorSettings?
     public let filmOptics: FilmOpticsSettings?
     public let grain: GrainSettings?
+    public let opticalDiffusion: OpticalDiffusionSettings?
+    public let filmEmulsion: FilmEmulsionSettings?
+    public let retired: Bool?
     public let legacyDefaults: LegacyDefaults?
 
     public struct GrainSettings: Hashable, Codable, Sendable {
@@ -68,6 +116,8 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
     }
 
     public var title: String { L10n.text(name) }
+    public var isRetired: Bool { retired == true }
+    public var overlay: MasterRecipeOverlay { MasterRecipeOverlay(recipe: self) }
 
     public var migrationDefaults: LegacyDefaults {
         legacyDefaults ?? LegacyDefaults(exposureDelta: exposureDelta, shadowsDelta: shadowsDelta,
@@ -77,19 +127,22 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
 
     public var version: Int { settingsVersion ?? 3 }
     public var isValid: Bool {
-        guard hsl.isValid, [3, 4, 5].contains(version) else { return false }
+        guard hsl.isValid, [3, 4, 5, 6].contains(version) else { return false }
         if let name = lutFileName, name.isEmpty { return false }
         if let legacy = legacyLutFileName, legacy.isEmpty { return false }
         if version == 3 {
             return lutFileName != nil && tone == nil && atmosphere == nil && grading == nil && curve == nil
                 && calibration == nil && selectiveColor == nil && filmOptics == nil && grain == nil
+                && opticalDiffusion == nil && filmEmulsion == nil
         }
         let v4Valid = tone?.isValid == true && atmosphere?.isValid == true && grading?.isValid == true && curve?.isValid == true
         if version == 4 {
-            return lutFileName != nil && v4Valid && calibration == nil && selectiveColor == nil && filmOptics == nil && grain == nil
+            return lutFileName != nil && v4Valid && calibration == nil && selectiveColor == nil && filmOptics == nil
+                && grain == nil && opticalDiffusion == nil && filmEmulsion == nil
         }
         return lutFileName == nil && v4Valid && calibration?.isValid == true && selectiveColor?.isValid == true
             && filmOptics?.isValid == true && grain?.isValid == true
+            && (opticalDiffusion?.isValid ?? true) && (filmEmulsion?.isValid ?? true)
     }
 
     private static let packageSharedDirectory: URL = URL(fileURLWithPath: #filePath)
@@ -115,6 +168,9 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
         }
         return recipes
     }()
+
+    /// 用户可选的大师配方列表（不含已停用配方）；按 id 查找仍使用 `allRecipes`。
+    public static let selectableRecipes: [MasterRecipe] = allRecipes.filter { !$0.isRetired }
 
     public static var hamadaDaylightV2: MasterRecipe { recipe(for: "hamada_daylight_v2")! }
     public static var takashiYasuiZen: MasterRecipe { recipe(for: "takashi_yasui_zen")! }

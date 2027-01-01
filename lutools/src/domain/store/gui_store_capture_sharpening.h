@@ -44,8 +44,8 @@ void validateNewStoreCaptureSharpening(const ParsedAdjustments& adj);
 
 void mergeStoreCaptureSharpening(
     const ParsedAdjustments& adj,
-    std::optional<int> oldProcVer,
-    std::optional<int> newProcVer,
+    std::optional<int64_t> oldProcVer,
+    std::optional<int64_t> newProcVer,
     Json& mergedSettings,
     bool pascalCase);
 

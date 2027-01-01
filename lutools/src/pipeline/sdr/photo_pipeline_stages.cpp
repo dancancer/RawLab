@@ -5,6 +5,7 @@
 #include "domain/effects/chroma_denoise.h"
 #include "base/parallel_pixels.h"
 #include "domain/effects/photo_atmosphere.h"
+#include "domain/effects/photo_texture_v5.h"
 #include "domain/tone/photo_basic_controls_v3.h"
 #include "domain/color/photo_calibration.h"
 #include "backends/cpu_hwy/photo_color_hwy.h"
@@ -67,6 +68,62 @@ RGB applyTint(const RGB& base, float tint) {
     float t = clampFloat(tint / 100.0f, -1.0f, 1.0f);
     float g = base.g * (1.0f + t * 0.1f);
     return normalizeWhiteBalance(base.r, g, base.b);
+}
+
+void applyPostLookWithMasksV5(
+    ImageData& image, const RenderParams& params, const CpuStagePass& pass,
+    const SubRectMap& maskRoi, bool guide, bool maskContrastV5, TargetGamut targetGamut,
+    const PreparedPostLook& prepPostLook, const LocalMaskSavedWeights* savedWeights
+) {
+    if (!maskContrastV5) {
+        if (prepPostLook.anyActive) {
+            parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+                prepPostLook.applyChunk(image.pixels.data() + first, last - first);
+            });
+        }
+        return;
+    }
+    if (prepPostLook.hasPreContrastOps()) {
+        parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+            prepPostLook.applyPreContrastChunk(image.pixels.data() + first, last - first);
+        });
+    }
+    const LocalMaskPreparedAnchors* anchors = (guide && pass.localMaskAnchorsOut) ? pass.localMaskAnchorsOut : pass.localMaskAnchors;
+    applyLocalMasksPostLookContrastV5(image, params.localMasks, targetGamut, maskRoi, anchors, savedWeights);
+    if (prepPostLook.hasPostContrastOps()) {
+        parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
+            prepPostLook.applyPostContrastChunk(image.pixels.data() + first, last - first);
+        });
+    }
+}
+
+void applyPostLookDehazeV5MasksAndStage(
+    ImageData& image, RenderParams& params, const CpuStagePass& pass,
+    const DehazeAnalysis& activeDehaze, const SubRectMap& dehazeRoi,
+    bool guide, float dehaze, bool maskDehazeV5, bool maskContrastV5, TargetGamut targetGamut,
+    const PreparedPostLook& prepPostLook, const LocalMaskSavedWeights* savedWeights
+) {
+    if (dehaze != 0.0f && !maskDehazeV5 && !maskContrastV5 && prepPostLook.anyActive) {
+        const int width = image.width, height = image.height;
+        parallelRowRanges(height, width, [&](int firstRow, int lastRow) {
+            constexpr size_t kBlock = 4096;
+            for (int py = firstRow; py < lastRow; ++py) {
+                RGB* row = image.pixels.data() + static_cast<size_t>(py) * static_cast<size_t>(width);
+                for (int x0 = 0; x0 < width; x0 += static_cast<int>(kBlock)) {
+                    const int count = std::min(static_cast<int>(kBlock), width - x0);
+                    applyDehazeRowWithAnalysis(row + x0, count, x0, py, width, height, dehaze, activeDehaze, dehazeRoi);
+                    prepPostLook.applyChunk(row + x0, static_cast<size_t>(count));
+                }
+            }
+        });
+        return;
+    }
+    if (dehaze != 0.0f) applyDehazeWithAnalysis(image, dehaze, activeDehaze, dehazeRoi);
+    if (maskDehazeV5) {
+        const LocalMaskPreparedAnchors* anchors = (guide && pass.localMaskAnchorsOut) ? pass.localMaskAnchorsOut : pass.localMaskAnchors;
+        applyLocalMasksPostLookDehazeV5(image, params.localMasks, activeDehaze, dehazeRoi, anchors, savedWeights);
+    }
+    applyPostLookWithMasksV5(image, params, pass, dehazeRoi, guide, maskContrastV5, targetGamut, prepPostLook, savedWeights);
 }
 
 }
@@ -196,38 +253,163 @@ ImageData resizeBilinear(
     return resizeBilinear(source.pixels.data(), source.width, source.height, targetWidth, targetHeight);
 }
 
+namespace {
+
+void applyBasicV5TextureTailCpu(
+    ImageData& image, const RenderParams& params, const CpuStagePass& pass,
+    TargetGamut targetGamut, bool guide, bool tile, bool fullPixelGrid,
+    float clarity, const ClarityField* activeClarity, bool maskClarityV5, bool maskTextureV5,
+    bool filmOptics, const LocalMaskSavedWeights* savedWeightsPtr,
+    const DetailGuideFields& guideFields
+) {
+    const bool unbounded = usesSceneGamutCompression(params.processingVersion);
+    const LocalMaskPreparedAnchors* anchors = guide ? pass.localMaskAnchorsOut : pass.localMaskAnchors;
+    const SubRectMap maskRoi = guide ? SubRectMap{} : pass.roiMap;
+    if (guide || !fullPixelGrid) {
+        if (params.noiseReduction > 0.0f && !guide) pipeline_stages_detail::applyNoiseReduction(image, params.noiseReduction);
+        if (guide) {
+            if (clarity != 0.0f) {
+                *pass.clarity = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+                if (maskClarityV5 || filmOptics) applyClarityWithField(image, clarity, *pass.clarity);
+                if (maskClarityV5 && pass.maskClarity) {
+                    *pass.maskClarity = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+                    if (filmOptics) applyLocalMasksPostLookClarityV5(image, params.localMasks, *pass.maskClarity, {}, anchors, savedWeightsPtr);
+                }
+            } else if (maskClarityV5) {
+                *pass.clarity = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+                if (filmOptics) applyLocalMasksPostLookClarityV5(image, params.localMasks, *pass.clarity, {}, anchors, savedWeightsPtr);
+            }
+            if (!filmOptics) return;
+        } else if (tile) {
+            if (clarity != 0.0f && pass.clarity && !pass.clarity->empty()) applyClarityWithField(image, clarity, *pass.clarity, pass.roiMap);
+            if (maskClarityV5) {
+                const ClarityField* mc = (clarity != 0.0f) ? pass.maskClarity : pass.clarity;
+                if (mc && !mc->empty()) applyLocalMasksPostLookClarityV5(image, params.localMasks, *mc, pass.roiMap, anchors, savedWeightsPtr);
+            }
+        } else {
+            if (clarity != 0.0f) applyClarity(image, clarity, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+            if (maskClarityV5) {
+                const auto mc = buildClarityField(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+                applyLocalMasksPostLookClarityV5(image, params.localMasks, mc, pass.roiMap, anchors, savedWeightsPtr);
+            }
+        }
+        if (params.atmosphere.texture != 0.0f) {
+            applyTextureV5(image, params.atmosphere.texture, pass.analysisWidth, pass.analysisHeight, pass.roiMap, targetGamut, nullptr);
+        }
+        if (maskTextureV5) {
+            applyLocalMasksPostLookTextureV5(image, params.localMasks, pass.analysisWidth, pass.analysisHeight, targetGamut,
+                maskRoi, anchors, savedWeightsPtr, nullptr);
+        }
+        applyDetailAdjustments(image, 0.0f, params.sharpening, 0.0f, pass.analysisWidth, pass.analysisHeight, params.processingVersion,
+            nullptr, pass.roiMap, 0.0f, params.sharpenV2, 0, 0, params.filmOptics, tile && filmOptics ? pass.filmOptics : nullptr, guide ? &guideFields : nullptr);
+        return;
+    }
+    if (clarity != 0.0f && activeClarity) applyClarityWithField(image, clarity, *activeClarity, pass.roiMap);
+    if (maskClarityV5) {
+        ClarityField localMaskClarity;
+        const ClarityField* mc = nullptr;
+        if (tile) {
+            mc = (clarity != 0.0f) ? pass.maskClarity : pass.clarity;
+        } else if (clarity == 0.0f && activeClarity) {
+            mc = activeClarity;
+        } else {
+            mc = &resolveClarityField(image, (clarity == 0.0f) ? pass.clarity : pass.maskClarity,
+                pass.analysisWidth, pass.analysisHeight, params.processingVersion, localMaskClarity, targetGamut);
+        }
+        if (mc && !mc->empty()) applyLocalMasksPostLookClarityV5(image, params.localMasks, *mc, pass.roiMap, anchors, savedWeightsPtr);
+    }
+    if (params.atmosphere.texture != 0.0f) {
+        applyTextureV5(image, params.atmosphere.texture, pass.analysisWidth, pass.analysisHeight, pass.roiMap, targetGamut, tile ? nullptr : pass.textureV5);
+    }
+    if (maskTextureV5) {
+        applyLocalMasksPostLookTextureV5(image, params.localMasks, pass.analysisWidth, pass.analysisHeight, targetGamut,
+            pass.roiMap, anchors, savedWeightsPtr, (params.atmosphere.texture == 0.0f && !tile) ? pass.textureV5 : nullptr);
+    }
+    if (filmOptics) {
+        if (tile && pass.filmOptics && !pass.filmOptics->empty() && pass.roiMap.active()) {
+            applyFilmOpticsWithField(image, *pass.filmOptics, params.filmOptics, pass.roiMap, unbounded);
+        } else {
+            applyFilmOptics(image, params.filmOptics, unbounded);
+        }
+    }
+    applyFusedSpatialTail(image, 0.0f, nullptr, 0.0f, 0, 0, params.sharpening, params.sharpenV2, params.effects, pass.roiMap, unbounded);
+}
+
+inline RGB applyStage2ExposureWb(const RGB& px, const CpuStagePass& pass) noexcept {
+    RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(px, pass.toSrgb) : px;
+    if (pass.displayV5ExpWb.active) return applyDisplayV5ExposureWb(p, pass.displayV5ExpWb);
+    return RGB(p.r * pass.exposureWB.r, p.g * pass.exposureWB.g, p.b * pass.exposureWB.b);
+}
+
+inline void applyStage2PreLookChunk(
+    const RGB* src, RGB* dst, int count, int x0, const CpuStagePass& pass,
+    const PreparedCameraCalibration& prepCal, const BasicToneV3Prepared& prepBasicTone,
+    const BasicToneV3Prepared::RowState& rowState, bool fastToneSpan
+) noexcept {
+    if (pass.displayV5ExpWb.active && !pass.applyMatrix) {
+        const auto& c = displayV5CurveData();
+        photo_color_hwy::applyDisplayV5ExposureWb(
+            src, dst, static_cast<size_t>(count), pass.displayV5ExpWb.proPhotoMatrix.data(),
+            c.unESqrtLut.data(), c.reESqrtLut.data(), c.invXiMaxF);
+        if (!prepCal.active && (!prepBasicTone.active || fastToneSpan)) return;
+        for (int i = 0; i < count; ++i) {
+            RGB p = dst[i];
+            if (prepCal.active) p = applyCameraCalibrationPixel(p, prepCal);
+            if (prepBasicTone.active && !fastToneSpan) p = prepBasicTone.applyPixel(p, x0 + i, rowState);
+            dst[i] = p;
+        }
+        return;
+    }
+    for (int i = 0; i < count; ++i) {
+        RGB p = applyStage2ExposureWb(src[i], pass);
+        if (prepCal.active) p = applyCameraCalibrationPixel(p, prepCal);
+        if (prepBasicTone.active && !fastToneSpan) p = prepBasicTone.applyPixel(p, x0 + i, rowState);
+        dst[i] = p;
+    }
+}
+
+} // namespace
+
 RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuStagePass& pass) {
     using Kind = CpuStagePass::Kind;
     const bool guide = pass.kind == Kind::RoiGuide;
     const bool tile = pass.kind == Kind::RoiTile;
     const float dehaze = params.atmosphere.dehaze;
     const float clarity = params.atmosphere.clarity;
-    const bool filmOptics = params.filmOptics.active();
-    const bool guideNeedsLook = dehaze != 0.0f || clarity != 0.0f || filmOptics;
-    const bool guideNeedsPostLook = clarity != 0.0f || filmOptics;
+    const bool maskDehazeV5 = localMasksNeedBasicV5Dehaze(params.processingVersion, params.localMasks);
+    const bool maskContrastV5 = localMasksNeedBasicV5Contrast(params.processingVersion, params.localMasks);
+    const bool maskClarityV5 = localMasksNeedBasicV5Clarity(params.processingVersion, params.localMasks);
+    const bool savePreLookWeights = localMasksPostLookV5ReadsColor(params.processingVersion, params.localMasks, pass.displayInput);
+    const bool anyDehaze = (dehaze != 0.0f) || maskDehazeV5, anyClarity = (clarity != 0.0f) || maskClarityV5, filmOptics = params.filmOptics.active();
+    const bool guideNeedsLook = anyDehaze || anyClarity || filmOptics, guideNeedsPostLook = anyClarity || filmOptics;
 
     const bool spotHealActive = params.spotHeal.active();
     const bool hasPreLook = params.hasPreLookLinearStages();
     const bool preLookDefersBasicTone = spotHealActive;
     const bool basicToneActive = pass.basicV3 && pass.basicTone.active();
+    const bool needBasicField = basicToneActive || localMasksNeedBasicV5Field(params.processingVersion, params.localMasks);
+    const float basicFieldEps = basicToneFieldVarianceEps(params.processingVersion);
+    const bool rawDisplayTone = !pass.displayInput;
+    const bool unrollBasicField = basicToneV5UnrollsDisplayShoulder(params.processingVersion, rawDisplayTone);
     const bool fieldAfterCalibration = params.inputType == RenderInputType::DisplayBuffer;
+    const bool fieldAfterExposure = fieldAfterCalibration || pass.displayV5ExpWb.active;
     BasicToneV3Field chainField;
     const BasicToneV3Field* basicField = pass.basicField;
-    const bool buildField = basicToneActive && (guide || !basicField);
-    BasicToneV3Field& ownField = guide ? *pass.basicFieldOut : chainField;
-    if (buildField && !fieldAfterCalibration && !preLookDefersBasicTone) {
+    const bool buildField = needBasicField && (guide || !basicField || basicField->empty());
+    BasicToneV3Field& ownField = (guide && pass.basicFieldOut != nullptr) ? *pass.basicFieldOut : chainField;
+    if (buildField && !fieldAfterExposure && !preLookDefersBasicTone) {
         static const ColorConverter::Matrix3x3 identity{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         ownField = buildBasicToneV3Field(image, pass.applyMatrix ? pass.toSrgb : identity, pass.exposureWB,
-            pass.analysisWidth, pass.analysisHeight);
+            pass.analysisWidth, pass.analysisHeight, basicFieldEps, unrollBasicField);
         basicField = &ownField;
     }
 
     const PreparedCameraCalibration prepCal = prepareCameraCalibration(params.calibration);
     const bool applyBasicToneInChain = basicToneActive && (!guide || guideNeedsLook || params.localMasks.active());
-    const bool deferBasicTone = buildField && (fieldAfterCalibration || preLookDefersBasicTone);
+    const bool deferBasicTone = buildField && (fieldAfterExposure || preLookDefersBasicTone);
     const BasicToneV3Prepared prepBasicTone = (applyBasicToneInChain && !deferBasicTone)
         ? BasicToneV3Prepared::make(image.width, image.height, pass.basicTone, basicField,
-                                    guide ? SubRectMap{} : pass.roiMap)
+                                    guide ? SubRectMap{} : pass.roiMap, params.processingVersion, rawDisplayTone)
         : BasicToneV3Prepared{};
 
     const bool fullPixelGrid = image.width > 0 && image.height > 0 &&
@@ -243,6 +425,8 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
             sceneGamutCompress, targetGamut);
     const bool canFuseLook = fullPixelGrid && !deferBasicTone && !params.defringe.active() &&
         !params.analog.active() && !hasPreLook && !prepLook.gpuLookTransaction && !(guide && !guideNeedsLook);
+    LocalMaskSavedWeights savedMaskWeights;
+    const LocalMaskSavedWeights* savedWeightsPtr = nullptr;
 
     if (canFuseLook) {
         if (lookPrepStatus != RenderStatus::Ok) return lookPrepStatus;
@@ -277,19 +461,9 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 RGB* row = image.pixels.data() + static_cast<size_t>(py) * static_cast<size_t>(width);
                 for (int x0 = 0; x0 < width; x0 += static_cast<int>(kBlock)) {
                     const int count = std::min(static_cast<int>(kBlock), width - x0);
-                    for (int i = 0; i < count; ++i) {
-                        RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(row[x0 + i], pass.toSrgb) : row[x0 + i];
-                        p.r *= pass.exposureWB.r;
-                        p.g *= pass.exposureWB.g;
-                        p.b *= pass.exposureWB.b;
-                        if (prepCal.active) {
-                            p = applyCameraCalibrationPixel(p, prepCal);
-                        }
-                        if (prepBasicTone.active) {
-                            p = prepBasicTone.applyPixel(p, x0 + i, rowState);
-                        }
-                        chunkBuf[static_cast<size_t>(i)] = p;
-                    }
+                    const bool fastToneSpan = prepBasicTone.usesFastRawHighlightSpan();
+                    applyStage2PreLookChunk(row + x0, chunkBuf.data(), count, x0, pass, prepCal, prepBasicTone, rowState, fastToneSpan);
+                    if (fastToneSpan) prepBasicTone.applyRowSpan(chunkBuf.data(), count, x0, rowState);
                     prepLook.applyCpuChunk(
                         chunkBuf.data(),
                         chunkBuf.data(),
@@ -326,11 +500,11 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
             DehazeAnalysis localDehaze;
             const DehazeAnalysis* activeDehaze = nullptr;
             if (guide) {
-                *pass.dehaze = buildDehazeAnalysis(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion);
+                *pass.dehaze = buildDehazeAnalysis(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
                 activeDehaze = pass.dehaze;
             } else {
                 activeDehaze = &resolveDehazeAnalysis(
-                    image, pass.dehaze, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localDehaze);
+                    image, pass.dehaze, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localDehaze, targetGamut);
             }
             if (guide && !guideNeedsPostLook) return RenderStatus::Ok;
             if (prepPostLook.anyActive) {
@@ -359,35 +533,23 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 for (int py = firstRow; py < lastRow; ++py) {
                     const auto rowState = prepBasicTone.prepareRow(py);
                     RGB* row = image.pixels.data() + static_cast<size_t>(py) * static_cast<size_t>(width);
-                    for (int px = 0; px < width; ++px) {
-                        RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(row[px], pass.toSrgb) : row[px];
-                        p.r *= pass.exposureWB.r;
-                        p.g *= pass.exposureWB.g;
-                        p.b *= pass.exposureWB.b;
-                        if (prepCal.active) {
-                            p = applyCameraCalibrationPixel(p, prepCal);
-                        }
-                        row[px] = prepBasicTone.applyPixel(p, px, rowState);
-                    }
+                    const bool fastToneSpan = prepBasicTone.usesFastRawHighlightSpan();
+                    applyStage2PreLookChunk(row, row, width, 0, pass, prepCal, prepBasicTone, rowState, fastToneSpan);
+                    if (fastToneSpan) prepBasicTone.applyRowSpan(row, width, 0, rowState);
                 }
             });
         } else {
+            const BasicToneV3Prepared emptyBasic{};
+            const BasicToneV3Prepared::RowState emptyRow{};
+            const PreparedCameraCalibration preCal = hasPreLook ? PreparedCameraCalibration{} : prepCal;
             parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
-                for (size_t i = first; i < last; ++i) {
-                    RGB p = pass.applyMatrix ? ColorConverter::applyMatrix(image.pixels[i], pass.toSrgb) : image.pixels[i];
-                    p.r *= pass.exposureWB.r;
-                    p.g *= pass.exposureWB.g;
-                    p.b *= pass.exposureWB.b;
-                    if (!hasPreLook && prepCal.active) {
-                        p = applyCameraCalibrationPixel(p, prepCal);
-                    }
-                    image.pixels[i] = p;
-                }
+                RGB* ptr = image.pixels.data() + first;
+                applyStage2PreLookChunk(ptr, ptr, static_cast<int>(last - first), 0, pass, preCal, emptyBasic, emptyRow, false);
             });
             if (spotHealActive) {
                 if (guide && pass.resolvedSpotHealOut != nullptr) {
                     resolveSpotHealSources(image, params.spotHeal, SubRectMap{}, *pass.resolvedSpotHealOut);
-                    if (!basicToneActive && !guideNeedsLook &&
+                    if (!needBasicField && !guideNeedsLook &&
                         !params.localMasks.needsGuide() && pass.localMaskAnchorsOut == nullptr) {
                         return RenderStatus::Ok;
                     }
@@ -400,7 +562,7 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 }
             }
             if (deferBasicTone && !fieldAfterCalibration) {
-                ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight);
+                ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight, basicFieldEps, unrollBasicField);
                 basicField = &ownField;
             }
             if (hasPreLook && prepCal.active) {
@@ -411,11 +573,12 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 });
             }
             if (deferBasicTone && fieldAfterCalibration) {
-                ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight);
+                ownField = buildBasicToneV3Field(image, pass.analysisWidth, pass.analysisHeight, basicFieldEps, unrollBasicField);
                 basicField = &ownField;
             }
             if (applyBasicToneInChain && basicField && !basicField->empty()) {
-                applyBasicToneV3WithField(image, pass.basicTone, *basicField, guide ? SubRectMap{} : pass.roiMap);
+                applyBasicToneV3WithField(image, pass.basicTone, *basicField, guide ? SubRectMap{} : pass.roiMap,
+                    params.processingVersion, rawDisplayTone);
             }
         }
         if (basicToneActive) {
@@ -446,13 +609,11 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
                 *pass.localMaskAnchorsOut = prepareLocalMaskAnchors(image, params.localMasks);
                 anchors = pass.localMaskAnchorsOut;
             }
-            if (!guide || guideNeedsLook) {
-                applyLocalMasks(
-                    image,
-                    params.localMasks,
-                    guide ? SubRectMap{} : pass.roiMap,
-                    anchors,
-                    usesSceneGamutCompression(params.processingVersion));
+            if ((!guide || guideNeedsLook) && localMasksHavePreLookWork(params.processingVersion, params.localMasks)) {
+                applyLocalMasks(image, params.localMasks, guide ? SubRectMap{} : pass.roiMap, anchors,
+                    usesSceneGamutCompression(params.processingVersion),
+                    usesBasicV5Controls(params.processingVersion), basicField, pass.displayInput,
+                    (savePreLookWeights && (!guide || guideNeedsPostLook)) ? &savedMaskWeights : nullptr);
             }
         }
         if (guide && !guideNeedsLook) return RenderStatus::Ok;
@@ -484,53 +645,46 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         checkProcessingCancellation();
         const PreparedPostLook prepPostLook(params, params.toneControls, params.hsl, params.colorGrading,
             params.channelCurves, pass.basicV3, !pass.stopBeforeHsl);
-        if (dehaze != 0.0f && fullPixelGrid) {
+        savedWeightsPtr = savedMaskWeights.empty() ? nullptr : &savedMaskWeights;
+        const SubRectMap postMaskRoi = tile ? pass.roiMap : SubRectMap{};
+        if (anyDehaze && fullPixelGrid) {
             DehazeAnalysis localDehaze;
             const DehazeAnalysis* activeDehaze = nullptr;
-            SubRectMap dehazeRoi{};
             if (guide) {
-                *pass.dehaze = buildDehazeAnalysis(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion);
+                *pass.dehaze = buildDehazeAnalysis(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
                 activeDehaze = pass.dehaze;
             } else if (tile) {
                 activeDehaze = pass.dehaze;
-                dehazeRoi = pass.roiMap;
             } else {
                 activeDehaze = &resolveDehazeAnalysis(
-                    image, pass.dehaze, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localDehaze);
+                    image, pass.dehaze, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localDehaze, targetGamut);
             }
             if (guide && !guideNeedsPostLook) return RenderStatus::Ok;
-            if (prepPostLook.anyActive) {
-                const int width = image.width;
-                const int height = image.height;
-                parallelRowRanges(height, width, [&](int firstRow, int lastRow) {
-                    constexpr size_t kBlock = 4096;
-                    for (int py = firstRow; py < lastRow; ++py) {
-                        RGB* row = image.pixels.data() + static_cast<size_t>(py) * static_cast<size_t>(width);
-                        for (int x0 = 0; x0 < width; x0 += static_cast<int>(kBlock)) {
-                            const int count = std::min(static_cast<int>(kBlock), width - x0);
-                            applyDehazeRowWithAnalysis(
-                                row + x0, count, x0, py, width, height, dehaze, *activeDehaze, dehazeRoi);
-                            prepPostLook.applyChunk(row + x0, static_cast<size_t>(count));
-                        }
-                    }
-                });
-            } else {
-                applyDehazeWithAnalysis(image, dehaze, *activeDehaze, dehazeRoi);
-            }
+            applyPostLookDehazeV5MasksAndStage(
+                image, params, pass, *activeDehaze, postMaskRoi, guide, dehaze, maskDehazeV5, maskContrastV5,
+                targetGamut, prepPostLook, savedWeightsPtr);
         } else {
-            if (dehaze != 0.0f) {
+            if (anyDehaze) {
                 if (guide) {
-                    *pass.dehaze = buildDehazeAnalysis(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion);
-                    if (guideNeedsPostLook) applyDehazeWithAnalysis(image, dehaze, *pass.dehaze, {});
+                    *pass.dehaze = buildDehazeAnalysis(image, pass.analysisWidth, pass.analysisHeight, params.processingVersion, targetGamut);
+                    if (guideNeedsPostLook) {
+                        if (dehaze != 0.0f) applyDehazeWithAnalysis(image, dehaze, *pass.dehaze, {});
+                        if (maskDehazeV5) applyLocalMasksPostLookDehazeV5(image, params.localMasks, *pass.dehaze, {}, pass.localMaskAnchorsOut, savedWeightsPtr);
+                    }
                 } else if (tile) {
-                    applyDehazeWithAnalysis(image, dehaze, *pass.dehaze, pass.roiMap);
+                    if (dehaze != 0.0f) applyDehazeWithAnalysis(image, dehaze, *pass.dehaze, pass.roiMap);
+                    if (maskDehazeV5) applyLocalMasksPostLookDehazeV5(image, params.localMasks, *pass.dehaze, pass.roiMap, pass.localMaskAnchors, savedWeightsPtr);
                 } else {
-                    applyDehaze(image, dehaze, pass.dehaze, pass.analysisWidth, pass.analysisHeight, params.processingVersion);
+                    DehazeAnalysis localDehaze;
+                    const auto& activeDehaze = resolveDehazeAnalysis(
+                        image, pass.dehaze, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localDehaze, targetGamut);
+                    if (dehaze != 0.0f) applyDehazeWithAnalysis(image, dehaze, activeDehaze, {});
+                    if (maskDehazeV5) applyLocalMasksPostLookDehazeV5(image, params.localMasks, activeDehaze, {}, pass.localMaskAnchors, savedWeightsPtr);
                 }
             }
             if (guide && !guideNeedsPostLook) return RenderStatus::Ok;
-            applyPostLookStages(image, params, params.toneControls, params.hsl, params.colorGrading,
-                params.channelCurves, pass.basicV3, !pass.stopBeforeHsl);
+            applyPostLookWithMasksV5(
+                image, params, pass, postMaskRoi, guide, maskContrastV5, targetGamut, prepPostLook, savedWeightsPtr);
         }
         if (guide && !guideNeedsPostLook) return RenderStatus::Ok;
         if (pass.stopBeforeHsl) return RenderStatus::Ok;
@@ -555,13 +709,21 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
         textureHeight = pass.analysisHeight;
     }
     const DetailGuideFields guideFields{pass.clarity, pass.filmOptics};
+    const bool basicV5Tex = usesBasicV5Controls(params.processingVersion);
+    const bool maskTextureV5 = localMasksNeedBasicV5Texture(params.processingVersion, params.localMasks);
+    const bool useBasicV5Tail = basicV5Tex && (anyClarity || params.atmosphere.texture != 0.0f || maskTextureV5);
     if (guide || !fullPixelGrid) {
-        applyDetailAdjustments(image, params.noiseReduction, params.sharpening, clarity,
-            pass.analysisWidth, pass.analysisHeight, params.processingVersion,
-            tile && clarity != 0.0f ? pass.clarity : nullptr, pass.roiMap,
-            params.atmosphere.texture, params.sharpenV2, textureWidth, textureHeight,
-            params.filmOptics, tile && filmOptics ? pass.filmOptics : nullptr,
-            guide ? &guideFields : nullptr);
+        if (useBasicV5Tail) {
+            applyBasicV5TextureTailCpu(image, params, pass, targetGamut, guide, tile, fullPixelGrid,
+                clarity, nullptr, maskClarityV5, maskTextureV5, filmOptics, savedWeightsPtr, guideFields);
+        } else {
+            applyDetailAdjustments(image, params.noiseReduction, params.sharpening, clarity,
+                pass.analysisWidth, pass.analysisHeight, params.processingVersion,
+                tile && clarity != 0.0f ? pass.clarity : nullptr, pass.roiMap,
+                params.atmosphere.texture, params.sharpenV2, textureWidth, textureHeight,
+                params.filmOptics, tile && filmOptics ? pass.filmOptics : nullptr,
+                guide ? &guideFields : nullptr);
+        }
         if (guide) return RenderStatus::Ok;
         checkProcessingCancellation();
         applyPhotoEffectsROI(image, params.effects, pass.roiMap, usesSceneGamutCompression(params.processingVersion));
@@ -573,16 +735,19 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     }
     ClarityField localClarity;
     const ClarityField* activeClarity = nullptr;
-    if (clarity != 0.0f) {
+    if (anyClarity) {
         if (tile && pass.clarity && !pass.clarity->empty() && pass.roiMap.active()) {
             activeClarity = pass.clarity;
         } else {
             activeClarity = &resolveClarityField(
-                image, pass.clarity, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localClarity);
+                image, pass.clarity, pass.analysisWidth, pass.analysisHeight, params.processingVersion, localClarity, targetGamut);
         }
     }
     const bool unbounded = usesSceneGamutCompression(params.processingVersion);
-    if (filmOptics) {
+    if (useBasicV5Tail) {
+        applyBasicV5TextureTailCpu(image, params, pass, targetGamut, false, tile, true,
+            clarity, activeClarity, maskClarityV5, maskTextureV5, filmOptics, savedWeightsPtr, guideFields);
+    } else if (filmOptics) {
         applyFusedSpatialTail(image, clarity, activeClarity, params.atmosphere.texture,
             textureWidth, textureHeight, 0.0f, {}, {}, pass.roiMap, unbounded);
         if (tile && pass.filmOptics && !pass.filmOptics->empty() && pass.roiMap.active()) {
@@ -600,41 +765,21 @@ RenderStatus runCpuStageChain(ImageData& image, RenderParams& params, const CpuS
     return RenderStatus::Ok;
 }
 
-RenderStatus ensureLinear(
-    ImageData& image,
-    ColorSpace space,
-    bool* isLinear
-) {
-    if (!isLinear || *isLinear) {
-        return RenderStatus::Ok;
-    }
-
-    if (space != ColorSpace::sRGB) {
-        return RenderStatus::Unsupported;
-    }
-
+RenderStatus ensureLinear(ImageData& image, ColorSpace space, bool* isLinear) {
+    if (!isLinear || *isLinear) return RenderStatus::Ok;
+    if (space != ColorSpace::sRGB) return RenderStatus::Unsupported;
     parallelPixelRanges(image.pixels.size(), [&](size_t first, size_t last) {
         RGB* ptr = image.pixels.data() + first;
         photo_color_hwy::applySrgbDecode(ptr, ptr, last - first);
     });
-
     *isLinear = true;
     return RenderStatus::Ok;
 }
 
-RenderStatus loadLUT(
-    const char* lutPath,
-    std::shared_ptr<LUT3D>* outLut
-) {
-    if (!outLut || lutPath == nullptr || lutPath[0] == '\0') {
-        return RenderStatus::InvalidArgument;
-    }
-
+RenderStatus loadLUT(const char* lutPath, std::shared_ptr<LUT3D>* outLut) {
+    if (!outLut || lutPath == nullptr || lutPath[0] == '\0') return RenderStatus::InvalidArgument;
     auto lut = LUTParser::loadLUTCached(lutPath);
-    if (!lut) {
-        return RenderStatus::Unsupported;
-    }
-
+    if (!lut) return RenderStatus::Unsupported;
     *outLut = lut;
     return RenderStatus::Ok;
 }

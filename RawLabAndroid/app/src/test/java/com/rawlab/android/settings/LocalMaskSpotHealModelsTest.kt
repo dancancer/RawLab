@@ -158,13 +158,13 @@ class LocalMaskSpotHealModelsTest {
     }
 
     @Test fun emitsSchemaVersion22IffLocalMasksOrSpotHealNonEmptyAndPassesNativeValidation() {
-        val plain = EditSettings(exposure = 0.4f)
+        val plain = EditSettings(exposure = 0.4f, exposureMode = 1)
         val plainRecipe = JSONObject(plain.toCanonicalRecipeJson(isRaster = false))
         assertTrue(plainRecipe.getInt("schema_version") <= 20)
         assertFalse(plainRecipe.getJSONObject("edits").has("local_masks"))
         assertFalse(plainRecipe.getJSONObject("edits").has("spot_heal"))
 
-        val withMasks = EditSettings(localMasks = sampleMasks())
+        val withMasks = EditSettings(exposureMode = 1, localMasks = sampleMasks())
         val maskStateJson = withMasks.toSdrSessionStateJson(isRaster = false)
         val maskStateRoot = JSONObject(maskStateJson)
         assertEquals(22, maskStateRoot.getInt("schema_version"))

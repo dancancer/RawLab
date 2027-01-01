@@ -124,9 +124,9 @@ public sealed class ParamsBinaryTlvTests
         static uint ReadU32(byte[] frame, ParamsBinaryTlv.Tag tag) =>
             BinaryPrimitives.ReadUInt32LittleEndian(FindRecordPayload(frame, tag));
 
-        var v4On = new Adjustments { Processing = ProcessingIdentity.V4, RawDetail = true };
-        var v4Off = new Adjustments { Processing = ProcessingIdentity.V4, RawDetail = false };
-        var v3On = new Adjustments { Processing = ProcessingIdentity.V3 };
+        var v4On = new Adjustments { Processing = ProcessingIdentity.V4, ExposureMode = 1, RawDetail = true };
+        var v4Off = new Adjustments { Processing = ProcessingIdentity.V4, ExposureMode = 1, RawDetail = false };
+        var v3On = new Adjustments { Processing = ProcessingIdentity.V3, ExposureMode = 1 };
 
         var sV4On = ParamsBinaryTlv.SdrSnapshot.FromSdr(v4On, isRaster: false);
         var sV4Off = ParamsBinaryTlv.SdrSnapshot.FromSdr(v4Off, isRaster: false);
@@ -199,9 +199,13 @@ public sealed class ParamsBinaryTlvTests
             Assert.Equal(4, hdrCamOff.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
             Assert.Equal("off", hdrCamOff.RootElement.GetProperty("camera_development").GetProperty("raw_detail").GetString());
         }
-        using (var hdrCamClamp = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(5, new HDRCameraDevelopmentSettings(), useAi: false)))
+        using (var hdrCamV5 = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(5, new HDRCameraDevelopmentSettings(), useAi: false)))
         {
-            Assert.Equal(4, hdrCamClamp.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
+            Assert.Equal(5, hdrCamV5.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
+        }
+        using (var hdrCamClamp = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(6, new HDRCameraDevelopmentSettings(), useAi: false)))
+        {
+            Assert.Equal(5, hdrCamClamp.RootElement.GetProperty("camera_development").GetProperty("processing_version").GetInt32());
         }
         using (var hdrCamV3Off = System.Text.Json.JsonDocument.Parse(HDRSettings.ToCameraDevelopmentEditStateJson(3, new HDRCameraDevelopmentSettings(), useAi: false, rawDetail: false)))
         {
@@ -212,9 +216,13 @@ public sealed class ParamsBinaryTlvTests
         {
             Assert.Equal(4, procOnly.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
         }
-        using (var procOnlyClamp = System.Text.Json.JsonDocument.Parse(CanonicalEditRecipe.ProcessingStateJson(5)))
+        using (var procOnlyV5 = System.Text.Json.JsonDocument.Parse(CanonicalEditRecipe.ProcessingStateJson(5)))
         {
-            Assert.Equal(4, procOnlyClamp.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
+            Assert.Equal(5, procOnlyV5.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
+        }
+        using (var procOnlyClamp = System.Text.Json.JsonDocument.Parse(CanonicalEditRecipe.ProcessingStateJson(6)))
+        {
+            Assert.Equal(5, procOnlyClamp.RootElement.GetProperty("processing").GetProperty("version").GetInt32());
         }
     }
 

@@ -614,6 +614,9 @@ final class IOSAdjustmentPersistenceTests: XCTestCase {
         let v5Decoded = try JSONDecoder().decode(RawSettings.self, from: JSONSerialization.data(withJSONObject: legacy))
         XCTAssertEqual(v5Decoded.recipeSettingsVersion, 5, "Version 5 white-box recipe records decode cleanly")
         legacy["masterRecipeSettingsVersion"] = 6
+        let v6Decoded = try JSONDecoder().decode(RawSettings.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertEqual(v6Decoded.recipeSettingsVersion, 6, "Version 6 overlay recipe records decode cleanly")
+        legacy["masterRecipeSettingsVersion"] = 7
         assertRejects("Unknown recipe versions cannot silently change old photos") {
             _ = try JSONDecoder().decode(RawSettings.self, from: JSONSerialization.data(withJSONObject: legacy))
         }

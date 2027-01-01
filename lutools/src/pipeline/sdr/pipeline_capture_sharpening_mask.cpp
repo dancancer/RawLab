@@ -36,6 +36,7 @@ struct MaskPreviewContext {
     bool hasHdrCameraProfile = false;
     std::string hdrCameraProfilePath;
     std::string hdrCameraProfileSha256;
+    bool masterRecipeActive = false;
     bool supported = true;
 };
 
@@ -86,6 +87,7 @@ MaskPreviewContext snapshotMaskPreviewContext(const PipelineEditState& state, bo
         ctx.temperature = state.committedEditState.temperatureKelvin;
         ctx.tint = state.committedEditState.tint;
     }
+    ctx.masterRecipeActive = state.masterRecipeWb.active;
     return ctx;
 }
 
@@ -209,6 +211,19 @@ RenderStatus Pipeline::renderCaptureSharpeningMaskPreview(
     }
     if (!ctx.supported || !usesCaptureSharpening(ctx.pv) || isNormalX3f(inputPath, ctx.x3fMode)) {
         return RenderStatus::Unsupported;
+    }
+    if (ctx.masterRecipeActive) {
+        RenderParams wbParams{};
+        wbParams.inputType = RenderInputType::Raw;
+        wbParams.inputPath = inputPath;
+        wbParams.wbMode = ctx.wbMode;
+        wbParams.temperature = ctx.temperature;
+        wbParams.tint = ctx.tint;
+        if (resolveStateWhiteBalanceIfNeeded(wbParams) == RenderStatus::Ok) {
+            ctx.wbMode = wbParams.wbMode;
+            ctx.temperature = wbParams.temperature;
+            ctx.tint = wbParams.tint;
+        }
     }
 
     const FileDetection detected = detectFileKind(inputPath);

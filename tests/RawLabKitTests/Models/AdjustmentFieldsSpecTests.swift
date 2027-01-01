@@ -300,7 +300,7 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         let exposureMacModel = try XCTUnwrap((exposureEntry["model"] as? [String: Any])?["macos"] as? [String: Any])
         let hdrExpMin = try XCTUnwrap((exposureMacModel["hdr_min"] as? NSNumber)?.doubleValue)
         let hdrExpMax = try XCTUnwrap((exposureMacModel["hdr_max"] as? NSNumber)?.doubleValue)
-        let hdrExpSpec = AdjustmentParameter.exposure.spec(for: hdrSettings)
+        let hdrExpSpec = AdjustmentParameter.exposure.spec(for: hdrSettings, isRaw: false)
         XCTAssertEqual(hdrExpSpec.range, hdrExpMin...hdrExpMax)
         XCTAssertEqual(hdrExpSpec.defaultValue, try XCTUnwrap((exposureMacModel["default"] as? NSNumber)?.doubleValue))
         XCTAssertEqual(hdrExpSpec.step, AdjustmentParameter.exposure.spec.step)
@@ -311,7 +311,7 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         let postRgbMin = try XCTUnwrap((postRgbMacModel["min"] as? NSNumber)?.doubleValue)
         let postRgbMax = try XCTUnwrap((postRgbMacModel["max"] as? NSNumber)?.doubleValue)
         let postRgbDefault = try XCTUnwrap((postRgbMacModel["default"] as? NSNumber)?.doubleValue)
-        let hdrDenoiseSpec = AdjustmentParameter.denoiseMode.spec(for: hdrSettings)
+        let hdrDenoiseSpec = AdjustmentParameter.denoiseMode.spec(for: hdrSettings, isRaw: false)
         XCTAssertEqual(hdrDenoiseSpec.range, postRgbMin...postRgbMax)
         XCTAssertEqual(hdrDenoiseSpec.defaultValue, postRgbDefault)
         XCTAssertEqual(hdrDenoiseSpec.step, 0.01, accuracy: 1e-9)
@@ -319,7 +319,7 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
         XCTAssertEqual(hdrDenoiseSpec.unit, "%")
 
         for parameter in [AdjustmentParameter.contrast, .highlights, .shadows, .toneCurve, .saturation] {
-            let hdrSpec = parameter.spec(for: hdrSettings)
+            let hdrSpec = parameter.spec(for: hdrSettings, isRaw: false)
             XCTAssertEqual(hdrSpec.range, -100...100, "\(parameter.rawValue) HDR range")
             XCTAssertEqual(hdrSpec.displayRange, -100...100, "\(parameter.rawValue) HDR displayRange")
             XCTAssertEqual(hdrSpec.defaultValue, 0, "\(parameter.rawValue) HDR default")
@@ -333,10 +333,10 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
 
         var sdrWithAsShot = Adjustments()
         sdrWithAsShot.resolveWhiteBalance(WhiteBalance(temperature: 5200, tint: 12))
-        XCTAssertEqual(AdjustmentParameter.temperature.spec(for: sdrWithAsShot).defaultValue, 5200)
-        XCTAssertEqual(AdjustmentParameter.tint.spec(for: sdrWithAsShot).defaultValue, 12)
+        XCTAssertEqual(AdjustmentParameter.temperature.spec(for: sdrWithAsShot, isRaw: true).defaultValue, 5200)
+        XCTAssertEqual(AdjustmentParameter.tint.spec(for: sdrWithAsShot, isRaw: true).defaultValue, 12)
         sdrWithAsShot.setTransferRecipe(MasterRecipe.hamadaDaylightV2.id)
-        XCTAssertEqual(AdjustmentParameter.tint.spec(for: sdrWithAsShot).defaultValue, 0)
+        XCTAssertEqual(AdjustmentParameter.tint.spec(for: sdrWithAsShot, isRaw: true).defaultValue, 0)
     }
 
     private func assertModelSpecMatchesJSON(_ actual: AdjustmentFieldModelSpec, _ json: [String: Any], label: String) {
@@ -415,7 +415,7 @@ final class AdjustmentFieldsSpecTests: XCTestCase {
             acutance: .init(enabled: true, amount: 0.4, radius: 1.5, ringing: 0.2)
         )
         let ctx = AdjustmentTransferContext(identifier: "analog-src.ARW", isRaw: true).withMacCapabilities()
-        let srcState = PhotoEditState(settings: sourceSettings, filmID: "")
+        let srcState = PhotoEditState(settings: sourceSettings.asNewRaw, filmID: "")
 
         let payload = try AdjustmentTransfer.capture(scope: .modified, snapshot: srcState, context: ctx)
         XCTAssertEqual(payload.fields, [.opticalDiffusion, .filmEmulsion])

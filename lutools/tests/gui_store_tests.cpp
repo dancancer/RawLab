@@ -1,4 +1,5 @@
 #include "sony2fuji/gui_store.h"
+#include "domain/effects/wavelet_denoise.h"
 #include "domain/store/edit_store_sqlite.h"
 #include "platform/file_lock.h"
 #include "nlohmann/json.hpp"
@@ -567,6 +568,50 @@ void testMacPartialMergeAndZeroResets() {
     assert(!st3.contains("atmosphere"));
 }
 
+// 旧记录没写曝光基准时按标准显影读，改别的参数不能顺带换成新照片的默认值。
+void testPartialSyncKeepsMissingExposureMode() {
+    TempDirGuard guard("rawlab-gui-store-missing-mode");
+    const auto photo = guard.dir / "IMG_0004.ARW";
+    writeRaw(photo, "RAWDATA");
+    const std::string photoPath = pathToUtf8(photo);
+    for (const bool windows : {false, true}) {
+        const auto dataDir = guard.dir / (windows ? "win" : "mac");
+        const char* const records = windows ? "Records" : "records";
+        const char* const mode = windows ? "ExposureMode" : "exposureMode";
+        GuiStoreOptions opts;
+        opts.targetPlatform = windows ? GuiStorePlatform::Windows : GuiStorePlatform::MacOS;
+        opts.readIdentity = [](const std::string& path, GuiStorePlatform) {
+            GuiStoreFileIdentity id;
+            id.path = path;
+            id.size = 7;
+            id.macModified = 750000000.25;
+            id.macFileNumber = 654321;
+            id.winModifiedTicks = 638500000000000000LL;
+            id.winCreatedTicks = 638400000000000000LL;
+            id.winFileId = "abcd1234-00000001-00000002";
+            return id;
+        };
+        const Json record = windows
+            ? Json{{"Identity", {{"Path", photoPath}, {"Length", 7}, {"Modified", 638500000000000000LL}, {"Created", 638400000000000000LL}}},
+                   {"Settings", {{"SettingsVersion", 1}, {"Values", {100, 0.25, 6500, 0, 0, 0, 0, 0, 0, 0}}}}, {"Look", nullptr}}
+            : Json{{"identity", {{"fileNumber", 654321}, {"modified", 750000000.25}, {"path", photoPath}, {"size", 7}}},
+                   {"state", {{"filmID", ""}, {"masterRecipeID", nullptr}, {"settings", {{"exposure", 0.25}}}}}};
+        const Json file = {{windows ? "Version" : "version", 1}, {records, {{photoPath, record}}}};
+        writeRaw(dataDir / "Edits" / "edits.json", file.dump());
+        const auto settingsAfter = [&](const Json& adjustments) {
+            const Json request = {{"data_dir", pathToUtf8(dataDir)}, {"photo_path", photoPath},
+                {"is_raster", false}, {"adjustments", adjustments}};
+            assert(syncPhotoEditFromRequestJson(request.dump(), opts).ok);
+            const Json saved = Json::parse(readRaw(dataDir / "Edits" / "edits.json")).at(records).at(photoPath);
+            return windows ? saved.at("Settings") : saved.at("state").at("settings");
+        };
+        const Json partial = settingsAfter({{"contrast", 10.0}});
+        assert(!partial.contains(mode) || partial.at(mode) == (windows ? Json(0) : Json("标准显影")));
+        const Json chosen = settingsAfter({{"exposure_mode", "preview_display"}});
+        assert(chosen.at(mode) == (windows ? Json(3) : Json("preview_display")));
+    }
+}
+
 void testOverflowVersionAndNormalizedUnreadablePresetCollision() {
     TempDirGuard guard("rawlab-gui-store-overflow");
     const auto dataDir = guard.dir / "data";
@@ -1027,17 +1072,62 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
         return id;
     };
 
-    const Json macCreate = {
+    const Json ovHamada = {{"id", "hamada_daylight_v2"}, {"exposure", 0.16}, {"highlights", 0.42}, {"shadows", 0.20}, {"tint", -3.0}};
+    const Json ovIwona = {{"id", "iwona_fairy_tale"}, {"exposure", 0.06}, {"highlights", 0.20}, {"shadows", 0.10}, {"tint", 0.0}};
+
+    // Creating a new v6 recipe record without recipe_overlay or with recipe_overlay=null must fail cleanly
+    const Json macCreateMissingOv = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
         {"is_raster", false},
         {"master_recipe_id", "hamada_daylight_v2"},
         {"adjustments", {{"exposure", 0.25}}},
     };
+    assert(!syncPhotoEditFromRequestJson(macCreateMissingOv.dump(), macOpts).ok);
+    const Json macCreateNullOv = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}, {"recipe_overlay", nullptr}}},
+    };
+    assert(!syncPhotoEditFromRequestJson(macCreateNullOv.dump(), macOpts).ok);
+    assert(!std::filesystem::exists(macDir / "Edits" / "edits.json"));
+
+    const Json macCreate = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}, {"recipe_overlay", ovHamada}}},
+    };
     assert(syncPhotoEditFromRequestJson(macCreate.dump(), macOpts).ok);
     Json macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
     assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "hamada_daylight_v2");
-    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 5);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 6);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("recipeOverlay") == ovHamada);
+
+    // Tweaking unrelated params without touching master_recipe_id succeeds and keeps v6 overlay intact
+    const Json macTweakNoRecipe = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"adjustments", {{"exposure", 0.30}}},
+    };
+    assert(syncPhotoEditFromRequestJson(macTweakNoRecipe.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("exposure") == 0.30);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("recipeOverlay") == ovHamada);
+
+    // Passing recipe_overlay=null on an active v6 photo must fail without mutating the record
+    const Json macNullOvOnV6 = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"recipe_overlay", nullptr}}},
+    };
+    assert(!syncPhotoEditFromRequestJson(macNullOvOnV6.dump(), macOpts).ok);
 
     const Json macTweakV5 = {
         {"data_dir", pathToUtf8(macDir)},
@@ -1048,8 +1138,9 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     };
     assert(syncPhotoEditFromRequestJson(macTweakV5.dump(), macOpts).ok);
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
-    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 5);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 6);
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("exposure") == 0.35);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("recipeOverlay") == ovHamada);
 
     const Json macExplicitV4 = {
         {"data_dir", pathToUtf8(macDir)},
@@ -1061,6 +1152,7 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     assert(syncPhotoEditFromRequestJson(macExplicitV4.dump(), macOpts).ok);
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 4);
+    assert(!macDoc.at("records").at(photoPathStr).at("state").at("settings").contains("recipeOverlay"));
 
     const Json macKeepV4 = {
         {"data_dir", pathToUtf8(macDir)},
@@ -1073,17 +1165,31 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
     assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 4);
 
+    // Switching to another v6 recipe without recipe_overlay must fail and leave existing v4 record untouched
+    const Json macSwitchMissingOv = {
+        {"data_dir", pathToUtf8(macDir)},
+        {"photo_path", photoPathStr},
+        {"is_raster", false},
+        {"master_recipe_id", "iwona_fairy_tale"},
+        {"adjustments", {{"exposure", 0.0}}},
+    };
+    assert(!syncPhotoEditFromRequestJson(macSwitchMissingOv.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "hamada_daylight_v2");
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 4);
+
     const Json macSwitchRecipe = {
         {"data_dir", pathToUtf8(macDir)},
         {"photo_path", photoPathStr},
         {"is_raster", false},
-        {"master_recipe_id", "cinestill_800t"},
-        {"adjustments", {{"exposure", 0.0}}},
+        {"master_recipe_id", "iwona_fairy_tale"},
+        {"adjustments", {{"exposure", 0.0}, {"recipe_overlay", ovIwona}}},
     };
     assert(syncPhotoEditFromRequestJson(macSwitchRecipe.dump(), macOpts).ok);
     macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
-    assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "cinestill_800t");
-    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 5);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("masterRecipeID") == "iwona_fairy_tale");
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("masterRecipeSettingsVersion") == 6);
+    assert(macDoc.at("records").at(photoPathStr).at("state").at("settings").at("recipeOverlay") == ovIwona);
 
     GuiStoreOptions winOpts;
     winOpts.targetPlatform = GuiStorePlatform::Windows;
@@ -1097,17 +1203,28 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
         return id;
     };
     const std::string winPhoto = "C:\\Photos\\V5_Recipe.ARW";
-    const Json winCreate = {
+    const Json winCreateMissingOv = {
         {"data_dir", pathToUtf8(winDir)},
         {"photo_path", winPhoto},
         {"is_raster", false},
         {"master_recipe_id", "hamada_daylight_v2"},
         {"adjustments", {{"exposure", 0.25}}},
     };
+    assert(!syncPhotoEditFromRequestJson(winCreateMissingOv.dump(), winOpts).ok);
+    assert(!std::filesystem::exists(winDir / "Edits" / "edits.json"));
+
+    const Json winCreate = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}, {"recipe_overlay", ovHamada}}},
+    };
     assert(syncPhotoEditFromRequestJson(winCreate.dump(), winOpts).ok);
     Json winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
     assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeID") == "hamada_daylight_v2");
-    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 5);
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 6);
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("RecipeOverlay").at("Id") == "hamada_daylight_v2");
 
     const Json winTweakV5 = {
         {"data_dir", pathToUtf8(winDir)},
@@ -1118,7 +1235,8 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     };
     assert(syncPhotoEditFromRequestJson(winTweakV5.dump(), winOpts).ok);
     winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
-    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 5);
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 6);
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("RecipeOverlay").at("Id") == "hamada_daylight_v2");
 
     const Json winExplicitV4 = {
         {"data_dir", pathToUtf8(winDir)},
@@ -1139,17 +1257,188 @@ void testMasterRecipeSettingsVersionDefaultsAndPreservation() {
     winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
     assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 4);
 
+    const Json winSwitchMissingOv = {
+        {"data_dir", pathToUtf8(winDir)},
+        {"photo_path", winPhoto},
+        {"is_raster", false},
+        {"master_recipe_id", "iwona_fairy_tale"},
+        {"adjustments", {{"exposure", 0.0}}},
+    };
+    assert(!syncPhotoEditFromRequestJson(winSwitchMissingOv.dump(), winOpts).ok);
+
     const Json winSwitchRecipe = {
         {"data_dir", pathToUtf8(winDir)},
         {"photo_path", winPhoto},
         {"is_raster", false},
-        {"master_recipe_id", "cinestill_800t"},
-        {"adjustments", {{"exposure", 0.0}}},
+        {"master_recipe_id", "iwona_fairy_tale"},
+        {"adjustments", {{"exposure", 0.0}, {"recipe_overlay", ovIwona}}},
     };
     assert(syncPhotoEditFromRequestJson(winSwitchRecipe.dump(), winOpts).ok);
     winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
-    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeID") == "cinestill_800t");
-    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 5);
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeID") == "iwona_fairy_tale");
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("MasterRecipeSettingsVersion") == 6);
+    assert(winDoc.at("Records").at(winPhoto).at("Settings").at("RecipeOverlay").at("Id") == "iwona_fairy_tale");
+}
+
+void testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip() {
+    TempDirGuard guard("rawlab-gui-store-v6");
+    const auto macDir = guard.dir / "mac";
+    const auto winDir = guard.dir / "win";
+    const auto rawPhoto = guard.dir / "v6.ARW";
+    const auto jpgPhoto = guard.dir / "v6.JPG";
+    writeRaw(rawPhoto, "RAWDATA");
+    writeRaw(jpgPhoto, "JPGDATA");
+    const std::string rawStr = pathToUtf8(rawPhoto);
+    const std::string jpgStr = pathToUtf8(jpgPhoto);
+
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.macFileNumber = 9101;
+        id.macModified = 1710000100.0;
+        return id;
+    };
+
+    // 1. Base edits -> apply v6 recipe A -> switch to v6 recipe B: no accumulation, base preserved!
+    const Json ovA = {{"id", "hamada_daylight_v2"}, {"exposure", 0.16}, {"highlights", 0.42}, {"shadows", 0.20}, {"tint", 3.0}};
+    const Json ovB = {{"id", "iwona_fairy_tale"}, {"exposure", -0.10}, {"highlights", 0.25}, {"shadows", 0.12}, {"tint", 0.0}};
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", rawStr}, {"is_raster", false},
+        {"adjustments", {{"exposure", 0.4}, {"highlights", -20.0}, {"shadows", 15.0},
+                         {"white_balance_mode", "temperature"}, {"temperature", 5600.0}, {"tint", 5.0}}},
+    }.dump(), macOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", rawStr}, {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"contrast", -6.0}, {"recipe_overlay", ovA}}},
+    }.dump(), macOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", rawStr}, {"is_raster", false},
+        {"master_recipe_id", "iwona_fairy_tale"},
+        {"adjustments", {{"contrast", 8.0}, {"recipe_overlay", ovB}}},
+    }.dump(), macOpts).ok);
+
+    Json macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    const Json& ms = macDoc.at("records").at(rawStr).at("state").at("settings");
+    assert(ms.at("exposure") == 0.4 && ms.at("highlights") == -20.0 && ms.at("shadows") == 15.0);
+    assert(ms.at("whiteBalanceMode") == "自定义" && ms.at("temperature") == 5600.0 && ms.at("tint") == 5.0);
+    assert(ms.at("masterRecipeSettingsVersion") == 6 && ms.at("recipeOverlay") == ovB);
+
+    // 2. from_original=true resets all 5 base values while applying recipe
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", rawStr}, {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"}, {"from_original", true},
+        {"adjustments", {{"contrast", -6.0}, {"recipe_overlay", ovA}}},
+    }.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    const Json& msOrig = macDoc.at("records").at(rawStr).at("state").at("settings");
+    assert(msOrig.at("exposure") == 0.0 && msOrig.at("highlights") == 0.0 && msOrig.at("shadows") == 0.0);
+    assert(msOrig.at("whiteBalanceMode") == "拍摄时设置" && msOrig.at("temperature") == 6500.0 && msOrig.at("tint") == 0.0);
+    assert(msOrig.at("recipeOverlay") == ovA);
+
+    // 3. Legacy recipe (no recipeOverlay) -> v6 switch resets exposure/highlights/shadows/tint, keeps custom temp
+    const auto legacyPhoto = guard.dir / "legacy_v5.ARW";
+    writeRaw(legacyPhoto, "RAWDATA");
+    const std::string legacyStr = pathToUtf8(legacyPhoto);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", legacyStr}, {"is_raster", false},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"master_recipe_settings_version", 5}, {"exposure", 0.18}, {"highlights", -35.0}, {"shadows", 12.0},
+                         {"white_balance_mode", "temperature"}, {"temperature", 5200.0}, {"tint", 4.0}}},
+    }.dump(), macOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", legacyStr}, {"is_raster", false},
+        {"master_recipe_id", "iwona_fairy_tale"},
+        {"adjustments", {{"contrast", 8.0}, {"recipe_overlay", ovB}}},
+    }.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    const Json& msLeg = macDoc.at("records").at(legacyStr).at("state").at("settings");
+    assert(msLeg.at("exposure") == 0.0 && msLeg.at("highlights") == 0.0 && msLeg.at("shadows") == 0.0);
+    assert(msLeg.at("whiteBalanceMode") == "自定义" && msLeg.at("temperature") == 5200.0 && msLeg.at("tint") == 0.0);
+    assert(msLeg.at("recipeOverlay") == ovB);
+
+    // 4. Raster relative WB survives recipe apply on macOS & unknown field round-trip
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", jpgStr}, {"is_raster", true},
+        {"adjustments", {{"exposure", 0.25}, {"white_balance_mode", "relative"}, {"temperature", 6100.0}, {"tint", -7.0}}},
+    }.dump(), macOpts).ok);
+    {
+        Json doc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+        doc["records"][jpgStr]["state"]["settings"]["futureCustomFlag"] = "keep-v6";
+        writeRaw(macDir / "Edits" / "edits.json", doc.dump());
+    }
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", jpgStr}, {"is_raster", true},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"contrast", -6.0}, {"recipe_overlay", ovA}}},
+    }.dump(), macOpts).ok);
+    macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    const Json& msJpg = macDoc.at("records").at(jpgStr).at("state").at("settings");
+    assert(msJpg.at("whiteBalanceMode") == "拍摄时设置" && msJpg.at("temperature") == 6100.0 && msJpg.at("tint") == -7.0);
+    assert(msJpg.at("exposure") == 0.25 && msJpg.at("recipeOverlay") == ovA && msJpg.at("futureCustomFlag") == "keep-v6");
+
+    // 5. Windows RecipeOverlay, from_original, legacy->v6 switch & raster relative WB
+    GuiStoreOptions winOpts;
+    winOpts.targetPlatform = GuiStorePlatform::Windows;
+    winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.winModifiedTicks = 638500000000000000LL;
+        id.winCreatedTicks = 638400000000000000LL;
+        id.winFileId = "v6-win-id";
+        return id;
+    };
+    const std::string winJpg = "C:\\Photos\\V6_Test.JPG";
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(winDir)}, {"photo_path", winJpg}, {"is_raster", true},
+        {"adjustments", {{"exposure", 0.3}, {"white_balance_mode", "relative"}, {"temperature", 5900.0}, {"tint", 6.0}}},
+    }.dump(), winOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(winDir)}, {"photo_path", winJpg}, {"is_raster", true},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"contrast", -6.0}, {"recipe_overlay", ovA}}},
+    }.dump(), winOpts).ok);
+    Json winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    const Json& ws = winDoc.at("Records").at(winJpg).at("Settings");
+    assert(ws.at("CameraWhiteBalance") == true && ws.at("Values")[2] == 5900.0 && ws.at("Values")[3] == 6.0);
+    assert(ws.at("RecipeOverlay").at("Id") == "hamada_daylight_v2" && ws.at("RecipeOverlay").at("Exposure") == 0.16);
+
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(winDir)}, {"photo_path", winJpg}, {"is_raster", true},
+        {"master_recipe_id", "iwona_fairy_tale"}, {"from_original", true},
+        {"adjustments", {{"contrast", 8.0}, {"recipe_overlay", ovB}}},
+    }.dump(), winOpts).ok);
+    winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    const Json& wsOrig = winDoc.at("Records").at(winJpg).at("Settings");
+    assert(wsOrig.at("CameraWhiteBalance") == true && wsOrig.at("Values")[1] == 0.0 && wsOrig.at("Values")[2] == 6500.0 && wsOrig.at("Values")[3] == 0.0);
+    assert(wsOrig.at("RecipeOverlay").at("Id") == "iwona_fairy_tale");
+
+    // 6. save_preset with v6 recipe_context (Looks-only, no base fields) and rejection of missing/mismatched overlay
+    assert(savePresetFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)},
+        {"name", "V6 Looks Only"},
+        {"is_raw", true},
+        {"processing_version", 5},
+        {"recipe_context", {{"id", "hamada_daylight_v2"}, {"strength", 1.0}, {"settings_version", 6}, {"recipe_overlay", ovA}}},
+        {"values", {{"looks.reference", {{"kind", "recipe"}, {"id", "hamada_daylight_v2"}}}, {"looks.strength", 1.0}, {"light.contrast", 0.94}}},
+    }.dump(), macOpts).ok);
+    assert(!savePresetFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)},
+        {"name", "V6 Missing Overlay"},
+        {"is_raw", true},
+        {"recipe_context", {{"id", "hamada_daylight_v2"}, {"strength", 1.0}, {"settings_version", 6}}},
+        {"values", {{"looks.reference", {{"kind", "recipe"}, {"id", "hamada_daylight_v2"}}}, {"looks.strength", 1.0}}},
+    }.dump(), macOpts).ok);
+    // Reject mismatched recipe_overlay.id in sync_photo_edit
+    assert(!syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", rawStr}, {"is_raster", false},
+        {"master_recipe_id", "iwona_fairy_tale"},
+        {"adjustments", {{"recipe_overlay", ovA}}},
+    }.dump(), macOpts).ok);
 }
 
 }
@@ -1183,11 +1472,16 @@ void testProcessingV4AndRawDetailSync() {
         return Json::parse(readRaw(dataDir / "Edits" / "edits.json")).at("records").at(photoPath).at("state").at("settings");
     };
 
-    auto r = sync({{"raw_detail", "off"}});
+    auto r = sync({{"processing_version", 3}, {"raw_detail", "off"}});
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
     assert(!std::filesystem::exists(dataDir / "Edits" / "edits.json"));
-    r = sync({{"processing_version", 5}});
+    r = sync({{"processing_version", 6}});
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", int64_t{4294967301LL}}});
+    assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
+    r = sync({{"processing_version", 5}, {"raw_detail", "off"}});
+    assert(r.ok);
+    assert(settings().at("processing").at("version") == 5 && settings().at("rawDetail") == false);
     r = sync({{"processing_version", 4}, {"raw_detail", true}});
     assert(!r.ok && r.status == GuiStoreStatus::InvalidArgument);
     r = sync({{"processing_version", 4}, {"raw_detail", "maybe"}});
@@ -1386,8 +1680,17 @@ void testProcessingV4AndRawDetailSync() {
     Json presetV5 = presetV4;
     presetV5["name"] = "V5 look";
     presetV5["processing_version"] = 5;
-    const auto p5 = savePresetFromRequestJson(presetV5.dump());
-    assert(!p5.ok && p5.status == GuiStoreStatus::InvalidArgument);
+    assert(savePresetFromRequestJson(presetV5.dump()).ok);
+    Json presetV6 = presetV4;
+    presetV6["name"] = "V6 look";
+    presetV6["processing_version"] = 6;
+    const auto p6 = savePresetFromRequestJson(presetV6.dump());
+    assert(!p6.ok && p6.status == GuiStoreStatus::InvalidArgument);
+    Json presetOverflow = presetV4;
+    presetOverflow["name"] = "V5 overflow look";
+    presetOverflow["processing_version"] = int64_t{4294967301LL};
+    const auto pOverflow = savePresetFromRequestJson(presetOverflow.dump());
+    assert(!pOverflow.ok && pOverflow.status == GuiStoreStatus::InvalidArgument);
 
     GuiStoreOptions winPresetOpts;
     winPresetOpts.targetPlatform = GuiStorePlatform::Windows;
@@ -1397,8 +1700,11 @@ void testProcessingV4AndRawDetailSync() {
     assert(savePresetFromRequestJson(winPreset.dump(), winPresetOpts).ok);
     winPreset["name"] = "Windows v5 look";
     winPreset["processing_version"] = 5;
-    const auto w5 = savePresetFromRequestJson(winPreset.dump(), winPresetOpts);
-    assert(!w5.ok && w5.status == GuiStoreStatus::InvalidArgument);
+    assert(savePresetFromRequestJson(winPreset.dump(), winPresetOpts).ok);
+    winPreset["name"] = "Windows v6 look";
+    winPreset["processing_version"] = 6;
+    const auto w6 = savePresetFromRequestJson(winPreset.dump(), winPresetOpts);
+    assert(!w6.ok && w6.status == GuiStoreStatus::InvalidArgument);
     winPreset["name"] = "Windows v3 look";
     winPreset["processing_version"] = 3;
     assert(savePresetFromRequestJson(winPreset.dump(), winPresetOpts).ok);
@@ -1666,6 +1972,88 @@ void testAgentProvenanceAndPreApplyAutoSnapshot() {
     assert(!rBad.ok && rBad.status == GuiStoreStatus::InvalidArgument);
 }
 
+// 没有记录的照片与编辑器里的新照片同一起点；已有记录（包括没写版本的旧记录）不受新默认影响。
+void testSyncWithoutRecordStartsLikeANewPhoto() {
+    TempDirGuard guard("rawlab-gui-store-new-photo");
+    const bool denoise = sony2fuji::waveletDenoiseAvailable();
+    for (const bool windows : {false, true}) {
+        const auto dataDir = guard.dir / (windows ? "win" : "mac");
+        const auto editsFile = dataDir / "Edits" / "edits.json";
+        const char* versionKey = windows ? "Processing" : "processing";
+        const char* waveletKey = windows ? "Denoise" : "waveletNoiseReduction";
+        GuiStoreOptions opts;
+        opts.targetPlatform = windows ? GuiStorePlatform::Windows : GuiStorePlatform::MacOS;
+        opts.readIdentity = [](const std::string& path, GuiStorePlatform) {
+            GuiStoreFileIdentity id;
+            id.path = path;
+            id.size = 7;
+            return id;
+        };
+        auto sync = [&](const std::string& photo, const Json& adjustments, bool isRaster = false) {
+            const auto r = syncPhotoEditFromRequestJson(Json{{"data_dir", pathToUtf8(dataDir)}, {"photo_path", photo},
+                {"is_raster", isRaster}, {"adjustments", adjustments}}.dump(), opts);
+            if (!r.ok) std::cerr << photo << ": " << r.message << "\n";
+            assert(r.ok);
+            const Json saved = Json::parse(readRaw(editsFile));
+            return windows ? saved.at("Records").at(photo).at("Settings")
+                           : saved.at("records").at(photo).at("state").at("settings");
+        };
+        auto denoiseOn = [&](const Json& st) {
+            return st.contains(waveletKey) && st.at(waveletKey).at(windows ? "Enabled" : "enabled") == true;
+        };
+
+        // 旧记录没写版本：仍按原来的方式补成 3，不能变成新照片的版本，也不能多出降噪。
+        const std::string oldPhoto = "/P/Old.ARW";
+        const Json oldRecord = windows
+            ? Json{{"Version", 1}, {"Records", {{oldPhoto, {{"Identity", {{"Path", oldPhoto}, {"Length", 7}, {"Modified", 0}, {"Created", 0}}},
+                {"Settings", {{"SettingsVersion", 2}, {"Values", {1.0, 0.2, 6500.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0}}}}, {"Look", nullptr}}}}}}
+            : Json{{"version", 1}, {"records", {{oldPhoto, {{"identity", {{"path", oldPhoto}, {"size", 7}, {"modified", 0.0}, {"fileNumber", 0}}},
+                {"state", {{"filmID", ""}, {"masterRecipeID", nullptr}, {"settings", {{"exposure", 0.2}}}}}}}}}};
+        writeRaw(editsFile, oldRecord.dump());
+        Json st = sync(oldPhoto, {{"contrast", 10}});
+        assert(st.at(versionKey).at("version") == 3 && !denoiseOn(st));
+
+        const std::string raw = "/P/New.ARW";
+        st = sync(raw, {{"exposure", 0.3}});
+        assert(st.at(versionKey).at("version") == 5 && denoiseOn(st) == denoise);
+        if (denoise) {
+            const Json& w = st.at(waveletKey);
+            assert(w.at(windows ? "Luma" : "luma") == 0.0 && w.at(windows ? "Chroma" : "chroma") == 10.0 &&
+                w.at(windows ? "Coarse" : "coarse") == 0.0);
+        }
+        auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(dataDir,
+            windows ? sony2fuji::store::StorePlatform::Windows : sony2fuji::store::StorePlatform::MacOS);
+        const Json snaps = Json::parse(db->listEditSnapshotsJson(raw, "sdr")).at("snapshots");
+        assert(snaps.size() == 1);
+        const Json& before = snaps.at(0).at("payload").at("settings");
+        assert(before.at("processing").at("version") == 5 && before.at("exposure") == 0.0);
+        assert(before.at("exposureMode") == "preview_display");
+        assert((before.contains("waveletNoiseReduction") &&
+            before.at("waveletNoiseReduction").at("enabled") == true) == denoise);
+
+        st = sync("/P/New.jpg", {{"exposure", 0.3}}, true);
+        assert(st.at(versionKey).at("version") == 5 && !denoiseOn(st));
+        st = sync("/P/New.X3f", {{"exposure", 0.3}});
+        assert(st.at(versionKey).at("version") == 5 && !denoiseOn(st));
+
+        // 调用方写明的照用，之后的编辑沿用记录自己的版本。
+        st = sync("/P/Four.ARW", {{"processing_version", 4}});
+        assert(st.at(versionKey).at("version") == 4 && !denoiseOn(st));
+        st = sync("/P/Four.ARW", {{"exposure", 0.3}});
+        assert(st.at(versionKey).at("version") == 4 && !denoiseOn(st));
+        st = sync("/P/Off.ARW", {{"wavelet", {{"enabled", false}}}});
+        assert(st.at(versionKey).at("version") == 5 && !denoiseOn(st));
+        st = sync("/P/Detail.ARW", {{"raw_detail", "off"}});
+        assert(st.at(versionKey).at("version") == 5 && st.at(windows ? "RawDetail" : "rawDetail") == false);
+
+        const auto preset = savePresetFromRequestJson(Json{{"data_dir", pathToUtf8(dataDir)}, {"name", "New"},
+            {"values", {{"light.exposure", 0.5}}}}.dump(), opts);
+        assert(preset.ok);
+        const Json presets = Json::parse(readRaw(dataDir / "Presets" / "presets.json")).at("presets");
+        assert(presets.at(0).at("payload").at("source").at("processing_version") == 5);
+    }
+}
+
 void testLinuxDesktopPresetAndPhotoEditSync() {
 #if defined(__linux__) && !defined(__ANDROID__)
     assert(currentHostPlatform() == GuiStorePlatform::Linux);
@@ -1899,6 +2287,155 @@ void testV28RasterMaskSyncAndSnapshots() {
     }
 }
 
+void testRasterRelativeWbUnifiedCrossPlatformInterop() {
+    TempDirGuard guard("rawlab-gui-store-raster-wb-interop");
+    const auto fixturePath = std::filesystem::path(__FILE__).parent_path() / "store" / "raster-relative-wb-v6-interop.json";
+    const Json fixture = Json::parse(readRaw(fixturePath));
+    const Json& expected = fixture.at("expected");
+    const double expTemp = expected.at("temperature").get<double>();
+    const double expTint = expected.at("tint").get<double>();
+    const Json& expOv = expected.at("recipeOverlay");
+
+    const auto macDir = guard.dir / "mac";
+    const auto winDir = guard.dir / "win";
+    const auto fallbackWinDir = guard.dir / "win_fallback";
+    const auto jpgPhoto = guard.dir / "sample.jpg";
+    const auto plainJpg = guard.dir / "plain.jpg";
+    const auto rawPhoto = guard.dir / "sample.arw";
+    writeRaw(jpgPhoto, "JPGDATA");
+    writeRaw(plainJpg, "JPGDATA");
+    writeRaw(rawPhoto, "RAWDATA");
+    const std::string jpgStr = pathToUtf8(jpgPhoto);
+    const std::string plainJpgStr = pathToUtf8(plainJpg);
+    const std::string rawStr = pathToUtf8(rawPhoto);
+
+    GuiStoreOptions macOpts;
+    macOpts.targetPlatform = GuiStorePlatform::MacOS;
+    macOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.macFileNumber = 9102;
+        id.macModified = 1710000100.0;
+        return id;
+    };
+
+    GuiStoreOptions winOpts;
+    winOpts.targetPlatform = GuiStorePlatform::Windows;
+    winOpts.readIdentity = [&](const std::string& p, GuiStorePlatform) {
+        GuiStoreFileIdentity id;
+        id.path = p;
+        id.size = 7;
+        id.winModifiedTicks = 638500000000000000LL;
+        id.winCreatedTicks = 638400000000000000LL;
+        return id;
+    };
+
+    // 1. Mac format: JPG with v6 recipe and plain JPG both write "拍摄时设置" + temperature/tint; RAW still writes "自定义"
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", jpgStr}, {"is_raster", true},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}, {"contrast", -6.0}, {"white_balance_mode", "relative"},
+                         {"temperature", expTemp}, {"tint", expTint}, {"recipe_overlay", expOv}}},
+    }.dump(), macOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", plainJpgStr}, {"is_raster", true},
+        {"adjustments", {{"white_balance_mode", "relative"}, {"temperature", expTemp}, {"tint", expTint}}},
+    }.dump(), macOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(macDir)}, {"photo_path", rawStr}, {"is_raster", false},
+        {"adjustments", {{"white_balance_mode", "temperature"}, {"temperature", 5400.0}, {"tint", 8.0}}},
+    }.dump(), macOpts).ok);
+
+    const Json macDoc = Json::parse(readRaw(macDir / "Edits" / "edits.json"));
+    const Json& macJpg = macDoc.at("records").at(jpgStr).at("state").at("settings");
+    assert(macJpg.at("whiteBalanceMode") == "拍摄时设置" && macJpg.at("temperature") == expTemp && macJpg.at("tint") == expTint);
+    const Json& macPlain = macDoc.at("records").at(plainJpgStr).at("state").at("settings");
+    assert(macPlain.at("whiteBalanceMode") == "拍摄时设置" && macPlain.at("temperature") == expTemp && macPlain.at("tint") == expTint);
+    const Json& macRaw = macDoc.at("records").at(rawStr).at("state").at("settings");
+    assert(macRaw.at("whiteBalanceMode") == "自定义" && macRaw.at("temperature") == 5400.0 && macRaw.at("tint") == 8.0);
+
+    {
+        auto macDb = sony2fuji::store::EditStoreSqlite::openEditsOnly(macDir, sony2fuji::store::StorePlatform::MacOS);
+        sony2fuji::store::EditRecordEntry entry;
+        assert(macDb->getEdit(jpgStr, false, entry));
+        const Json dbSettings = Json::parse(entry.canonicalStateJson).at("settings");
+        assert(dbSettings.at("whiteBalanceMode") == "拍摄时设置");
+        assert(dbSettings.at("temperature") == expTemp && dbSettings.at("tint") == expTint);
+    }
+
+    // 2. Windows format: JPG with v6 recipe and plain JPG both write CameraWhiteBalance=true + Values[2..3]; RAW writes false
+    const std::string winJpg = "C:\\Photos\\sample.jpg";
+    const std::string winPlain = "C:\\Photos\\plain.jpg";
+    const std::string winRaw = "C:\\Photos\\sample.arw";
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(winDir)}, {"photo_path", winJpg}, {"is_raster", true},
+        {"master_recipe_id", "hamada_daylight_v2"},
+        {"adjustments", {{"exposure", 0.25}, {"contrast", -6.0}, {"white_balance_mode", "relative"},
+                         {"temperature", expTemp}, {"tint", expTint}, {"recipe_overlay", expOv}}},
+    }.dump(), winOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(winDir)}, {"photo_path", winPlain}, {"is_raster", true},
+        {"adjustments", {{"white_balance_mode", "relative"}, {"temperature", expTemp}, {"tint", expTint}}},
+    }.dump(), winOpts).ok);
+    assert(syncPhotoEditFromRequestJson(Json{
+        {"data_dir", pathToUtf8(winDir)}, {"photo_path", winRaw}, {"is_raster", false},
+        {"adjustments", {{"white_balance_mode", "temperature"}, {"temperature", 5400.0}, {"tint", 8.0}}},
+    }.dump(), winOpts).ok);
+
+    const Json winDoc = Json::parse(readRaw(winDir / "Edits" / "edits.json"));
+    const Json& winJpgS = winDoc.at("Records").at(winJpg).at("Settings");
+    assert(winJpgS.at("CameraWhiteBalance") == true && winJpgS.at("Values")[2] == expTemp && winJpgS.at("Values")[3] == expTint);
+    const Json& winPlainS = winDoc.at("Records").at(winPlain).at("Settings");
+    assert(winPlainS.at("CameraWhiteBalance") == true && winPlainS.at("Values")[2] == expTemp && winPlainS.at("Values")[3] == expTint);
+    const Json& winRawS = winDoc.at("Records").at(winRaw).at("Settings");
+    assert(winRawS.at("CameraWhiteBalance") == false && winRawS.at("Values")[2] == 5400.0 && winRawS.at("Values")[3] == 8.0);
+
+    {
+        auto winDb = sony2fuji::store::EditStoreSqlite::openEditsOnly(winDir, sony2fuji::store::StorePlatform::Windows);
+        sony2fuji::store::EditRecordEntry entry;
+        assert(winDb->getEdit(winJpg, false, entry));
+        const Json dbSettings = Json::parse(entry.canonicalStateJson).at("settings");
+        assert(dbSettings.at("CameraWhiteBalance") == true);
+        assert(dbSettings.at("Values")[2] == expTemp && dbSettings.at("Values")[3] == expTint);
+    }
+
+    // 3. Canonical-to-Windows fallback (edit_store_legacy_canon.cpp) treats "camera", "拍摄时设置", and legacy "relative" as CameraWhiteBalance=true
+    for (const std::string& wbMode : std::vector<std::string>{"camera", "relative"}) {
+        const auto subDir = fallbackWinDir / wbMode;
+        Json canonState = fixture.at("canonical_record");
+        canonState["settings"]["whiteBalanceMode"] = wbMode;
+        {
+            auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(subDir, sony2fuji::store::StorePlatform::Windows);
+            db->upsertEdit(winJpg, Json{{"identity", fixture.at("windows_record").at("Identity")}, {"state", canonState}}.dump());
+        }
+        assert(syncPhotoEditFromRequestJson(Json{
+            {"data_dir", pathToUtf8(subDir)}, {"photo_path", winJpg}, {"is_raster", true},
+            {"adjustments", {{"exposure", 0.30}}},
+        }.dump(), winOpts).ok);
+        const Json fbDoc = Json::parse(readRaw(subDir / "Edits" / "edits.json"));
+        const Json& fbS = fbDoc.at("Records").at(winJpg).at("Settings");
+        assert(fbS.at("CameraWhiteBalance") == true);
+        assert(fbS.at("Values")[2] == expTemp && fbS.at("Values")[3] == expTint);
+    }
+
+    // 4. Shared Linux/Mac fixture record migrates through MacOS EditStoreSqlite preserving camera + 4400K/+24
+    const auto migrateDir = guard.dir / "mac_migrate";
+    writeRaw(migrateDir / "Edits" / "edits.json", Json{
+        {"version", 1},
+        {"records", {{jpgStr, fixture.at("mac_mcp_and_linux_record")}}},
+    }.dump());
+    {
+        auto db = sony2fuji::store::EditStoreSqlite::openEditsOnly(migrateDir, sony2fuji::store::StorePlatform::MacOS);
+        (void)db->migrateLegacy();
+        sony2fuji::store::EditRecordEntry entry;
+        assert(db->getEdit(jpgStr, false, entry));
+        const Json canonSettings = Json::parse(entry.canonicalStateJson).at("settings");
+        assert(canonSettings.at("whiteBalanceMode") == "camera");
+        assert(canonSettings.at("temperature") == expTemp && canonSettings.at("tint") == expTint);
+    }
+}
+
 int main() {
     testPresetLifecycleAndUnreadablePreservation();
     testHdrVersionsAndValidation();
@@ -1906,13 +2443,17 @@ int main() {
     testWindowsEditSyncSchemaMergeAndOrdinalIgnoreCase();
     testSymlinkRejections();
     testMacPartialMergeAndZeroResets();
+    testPartialSyncKeepsMissingExposureMode();
     testOverflowVersionAndNormalizedUnreadablePresetCollision();
     testV014MacAndWindowsRoundTripExplicitResetsAndOrthogonalPreservation();
     testAnalogPresetValidationAndDesktopEditSync();
     testMasterRecipeSettingsVersionDefaultsAndPreservation();
+    testMasterRecipeV6OverlaySwitchFromOriginalAndUnknownRoundTrip();
+    testRasterRelativeWbUnifiedCrossPlatformInterop();
     testProcessingV4AndRawDetailSync();
     testWp4InputProfileV4Hygiene();
     testAgentProvenanceAndPreApplyAutoSnapshot();
+    testSyncWithoutRecordStartsLikeANewPhoto();
     testLinuxDesktopPresetAndPhotoEditSync();
     testV27SnapshotAndWindowsSnakeCaseCaptureSharpeningStore();
     testV28RasterMaskSyncAndSnapshots();

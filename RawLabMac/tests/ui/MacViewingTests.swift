@@ -151,6 +151,10 @@ import Foundation
 
         var legacy = settings; legacy.processing = .legacy
         check(base != MacNeutralReferenceKey(source: identity, settings: legacy, edge: 800), "processing identity participates in reference identity")
+        var legacyPreview = settings; legacyPreview.exposureMode = .preview
+        let previewNeutralKey = MacNeutralReferenceKey(source: identity, settings: legacyPreview.neutralSettings, edge: 800)
+        check(base != previewNeutralKey && !base.canServe(previewNeutralKey, fullResolution: true),
+              "exposure mode baseline participates in neutral reference identity")
         check(base.canServe(MacNeutralReferenceKey(source: identity, settings: settings, edge: 1600), fullResolution: true), "immutable full-native reference satisfies a larger pane without rerender")
         check(!base.canServe(MacNeutralReferenceKey(source: identity, settings: settings, edge: 1600), fullResolution: false), "a bounded reference cannot satisfy a different pane demand")
         check(base != MacNeutralReferenceKey(source: identity, settings: settings, edge: 1600), "requested pane demand participates in reference identity")

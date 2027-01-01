@@ -44,6 +44,7 @@ private val unfinished = setOf(AdjustmentStatus.BLOCKED, AdjustmentStatus.FAILED
 internal fun transferNoticeLabel(notice: AdjustmentTransferNotice): Int = when (notice) {
     AdjustmentTransferNotice.IGNORED_RAW_DENOISE -> R.string.transfer_notice_ignored_raw_denoise
     AdjustmentTransferNotice.IGNORED_POST_RGB_DENOISE -> R.string.transfer_notice_ignored_post_rgb
+    AdjustmentTransferNotice.IGNORED_RELATIVE_WHITE_BALANCE -> R.string.transfer_notice_ignored_relative_wb
     AdjustmentTransferNotice.RETAINED_TARGET_PROCESSING_VERSION -> R.string.transfer_notice_processing_version
 }
 

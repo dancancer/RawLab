@@ -4,28 +4,32 @@ public enum AdjustmentTransfer {
     public typealias Field = AdjustmentTransferField
     public typealias Value = AdjustmentTransferValue
 
-    public struct ResolvedWB: Equatable {
-        public let camera: Bool; public let temperature: Double; public let tint: Double
-        public init(camera: Bool, temperature: Double, tint: Double) { self.camera = camera; self.temperature = temperature; self.tint = tint }
-        public static func == (l: Self, r: Self) -> Bool { l.camera == r.camera && Float(l.temperature) == Float(r.temperature) && Float(l.tint) == Float(r.tint) }
-    }
-
     public static func previewCapture(scope: AdjustmentTransferScope, snapshot: PhotoEditState,
                                       committed: PhotoEditState?, context: AdjustmentTransferContext) throws -> AdjustmentTransferPayload {
         if context.storesLookOnSettings {
             guard let committed, snapshot.hasSameAdjustments(as: committed) else { throw AdjustmentTransferError.draftRequiresPreflight }
             return try capture(scope: scope, snapshot: committed, context: context)
         }
-        var defaults = Adjustments(); defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
-        if context.isRaw && !context.sourceIsX3f && defaults.processing == .v4 {
+        var defaults = Adjustments()
+        defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
+        if context.isRaw && !context.sourceIsX3f && defaults.processing.supportsRawFrontEndV4 {
             defaults.captureSharpening = context.defaultCaptureSharpening
         }
-        if context.sourceIsHDR { defaults.hdr = HDRSettings() }
+        defaults.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: defaults.processing.version,
+            isRaw: context.isRaw,
+            isX3f: context.sourceIsX3f,
+            isHDREditing: context.sourceIsHDR
+        )
+        if context.sourceIsHDR {
+            defaults.hdr = HDRSettings()
+        }
         let saved = committed ?? PhotoEditState(settings: defaults, filmID: context.neutralFilmID)
         guard snapshot.settings.hdr == saved.settings.hdr, snapshot.settings.processing == saved.settings.processing,
               snapshot.settings.aiDenoiseEnabled == saved.settings.aiDenoiseEnabled,
               snapshot.settings.aiDenoiseMode == saved.settings.aiDenoiseMode,
               snapshot.settings.recipeSettingsVersion == saved.settings.recipeSettingsVersion,
+              snapshot.settings.recipeOverlay == saved.settings.recipeOverlay,
               snapshot.settings.waveletNoiseReduction == saved.settings.waveletNoiseReduction,
               snapshot.settings.chromaNoiseReduction == saved.settings.chromaNoiseReduction,
               snapshot.settings.localMaskSettings == saved.settings.localMaskSettings,
@@ -50,13 +54,29 @@ public enum AdjustmentTransfer {
         if !context.storesLookOnSettings {
             guard snapshot.masterRecipeID == snapshot.settings.masterRecipeID else { throw AdjustmentTransferError.invalidPayload("recipe identity") }
         }
-        var defaults = Adjustments(); defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
+        var defaults = Adjustments()
+        defaults.exposureMode = context.isRaw ? context.defaultExposureMode : .sensor
+        defaults.waveletNoiseReduction = WaveletDenoiseSettings.baseline(
+            forProcessingVersion: snapshot.settings.processing.version,
+            isRaw: context.isRaw,
+            isX3f: context.sourceIsX3f,
+            isHDREditing: snapshot.settings.isHDREditing
+        )
         let original = values(snapshot, context: context), neutral = values(PhotoEditState(settings: defaults, filmID: context.neutralFilmID), context: context)
         let selected: Set<Field>
         switch scope.kind {
         case .all: selected = Field.legacyFields(analogAvailable: context.analogAvailable)
         case .custom(let fields): selected = context.analogAvailable ? fields : fields.subtracting(Field.analogFields)
-        case .modified: selected = Set(Field.common(analogAvailable: context.analogAvailable).filter { original[$0.rawValue] != neutral[$0.rawValue] })
+        case .modified:
+            selected = Set(Field.common(analogAvailable: context.analogAvailable).filter { field in
+                let cur = original[field.rawValue], def = neutral[field.rawValue]
+                if context.isRaw && field == .exposureMode,
+                   let a = cur?.string, let b = def?.string,
+                   (a == "preview" || a == "preview_display") && (b == "preview" || b == "preview_display") {
+                    return false
+                }
+                return cur != def
+            })
         }
         let s = snapshot.settings
         let capturedMasks: LocalMaskStackSettings?
@@ -72,12 +92,19 @@ public enum AdjustmentTransfer {
             capturedHeal = nil
         }
         let capturedCaptureSharpening: CaptureSharpeningSettings?
-        if scope.includeCaptureSharpening && context.isRaw && !context.sourceIsX3f && s.processing == .v4 {
+        if scope.includeCaptureSharpening && context.isRaw && !context.sourceIsX3f && s.processing.supportsRawFrontEndV4 {
             capturedCaptureSharpening = (scope.kind == .modified && s.captureSharpening == context.defaultCaptureSharpening) ? nil : s.captureSharpening
         } else {
             capturedCaptureSharpening = nil
         }
-        let recipe = s.masterRecipeID.map { AdjustmentRecipeContext(id: $0, strength: s.recipeScale, settingsVersion: s.recipeSettingsVersion) }
+        let recipe = s.masterRecipeID.map {
+            AdjustmentRecipeContext(
+                id: $0,
+                strength: s.recipeScale,
+                settingsVersion: s.recipeSettingsVersion,
+                recipeOverlay: s.hasActiveRecipeOverlay ? s.recipeOverlay : nil
+            )
+        }
         return try AdjustmentTransferPayload(source: .init(identifier: context.identifier, isRaw: context.isRaw,
                                                            processingVersion: s.processing.version, recipe: recipe),
                                              values: original.filter { selected.contains(Field(rawValue: $0.key)!) },
@@ -106,10 +133,13 @@ public enum AdjustmentTransfer {
             let kind = look["kind"]!.string!, id = look["id"]!.string
             let lookup = kind == "recipe_lut" ? "recipe:\(id!)" : kind == "managed" ? id! : "\(kind):\(id ?? "")"
             guard kind == "neutral" || context.availableLookIDs.contains(lookup) else { throw AdjustmentTransferError.missingLook(lookup) }
-            fullRecipe = kind == "recipe" && Field.recipeDependencies(version: payload.source.recipe?.settingsVersion ?? 3).isSubset(of: selected)
+            let srcVer = payload.source.recipe?.settingsVersion ?? 3
+            fullRecipe = kind == "recipe"
+                && (srcVer < 6 || payload.source.recipe?.stacksBase == true)
+                && Field.recipeDependencies(version: srcVer).isSubset(of: selected)
             if fullRecipe {
                 guard let recipe = payload.source.recipe, MasterRecipe.recipe(for: recipe.id) != nil else { throw AdjustmentTransferError.missingLook(lookup) }
-                resultSettings.setTransferRecipe(recipe.id, settingsVersion: recipe.settingsVersion)
+                resultSettings.setTransferRecipe(recipe.id, settingsVersion: recipe.settingsVersion, recipeOverlay: recipe.recipeOverlay)
                 resultSettings.lutID = nil; masterRecipeID = recipe.id; filmID = context.neutralFilmID
             } else {
                 resultSettings.setTransferRecipe(nil); masterRecipeID = nil
@@ -133,12 +163,16 @@ public enum AdjustmentTransfer {
         if let strength = payload[.strength]?.number { resultSettings.strength = strength }
         let contextChanged = resultSettings.masterRecipeID != target.settings.masterRecipeID
             || resultSettings.recipeSettingsVersion != target.settings.recipeSettingsVersion
+            || resultSettings.recipeOverlay != target.settings.recipeOverlay
             || resultSettings.recipeScale != target.settings.recipeScale
+        let legacyToV6 = target.settings.hasLegacyRecipeTint && resultSettings.hasActiveRecipeOverlay
 
         for (field, key) in scalarKeys {
             if let value = payload[field]?.number {
                 if fullRecipe { resultSettings[keyPath: key] = value }
                 else { try assignEffective(sourceEffective(value, field: field, recipe: payload.source.recipe), field: field, to: &resultSettings, context: context) }
+            } else if legacyToV6 && Field.baseOverlayScalars.contains(field) {
+                resultSettings[keyPath: key] = 0
             } else if contextChanged && effectiveNumbers(resultSettings, context: context)[field] != before[field] {
                 try assignEffective(before[field]!, field: field, to: &resultSettings, context: context)
             }
@@ -162,12 +196,20 @@ public enum AdjustmentTransfer {
         }
         try applyWhiteBalance(payload, target: target.settings, to: &resultSettings, context: context, fullRecipe: fullRecipe, contextChanged: contextChanged)
         if let mode = payload[.exposureMode]?.string, payload.source.isRaw || !context.isRaw {
-            resultSettings.exposureMode = !context.isRaw || mode == "sensor" ? .sensor : mode == "scene" ? .scene : .preview
+            if !context.isRaw {
+                resultSettings.exposureMode = .sensor
+            } else if mode == "preview" || mode == "preview_display" {
+                if resultSettings.exposureMode != .preview && resultSettings.exposureMode != .previewDisplay {
+                    resultSettings.exposureMode = .previewDisplay
+                }
+            } else {
+                resultSettings.exposureMode = ExposureMode(rawValue: mode) ?? .sensor
+            }
         }
         for (field, key) in effectKeys where field != .grainAmount && payload[field]?.number != nil && resultSettings.effectSettings[keyPath: key] != payload[field]!.number! {
             var effects = resultSettings.effectSettings; effects[keyPath: key] = payload[field]!.number!; resultSettings.photoEffects = effects.isDefault ? nil : effects
         }
-        try applyObjects(payload, to: &resultSettings, context: context)
+        try applyObjects(payload, to: &resultSettings, context: context, fullRecipe: fullRecipe)
         for field in Field.v5RefinementScalars where field != .texture {
             if let value = payload[field]?.number {
                 if fullRecipe { setV5Scalar(value, field: field, to: &resultSettings) }
@@ -194,17 +236,21 @@ public enum AdjustmentTransfer {
         if let sc = refinements[.selectiveColor]?.selectiveColorSettings { resultSettings.selectiveColorSettings = sc }
         if let masks = payload.localMasks { resultSettings.localMaskSettings = masks }
         if let heal = payload.spotHeal { resultSettings.spotHealSettings = heal }
-        if let cs = payload.captureSharpening, context.isRaw && !context.sourceIsX3f && resultSettings.processing == .v4 { resultSettings.captureSharpening = cs }
+        if let cs = payload.captureSharpening, context.isRaw && !context.sourceIsX3f && resultSettings.processing.supportsRawFrontEndV4 { resultSettings.captureSharpening = cs }
         try validate(resultSettings)
         let actual = effectiveNumbers(resultSettings, context: context)
         for field in before.keys where field != .strength {
-            let expected = payload[field]?.number.map { sourceEffective($0, field: field, recipe: payload.source.recipe) } ?? before[field]!
+            let expected: Double
+            if let num = payload[field]?.number { expected = sourceEffective(num, field: field, recipe: payload.source.recipe) }
+            else if legacyToV6 && Field.baseOverlayScalars.contains(field) { expected = 0 }
+            else { expected = before[field]! }
             guard Float(actual[field]!) == Float(expected) else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
         }
         var candidate = target.replacing(settings: resultSettings, preservingFilmID: filmID)
         candidate.masterRecipeID = masterRecipeID
         if values(candidate, context: context) == values(target, context: context)
             && resultSettings.recipeSettingsVersion == target.settings.recipeSettingsVersion
+            && resultSettings.recipeOverlay == target.settings.recipeOverlay
             && resultSettings.waveletNoiseReduction == target.settings.waveletNoiseReduction
             && resultSettings.chromaNoiseReduction == target.settings.chromaNoiseReduction
             && resultSettings.localMaskSettings == target.settings.localMaskSettings
@@ -222,7 +268,7 @@ public enum AdjustmentTransfer {
             throw AdjustmentTransferError.incompatible("HDR mode does not support SDR local masks or spot heal")
         }
         guard supportsHDRTransfer(context) else { throw AdjustmentTransferError.incompatible("hdr.source") }
-        let canApplyCaptureSharpening = context.isRaw && context.sourceIsBayerHDR && !context.sourceIsX3f && target.settings.processing == .v4
+        let canApplyCaptureSharpening = context.isRaw && context.sourceIsBayerHDR && !context.sourceIsX3f && target.settings.processing.supportsRawFrontEndV4
         if payload.captureSharpening != nil && !canApplyCaptureSharpening && payload.values.isEmpty {
             throw AdjustmentTransferError.incompatible("capture_sharpening")
         }
@@ -244,11 +290,13 @@ public enum AdjustmentTransfer {
         (!context.isRaw && context.sourceIsHDR) || (context.isRaw && context.sourceSupportsCameraHDR)
     }
     public static func isRecipeScaled(_ field: Field, version: Int = 3) -> Bool {
-        [.exposure, .contrast, .highlights, .shadows, .saturation].contains(field)
+        if version >= 6 && Field.baseOverlayScalars.contains(field) { return false }
+        return [.exposure, .contrast, .highlights, .shadows, .saturation].contains(field)
             || (version >= 4 && Field.refinementScalars.contains(field))
             || (version >= 5 && Field.v5RefinementScalars.contains(field))
     }
     public static func sourceEffective(_ value: Double, field: Field, recipe: AdjustmentRecipeContext?) -> Double {
+        if recipe?.stacksBase == true && Field.baseOverlayScalars.contains(field) { return value }
         let scale = recipe?.strength ?? 1
         if field.hslLocation != nil { return min(100, max(-100, value * ((recipe?.settingsVersion ?? 2) >= 3 ? scale : 1))) }
         if field == .contrast || field == .saturation { return 1 + (value - 1) * scale }
@@ -259,7 +307,7 @@ public enum AdjustmentTransfer {
             let lo = Field.v5UnsignedScalars.contains(field) ? 0.0 : -100.0
             return min(100.0, max(lo, value * scale))
         }
-        return isRecipeScaled(field) ? value * scale : value
+        return isRecipeScaled(field, version: recipe?.settingsVersion ?? 3) ? value * scale : value
     }
     private static func setV5Scalar(_ value: Double, field: Field, to settings: inout Adjustments) {
         if let key = scalarKeys[field] { settings[keyPath: key] = value; return }
@@ -308,7 +356,8 @@ public enum AdjustmentTransfer {
             try assignHSL(raw, field: field, to: &settings); return
         }
         let identity: Double = [.contrast, .saturation].contains(field) ? 1 : 0
-        if isRecipeScaled(field, version: settings.recipeSettingsVersion) {
+        let effectiveVer = settings.hasActiveRecipeOverlay ? 6 : min(settings.recipeSettingsVersion, 5)
+        if isRecipeScaled(field, version: effectiveVer) {
             guard scale != 0 || value == identity else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
             let raw = scale == 0 ? identity : identity + (value - identity) / scale
             let wanted = Float(value)
@@ -437,12 +486,12 @@ public enum AdjustmentTransfer {
         result[Field.look.rawValue] = .object(look)
         result[Field.opticalDiffusion.rawValue] = s.opticalDiffusion.flatMap { $0.isDefault ? nil : $0.transferValue } ?? .null
         result[Field.filmEmulsion.rawValue] = s.filmEmulsion.flatMap { $0.isDefault ? nil : $0.transferValue } ?? .null
-        result[Field.exposureMode.rawValue] = .string(!isRaw ? "sensor" : s.exposureMode == .scene ? "scene" : s.exposureMode == .preview ? "preview" : "sensor")
-        let camera = !isRaw || (context.usesAsShotWhiteBalanceFromSettings ? s.usesAsShotWhiteBalance : s.whiteBalanceMode == .camera), hasRecipe = s.masterRecipeID != nil
-        let rasterRelative = !isRaw && !hasRecipe && (s.temperature != 6500 || s.tint != 0)
+        result[Field.exposureMode.rawValue] = .string(!isRaw ? "sensor" : s.exposureMode.rawValue)
+        let camera = !isRaw || (context.usesAsShotWhiteBalanceFromSettings ? s.usesAsShotWhiteBalance : s.whiteBalanceMode == .camera), hasLegacyRecipe = s.hasLegacyRecipeTint
+        let rasterRelative = !isRaw && !hasLegacyRecipe && (s.temperature != 6500 || s.tint != 0)
         result[Field.whiteBalanceMode.rawValue] = .string(!isRaw ? (rasterRelative ? "relative" : "none") : camera ? "camera" : "temperature")
         result[Field.temperature.rawValue] = rasterRelative ? .number(s.temperature) : ((!isRaw || camera) ? .null : .number(s.temperature))
-        result[Field.tint.rawValue] = hasRecipe ? .number(s.tint) : rasterRelative ? .number(s.tint) : ((!isRaw || camera) ? .null : .number(s.tint))
+        result[Field.tint.rawValue] = hasLegacyRecipe ? .number(s.tint) : rasterRelative ? .number(s.tint) : ((!isRaw || camera) ? .null : .number(s.tint))
         for f in Field.allCases {
             if let loc = f.hslLocation { result[f.rawValue] = .number(s.hslSettings.value(HSLAxis(rawValue: loc.axis)!, channel: loc.channel)) }
             if let zone = f.gradingZone { result[f.rawValue] = s.gradingSettings[zone].transferValue }
@@ -478,15 +527,22 @@ public enum AdjustmentTransfer {
         return result
     }
 
-    public static func applyObjects(_ payload: AdjustmentTransferPayload, to settings: inout Adjustments, context: AdjustmentTransferContext) throws {
+    public static func applyObjects(_ payload: AdjustmentTransferPayload, to settings: inout Adjustments, context: AdjustmentTransferContext, fullRecipe: Bool = false) throws {
+        let analogScale: Double = (!fullRecipe && payload.source.recipe?.stacksBase == true) ? (payload.source.recipe?.strength ?? 1) : 1
         if let pc = payload[.pointColor]?.pointColorSettings { settings.pointColorSettings = pc }
         if context.analogAvailable, let diffValue = payload[.opticalDiffusion] {
             if diffValue == .null { settings.opticalDiffusion = nil }
-            else if let decoded = diffValue.opticalDiffusionSettings { settings.opticalDiffusion = decoded.isDefault ? nil : decoded }
+            else if let decoded = diffValue.opticalDiffusionSettings {
+                let final = analogScale == 1 ? decoded : decoded.scaled(by: analogScale)
+                settings.opticalDiffusion = final.isDefault ? nil : final
+            }
         }
         if context.analogAvailable, let filmValue = payload[.filmEmulsion] {
             if filmValue == .null { settings.filmEmulsion = nil }
-            else if let decoded = filmValue.filmEmulsionSettings { settings.filmEmulsion = decoded.isDefault ? nil : decoded }
+            else if let decoded = filmValue.filmEmulsionSettings {
+                let final = analogScale == 1 ? decoded : decoded.scaled(by: analogScale)
+                settings.filmEmulsion = final.isDefault ? nil : final
+            }
         }
         if payload[.bwEnabled] != nil || payload[.bwMixer] != nil {
             var bw = settings.bwMixerSettings
@@ -589,44 +645,43 @@ public enum AdjustmentTransfer {
         }
     }
 
-    public static func renderWB(_ settings: Adjustments, context: AdjustmentTransferContext) -> ResolvedWB {
-        if context.usesAsShotWhiteBalanceFromSettings {
-            let r = settings.resolvedRenderValues()
-            return ResolvedWB(camera: !r.usesTemperatureWB, temperature: Double(r.temperature), tint: Double(r.tint))
-        }
-        let r = settings.renderedRecipe(cameraTemperature: context.cameraTemperature ?? 6500, cameraTint: context.cameraTint ?? 0)
-        let camera = r.whiteBalanceMode == .camera
-        return ResolvedWB(camera: camera, temperature: camera ? 6500 : Double(Float(r.temperature)), tint: camera ? 0 : Double(Float(r.tint)))
-    }
-
-    private static func targetCamera(_ target: Adjustments, context: AdjustmentTransferContext) throws -> WhiteBalance {
-        if context.usesAsShotWhiteBalanceFromSettings {
-            guard let camera = target.asShotWhiteBalance else { throw AdjustmentTransferError.incompatible("target camera white balance unavailable") }
-            return camera
-        }
-        guard let t = context.cameraTemperature, let n = context.cameraTint, t.isFinite, n.isFinite,
-              Adjustments.temperatureRange.contains(t), Adjustments.tintRange.contains(n) else {
-            throw AdjustmentTransferError.incompatible("target camera white balance unavailable")
-        }
-        return WhiteBalance(temperature: t, tint: n)
-    }
-
     private static func requireTargetCalibration(_ target: Adjustments, context: AdjustmentTransferContext) throws {
         let usesAsShot = context.usesAsShotWhiteBalanceFromSettings ? target.usesAsShotWhiteBalance : (target.whiteBalanceMode == .camera)
-        if target.masterRecipeID != nil && (target.tint * target.recipeScale != 0 || !usesAsShot) { _ = try targetCamera(target, context: context) }
+        if target.hasLegacyRecipeTint && (target.tint * target.recipeScale != 0 || !usesAsShot) { _ = try targetCamera(target, context: context) }
     }
 
     public static func applyWhiteBalance(_ payload: AdjustmentTransferPayload, target: Adjustments, to result: inout Adjustments,
                                          context: AdjustmentTransferContext, fullRecipe: Bool, contextChanged: Bool) throws {
+        let srcLegacyRecipe = payload.source.recipe.map { !$0.stacksBase } ?? false
+        let dstLegacyRecipe = result.hasLegacyRecipeTint
         var selected = payload.fields.intersection(Field.whiteBalanceFields)
-        if !payload.source.isRaw && context.isRaw && (payload.source.recipe == nil || !selected.contains(.tint)) { selected.removeAll() }
+        if !payload.source.isRaw && context.isRaw {
+            let wbMode = payload[.whiteBalanceMode]?.string
+            let relTemp = payload[.temperature]?.number
+            let relTint = payload[.tint]?.number
+            if wbMode == "relative" || relTemp != nil {
+                if abs((relTemp ?? 6500) - 6500) > 1e-6 || abs(relTint ?? 0) > 1e-6 {
+                    context.transferNotices?(.ignoredRelativeWhiteBalance)
+                }
+                selected.removeAll()
+            } else if !srcLegacyRecipe || !selected.contains(.tint) {
+                selected.removeAll()
+            }
+        }
         if selected.isEmpty {
-            if context.isRaw && contextChanged && renderWB(result, context: context) != renderWB(target, context: context) {
+            if target.hasLegacyRecipeTint && result.hasActiveRecipeOverlay {
+                if context.isRaw && target.whiteBalanceMode == .custom {
+                    result.whiteBalanceMode = .custom; result.temperature = target.temperature; result.tint = 0
+                } else if context.usesAsShotWhiteBalanceFromSettings { result.resetWhiteBalance() }
+                else { result.whiteBalanceMode = .camera; result.temperature = 6500; result.tint = 0 }
+                return
+            }
+            if target.hasLegacyRecipeTint && context.isRaw && contextChanged && renderWB(result, context: context) != renderWB(target, context: context) {
                 try requireTargetCalibration(target, context: context)
                 let desired = renderWB(target, context: context)
                 try applyResolvedWB(desired, to: &result, target: target, context: context)
                 let targetIsAsShot = context.usesAsShotWhiteBalanceFromSettings ? target.usesAsShotWhiteBalance : (target.whiteBalanceMode == .camera)
-                if targetIsAsShot && result.masterRecipeID != nil {
+                if targetIsAsShot && dstLegacyRecipe {
                     var camera = result
                     camera.whiteBalanceMode = .camera
                     camera.temperature = target.temperature
@@ -636,18 +691,21 @@ public enum AdjustmentTransfer {
             return
         }
         if !context.isRaw && payload.source.isRaw {
-            let neutral: [Field: Value] = [.whiteBalanceMode: .string("camera"), .temperature: .null, .tint: payload.source.recipe == nil ? .null : .number(0)]
+            let neutral: [Field: Value] = [.whiteBalanceMode: .string("camera"), .temperature: .null, .tint: srcLegacyRecipe ? .number(0) : .null]
             let recipe = payload.source.recipe.flatMap { MasterRecipe.recipe(for: $0.id) }
             let recipeTint = recipe?.tintDelta
             let legacyTint = (payload.source.recipe?.settingsVersion ?? 5) <= 4 ? recipe?.legacyDefaults?.tintDelta : nil
-            let defaultRecipeTint = fullRecipe && ((recipeTint != nil && payload[.tint]?.number == recipeTint) || (legacyTint != nil && payload[.tint]?.number == legacyTint))
+            let defaultRecipeTint = fullRecipe && srcLegacyRecipe && ((recipeTint != nil && payload[.tint]?.number == recipeTint) || (legacyTint != nil && payload[.tint]?.number == legacyTint))
             guard neutral.allSatisfy({ payload[$0.key] == nil || payload[$0.key] == $0.value || ($0.key == .tint && defaultRecipeTint) }) else {
                 throw AdjustmentTransferError.incompatible("color.white_balance")
             }
             if !fullRecipe { return }
         }
         let targetValues = values(PhotoEditState(settings: target, filmID: context.neutralFilmID ?? "", masterRecipeID: target.masterRecipeID), context: context)
-        let targetRecipe = target.masterRecipeID.map { AdjustmentRecipeContext(id: $0, strength: target.recipeScale, settingsVersion: target.recipeSettingsVersion) }
+        let targetRecipe = target.masterRecipeID.map {
+            AdjustmentRecipeContext(id: $0, strength: target.recipeScale, settingsVersion: target.recipeSettingsVersion,
+                                    recipeOverlay: target.hasActiveRecipeOverlay ? target.recipeOverlay : nil)
+        }
         if !contextChanged && payload.source.isRaw == context.isRaw && payload.source.recipe == targetRecipe && selected.allSatisfy({ payload[$0] == targetValues[$0.rawValue] }) { return }
         if selected == Field.whiteBalanceFields {
             let mode = payload[.whiteBalanceMode]!.string!
@@ -659,11 +717,11 @@ public enum AdjustmentTransfer {
                 return
             }
             let balance: [String: Value] = [
-                "mode": .string(mode == "none" && payload.source.recipe != nil ? "camera" : mode),
+                "mode": .string(mode == "none" && srcLegacyRecipe ? "camera" : mode),
                 "temperature": payload[.temperature]!, "tint": .number(payload[.tint]?.number ?? 0),
-                "tint_mode": .string(payload.source.recipe != nil || mode == "camera" ? "camera_offset" : "absolute")
+                "tint_mode": .string(srcLegacyRecipe || mode == "camera" ? "camera_offset" : "absolute")
             ]
-            let desired = try resolvedWB(balance, recipe: payload.source.recipe, target: target, context: context)
+            let desired = try resolvedWB(balance, recipe: srcLegacyRecipe ? payload.source.recipe : nil, target: target, context: context)
             if fullRecipe {
                 applyLogicalWB(balance, to: &result, context: context)
                 if !context.usesAsShotWhiteBalanceFromSettings && context.isRaw && renderWB(result, context: context) != desired {
@@ -689,13 +747,13 @@ public enum AdjustmentTransfer {
         let cameraMode = selectedMode.map { $0 != "temperature" } ?? targetIsAsShot
         let temperature = payload[.temperature], tint = payload[.tint]
         if temperature != nil && (cameraMode ? temperature != .null : temperature?.number == nil) { throw AdjustmentTransferError.incompatible("select white balance mode with temperature") }
-        if let tint, cameraMode ? tint.number != nil && payload.source.recipe == nil : tint == .null { throw AdjustmentTransferError.incompatible("select white balance mode with tint") }
+        if let tint, cameraMode ? tint.number != nil && !srcLegacyRecipe : tint == .null { throw AdjustmentTransferError.incompatible("select white balance mode with tint") }
         try requireTargetCalibration(target, context: context)
         let previous = renderWB(target, context: context), desired: ResolvedWB
         if cameraMode {
             let offset: Double
-            if let tint { offset = (tint.number ?? 0) * (payload.source.recipe?.strength ?? 1) }
-            else if target.masterRecipeID != nil { offset = target.tint * target.recipeScale }
+            if let tint { offset = (tint.number ?? 0) * (srcLegacyRecipe ? (payload.source.recipe?.strength ?? 1) : 1) }
+            else if target.hasLegacyRecipeTint { offset = target.tint * target.recipeScale }
             else if targetIsAsShot { offset = 0 }
             else { offset = previous.tint - (try targetCamera(target, context: context)).tint }
             if temperature == nil && !targetIsAsShot {
@@ -707,76 +765,22 @@ public enum AdjustmentTransfer {
                 guard Adjustments.tintRange.contains(value) else { throw AdjustmentTransferError.unrepresentable(Field.tint.rawValue) }
                 desired = ResolvedWB(camera: false, temperature: cam.temperature, tint: value)
             }
-            if result.masterRecipeID == nil && offset != 0 && selectedMode == nil && !contextChanged { throw AdjustmentTransferError.incompatible("select white balance mode with relative tint") }
-            if result.masterRecipeID == nil && offset != 0 && selectedMode != nil && tint == nil { throw AdjustmentTransferError.unrepresentable("unselected white balance tint") }
+            if !dstLegacyRecipe && offset != 0 && selectedMode == nil && !contextChanged { throw AdjustmentTransferError.incompatible("select white balance mode with relative tint") }
+            if !dstLegacyRecipe && offset != 0 && selectedMode != nil && tint == nil { throw AdjustmentTransferError.unrepresentable("unselected white balance tint") }
         } else {
             let fixedT = try temperature?.number ?? (previous.camera ? targetCamera(target, context: context).temperature : previous.temperature)
-            let fixedTint = try tint?.number.map { v in try payload.source.recipe.map { (try targetCamera(target, context: context)).tint + v * $0.strength } ?? v }
+            let fixedTint = try tint?.number.map { v in srcLegacyRecipe ? ((try targetCamera(target, context: context)).tint + v * (payload.source.recipe?.strength ?? 1)) : v }
                 ?? (previous.camera ? targetCamera(target, context: context).tint : previous.tint)
             guard Adjustments.tintRange.contains(fixedTint) else { throw AdjustmentTransferError.unrepresentable(Field.tint.rawValue) }
             desired = ResolvedWB(camera: false, temperature: fixedT, tint: fixedTint)
         }
         try applyResolvedWB(desired, to: &result, target: target, context: context)
-        if cameraMode && result.masterRecipeID != nil { result.whiteBalanceMode = .camera }
+        if cameraMode && dstLegacyRecipe { result.whiteBalanceMode = .camera }
         if !contextChanged {
             if temperature == nil { result.temperature = target.temperature }
             if tint == nil { result.tint = target.tint }
             if selectedMode == nil { result.whiteBalanceMode = target.whiteBalanceMode }
         }
         guard renderWB(result, context: context) == desired else { throw AdjustmentTransferError.unrepresentable("color.white_balance") }
-    }
-
-    public static func resolvedWB(_ value: [String: Value], recipe: AdjustmentRecipeContext?,
-                                  target: Adjustments, context: AdjustmentTransferContext) throws -> ResolvedWB {
-        guard context.isRaw else { return ResolvedWB(camera: true, temperature: 6500, tint: 0) }
-        let camera = value["mode"]!.string == "camera", offset = value["tint_mode"]!.string == "camera_offset"
-        let tint = value["tint"]!.number! * (offset ? recipe?.strength ?? 1 : 1)
-        if camera && tint == 0 { return ResolvedWB(camera: true, temperature: 6500, tint: 0) }
-        let calibration = (camera || offset) ? try targetCamera(target, context: context) : nil
-        let resolvedTint = offset ? calibration!.tint + tint : tint
-        guard resolvedTint.isFinite, Adjustments.tintRange.contains(resolvedTint) else { throw AdjustmentTransferError.unrepresentable(Field.tint.rawValue) }
-        return ResolvedWB(camera: false, temperature: camera ? calibration!.temperature : value["temperature"]!.number!, tint: resolvedTint)
-    }
-
-    public static func applyResolvedWB(_ desired: ResolvedWB, to settings: inout Adjustments, target: Adjustments? = nil, context: AdjustmentTransferContext) throws {
-        if desired.camera {
-            if context.usesAsShotWhiteBalanceFromSettings { settings.resetWhiteBalance() }
-            else { settings.whiteBalanceMode = .camera; settings.temperature = 6500; settings.tint = 0 }
-            return
-        }
-        settings.whiteBalanceMode = .custom; settings.temperature = desired.temperature
-        if settings.masterRecipeID != nil {
-            let camTint = (try targetCamera(target ?? settings, context: context)).tint
-            let delta = desired.tint - camTint, scale = settings.recipeScale
-            guard scale != 0 || delta == 0 else { throw AdjustmentTransferError.unrepresentable("color.white_balance") }
-            let raw = scale == 0 ? 0 : delta / scale
-            settings.tint = raw
-            if raw.isFinite {
-                if !Adjustments.tintRange.contains(raw) {
-                    var clamped = settings
-                    clamped.tint = min(Adjustments.tintRange.upperBound, max(Adjustments.tintRange.lowerBound, raw))
-                    if renderWB(clamped, context: context) == desired { settings = clamped }
-                } else if scale != 0, renderWB(settings, context: context) != desired {
-                    let rawFloat = (Double(Float(desired.tint)) - camTint) / scale
-                    if rawFloat.isFinite {
-                        var fallback = settings
-                        fallback.tint = min(Adjustments.tintRange.upperBound, max(Adjustments.tintRange.lowerBound, rawFloat))
-                        if renderWB(fallback, context: context) == desired { settings = fallback }
-                    }
-                }
-            }
-        } else { settings.tint = desired.tint }
-        guard renderWB(settings, context: context) == desired else { throw AdjustmentTransferError.unrepresentable("color.white_balance") }
-    }
-
-    private static func applyLogicalWB(_ value: [String: Value], to settings: inout Adjustments, context: AdjustmentTransferContext) {
-        if context.usesAsShotWhiteBalanceFromSettings {
-            if value["mode"]!.string == "temperature" { settings.whiteBalanceMode = .custom; settings.temperature = value["temperature"]!.number! }
-            else { settings.resetWhiteBalance() }
-            settings.tint = value["tint"]!.number!
-        } else {
-            settings.whiteBalanceMode = value["mode"]!.string == "temperature" ? .custom : .camera
-            settings.temperature = value["temperature"]!.number ?? 6500; settings.tint = value["tint"]!.number!
-        }
     }
 }

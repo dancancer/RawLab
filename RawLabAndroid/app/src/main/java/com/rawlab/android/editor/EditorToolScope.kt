@@ -85,6 +85,7 @@ private fun projectLook(value: EditSettings, original: EditSettings, current: Ed
     fun <T> changed(before: T, after: T, committed: T): T = if (before != after) after else committed
     var result = current.copy(film = value.film, recipeID = value.recipeID, strength = value.strength,
         masterRecipeSettingsVersion = value.masterRecipeSettingsVersion,
+        recipeOverlay = value.recipeOverlay,
         exposure = changed(original.exposure, value.exposure, current.exposure),
         highlights = changed(original.highlights, value.highlights, current.highlights),
         shadows = changed(original.shadows, value.shadows, current.shadows),

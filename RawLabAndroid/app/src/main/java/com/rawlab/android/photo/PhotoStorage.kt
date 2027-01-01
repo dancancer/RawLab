@@ -61,8 +61,9 @@ import com.rawlab.android.settings.sourceDefaultSettings
 internal fun defaultEditSettingsFor(file: File, inputKind: PhotoInputKind, isHDRSource: Boolean,
     cameraRaw: Boolean, x3fModeOverride: com.rawlab.android.settings.X3fMode? = null,
     x3fDefaultMode: (File) -> com.rawlab.android.settings.X3fMode = { NativeProcessor.x3fDefaultMode(it) }): EditSettings {
-    val defaults = sourceDefaultSettings(isHDRSource, cameraRaw, inputKind)
-    return if (inputKind == PhotoInputKind.RAW && file.extension.equals("x3f", ignoreCase = true))
+    val isX3f = inputKind == PhotoInputKind.RAW && file.extension.equals("x3f", ignoreCase = true)
+    val defaults = sourceDefaultSettings(isHDRSource, cameraRaw, inputKind, isX3f = isX3f)
+    return if (isX3f)
         defaults.copy(x3fMode = x3fModeOverride ?: x3fDefaultMode(file)) else defaults
 }
 

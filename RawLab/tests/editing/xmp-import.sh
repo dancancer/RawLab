@@ -27,6 +27,8 @@ for source in \
     domain/color/dcp_compiler \
     domain/color/dcp_look \
     domain/recipe/capture_sharpening_recipe \
+    domain/recipe/master_recipe_overlay \
+    domain/tone/photo_display_v5_exposure \
     domain/store/gui_store_capture_sharpening \
     domain/store/edit_store_android_props \
     domain/store/edit_store_sqlite_raii \

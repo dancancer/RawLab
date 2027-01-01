@@ -138,7 +138,7 @@ public static partial class AgentV25ParameterMapper
         var ui = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["light.exposure"] = Math.Round(s[Parameter.Exposure], 4),
-            ["light.exposure_mode"] = s.ExposureMode switch { 0 => "scene", 2 => "sensor", _ => "preview" },
+            ["light.exposure_mode"] = s.ExposureMode switch { 0 => "scene", 1 => "preview", 2 => "sensor", _ => "preview_display" },
             ["light.contrast"] = Math.Round(ParameterSpec.All[(int)Parameter.Contrast].ToDisplay(s[Parameter.Contrast]), 3),
             ["light.highlights"] = Math.Round(ParameterSpec.All[(int)Parameter.Highlights].ToDisplay(s[Parameter.Highlights]), 3),
             ["light.shadows"] = Math.Round(ParameterSpec.All[(int)Parameter.Shadows].ToDisplay(s[Parameter.Shadows]), 3),
@@ -183,6 +183,17 @@ public static partial class AgentV25ParameterMapper
                 : !string.IsNullOrWhiteSpace(filmId)
                     ? new Dictionary<string, object?> { ["id"] = filmId, ["kind"] = "film_lut" }
                     : null,
+            ["looks.recipe_overlay"] = s.IsOverlayRecipeActive && s.RecipeOverlay is { } ov
+                ? new Dictionary<string, object?>
+                {
+                    ["id"] = ov.Id,
+                    ["exposure"] = Math.Round(ov.Exposure, 4),
+                    ["highlights"] = Math.Round(ov.Highlights, 4),
+                    ["shadows"] = Math.Round(ov.Shadows, 4),
+                    ["tint"] = Math.Round(ov.Tint, 2),
+                    ["strength"] = Math.Round(s[Parameter.Strength], 4)
+                }
+                : null,
             ["local.masks"] = SerializeLocalMasksForState(s.LocalMasks)
         };
 
@@ -242,6 +253,7 @@ public static partial class AgentV25ParameterMapper
             ["looks.strength"] = Math.Round(s[Parameter.Strength], 4),
             ["looks.film_id"] = filmId,
             ["looks.master_recipe_id"] = s.MasterRecipeID,
+            ["looks.recipe_overlay"] = s.IsOverlayRecipeActive ? s.RecipeOverlay!.ToCanonicalJsonObject() : null,
             ["local.masks.count"] = s.LocalMasks.Layers.Count
         };
     }
@@ -446,7 +458,7 @@ public static partial class AgentV25ParameterMapper
         var heldFilmId = filmId;
         if (string.Equals(mode, "replace", StringComparison.OrdinalIgnoreCase))
         {
-            // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何与镜头校正。
+            // replace 只重置全局调色，不丢用户已做的蒙版、污点修复、几何、镜头校正与降噪。
             var preservedMasks = settings.LocalMasks.Copy();
             var asShot = settings.AsShot;
             var isHdr = settings.IsHDREditing;
@@ -454,9 +466,11 @@ public static partial class AgentV25ParameterMapper
             var defaults = new Adjustments
             {
                 Geometry = settings.Geometry,
-                Lens = settings.Lens
+                Lens = settings.Lens,
+                Denoise = settings.Denoise
             };
-            if (!isRaster && asShot != null) defaults.ResolveWhiteBalance(asShot);
+            if (isRaster) defaults.ExposureMode = settings.ExposureMode;
+            else if (asShot != null) defaults.ResolveWhiteBalance(asShot);
             if (isHdr && existingHdr != null) defaults.HDR = new HDRSettings { Mode = HDRMode.Hdr };
             if (!preservedMasks.IsDefault) defaults.LocalMasks = preservedMasks;
             CopyCoreState(defaults, settings);
@@ -482,20 +496,20 @@ public static partial class AgentV25ParameterMapper
 
             if (key == "looks.reference")
             {
-                if (ApplyLookReference(value, settings, ref filmId, films, heldFilmId, recipeReferenceOnly: isNetDiff)) applied.Add(key);
+                if (ApplyLookReference(value, settings, ref filmId, films, heldFilmId, recipeReferenceOnly: isNetDiff, isRaster: isRaster)) applied.Add(key);
                 else leftOut?.Add(key);
                 continue;
             }
 
             if (key == "light.exposure_mode" && value is string modeStr)
             {
-                int? parsed = modeStr.ToLowerInvariant() switch { "scene" => 0, "preview" => 1, "sensor" => 2, _ => null };
+                int? parsed = modeStr.ToLowerInvariant() switch { "scene" => 0, "preview" => 1, "sensor" => 2, "preview_display" => 3, _ => null };
                 if (parsed.HasValue) { settings.ExposureMode = parsed.Value; applied.Add(key); }
                 else leftOut?.Add(key);
                 continue;
             }
 
-            if (isRaster && !settings.IsHDREditing && settings.MasterRecipeID != null &&
+            if (isRaster && !settings.IsHDREditing && settings.IsLegacyMasterRecipeActive &&
                 key is "color.white_balance.mode" or "color.white_balance.temperature_kelvin" or "color.white_balance.tint")
             {
                 leftOut?.Add(key);

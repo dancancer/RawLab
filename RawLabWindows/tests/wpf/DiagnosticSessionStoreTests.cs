@@ -186,7 +186,7 @@ public sealed class DiagnosticSessionStoreTests
         {
             var store = new DiagnosticSessionStore(root);
             store.SetRecordingEnabled(true);
-            var samplePath = string.Join("\\", "C:", "Users", "Alice", "Pictures", "_YVE0004.ARW");
+            var samplePath = string.Join("\\", "C:", "Users", "Alice", "Pictures", "_DSC0004.ARW");
             var nativeFailure = Native.CreateNativeException(
                 status: 4,
                 x3fDetail: null,
@@ -209,12 +209,12 @@ public sealed class DiagnosticSessionStoreTests
             Assert.Contains("raw_unpack_error_count", errDetail, StringComparison.Ordinal);
             Assert.Contains("unpacked_load_raw", errDetail, StringComparison.Ordinal);
             Assert.DoesNotContain("Alice", errDetail, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("_YVE0004", errDetail, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("_DSC0004", errDetail, StringComparison.OrdinalIgnoreCase);
 
             Assert.Contains("raw_unpack_error_count", pkg.BreadcrumbsJsonl, StringComparison.Ordinal);
             Assert.Contains("unpacked_load_raw", pkg.BreadcrumbsJsonl, StringComparison.Ordinal);
             Assert.DoesNotContain("Alice", pkg.BreadcrumbsJsonl, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("_YVE0004", pkg.BreadcrumbsJsonl, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("_DSC0004", pkg.BreadcrumbsJsonl, StringComparison.OrdinalIgnoreCase);
 
             Assert.Equal("normal", Native.FormatFileDiagnosticFlags(FileAttributes.Archive));
             Assert.Equal(

@@ -198,6 +198,7 @@ internal class EditorAdjustmentTransferStateHolder(
                     analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
                     defaultCaptureSharpening = current.defaultCaptureSharpening,
                     supportsCaptureSharpening = current.canTransferCaptureSharpening,
+                    isX3f = photo.isX3f,
                 ),
             )
             clipboardSourceName = photo.name
@@ -232,6 +233,7 @@ internal class EditorAdjustmentTransferStateHolder(
             analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
             defaultCaptureSharpening = current.defaultCaptureSharpening,
             supportsCaptureSharpening = current.canTransferCaptureSharpening,
+            isX3f = photo.isX3f,
         )
         session.commitAdjustments({
             adjustmentHistory.snapshot().validateCommitted(photo, current.edits)
@@ -264,6 +266,7 @@ internal class EditorAdjustmentTransferStateHolder(
                 analogAvailable = com.rawlab.android.engine.AnalogBridge.isAvailable(),
                 defaultCaptureSharpening = current.defaultCaptureSharpening,
                 supportsCaptureSharpening = current.canTransferCaptureSharpening,
+                isX3f = photo.isX3f,
             ),
         )
     }
