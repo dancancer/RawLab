@@ -57,6 +57,7 @@ final class EditorModel {
         var presetLibraryRevision: UInt64 = 0
         var gpuModePreference = MacGPUModePreference.current()
         var masterRecipePreviews: [String: NSImage] = [:]
+        var filmPreviews: [String: NSImage] = [:]
     }
 
     @Observable
@@ -121,6 +122,7 @@ final class EditorModel {
         var spotHealToolFeather = 50.0
         var spotHealToolOpacity = 100.0
         var scopesPreferences = ScopeCardPreferences.load()
+        var lookLivePreviewsEnabled = EditorModel.loadLookLivePreviewsEnabled(from: .standard)
         var dismissProcessingSettingsToken: UInt64 = 0
     }
 
@@ -224,6 +226,7 @@ final class EditorModel {
     let referenceQueue = DispatchQueue(label: "rawlab.reference.render", qos: .userInitiated)
     @ObservationIgnored let scopesCoordinator = ScopesComputeCoordinator()
     @ObservationIgnored var scopesPreferencesDefaults: UserDefaults = .standard
+    @ObservationIgnored var lookLivePreviewsDefaults: UserDefaults = .standard
     @ObservationIgnored var captureSharpeningDefaultsStore: UserDefaults = .standard {
         didSet {
             if captureSharpeningDefaultsStore !== oldValue {
@@ -532,13 +535,21 @@ final class EditorModel {
     @ObservationIgnored var adjustmentSheetExcludedSource: String?
     @ObservationIgnored var adjustmentSheetExcludedIdentity: String?
     @ObservationIgnored var pendingAdjustmentHistory: AdjustmentHistoryRequest?
-    @ObservationIgnored var masterRecipePreviewCache = MasterRecipePreviewCache<NSImage>()
+    @ObservationIgnored var lookPreviewCache = LookPreviewCache<NSImage>()
     @ObservationIgnored var masterRecipePreviewPanelVisible = false
-    @ObservationIgnored var masterRecipePreviewDebounce: DispatchWorkItem?
-    @ObservationIgnored var masterRecipePreviewRunning = false
-    @ObservationIgnored var masterRecipePreviewQueue: [MasterRecipe] = []
-    @ObservationIgnored var masterRecipePreviewBatchKey: MasterRecipePreviewKey?
-    @ObservationIgnored var masterRecipePreviewBatchGeneration: UInt64 = 0
+    @ObservationIgnored var visibleMasterRecipePreviewIDs: Set<String> = []
+    @ObservationIgnored var filmPreviewPanelVisible = false
+    @ObservationIgnored var orderedFilmPreviewIDs: [String] = []
+    @ObservationIgnored var visibleFilmPreviewIDs: Set<String> = []
+    @ObservationIgnored var lookPreviewInspectorVisible = true
+    @ObservationIgnored var lookPreviewAppActive = true
+    @ObservationIgnored var lookPreviewDebounce: DispatchWorkItem?
+    @ObservationIgnored var lookPreviewRunning = false
+    @ObservationIgnored var lookPreviewRunningDomain: LookPreviewDomain?
+    @ObservationIgnored var lookPreviewRenderLaunchCount: Int = 0
+    @ObservationIgnored let lookPreviewCancelLock = NSLock()
+    @ObservationIgnored var lookPreviewCancelEpoch: UInt64 = 0
+    @ObservationIgnored private var appLifecycleObservers: [NSObjectProtocol] = []
     @ObservationIgnored var lastAdjustmentTransaction: UUID?
     @ObservationIgnored var presetStore: AdjustmentPresetStore
     @ObservationIgnored var quickPresetGeneration = UUID()
@@ -547,6 +558,9 @@ final class EditorModel {
         try $0.prepare(payload: $1, targets: $2, action: .preset)
     }
     @ObservationIgnored var confirmUnusableRecordReset: ((URL, String) -> Bool)?
+    // 保存失败时关闭窗口、退出程序或切换照片的确认框钩子（供测试拦截）
+    @ObservationIgnored var confirmDiscardUnsavedChanges: ((_ confirmTitle: String, _ reason: String?) -> Bool)?
+    @ObservationIgnored var unsavedDeparturePromptActive = false
     static let defaultEditedThumbnailCacheDirectory: URL = FileManager.default
         .urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("RawLab/EditedPhotoPreviews", isDirectory: true)
@@ -573,11 +587,14 @@ final class EditorModel {
          editedThumbnailCacheDirectory: URL = EditorModel.defaultEditedThumbnailCacheDirectory,
          aiModelManager: AIModelPackageManager = EditorModel.sharedAIModelManager,
          aiModelAccessTracker: AIModelAccessTracker = .shared,
+         lookLivePreviewsDefaults: UserDefaults = .standard,
          onUsage: @escaping (UsageEvent) -> Void = { _ in }) {
         RawLabNativeBootstrap.registerAll()
         RenderEngine.warmDefaultLensDatabase()
         self.aiModelManager = aiModelManager
         self.aiModelAccessTracker = aiModelAccessTracker
+        self.lookLivePreviewsDefaults = lookLivePreviewsDefaults
+        toolState.lookLivePreviewsEnabled = Self.loadLookLivePreviewsEnabled(from: lookLivePreviewsDefaults)
         recentLooksURL = editDirectory.appendingPathComponent("recent-looks.json")
         self.onUsage = onUsage
         self.editDirectory = editDirectory
@@ -652,6 +669,24 @@ final class EditorModel {
         }
         pressureSource.resume()
         memoryPressureSource = pressureSource
+        let center = NotificationCenter.default
+        let deactivateNames: [Notification.Name] = [
+            NSApplication.didResignActiveNotification,
+            NSApplication.didHideNotification,
+        ]
+        let activateNames: [Notification.Name] = [
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didUnhideNotification,
+        ]
+        appLifecycleObservers = deactivateNames.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setLookPreviewAppActive(false)
+            }
+        } + activateNames.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.setLookPreviewAppActive(true)
+            }
+        }
         aiModelManager.refresh()
         aiModelPackageState = aiModelManager.state
         aiModelStateCancellable = aiModelManager.$state.dropFirst().sink { [weak self] newState in
@@ -716,7 +751,11 @@ final class EditorModel {
             NotificationCenter.default.removeObserver(observer)
             captureSharpeningDefaultsObserver = nil
         }
-        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); masterRecipePreviewDebounce?.cancel(); cancelAdjacentPrefetch()
+        for observer in appLifecycleObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        appLifecycleObservers.removeAll()
+        externalStoreWatcher?.stop(); debounceTimer?.cancel(); viewportResizeWork?.cancel(); saveWork?.cancel(); aiDebounce?.cancel(); aiPreparation?.cancel(); openingPreviewTask?.cancel(); lookPreviewDebounce?.cancel(); bumpLookPreviewCancelEpoch(); cancelAdjacentPrefetch()
         referenceRenderGeneration = UUID()
         agentIpcServer?.stop()
         agentIpcServer = nil

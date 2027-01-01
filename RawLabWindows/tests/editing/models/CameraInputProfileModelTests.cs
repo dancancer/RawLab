@@ -117,8 +117,8 @@ public sealed class CameraInputProfileModelTests
         Assert.Equal(EditorResetStatus.Ready, resetPlan.Status);
         Assert.Equal(dcp, resetPlan.Candidate!.Settings.InputProfile);
 
-        var kNone = MasterRecipePreviewPlanner.MakeKey("src", new Adjustments { Processing = ProcessingIdentity.V4 }, isRaw: true);
-        var kDcp = MasterRecipePreviewPlanner.MakeKey("src", v4, isRaw: true);
+        var kNone = LookPreviewPlanner.MakeMasterRecipeKey("src", new Adjustments { Processing = ProcessingIdentity.V4 }, isRaw: true);
+        var kDcp = LookPreviewPlanner.MakeMasterRecipeKey("src", v4, isRaw: true);
         Assert.NotEqual(kNone, kDcp);
         Assert.Equal(dcp, kDcp!.InputProfile);
     }

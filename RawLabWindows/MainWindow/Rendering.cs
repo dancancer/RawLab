@@ -134,7 +134,7 @@ public partial class MainWindow
             if (PhotoInput.IsHDRContainer(path)) PhotoInput.ProbeHDR(path, out openedHDR);
             else if (PhotoInput.IsRaw(path)) PhotoInput.ProbeCameraRaw(path, out openedHDR);
             CancelViewingInput();
-            if (!ResolveTransformDraft() || !SaveEdits()) return;
+            if (!ResolveTransformDraft() || !SaveEditsOrConfirmSwitchPhoto()) return;
             ClearTransferNoticesOnSourceChange();
             ClearExternalReloadOnSourceChange();
             ClearSingleExportSizeEstimateCache();
@@ -149,7 +149,7 @@ public partial class MainWindow
             ClearScopesCache();
             AnalogBridge.TrimMemory();
             InvalidateMaskOverlayCache();
-            ClearMasterRecipePreviews();
+            ClearLookPreviews();
             ResetCameraInputProfileUiState();
             previewResize.Stop();
             var otherPhoto = !StringComparer.OrdinalIgnoreCase.Equals(documentController.File, path);

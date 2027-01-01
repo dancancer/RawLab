@@ -384,6 +384,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/cli/main.cpp` | `lutools/src/cli/main.cpp` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/raw_info.cpp` | `lutools/src/cli/raw_info.cpp` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/raw_info.h` | `lutools/src/cli/raw_info.h` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
+| `lutools/src/cli/version.generated.h` | `lutools/src/cli/version.generated.h` | Layer 8 (`cli`) | Generated RawLab app version header from Shared/version.json |
 | `lutools/src/codecs/hdr/hdr_heif.cpp` | `lutools/src/codecs/hdr/hdr_heif.cpp` | Layer 3 (`codecs`) | Retained in platform/: OS/libheif codec adapter (Sink 2 decouples metadata) |
 | `lutools/src/codecs/hdr/hdr_heif.h` | `lutools/src/codecs/hdr/hdr_heif.h` | Layer 3 (`codecs`) | Retained in platform/: HEIF adapter header (Sink 2 replaces hdr_image.h) |
 | `lutools/src/codecs/hdr/hdr_heif_color.cpp` | `lutools/src/codecs/hdr/hdr_heif_color.cpp` | Layer 3 (`codecs`) | Retained in platform/: HEIF color conversion (Sink 2 replaces hdr_image.h) |
