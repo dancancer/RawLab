@@ -1,16 +1,15 @@
 #include "EditStoreBridge.h"
 #include "LocalizedText.h"
 #include "../Workspace/PhotoFileIdentity.h"
+#include "../Workspace/PhotoMarkStore.h"
 #include "sony2fuji_c.h"
+#include "sony2fuji_photo_identity.h"
 
-#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QLockFile>
-#include <QSaveFile>
 #include <QStandardPaths>
 
 #include <cstdlib>
@@ -33,14 +32,175 @@ QJsonObject buildMergedMacRecord(
 
 namespace {
 
-inline constexpr int kJsonMirrorMaxRecords = 128;
+PhotoIdentityResolutionKind parseResolutionKind(const QString& text) {
+    if (text == QStringLiteral("exact")) return PhotoIdentityResolutionKind::Exact;
+    if (text == QStringLiteral("relinked")) return PhotoIdentityResolutionKind::Relinked;
+    if (text == QStringLiteral("copied")) return PhotoIdentityResolutionKind::Copied;
+    if (text == QStringLiteral("needs_decision")) return PhotoIdentityResolutionKind::NeedsDecision;
+    return PhotoIdentityResolutionKind::None;
+}
 
-QByteArray sha256OfFile(const QString& path) {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) {
-        return {};
+bool parseResolveResponseObject(
+    const sony2fuji_blob& blob,
+    const QString& dataDir,
+    const PosixFileIdentity& currentId,
+    PhotoIdentityResolutionInfo& outInfo,
+    QJsonObject& outRecord,
+    bool& outNativeTombstone,
+    bool& outNativeUnusable
+) {
+    outInfo = PhotoIdentityResolutionInfo{};
+    outRecord = {};
+    outNativeTombstone = false;
+    outNativeUnusable = false;
+    if (blob.data == nullptr || blob.size_bytes == 0u) {
+        return false;
     }
-    return QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256);
+    const QJsonDocument doc = QJsonDocument::fromJson(
+        QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
+    );
+    if (!doc.isObject()) {
+        return false;
+    }
+    const QJsonObject obj = doc.object();
+    outInfo.resolution = parseResolutionKind(obj.value(QStringLiteral("resolution")).toString());
+    outInfo.found = obj.value(QStringLiteral("found")).toBool(false);
+    outInfo.matchedFromKey = obj.value(QStringLiteral("matched_from_key")).toString();
+    outInfo.copiedSnapshotCount = obj.value(QStringLiteral("copied_snapshot_count")).toInt(0);
+    outInfo.currentFingerprint = obj.value(QStringLiteral("current_fingerprint")).toString();
+
+    if (!outInfo.matchedFromKey.isEmpty()) {
+        PhotoMarkStore markStore;
+        markStore.setDataDir(dataDir);
+        outInfo.marksCopied = markStore.copyMarksIfMissing(outInfo.matchedFromKey, currentId.path);
+    } else if (outInfo.resolution == PhotoIdentityResolutionKind::Relinked) {
+        PhotoMarkStore markStore;
+        markStore.setDataDir(dataDir);
+        outInfo.marksCopied = markStore.refreshMarkIdentityIfPresent(currentId.path);
+    }
+
+    if (outInfo.found && obj.value(QStringLiteral("record")).isObject()) {
+        const QJsonObject rec = obj.value(QStringLiteral("record")).toObject();
+        if (rec.value(QStringLiteral("deleted_tombstone")).toBool(false)) {
+            outNativeTombstone = true;
+            outInfo.found = false;
+        } else if (rec.value(QStringLiteral("is_unusable")).toBool(false)) {
+            outNativeUnusable = true;
+            outInfo.found = false;
+        } else {
+            outRecord = rec;
+        }
+    } else {
+        outInfo.found = false;
+    }
+    return true;
+}
+
+bool callResolveDecisionOnStore(
+    const std::shared_ptr<SharedEditStore>& store,
+    const PosixFileIdentity& id,
+    const QString& currentFingerprint,
+    bool adoptPrevious,
+    PhotoIdentityResolutionInfo& outInfo,
+    QJsonObject& outRecord,
+    bool& outNativeTombstone,
+    bool& outNativeUnusable,
+    QString* errorOut
+) {
+    const QByteArray keyUtf8 = id.path.toUtf8();
+    const QByteArray idJsonUtf8 = QJsonDocument(identityToJson(id)).toJson(QJsonDocument::Compact);
+    const QByteArray fpUtf8 = currentFingerprint.toUtf8();
+    const std::optional<uint64_t> seqBefore = store->editsNotifySequence();
+
+    sony2fuji_blob blob{};
+    const sony2fuji_status st = sony2fuji_edits_resolve_decision(
+        store->rawHandle(),
+        keyUtf8.constData(),
+        idJsonUtf8.constData(),
+        fpUtf8.isEmpty() ? nullptr : fpUtf8.constData(),
+        adoptPrevious ? 1 : 0,
+        &blob
+    );
+    const std::optional<uint64_t> seqAfter = store->editsNotifySequence();
+    if (seqAfter.has_value() && (!seqBefore.has_value() || *seqAfter > *seqBefore)) {
+        store->notifySelfWrite(seqBefore.value_or(0u), *seqAfter, false);
+    }
+    if (st != SONY2FUJI_STATUS_OK) {
+        if (errorOut != nullptr) {
+            *errorOut = store->lastErrorOr(QStringLiteral("Failed to apply photo identity decision"));
+        }
+        sony2fuji_release_blob(&blob);
+        return false;
+    }
+    const bool parsed = parseResolveResponseObject(
+        blob, store->dataDir(), id, outInfo, outRecord, outNativeTombstone, outNativeUnusable
+    );
+    sony2fuji_release_blob(&blob);
+    return parsed;
+}
+
+// 唯一按内容认照片入口：loadPhotoEdit 与后台预检共用。
+bool resolveNativeRecord(
+    const std::shared_ptr<SharedEditStore>& store,
+    const PosixFileIdentity& id,
+    bool allowCloudDownload,
+    PhotoIdentityResolutionInfo& outInfo,
+    QJsonObject& outRecord,
+    bool& outNativeTombstone,
+    bool& outNativeUnusable,
+    QString* errorOut
+) {
+    const QByteArray keyUtf8 = id.path.toUtf8();
+    const QByteArray idJsonUtf8 = QJsonDocument(identityToJson(id)).toJson(QJsonDocument::Compact);
+    const std::optional<uint64_t> seqBefore = store->editsNotifySequence();
+
+    sony2fuji_blob blob{};
+    const sony2fuji_status st = sony2fuji_edits_resolve(
+        store->rawHandle(),
+        keyUtf8.constData(),
+        idJsonUtf8.constData(),
+        allowCloudDownload ? 1 : 0,
+        &blob
+    );
+    const std::optional<uint64_t> seqAfter = store->editsNotifySequence();
+    if (st != SONY2FUJI_STATUS_OK) {
+        if (errorOut != nullptr) {
+            *errorOut = store->lastErrorOr(QStringLiteral("Failed to resolve photo edit"));
+        }
+        sony2fuji_release_blob(&blob);
+        return false;
+    }
+
+    const bool parsed = parseResolveResponseObject(
+        blob, store->dataDir(), id, outInfo, outRecord, outNativeTombstone, outNativeUnusable
+    );
+    sony2fuji_release_blob(&blob);
+    if (!parsed) {
+        return false;
+    }
+
+    // 只有 resolve 真的写了库（接回、复制或带 matched_from_key 接回快照）才登记为本进程自写，
+    // 避免 exact/none 期间夹进来的外部程序写入被误当成自己写的。
+    const bool resolveWroteStore =
+        outInfo.resolution == PhotoIdentityResolutionKind::Relinked ||
+        outInfo.resolution == PhotoIdentityResolutionKind::Copied ||
+        !outInfo.matchedFromKey.isEmpty();
+    if (resolveWroteStore && seqAfter.has_value() && (!seqBefore.has_value() || *seqAfter > *seqBefore)) {
+        // resolve 写库不触发每日备份和后台补算，只通知外部监听忽略自己的序号推进。
+        store->notifySelfWrite(seqBefore.value_or(0u), *seqAfter, false);
+    }
+
+    // 本会话内已勾选“其余照片也这样处理”时，自动执行决断（打开、缩略图、导出、同步一致）。
+    if (outInfo.needsDecision()) {
+        if (const std::optional<bool> remembered = SharedEditStore::sessionContentChangedDecision(store->dataDir());
+            remembered.has_value()) {
+            const QString fp = outInfo.currentFingerprint;
+            return callResolveDecisionOnStore(
+                store, id, fp, *remembered, outInfo, outRecord, outNativeTombstone, outNativeUnusable, errorOut
+            );
+        }
+    }
+    return true;
 }
 
 }  // namespace
@@ -56,6 +216,7 @@ EditStoreBridge::~EditStoreBridge() {
     if (saveThread_.joinable()) {
         saveThread_.join();
     }
+    releaseSharedStore();
 }
 
 QString EditStoreBridge::defaultXdgDataDir() {
@@ -72,54 +233,77 @@ QString EditStoreBridge::defaultXdgDataDir() {
     return QDir::cleanPath(QDir::home().filePath(QStringLiteral(".local/share/RawLab")));
 }
 
+QString EditStoreBridge::dataDir() const {
+    std::lock_guard<std::mutex> lock(ioMutex_);
+    return dataDir_;
+}
+
 void EditStoreBridge::setDataDir(const QString& dirPath) {
     (void)drainPendingSaves(5000);
-    std::lock_guard<std::mutex> ioLock(ioMutex_);
-    const QString trimmed = dirPath.trimmed();
-    const QString cleaned = trimmed.isEmpty() ? defaultXdgDataDir() : QDir(trimmed).absolutePath();
-    if (cleaned != dataDir_) {
-        dataDir_ = cleaned;
-        migratedOnce_ = false;
-        lastWrittenJsonSha256_.clear();
+    std::shared_ptr<SharedEditStore> oldStore;
+    {
+        std::lock_guard<std::mutex> ioLock(ioMutex_);
+        const QString cleaned = SharedEditStore::normalizeDataDir(dirPath);
+        if (cleaned != dataDir_) {
+            oldStore = std::move(sharedStore_);
+            dataDir_ = cleaned;
+        }
     }
+    oldStore.reset();
 }
 
-QString EditStoreBridge::editsJsonPath() const {
-    return QDir(dataDir_).filePath(QStringLiteral("Edits/edits.json"));
+std::shared_ptr<SharedEditStore> EditStoreBridge::sharedStore(QString* errorOut) {
+    QString dirCopy;
+    {
+        std::lock_guard<std::mutex> ioLock(ioMutex_);
+        if (sharedStore_ && sharedStore_->isOpen() && sharedStore_->dataDir() == dataDir_) {
+            return sharedStore_;
+        }
+        dirCopy = dataDir_;
+    }
+    std::shared_ptr<SharedEditStore> acquired = SharedEditStore::acquire(dirCopy, errorOut);
+    if (!acquired) {
+        return {};
+    }
+    {
+        std::lock_guard<std::mutex> ioLock(ioMutex_);
+        if (dataDir_ == dirCopy) {
+            sharedStore_ = acquired;
+        }
+    }
+    return acquired;
 }
 
-QString EditStoreBridge::clientJsonLockPath() const {
-    return QDir(dataDir_).filePath(QStringLiteral("Edits/.rawlab-client-json.lock"));
+void EditStoreBridge::releaseSharedStore() {
+    std::shared_ptr<SharedEditStore> oldStore;
+    {
+        std::lock_guard<std::mutex> ioLock(ioMutex_);
+        oldStore = std::move(sharedStore_);
+    }
+    oldStore.reset();
 }
 
-bool EditStoreBridge::ensureNativeMigrated(QString* errorOut) {
-    if (migratedOnce_) {
-        return true;
-    }
-    QDir().mkpath(QDir(dataDir_).filePath(QStringLiteral("Edits")));
-    sony2fuji_store* store = nullptr;
-    const QByteArray dirUtf8 = dataDir_.toUtf8();
-    const sony2fuji_status openSt = sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store);
-    if (openSt != SONY2FUJI_STATUS_OK || store == nullptr) {
-        if (errorOut) *errorOut = QStringLiteral("Failed to open edit store");
-        return false;
-    }
-    sony2fuji_blob migBlob{};
-    (void)sony2fuji_store_migrate_legacy(store, &migBlob);
-    sony2fuji_release_blob(&migBlob);
-    sony2fuji_store_close(store);
-    migratedOnce_ = true;
-    return true;
+std::optional<bool> EditStoreBridge::sessionContentChangedDecision() const {
+    return SharedEditStore::sessionContentChangedDecision(dataDir());
+}
+
+void EditStoreBridge::setSessionContentChangedDecision(std::optional<bool> adoptPrevious) {
+    SharedEditStore::setSessionContentChangedDecision(dataDir(), adoptPrevious);
+}
+
+QString EditStoreBridge::editsJsonPathFor(const QString& dataDir) {
+    return QDir(dataDir).filePath(QStringLiteral("Edits/edits.json"));
 }
 
 bool EditStoreBridge::readRecordFromDiskJson(
+    const QString& dataDir,
     const QString& canonicalPath,
     QJsonObject& outRecord,
     bool& outFound,
     QString* errorOut
 ) {
     outFound = false;
-    const QString jsonPath = editsJsonPath();
+    const QString jsonPath = editsJsonPathFor(dataDir);
     if (!QFileInfo::exists(jsonPath)) {
         return true;
     }
@@ -141,76 +325,66 @@ bool EditStoreBridge::readRecordFromDiskJson(
     return true;
 }
 
-bool EditStoreBridge::mergeRecordIntoDiskJson(
-    const QString& canonicalPath,
-    const QJsonObject* updatedRecordOrNull,
+bool EditStoreBridge::resolvePhotoIdentityOnly(
+    const QString& photoPath,
+    bool allowCloudDownload,
+    PhotoIdentityResolutionInfo& outResolution,
     QString* errorOut
 ) {
-    const QString jsonPath = editsJsonPath();
-    QDir().mkpath(QFileInfo(jsonPath).absolutePath());
-
-    QLockFile lock(clientJsonLockPath());
-    lock.setStaleLockTime(10000);
-    if (!lock.lock()) {
-        if (errorOut) *errorOut = QStringLiteral("Failed to lock edits.json for update");
+    outResolution = PhotoIdentityResolutionInfo{};
+    const PosixFileIdentity id = readPosixFileIdentity(photoPath);
+    if (!id.valid) {
         return false;
     }
-
-    const QFileInfo jsonInfo(jsonPath);
-    if (jsonInfo.isSymLink()) {
-        if (errorOut) *errorOut = QStringLiteral("Refusing to write edits.json through symlink");
+    const std::shared_ptr<SharedEditStore> store = sharedStore(errorOut);
+    if (!store || !store->isOpen()) {
         return false;
     }
-    const bool existed = jsonInfo.exists();
+    QJsonObject nativeRecord;
+    bool nativeTombstone = false;
+    bool nativeUnusable = false;
+    return resolveNativeRecord(
+        store, id, allowCloudDownload, outResolution, nativeRecord, nativeTombstone, nativeUnusable, errorOut
+    );
+}
 
-    QJsonObject root;
-    if (existed) {
-        QFile f(jsonPath);
-        if (!f.open(QIODevice::ReadOnly)) {
-            if (errorOut) *errorOut = QStringLiteral("Failed to open existing edits.json for read-modify-merge");
-            return false;
-        }
-        QJsonParseError err{};
-        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
-        if (err.error != QJsonParseError::NoError || !doc.isObject()) {
-            if (errorOut) *errorOut = QStringLiteral("Refusing to overwrite malformed edits.json");
-            return false;
-        }
-        root = doc.object();
-        if (root.contains(QStringLiteral("records")) && !root.value(QStringLiteral("records")).isObject()) {
-            if (errorOut) *errorOut = QStringLiteral("Refusing to overwrite edits.json with non-object records");
-            return false;
-        }
+bool EditStoreBridge::applyContentChangedDecision(
+    const QString& photoPath,
+    const QString& currentFingerprint,
+    bool adoptPrevious,
+    const CatalogRepository& catalog,
+    DarkroomState* outState,
+    PhotoIdentityResolutionInfo* outResolution,
+    QString* errorOut
+) {
+    if (outState != nullptr) {
+        *outState = DarkroomState{};
     }
-    if (!root.contains(QStringLiteral("version"))) {
-        root.insert(QStringLiteral("version"), 1);
+    if (outResolution != nullptr) {
+        *outResolution = PhotoIdentityResolutionInfo{};
     }
-    QJsonObject records = root.value(QStringLiteral("records")).toObject();
-    if (!existed && updatedRecordOrNull == nullptr) {
-        return true;
-    }
-    if (updatedRecordOrNull != nullptr &&
-        records.size() >= kJsonMirrorMaxRecords &&
-        !records.contains(canonicalPath)) {
-        return true;
-    }
-
-    if (updatedRecordOrNull != nullptr) {
-        QJsonObject diskRec = *updatedRecordOrNull;
-        diskRec.remove(QStringLiteral("unknown_slices"));
-        records.insert(canonicalPath, diskRec);
-    } else {
-        records.remove(canonicalPath);
-    }
-    root.insert(QStringLiteral("records"), records);
-
-    const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
-    QSaveFile save(jsonPath);
-    if (!save.open(QIODevice::WriteOnly | QIODevice::Truncate) || save.write(bytes) != bytes.size() || !save.commit()) {
-        if (errorOut) *errorOut = QStringLiteral("Failed to atomically write edits.json");
+    const PosixFileIdentity id = readPosixFileIdentity(photoPath);
+    if (!id.valid) {
         return false;
     }
-    lastWrittenJsonSha256_ = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+    const std::shared_ptr<SharedEditStore> store = sharedStore(errorOut);
+    if (!store || !store->isOpen()) {
+        return false;
+    }
+    PhotoIdentityResolutionInfo info{};
+    QJsonObject nativeRecord;
+    bool nativeTombstone = false;
+    bool nativeUnusable = false;
+    if (!callResolveDecisionOnStore(
+            store, id, currentFingerprint, adoptPrevious, info, nativeRecord, nativeTombstone, nativeUnusable, errorOut)) {
+        return false;
+    }
+    if (outResolution != nullptr) {
+        *outResolution = info;
+    }
+    if (outState != nullptr && info.found && !nativeRecord.isEmpty()) {
+        edit_store_detail::parseRecordIntoDarkroomState(nativeRecord, catalog, *outState);
+    }
     return true;
 }
 
@@ -219,64 +393,36 @@ bool EditStoreBridge::loadPhotoEdit(
     const CatalogRepository& catalog,
     DarkroomState& outState,
     QString* errorOut,
-    bool preferNativeDb
+    bool preferNativeDb,
+    bool allowCloudDownload,
+    PhotoIdentityResolutionInfo* outResolution
 ) {
-    std::lock_guard<std::mutex> ioLock(ioMutex_);
     outState = DarkroomState{};
+    if (outResolution != nullptr) {
+        *outResolution = PhotoIdentityResolutionInfo{};
+    }
     const PosixFileIdentity id = readPosixFileIdentity(photoPath);
     if (!id.valid) {
         return false;
     }
-    if (!ensureNativeMigrated(errorOut)) {
-        return false;
-    }
 
-    QJsonObject nativeRecord;
-    bool foundNative = false;
-    bool dbOpened = false;
-    bool nativeTombstone = false;
-    sony2fuji_store* store = nullptr;
-    const QByteArray dirUtf8 = dataDir_.toUtf8();
-    if (sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store) == SONY2FUJI_STATUS_OK &&
-        store != nullptr) {
-        dbOpened = true;
-        int32_t found = 0;
-        sony2fuji_blob blob{};
-        const QByteArray keyUtf8 = id.path.toUtf8();
-        const sony2fuji_status st = sony2fuji_edits_get(store, keyUtf8.constData(), 1, &found, &blob);
-        if (st == SONY2FUJI_STATUS_OK && found != 0 && blob.data != nullptr && blob.size_bytes > 0u) {
-            const QJsonDocument doc = QJsonDocument::fromJson(
-                QByteArray(static_cast<const char*>(blob.data), static_cast<qsizetype>(blob.size_bytes))
-            );
-            if (doc.isObject()) {
-                if (doc.object().value(QStringLiteral("deleted_tombstone")).toBool(false)) {
-                    nativeTombstone = true;
-                } else if (!doc.object().value(QStringLiteral("is_unusable")).toBool(false)) {
-                    nativeRecord = doc.object();
-                    foundNative = true;
-                }
-            }
+    const QString curDataDir = dataDir();
+    const std::shared_ptr<SharedEditStore> store = sharedStore(errorOut);
+    if (store && store->isOpen()) {
+        PhotoIdentityResolutionInfo info{};
+        QJsonObject nativeRecord;
+        bool nativeTombstone = false;
+        bool nativeUnusable = false;
+        const bool ok = resolveNativeRecord(
+            store, id, allowCloudDownload, info, nativeRecord, nativeTombstone, nativeUnusable, errorOut
+        );
+        if (outResolution != nullptr) {
+            *outResolution = info;
         }
-        sony2fuji_release_blob(&blob);
-        sony2fuji_store_close(store);
-    }
-
-    if (nativeTombstone) {
-        return false;
-    }
-
-    // edits.json 只在数据库打不开时才用得上；带图像蒙版后它会很大，不必每次打开照片都读一遍。
-    QJsonObject diskRecord;
-    bool foundOnDisk = false;
-    if (!dbOpened) {
-        const QByteArray diskSha = sha256OfFile(editsJsonPath());
-        if (!diskSha.isEmpty() && diskSha != lastWrittenJsonSha256_) {
-            (void)readRecordFromDiskJson(id.path, diskRecord, foundOnDisk, errorOut);
+        if (!ok || nativeTombstone || nativeUnusable || !info.found || nativeRecord.isEmpty()) {
+            return false;
         }
-    }
-
-    QJsonObject chosenRecord;
-    if (foundNative) {
+        QJsonObject chosenRecord;
         const QJsonObject unk = nativeRecord.value(QStringLiteral("unknown_slices")).toObject();
         const QString rawSlice = unk.value(QStringLiteral("raw_bridge_slice")).toString();
         if (!rawSlice.isEmpty() && !preferNativeDb) {
@@ -288,18 +434,27 @@ bool EditStoreBridge::loadPhotoEdit(
         if (chosenRecord.isEmpty()) {
             chosenRecord = nativeRecord;
         }
-    } else if (foundOnDisk) {
-        chosenRecord = diskRecord;
-    } else {
-        return false;
+        // 核心 resolve 返回 found == true 时直接采信，不再做二次 sameFileIdentity 严等比对。
+        edit_store_detail::parseRecordIntoDarkroomState(chosenRecord, catalog, outState);
+        return true;
     }
 
-    const QJsonObject storedId = chosenRecord.value(QStringLiteral("identity")).toObject();
+    // 数据库打不开时才兜底读 edits.json，兜底路径保留原有身份比对。
+    QJsonObject diskRecord;
+    bool foundOnDisk = false;
+    (void)readRecordFromDiskJson(curDataDir, id.path, diskRecord, foundOnDisk, errorOut);
+    if (!foundOnDisk) {
+        return false;
+    }
+    const QJsonObject storedId = diskRecord.value(QStringLiteral("identity")).toObject();
     if (!sameFileIdentity(storedId, id)) {
         return false;
     }
-
-    edit_store_detail::parseRecordIntoDarkroomState(chosenRecord, catalog, outState);
+    edit_store_detail::parseRecordIntoDarkroomState(diskRecord, catalog, outState);
+    if (outResolution != nullptr) {
+        outResolution->resolution = PhotoIdentityResolutionKind::Exact;
+        outResolution->found = true;
+    }
     return true;
 }
 
@@ -314,13 +469,14 @@ bool EditStoreBridge::savePhotoEdit(
     if (outStamp != nullptr) {
         *outStamp = EditWriteStamp{};
     }
-    std::lock_guard<std::mutex> ioLock(ioMutex_);
     const PosixFileIdentity id = readPosixFileIdentity(photoPath);
     if (!id.valid) {
         if (errorOut) *errorOut = localizedText(QStringLiteral("无法识别原始照片，调整尚未保存。"));
         return false;
     }
-    if (!ensureNativeMigrated(errorOut)) {
+    const std::shared_ptr<SharedEditStore> store = sharedStore(errorOut);
+    if (!store || !store->isOpen()) {
+        if (errorOut && errorOut->isEmpty()) *errorOut = QStringLiteral("Failed to open edit store for save");
         return false;
     }
 
@@ -373,36 +529,34 @@ bool EditStoreBridge::savePhotoEdit(
         mergedRecord = edit_store_detail::buildMergedMacRecord(id, state, isRaster);
     }
 
-    sony2fuji_store* store = nullptr;
-    const QByteArray dirUtf8 = dataDir_.toUtf8();
-    const sony2fuji_status openSt = sony2fuji_store_open(dirUtf8.constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &store);
-    if (openSt != SONY2FUJI_STATUS_OK || store == nullptr) {
-        if (errorOut) *errorOut = QStringLiteral("Failed to open edit store for save");
+    const QByteArray keyUtf8 = id.path.toUtf8();
+    const QByteArray payload = QJsonDocument(mergedRecord).toJson(QJsonDocument::Compact);
+    const std::optional<uint64_t> seqBefore = store->editsNotifySequence();
+    sony2fuji_status opSt = SONY2FUJI_STATUS_OK;
+    if (shouldDelete) {
+        opSt = sony2fuji_edits_delete(store->rawHandle(), keyUtf8.constData(), 0, 1);
+    } else {
+        opSt = sony2fuji_edits_upsert(store->rawHandle(), keyUtf8.constData(), payload.constData());
+    }
+    if (opSt != SONY2FUJI_STATUS_OK) {
+        if (errorOut != nullptr) {
+            *errorOut = store->lastErrorOr(QStringLiteral("Native edit store write failed"));
+        }
         return false;
     }
 
-    const QByteArray keyUtf8 = id.path.toUtf8();
-    sony2fuji_status opSt = SONY2FUJI_STATUS_OK;
-    const QByteArray payload = QJsonDocument(mergedRecord).toJson(QJsonDocument::Compact);
-    if (shouldDelete) {
-        opSt = sony2fuji_edits_delete(store, keyUtf8.constData(), 0, 1);
-    } else {
-        opSt = sony2fuji_edits_upsert(store, keyUtf8.constData(), payload.constData());
+    const uint64_t postSeq = store->editsNotifySequence().value_or(
+        readNotifyFileSequence(QDir(store->dataDir()).filePath(QStringLiteral("Edits/.edits.notify")))
+    );
+    const bool didMutate = (!seqBefore.has_value() || postSeq > *seqBefore || !shouldDelete);
+    if (didMutate) {
+        store->notifySelfWrite(seqBefore.value_or(0u), postSeq, true);
     }
-    if (opSt != SONY2FUJI_STATUS_OK && errorOut != nullptr) {
-        const char* msg = sony2fuji_store_last_error(store);
-        *errorOut = (msg != nullptr && *msg != '\0') ? QString::fromUtf8(msg) : QStringLiteral("Native edit store write failed");
-    }
-    sony2fuji_store_close(store);
-    if (opSt != SONY2FUJI_STATUS_OK) return false;
-    const uint64_t postSeq = readNotifyFileSequence(QDir(dataDir_).filePath(QStringLiteral("Edits/.edits.notify")));
-    const bool mergedOk = mergeRecordIntoDiskJson(id.path, shouldDelete ? nullptr : &mergedRecord, errorOut);
-    if (mergedOk && outStamp != nullptr) {
+    if (outStamp != nullptr) {
         outStamp->editsNotifySeq = postSeq;
-        outStamp->editsJsonSha256 = lastWrittenJsonSha256_;
         outStamp->valid = true;
     }
-    return mergedOk;
+    return true;
 }
 
 bool EditStoreBridge::buildMergedRecordJson(

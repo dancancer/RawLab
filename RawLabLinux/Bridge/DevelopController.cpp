@@ -1,6 +1,7 @@
 #include "DevelopController.h"
 #include "Generated/AdjustmentFieldSpec.g.h"
 #include "Generated/Version.g.h"
+#include "../Workspace/ThumbnailCache.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -35,12 +36,14 @@ bool resolveOpenedPhotoState(
     CaptureSharpeningSettings& openBaselineCaptureSharpening,
     DarkroomState& state,
     DarkroomState& lastCommittedState,
-    bool& dirtySave
+    bool& dirtySave,
+    PhotoIdentityResolutionInfo& outResolution
 ) {
     DarkroomState loadedState{};
+    outResolution = PhotoIdentityResolutionInfo{};
     editsRead = openInfo.exists() && openInfo.isFile();
     const bool loadedFromDisk = editsRead &&
-        editStore.loadPhotoEdit(normalizedPath, catalog, loadedState);
+        editStore.loadPhotoEdit(normalizedPath, catalog, loadedState, nullptr, false, true, &outResolution);
     const bool isV4RawForCs = !isRasterPhoto && !isX3fPhoto;
     if (loadedFromDisk) {
         loadedState.params.rasterInput = isRasterPhoto;
@@ -64,7 +67,7 @@ bool resolveOpenedPhotoState(
         state.params.waveletDenoise = WaveletDenoiseState::baseline(
             state.params.processingVersion, isRasterPhoto, isX3fPhoto, false);
     }
-    if (hadPhoto || state.isNeutral()) {
+    if (hadPhoto || state.isNeutral() || outResolution.needsDecision()) {
         state = DarkroomState{};
         state.params.rasterInput = isRasterPhoto;
         state.params.x3fInput = isX3fPhoto;
@@ -141,6 +144,13 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     ai_->setDataDir(editStore_.dataDir());
     lookPreviews_ = std::make_unique<LookPreviewController>(this);
     lookPreviews_->setDataDir(editStore_.dataDir());
+    photoIdentity_ = std::make_unique<PhotoIdentityController>(this);
+    // 推迟到事件循环第一轮再激活默认数据目录，避免测试在 setDataDir 之前提前建库或触碰真实用户目录。
+    QTimer::singleShot(0, this, [this] {
+        if (photoIdentity_ && !photoIdentity_->hasEverActivated()) {
+            photoIdentity_->activateCurrentStore();
+        }
+    });
     connect(this, &DevelopController::catalogChanged, lookPreviews_.get(), &LookPreviewController::onCatalogChanged);
     connect(loupe_.get(), &LoupeController::colorProfileChanged, lookPreviews_.get(), &LookPreviewController::onDisplayColorChanged);
     connect(this, &DevelopController::geometryUiChanged, this, [this] {
@@ -256,6 +266,12 @@ DevelopController::~DevelopController() {
     worker_.reset();
     lookPreviews_.reset();
     (void)flushPendingSaveInternal(false);
+    if (photoIdentity_) {
+        photoIdentity_->shutdown();
+        photoIdentity_.reset();
+    }
+    workspaceModel_.releaseSharedStore();
+    editStore_.releaseSharedStore();
 }
 
 QString DevelopController::backendToString(int backend) {
@@ -273,6 +289,8 @@ void DevelopController::openFile(const QString& path) {
     const QString trimmed = path.trimmed();
     if (trimmed.isEmpty()) return;
 
+    // 等待用户决断期间换照片：先关闭弹窗并当没选，旧记录不动。
+    if (photoIdentity_) photoIdentity_->cancelOpenDecisionIfActive();
     endPointerDrag(viewport_);
     (void)flushPendingSave();
     const bool hadPhoto = hasPhoto_;
@@ -331,6 +349,7 @@ void DevelopController::openFile(const QString& path) {
         }
     }
 
+    PhotoIdentityResolutionInfo openResolution{};
     if (resolveOpenedPhotoState(
             openInfo,
             normalizedPath,
@@ -344,7 +363,8 @@ void DevelopController::openFile(const QString& path) {
             openBaselineCaptureSharpening_,
             state_,
             lastCommittedState_,
-            dirtySave_)) {
+            dirtySave_,
+            openResolution)) {
         emit adjustmentsChanged();
     }
     hasPendingExternalState_ = false;
@@ -395,6 +415,18 @@ void DevelopController::openFile(const QString& path) {
     emit viewChanged();
 
     syncParentFolderForFile(trimmed);
+    if (openResolution.found || openResolution.marksCopied || !openResolution.matchedFromKey.isEmpty() ||
+        openResolution.resolution == PhotoIdentityResolutionKind::Relinked) {
+        if (workspaceModel_.applyResolvedPhotoState(normalizedPath, openResolution.found, true)) {
+            syncFolderViewFieldsFromWorkspace();
+            if (workflow_) workflow_->onFolderChanged();
+            emit folderChanged();
+        }
+        if (workflow_) workflow_->onPhotoChanged();
+    }
+    if (openResolution.needsDecision() && photoIdentity_) {
+        photoIdentity_->beginOpenDecision(normalizedPath, photoEpoch_, openResolution.currentFingerprint);
+    }
     scheduleRender(false, !isRasterPhoto_ && !isX3fPhoto_);
 }
 
@@ -433,6 +465,7 @@ void DevelopController::setGpuMode(int mode) {
 
 void DevelopController::clearPhoto() {
     if (agent_ && agent_->takeoverLocked()) return;
+    if (photoIdentity_) photoIdentity_->cancelOpenDecisionIfActive();
     endPointerDrag(viewport_);
     (void)flushPendingSave();
     settleTimer_.stop();
@@ -525,6 +558,54 @@ void DevelopController::clearPhoto() {
     emit geometryUiChanged();
     emit persistenceChanged();
     emit frameInfoChanged();
+}
+
+bool DevelopController::editingBlockedByIdentityDecision() const noexcept {
+    return photoIdentity_ && photoIdentity_->decisionBlocksCurrentPhoto();
+}
+
+void DevelopController::applyAdoptedIdentityState(const DarkroomState& adoptedState) {
+    if (!hasPhoto_ || currentPath_.isEmpty()) return;
+    DarkroomState next = adoptedState;
+    next.params.rasterInput = isRasterPhoto_;
+    next.params.x3fInput = isX3fPhoto_;
+    next.params.dropAiForNormalX3f();
+    const bool isV4RawForCs = !isRasterPhoto_ && !isX3fPhoto_;
+    const bool keepCustomV4Cs = isV4RawForCs &&
+        rawlab::supportsRawFrontEndV4(next.params.processingVersion) &&
+        !next.params.captureSharpening.isLegacyV4Default() &&
+        !next.params.captureSharpening.isLegacyV4SimpleOff();
+    openBaselineCaptureSharpening_ = keepCustomV4Cs
+        ? captureSharpeningDefaults_.toNewRawSettings()
+        : CaptureSharpeningSettings::v4LegacyDefault();
+    if (!isRasterPhoto_ && hasAsShotWb_ && next.params.wbMode == 0u &&
+        !(next.lookKind == QStringLiteral("recipe") && !next.hasActiveRecipeOverlay())) {
+        next.params.wbTempKelvin = asShotTempKelvin_;
+        next.params.wbTint = asShotTint_;
+    }
+
+    // 选“沿用”只把旧调整载入，不算一次修改：清历史且不标脏、不触发自动保存。
+    saveTimer_.stop();
+    clearDetailRoiOverlay();
+    clearMaskPreviews(false);
+    exitCropToolInternal(false);
+    clearHistory();
+    state_ = std::move(next);
+    lastCommittedState_ = state_;
+    dirtySave_ = false;
+    ++editGeneration_;
+    lastCommittedGeneration_ = editGeneration_;
+
+    ThumbnailCache::shared().invalidatePhoto(currentPath_);
+    if (workspaceModel_.applyResolvedPhotoState(currentPath_, true, true)) {
+        syncFolderViewFieldsFromWorkspace();
+        if (workflow_) workflow_->onFolderChanged();
+        emit folderChanged();
+    }
+    emit adjustmentsChanged();
+    if (localTools_) localTools_->onExternalStateReplaced();
+    if (loupe_) loupe_->onGeometryOrLensChanged();
+    scheduleRender(false);
 }
 
 bool DevelopController::refuseUnreadEditsSave(bool emitSignals) {
