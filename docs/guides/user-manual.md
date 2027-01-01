@@ -799,7 +799,7 @@ Scriptable pipelines and AI agents invoke the exact same C++17 core through `son
 
 Desktop packages bundle `sony2fuji` ready to run (no separate build required):
 
-- **macOS**: `"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji"` (keep quotes around the path because of the space). Bundled film emulsion assets load automatically from the app bundle; bundled LUTs live in `"/Applications/RawLab Mac.app/Contents/Resources/LUTs"` and the Lensfun database in `"/Applications/RawLab Mac.app/Contents/Resources/Lensfun"`.
+- **macOS**: `"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji"` (keep quotes around the path because of the space). Open RawLab once and allow it (see [Section 3](#3-download-installation--first-launch-approval)) before the first use, otherwise macOS blocks it. Bundled film emulsion assets load automatically from the app bundle; bundled LUTs live in `"/Applications/RawLab Mac.app/Contents/Resources/LUTs"` and the Lensfun database in `"/Applications/RawLab Mac.app/Contents/Resources/Lensfun"`.
 - **Windows**: `sony2fuji.exe` inside the installation or portable folder.
 - **Linux beta**: `./RawLab-Linux-<version>-x86_64.AppImage --cli ...`.
 

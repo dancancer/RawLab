@@ -797,7 +797,7 @@ rm -rf ~/.cache/RawLab ~/.cache/rawlab
 
 桌面安装包已直接自带 `sony2fuji` 命令行程序，无需自行编译：
 
-- **macOS**：`"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji"`（路径带空格，务必加引号）。胶片模拟素材会自动从应用包内读取；内置外观 LUT 位于 `"/Applications/RawLab Mac.app/Contents/Resources/LUTs"`，镜头库位于 `"/Applications/RawLab Mac.app/Contents/Resources/Lensfun"`。
+- **macOS**：`"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji"`（路径带空格，务必加引号）。第一次用之前，先正常打开一次 RawLab 并放行（见[第三章](#3-下载安装与首次启动放行)），否则系统会拦截它。胶片模拟素材会自动从应用包内读取；内置外观 LUT 位于 `"/Applications/RawLab Mac.app/Contents/Resources/LUTs"`，镜头库位于 `"/Applications/RawLab Mac.app/Contents/Resources/Lensfun"`。
 - **Windows**：安装目录或免安装目录中的 `sony2fuji.exe`。
 - **Linux 测试版**：`./RawLab-Linux-<版本>-x86_64.AppImage --cli ...`。
 
