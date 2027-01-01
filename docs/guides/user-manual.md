@@ -379,7 +379,7 @@ Adjust only the sky, the subject, or a single distracting object without touchin
 ### 8.1 Non-Destructive Local Masking
 
 1. Open **Local → Local Masks**, or jump straight in with **`M`** (Linear Gradient), **`Shift+M`** (Radial Gradient), or **`K`** (Brush, with **Auto Mask** to hug edges automatically). You can also add **Luminance Range** or **Color Range** masks with **Low-Sat Protect** so neutral clouds stay clean.
-2. Combine tools inside a layer using **Add**, **Subtract**, **Intersect**, or **Invert** (up to 16 layers per photo).
+2. Combine tools inside a layer using **Add**, **Subtract**, **Intersect**, or **Invert** (up to 16 layers per photo). On Mac, click the **⋯** button at the right of a layer row (or right-click the row) to **Duplicate Layer**, **Duplicate and Invert** (inverts the mask and resets local adjustments to 100% amount so you can grade the background separately), or **Show Only This Layer** to temporarily solo its effect on the canvas without affecting exports or saved edits.
 3. Press **`O`** to show or hide the temporary magenta mask overlay (it never appears in exports).
 4. Press `[` / `]` to resize the brush and `Shift+[` / `Shift+]` to adjust feather in 5% steps.
 5. Tune local **Exposure**, **Temperature**, **Tint**, **Contrast**, **Highlights**, **Shadows**, **Whites**, **Blacks**, **Tone Curve**, **Dehaze**, **Clarity**, **Texture**, **Saturation**, **Hue**, **Denoise**, or **Sharpening** — all using the rebuilt 0.20 slider response. Press `Cmd/Ctrl+Z` to undo any stroke or slider change, or uncheck a layer's checkmark to hide it.
@@ -389,14 +389,14 @@ Adjust only the sky, the subject, or a single distracting object without touchin
 
 > **Tip**: Masks stay locked to the original image geometry, so cropping, straightening, or rotating later keeps every mask aligned.
 
-### 8.2 Select Subject & Select Object: Automatic Masks
+### 8.2 Select Subject, Select Background & Select Object: Automatic Masks
 
-Both buttons sit at the top of the **Local Masks** panel (**Masks** on Android). Everything runs locally on your device and never uploads your photos. Each selection creates a normal mask layer that one Undo (`Cmd/Ctrl+Z`) removes.
+These buttons sit at the top of the **Local Masks** panel (**Masks** on Android). Everything runs locally on your device and never uploads your photos. Each selection creates a normal mask layer that one Undo (`Cmd/Ctrl+Z`) removes.
 
-**Select Subject**: Pick the main subject in one click.
+**Select Subject / Select Background**: Pick the main subject in one click, or click **Select Background** (currently available on Mac) to mask everything outside the subject.
 
-1. Click **Select Subject**. On Windows, the Linux beta, and Android, the first run prompts to download a ~82 MB model — click **Download and Select**. Mac, iPhone, and iPad use Apple's built-in detection and need no download.
-2. A layer named **Subject** appears with a magenta overlay over the detected subject. Move the local sliders to brighten, warm, or sharpen just your subject.
+1. Click **Select Subject** (or **Select Background** on Mac). On Windows, the Linux beta, and Android, the first run prompts to download a ~82 MB model — click **Download and Select**. Mac, iPhone, and iPad use Apple's built-in detection and need no download.
+2. A layer named **Subject** appears (or an inverted **Background** layer when using **Select Background**) with a magenta overlay over the detected area. Move the local sliders to brighten, warm, or sharpen just that region.
 3. On Android, pick a detail level beside the button: **Fast**, **Balanced** (default), or **Detailed** (finer edges use more time and memory, and each level downloads separately). Windows and Linux start with the finest level and step down if graphics memory runs low.
 
 ![Select Subject result on macOS showing the magenta subject overlay and Subject layer](../images/readme/mac-select-subject-en.jpg)
