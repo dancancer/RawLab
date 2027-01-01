@@ -23,7 +23,13 @@
     <string name="app_version">"Version %1$s"</string>
     <string name="as_shot">"As-Shot Setting"</string>
     <string name="author_xiaohongshu">"Author on Xiaohongshu (RED)"</string>
-    <string name="auto_exposure">"Auto"</string>
+    <string name="auto_adjust">"Auto Adjust"</string>
+    <string name="auto_adjust_failed">"Unable to auto-adjust: %1$s"</string>
+    <string name="auto_adjust_nearly_black_or_unsupported">"The image is nearly black or not supported for auto-adjust."</string>
+    <string name="auto_adjust_unsupported_hdr">"Auto-adjust is not yet supported in HDR mode."</string>
+    <string name="auto_adjust_unsupported_legacy_x3f">"Auto-adjust is not supported in legacy X3F mode."</string>
+    <string name="auto_adjust_unsupported_processing_version">"Auto Adjust requires Processing v3 or later."</string>
+    <string name="auto_adjusting">"Auto-adjusting…"</string>
     <string name="auto_update_check">"Automatically check for updates"</string>
     <string name="back">"Back"</string>
     <string name="batch_export">"Batch Export"</string>

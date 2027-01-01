@@ -44,7 +44,7 @@ data class EditorWorkspaceResetPresentation(
             val group = EditorAdjustmentRules.groupFor(tool) ?: EditorAdjustmentGroup.LOOKS
             val context = state.resetContext()
             val ready = state.controlsEnabled && !pendingAll && state.exact &&
-                !state.rendering && !state.previewResizePending && (!toolOpen || state.draftReady)
+                !state.rendering && !state.autoAdjusting && !state.previewResizePending && (!toolOpen || state.draftReady)
 
             fun item(scope: EditorResetScope, allowed: Boolean = true): EditorWorkspaceResetMenuItem {
                 val changed = EditorAdjustmentRules.isModified(scope, state.visibleEdits, context)

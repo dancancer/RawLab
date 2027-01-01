@@ -23,7 +23,13 @@
     <string name="app_version">"バージョン %1$s"</string>
     <string name="as_shot">"撮影時の設定"</string>
     <string name="author_xiaohongshu">"作者の小紅書（RED）"</string>
-    <string name="auto_exposure">"自動"</string>
+    <string name="auto_adjust">"自動調整"</string>
+    <string name="auto_adjust_failed">"自動調整できません: %1$s"</string>
+    <string name="auto_adjust_nearly_black_or_unsupported">"画像がほぼ真っ黒であるか、自動調整に対応していません。"</string>
+    <string name="auto_adjust_unsupported_hdr">"HDR モードでは自動調整に対応していません。"</string>
+    <string name="auto_adjust_unsupported_legacy_x3f">"旧版 X3F モードでは自動調整に対応していません。"</string>
+    <string name="auto_adjust_unsupported_processing_version">"自動調整には処理バージョン v3 以降が必要です。"</string>
+    <string name="auto_adjusting">"自動調整中…"</string>
     <string name="auto_update_check">"アップデートを自動で確認"</string>
     <string name="back">"戻る"</string>
     <string name="batch_export">"一括書き出し"</string>
