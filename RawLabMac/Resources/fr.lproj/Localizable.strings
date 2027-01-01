@@ -526,6 +526,7 @@
 "完整范围" = "Plage complète";
 "官方手动下载" = "Télécharger manuellement depuis le site officiel";
 "实时执行步骤" = "Étapes en direct";
+"实时预览" = "Aperçu en direct";
 "实际像素 · 100%" = "Pixels réels · 100 %";
 "宽带 80nm" = "Large bande 80 nm";
 "宽度" = "Largeur";
@@ -1251,6 +1252,7 @@
 "现有参数范围无法保留配方的全部效果。你可以取消，或另行确认重置全部调整。" = "Les plages de paramètres disponibles ne permettent pas de préserver entièrement le rendu de la recette. Annulez ou confirmez séparément la réinitialisation de tous les réglages.";
 "琥珀色比例" = "Ratio ambre";
 "生成建议" = "Suggérer";
+"用当前照片显示每种外观的效果" = "Afficher chaque rendu sur la photo actuelle";
 "用户外观" = "Mes rendus";
 "用户外观 · %@" = "Look personnel · %@";
 "电影叙事宽画幅质感，强反差光影切割，深邃暗部与聚光灯金光" = "Texture cinématographique grand écran, lumière et ombres très contrastées, noirs profonds et lumière dorée de projecteur";
