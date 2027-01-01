@@ -206,9 +206,15 @@ internal static class PhotoInput
         string? storeDirectory = null,
         Func<string, X3fMode>? defaultMode = null)
     {
-        var resolvedStore = store ?? new EditStore(storeDirectory ?? EditStore.DefaultDirectory);
-        return path => resolvedStore.ReadState(path, allowCloudDownload: true).Edit?.Settings.X3fMode
-            ?? (defaultMode ?? X3fDefaultMode)(path);
+        var fallback = defaultMode ?? X3fDefaultMode;
+        if (store != null)
+            return path => store.ReadState(path, allowCloudDownload: true).Edit?.Settings.X3fMode ?? fallback(path);
+        var dir = storeDirectory ?? EditStore.DefaultDirectory;
+        return path =>
+        {
+            using var ownedStore = new EditStore(dir);
+            return ownedStore.ReadState(path, allowCloudDownload: true).Edit?.Settings.X3fMode ?? fallback(path);
+        };
     }
 
     internal static Adjustments PrepareBatchSettings(string source,string target,Adjustments value,Func<string,X3fMode>? resolveX3fMode = null)

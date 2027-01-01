@@ -11,7 +11,7 @@ public sealed partial class EditStore
 
     private readonly struct NativeHandleLease : IDisposable
     {
-        private readonly SharedNativeStore slot;
+        private readonly SharedNativeStore? slot;
         internal SafeStoreHandle Handle { get; }
 
         internal NativeHandleLease(SharedNativeStore slot, SafeStoreHandle handle)
@@ -20,7 +20,17 @@ public sealed partial class EditStore
             Handle = handle;
         }
 
-        public void Dispose() => slot.ReleaseLease();
+        internal NativeHandleLease(SafeStoreHandle transientHandle)
+        {
+            slot = null;
+            Handle = transientHandle;
+        }
+
+        public void Dispose()
+        {
+            if (slot != null) slot.ReleaseLease();
+            else Handle.Dispose();
+        }
     }
 
     // 同一编辑库目录在进程内共用一个常驻句柄；租约计数保证不会在后台/并发调用中途关闭句柄。
@@ -63,9 +73,14 @@ public sealed partial class EditStore
 
         internal NativeHandleLease AcquireLease(EditStore owner)
         {
+            if (owner.IsDisposed)
+                return new NativeHandleLease(owner.OpenNativeStoreWithRecovery(FullDir));
+
             var isNested = threadLeaseDepth.Value > 0;
             lock (handleGate)
             {
+                if (owner.IsDisposed)
+                    goto Transient;
                 // 同线程嵌套拿第二份租约时，即便正在关闭也直接复用现有句柄（关闭方需等计数归零，句柄仍有效），避免互相等死。
                 if ((!closing || isNested) && handle is { IsInvalid: false, IsClosed: false } existing)
                 {
@@ -77,20 +92,35 @@ public sealed partial class EditStore
 
             lock (ProcessGate)
             {
+                if (owner.IsDisposed)
+                    goto Transient;
                 var opened = EnsureHandleOpenLocked(owner);
+                if (opened == null)
+                    goto Transient;
                 lock (handleGate)
                 {
                     while (closing && threadLeaseDepth.Value == 0)
                         Monitor.Wait(handleGate);
+                    if (owner.IsDisposed)
+                        goto Transient;
                     if (handle is not { IsInvalid: false, IsClosed: false })
+                    {
                         opened = EnsureHandleOpenLocked(owner);
+                        if (opened == null)
+                            goto Transient;
+                    }
                     else
+                    {
                         opened = handle;
+                    }
                     activeLeases++;
                     threadLeaseDepth.Value = threadLeaseDepth.Value + 1;
                     return new NativeHandleLease(this, opened);
                 }
             }
+
+        Transient:
+            return new NativeHandleLease(owner.OpenNativeStoreWithRecovery(FullDir));
         }
 
         internal bool TryAcquireExistingLease(out NativeHandleLease lease)
@@ -143,12 +173,14 @@ public sealed partial class EditStore
             CloseResidentHandle(onlyIfUnreferenced: false);
         }
 
-        private SafeStoreHandle EnsureHandleOpenLocked(EditStore owner)
+        private SafeStoreHandle? EnsureHandleOpenLocked(EditStore owner)
         {
             lock (handleGate)
             {
                 if (!closing && handle is { IsInvalid: false, IsClosed: false } existing)
                     return existing;
+                if (owner.IsDisposed && instanceRefs == 0)
+                    return null;
             }
 
             var opened = owner.OpenNativeStoreWithRecovery(FullDir);
@@ -161,6 +193,11 @@ public sealed partial class EditStore
                 {
                     opened.Dispose();
                     return raceWinner;
+                }
+                if (owner.IsDisposed && instanceRefs == 0)
+                {
+                    opened.Dispose();
+                    return null;
                 }
                 handle = opened;
                 return opened;
@@ -202,7 +239,9 @@ public sealed partial class EditStore
         SharedNativeStores.GetOrAdd(fullDir, key => new SharedNativeStore(key, dataDir));
 
     private NativeHandleLease AcquireNativeLease() =>
-        sharedNativeStore!.AcquireLease(this);
+        IsDisposed
+            ? new NativeHandleLease(OpenNativeStoreWithRecovery(NormalizeDirectoryKey(directory)))
+            : sharedNativeStore!.AcquireLease(this);
 
     internal IDisposable AcquireHandleLeaseForTests() =>
         AcquireNativeLease();

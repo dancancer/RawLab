@@ -432,7 +432,7 @@ public sealed partial class EditStore
         Action<bool>? onFinished = null,
         Action<Exception>? onDiagnostic = null)
     {
-        if (nativeDataDir == null) return;
+        if (nativeDataDir == null || IsDisposed) return;
         EditStoreBackfillWorker.Shared.Start(
             this,
             initialDelay,

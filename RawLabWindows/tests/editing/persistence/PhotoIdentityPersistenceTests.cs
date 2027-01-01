@@ -641,6 +641,58 @@ public sealed class PhotoIdentityPersistenceTests(ITestOutputHelper output)
         }
     }
 
+    // 测试 9c：Dispose 后读取不复活常驻句柄；RebindStore 自动释放旧库；CreateBatchX3fModeResolver 不泄漏句柄
+    [Fact]
+    [Trait("Category", "WpfModel")]
+    [Trait("Suite", "editing")]
+    public void DisposedStore_DoesNotResurrectResidentHandle_AndRebindDisposesPreviousStore()
+    {
+        var root1 = CreateTempDir("rawlab-win-disposed-read");
+        var root2 = CreateTempDir("rawlab-win-rebind-dispose");
+        var root3 = CreateTempDir("rawlab-win-x3f-resolver");
+        try
+        {
+            // 1) Dispose 之后若晚到的后台任务再读，走临时句柄用完即关，目录立即可删
+            var edits1 = Path.Combine(root1, "Edits");
+            var photo1 = WriteSyntheticPng(Path.Combine(root1, "Photos", "a.png"), 60, 80, 120, seed: 83);
+            var store1 = new EditStore(edits1);
+            store1.Save(photo1, MakeExposure(0.45).Capture(), null);
+            store1.Dispose();
+            var afterDispose = store1.ReadState(photo1, allowCloudDownload: true);
+            Assert.NotNull(afterDispose.Edit);
+            Assert.Equal(0.45, afterDispose.Edit!.Settings.Restore()[Parameter.Exposure], 3);
+            Directory.Delete(root1, recursive: true);
+            Assert.False(Directory.Exists(root1));
+
+            // 2) EditorPersistenceCoordinator.RebindStore 换库时自动 Dispose 旧实例
+            var edits2a = Path.Combine(root2, "A", "Edits");
+            var edits2b = Path.Combine(root2, "B", "Edits");
+            var oldStore = new EditStore(edits2a);
+            using var newStore = new EditStore(edits2b);
+            var coordinator = new EditorPersistenceCoordinator(oldStore, () => newStore);
+            coordinator.RebindStore(newStore);
+            Directory.Delete(Path.Combine(root2, "A"), recursive: true);
+            Assert.False(Directory.Exists(Path.Combine(root2, "A")));
+
+            // 3) PhotoInput.CreateBatchX3fModeResolver 未传 store 时不泄漏常驻句柄
+            var edits3 = Path.Combine(root3, "Edits");
+            var photo3 = WriteSyntheticPng(Path.Combine(root3, "Photos", "c.png"), 100, 90, 80, seed: 85);
+            var resolver = PhotoInput.CreateBatchX3fModeResolver(storeDirectory: edits3, defaultMode: _ => X3fMode.Normal);
+            Assert.Equal(X3fMode.Normal, resolver(photo3));
+            Directory.Delete(root3, recursive: true);
+            Assert.False(Directory.Exists(root3));
+        }
+        finally
+        {
+            EditStore.ReleaseNativeStoresUnder(root1);
+            EditStore.ReleaseNativeStoresUnder(root2);
+            EditStore.ReleaseNativeStoresUnder(root3);
+            if (Directory.Exists(root1)) Directory.Delete(root1, recursive: true);
+            if (Directory.Exists(root2)) Directory.Delete(root2, recursive: true);
+            if (Directory.Exists(root3)) Directory.Delete(root3, recursive: true);
+        }
+    }
+
     // 测试 10：速度基准（3000 条等大小编辑认新图 <= 30ms；2000 张不在候选里的照片 ReadStates <= 1s）
     [Fact]
     [Trait("Category", "WpfModel")]

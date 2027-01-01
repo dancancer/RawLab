@@ -96,7 +96,7 @@ public sealed partial class EditStore
         InvalidateNativeCache();
         BumpPathEpoch(canonicalPath);
         UpdateWriteMarkersFromNative(handle);
-        if (triggerMaintenance)
+        if (triggerMaintenance && !IsDisposed)
         {
             EditStoreBackfillWorker.Shared.NotifyWriteSucceeded(this);
             NotifySuccessfulWriteForDailyBackup();

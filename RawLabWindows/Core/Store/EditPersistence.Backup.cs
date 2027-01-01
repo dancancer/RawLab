@@ -205,7 +205,7 @@ public sealed partial class EditStore
         Action<StoreBackupOutcome?, bool>? onExecuted = null,
         Action<string, Exception?>? onDiagnostic = null)
     {
-        if (nativeDataDir == null) return;
+        if (nativeDataDir == null || IsDisposed) return;
         dailyBackupCoordinator ??= new EditStoreDailyBackupCoordinator(NormalizedDirectory);
         dailyBackupCoordinator.Start(this, dateProvider, onExecuted, onDiagnostic);
     }

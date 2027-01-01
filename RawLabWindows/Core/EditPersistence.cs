@@ -44,6 +44,7 @@ public sealed partial class EditStore : IDisposable
     internal PathStatStamp? LastWriteStamp { get { lock (writeStampGate) return lastWriteStamp; } }
     internal ulong LastNotifySequence { get { lock (writeStampGate) return lastNotifySequence; } }
     internal bool IsNativeSqliteBacked => nativeDataDir != null;
+    internal bool IsDisposed => Volatile.Read(ref disposed) != 0;
     public string? LastQuarantinedPath { get; private set; }
     public event Action<PhotoEditState>? Changed;
     private void NotifyChanged(PhotoEditState state)
