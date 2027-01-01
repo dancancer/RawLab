@@ -15,11 +15,14 @@ struct FilmDock: View {
         let visible = model.lookBrowser.visibleIDs(in: items, recent: model.recentLooks.ids.filter(model.readableLookBrowserIDs.contains))
         let films = visible.compactMap { id in choices.first { $0.browserID == id } }
         let showsNeutral = model.lookBrowser.category == .all && model.lookBrowser.query.isEmpty
+        let orderedPreviewIDs = (showsNeutral ? [LookPreviewPlan.neutralFilmItemID] : []) + films.map(\.id)
+        let card = AdjustmentPanelLayout.RecipeCard.self
         VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Picker(L10n.text("外观分类"), selection: $model.lookBrowser.category) {
                     ForEach(LookBrowserCategory.allCases, id: \.self) { Text(L10n.text($0.titleKey)).tag($0) }
                 }.labelsHidden().frame(maxWidth: .infinity).accessibilityIdentifier("looks.category")
+                LookLivePreviewToggleButton(model: model, accessibilityIdentifier: "looks.livePreviews")
                 Button(action: model.importLUT) { Label(L10n.text("导入外观"), systemImage: "plus") }
                     .labelStyle(.iconOnly).help(L10n.text("导入外观"))
                     .disabled(model.lookLibraryBusy || model.exporting).accessibilityIdentifier("looks.import")
@@ -41,8 +44,14 @@ struct FilmDock: View {
                     }
                 }.frame(maxWidth: .infinity).padding(.vertical, 10).accessibilityIdentifier("looks.empty")
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 5), count: 3), spacing: 7) {
-                    if showsNeutral { filmButton(name: L10n.text("中性"), id: "") }
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.flexible(minimum: 0), spacing: card.columnSpacing, alignment: .top),
+                        count: card.columns
+                    ),
+                    spacing: card.rowSpacing
+                ) {
+                    if showsNeutral { filmButton(name: L10n.text("中性"), id: LookPreviewPlan.neutralFilmItemID) }
                     ForEach(films) { film in
                         filmButton(name: film.name, id: film.id, isCustom: film.managedID != nil,
                                    colorNotice: film.colorNotice, isCompatibility: film.isCompatibility)
@@ -75,6 +84,13 @@ struct FilmDock: View {
                 }.accessibilityIdentifier("looks.unreadable")
             }
         }.frame(maxWidth: .infinity).controlSize(.small).tint(.yellow)
+            .onAppear {
+                model.setFilmPreviewCatalog(orderedPreviewIDs)
+                model.setFilmPreviewPanelVisible(true)
+            }
+            .onDisappear { model.setFilmPreviewPanelVisible(false) }
+            .onChange(of: orderedPreviewIDs) { _, next in model.setFilmPreviewCatalog(next) }
+            .onChange(of: model.currentFilmPreviewKey) { _, _ in model.scheduleFilmPreviews() }
             .alert(L10n.format("移除“%@”？", deletingUnreadable?.displayName ?? ""),
                    isPresented: Binding(get: { deletingUnreadable != nil }, set: { if !$0 { deletingUnreadable = nil } }),
                    presenting: deletingUnreadable) { entry in
@@ -88,34 +104,61 @@ struct FilmDock: View {
 
     private func filmButton(name: String, id: String,
                             isCustom: Bool = false, colorNotice: String? = nil, isCompatibility: Bool = false) -> some View {
+        let card = AdjustmentPanelLayout.RecipeCard.self
         let selected = model.settings.masterRecipeID == nil && model.selectedFilmID == id
         return Button { model.selectFilm(id) } label: {
             VStack(spacing: 5) {
-                FilmPackageImage(name: name, neutral: id.isEmpty, isCustom: isCustom)
-                    .frame(width: 46, height: 46)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(card.previewAspectRatio, contentMode: .fit)
+                    .overlay {
+                        if let live = model.liveFilmPreview(for: id) {
+                            Image(nsImage: live).resizable().interpolation(.high).scaledToFill()
+                        } else {
+                            FilmPackageImage(name: name, neutral: id.isEmpty, isCustom: isCustom)
+                                .frame(width: card.artworkSize, height: card.artworkSize)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: card.previewCornerRadius))
                     .overlay(alignment: .topTrailing) {
                         if isCompatibility {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(.yellow)
-                                .padding(3).background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 3))
+                                .padding(3).background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: card.previewCornerRadius))
                                 .padding(2).accessibilityHidden(true)
                         }
                     }
-                VStack(spacing: 1) {
-                    Text(name).font(.system(size: 11, weight: selected ? .semibold : .regular))
+                    .accessibilityHidden(true)
+                VStack(spacing: 2) {
+                    Text(name)
+                        .font(.system(size: card.titleSize, weight: selected ? .semibold : .regular))
                         .lineLimit(colorNotice == nil ? 2 : 1).multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let colorNotice { Text(colorNotice).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75) }
-                }.frame(height: 29)
-            }.padding(4).frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-                .foregroundStyle(selected ? Color.yellow : Color.primary)
-                .background(selected ? Color.yellow.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.yellow : .clear, lineWidth: 1) }
-        }.buttonStyle(.plain).id(id).help(colorNotice.map { name + " · " + $0 } ?? name)
-            .accessibilityLabel(colorNotice.map { name + " · " + $0 } ?? name)
-            .accessibilityAddTraits(selected ? .isSelected : [])
+                    if let colorNotice {
+                        Text(colorNotice)
+                            .font(.system(size: card.subtitleSize))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                }
+                .frame(height: 29, alignment: .top)
+            }
+            .padding(card.cardPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .contentShape(Rectangle())
+            .foregroundStyle(selected ? Color.yellow : Color.primary)
+            .background(selected ? Color.yellow.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Color.yellow : .clear, lineWidth: 1) }
+        }
+        .buttonStyle(.plain)
+        .id(id)
+        .onAppear { model.setFilmPreviewItemVisible(id, visible: true) }
+        .onDisappear { model.setFilmPreviewItemVisible(id, visible: false) }
+        .help(colorNotice.map { name + " · " + $0 } ?? name)
+        .accessibilityLabel(colorNotice.map { name + " · " + $0 } ?? name)
+        .accessibilityValue(selected ? L10n.text("已选中") : L10n.text("未选中"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -134,5 +177,33 @@ private struct FilmPackageImage: View {
         } else {
             Image(systemName: "shippingbox").font(.system(size: 28)).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// 胶片外观与大师配方共用的实时小图开关图标按钮（两处绑定同一份状态，导出期间也可切换）。
+struct LookLivePreviewToggleButton: View {
+    @Environment(\.locale) private var localizationLocale
+    @Bindable var model: EditorModel
+    let accessibilityIdentifier: String
+
+    var body: some View {
+        let _ = localizationLocale
+        let enabled = model.lookLivePreviewsEnabled
+        Toggle(isOn: Binding(
+            get: { model.lookLivePreviewsEnabled },
+            set: { model.setLookLivePreviewsEnabled($0) }
+        )) {
+            Label(L10n.text("实时预览"), systemImage: "photo")
+        }
+        .labelStyle(.iconOnly)
+        .toggleStyle(.button)
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(.yellow)
+        .environment(\.isEnabled, true)
+        .help(L10n.text("用当前照片显示每种外观的效果"))
+        .accessibilityLabel(L10n.text("实时预览"))
+        .accessibilityValue(L10n.text(enabled ? "已开启" : "已关闭"))
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 }

@@ -21,6 +21,7 @@ struct MasterRecipeDock: View {
                 .help(L10n.text("把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方"))
                 .accessibilityIdentifier("recipe.applyFromOriginal")
                 Spacer(minLength: 0)
+                LookLivePreviewToggleButton(model: model, accessibilityIdentifier: "recipe.livePreviews")
             }
             LazyVGrid(
                 columns: Array(
@@ -48,19 +49,24 @@ struct MasterRecipeDock: View {
         let selected = model.settings.masterRecipeID == recipe?.id
         return Button { model.selectMasterRecipe(recipe) } label: {
             VStack(spacing: 5) {
-                Group {
-                    if let recipe, let live = model.liveMasterRecipePreview(for: recipe.id) {
-                        Image(nsImage: live).resizable().interpolation(.high).scaledToFill()
-                    } else if let recipe, let image = MasterRecipeArtwork.image(for: recipe) {
-                        Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
-                    } else {
-                        Image(systemName: recipe == nil ? "circle.slash" : "photo")
-                            .font(.system(size: 28)).foregroundStyle(.secondary)
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(card.previewAspectRatio, contentMode: .fit)
+                    .overlay {
+                        if let recipe, let live = model.liveMasterRecipePreview(for: recipe.id) {
+                            Image(nsImage: live).resizable().interpolation(.high).scaledToFill()
+                        } else if let recipe, let image = MasterRecipeArtwork.image(for: recipe) {
+                            Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+                                .frame(width: card.artworkSize, height: card.artworkSize)
+                                .clipShape(RoundedRectangle(cornerRadius: card.previewCornerRadius))
+                        } else {
+                            Image(systemName: recipe == nil ? "circle.slash" : "photo")
+                                .font(.system(size: 28)).foregroundStyle(.secondary)
+                                .frame(width: card.artworkSize, height: card.artworkSize)
+                        }
                     }
-                }
-                .frame(width: card.artworkSize, height: card.artworkSize)
-                .clipShape(RoundedRectangle(cornerRadius: 3))
-                .accessibilityHidden(true)
+                    .clipShape(RoundedRectangle(cornerRadius: card.previewCornerRadius))
+                    .accessibilityHidden(true)
                 VStack(spacing: 2) {
                     Text(recipe?.title ?? L10n.text("无配方"))
                         .font(.system(size: card.titleSize, weight: selected ? .semibold : .regular))
@@ -82,6 +88,12 @@ struct MasterRecipeDock: View {
         }
         .buttonStyle(.plain)
         .id(recipe?.id ?? "")
+        .onAppear {
+            if let recipe { model.setMasterRecipePreviewItemVisible(recipe.id, visible: true) }
+        }
+        .onDisappear {
+            if let recipe { model.setMasterRecipePreviewItemVisible(recipe.id, visible: false) }
+        }
         .accessibilityIdentifier("recipe.\(recipe?.id ?? "neutral")")
         .help(recipe.map { "\($0.title) · \(L10n.text($0.summary))" } ?? L10n.text("中性直出"))
         .accessibilityLabel(recipe.map { "\($0.title), \(L10n.text($0.subtitle))" } ?? L10n.text("无配方"))

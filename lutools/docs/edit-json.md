@@ -95,7 +95,7 @@ For SDR `schema_version >= 5`:
 
 | Object Path | Key Fields & Domains |
 | :--- | :--- |
-| `edits.exposure` | `mode`: `"scene"\|"preview"\|"sensor"`, (`v29+`) `"preview_display"`, see [Exposure Modes](#exposure-modes); `ev`: `[-20, 20]` (HDR `[-4, 4]`); `brightness`: `(0, +inf)` |
+| `edits.exposure` | `mode`: `"scene"\|"preview"\|"sensor"`, (`v29+`) `"preview_display"`, see [Exposure Modes](#exposure-modes); `ev`: `[-20, 20]` (HDR `[-4, 4]`); `brightness`: `(0, +inf)`. Required for RAW (`input.type == "raw"` or omitted); optional for raster (`input.type == "raster"`), defaulting to `{"mode": "sensor", "ev": 0, "brightness": 1}`. |
 | `edits.white_balance` | RAW: `mode: "camera"\|"auto"\|"temperature"`, `temperature_kelvin` `[2000, 50000]`, `tint` `[-150, 150]`. Raster: `"none"\|"relative"` (`relative_temperature`, `relative_tint`). |
 | `edits.look` | `path` (`string\|null`), `strength` (`[0, 2]`, v1–3 `[0, 1]`) |
 | `edits.tone` | `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `black_point`, `white_point`, `s_curve`, `curve` (`mode`, `points`, `parametric`), `channels` (`r`, `g`, `b`), `apply_to_luminosity` |
@@ -123,7 +123,7 @@ For SDR `schema_version >= 5`:
 | `sensor` | `SONY2FUJI_EXPOSURE_SENSOR` (`2`) | No baseline. The only mode for raster input |
 | `preview_display` | `SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY` (`3`) | The tone distribution **after** the neutral display curve is as close as possible to the embedded preview. Default for photos without a saved edit |
 
-Both preview modes use the `scene` baseline when the file has no usable embedded preview. A record without a mode keeps the meaning it had before `v29`.
+Both preview modes use the `scene` baseline when the file has no usable embedded preview. A record without a mode keeps the meaning it had before `v29`. For raster inputs (`input.type == "raster"`), `edits.exposure` (and `edits.exposure.mode`) may be omitted and defaults to `{"mode": "sensor", "ev": 0, "brightness": 1}`; RAW inputs (`input.type == "raw"` or omitted) still require `edits.exposure` with an explicit `mode`.
 
 ### Raster Masks
 

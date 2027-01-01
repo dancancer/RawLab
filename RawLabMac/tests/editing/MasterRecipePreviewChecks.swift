@@ -20,15 +20,24 @@ private func waitForEditorSettle(_ model: EditorModel, _ label: String, timeout:
                  "\(label): busy=\(model.busy) error=\(String(describing: model.error)) result=\(model.result != nil)")
 }
 
+private func pendingMasterRecipePreviewIDs(_ model: EditorModel) -> [String] {
+    model.lookPreviewCache.pendingIDs(
+        for: .masterRecipe,
+        masterPanelVisible: model.masterRecipePreviewPanelVisible && model.lookPreviewInspectorVisible,
+        visibleMasterRecipeIDs: model.visibleMasterRecipePreviewIDs,
+        filmPanelVisible: false
+    )
+}
+
 private func waitForRecipePreviews(_ model: EditorModel, expectedCount: Int, timeout: TimeInterval = 30) {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        if model.masterRecipePreviews.count >= expectedCount && !model.masterRecipePreviewRunning {
+        if model.masterRecipePreviews.count >= expectedCount && !model.lookPreviewRunning {
             break
         }
-        if !model.masterRecipePreviewRunning && model.masterRecipePreviewQueue.isEmpty &&
-           model.masterRecipePreviewDebounce == nil && !model.busy {
+        if !model.lookPreviewRunning && pendingMasterRecipePreviewIDs(model).isEmpty &&
+           model.lookPreviewDebounce == nil && !model.busy {
             break
         }
     }

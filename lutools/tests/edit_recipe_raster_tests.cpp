@@ -38,6 +38,33 @@ int main() {
     document["edits"].erase("white_balance");
     if (!sony2fuji::parseEditRecipe(document.dump(), recipe, error) ||
         sony2fuji::serializeEditRecipe(recipe).find("none") == std::string::npos) ++failures;
+    // 普通照片允许省略 edits.exposure 或仅省略 mode，等价于 sensor / 0 EV。
+    {
+        auto omittedExposure = document;
+        omittedExposure["edits"].erase("exposure");
+        sony2fuji::EditRecipe omittedRecipe;
+        if (!sony2fuji::parseEditRecipe(omittedExposure.dump(), omittedRecipe, error) ||
+            omittedRecipe.exposureMode != SONY2FUJI_EXPOSURE_SENSOR ||
+            omittedRecipe.exposureEv != 0.0f ||
+            omittedRecipe.brightness != 1.0f ||
+            sony2fuji::serializeEditRecipe(omittedRecipe) != normalized) {
+            std::cerr << "FAIL raster recipe with omitted edits.exposure: " << error << '\n';
+            ++failures;
+        }
+        auto omittedMode = document;
+        omittedMode["edits"]["exposure"] = {{"ev", 0.5}};
+        sony2fuji::EditRecipe omittedModeRecipe;
+        if (!sony2fuji::parseEditRecipe(omittedMode.dump(), omittedModeRecipe, error) ||
+            omittedModeRecipe.exposureMode != SONY2FUJI_EXPOSURE_SENSOR ||
+            omittedModeRecipe.exposureEv != 0.5f) {
+            std::cerr << "FAIL raster recipe with omitted edits.exposure.mode: " << error << '\n';
+            ++failures;
+        }
+        // input.type 省略时默认按 RAW 处理，不能省掉 edits.exposure。
+        auto omittedType = omittedExposure;
+        omittedType["input"].erase("type");
+        reject(omittedType);
+    }
     Json v17Relative = {
         {"schema_version", 17},
         {"processing", {{"family", "rawlab"}, {"version", 3}, {"quality", "standard"}}},

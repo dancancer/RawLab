@@ -1220,6 +1220,29 @@ CanonicalEditState parseHdrState(
     return parsed;
 }
 
+void readSdrExposure(const Json& edits, uint32_t version, bool allowPreviewDisplay,
+                     bool sessionMode, CanonicalEditState& parsed) {
+    if (edits.contains("exposure")) {
+        const auto& exposure = edits.at("exposure");
+        fields(exposure, "edits.exposure", {"mode", "ev", "brightness"});
+        if (exposure.contains("mode")) {
+            parsed.exposureMode = parseRawExposureMode(
+                text(exposure.at("mode"), "edits.exposure.mode"), allowPreviewDisplay);
+        } else if (!sessionMode && !parsed.rasterInput) {
+            throw std::invalid_argument(version >= kPreviewDisplaySchemaVersion
+                ? "edits.exposure.mode is required for RAW inputs (use \"scene\", \"preview\", \"sensor\", or \"preview_display\")"
+                : "edits.exposure.mode is required for RAW inputs (use \"scene\", \"preview\", or \"sensor\")");
+        }
+        parsed.exposureEv = number(exposure, "ev", 0, -20, 20, "edits.exposure");
+        parsed.brightness = number(exposure, "brightness", 1, std::numeric_limits<float>::min(),
+                                   std::numeric_limits<float>::max(), "edits.exposure");
+    } else if (!sessionMode && !parsed.rasterInput) {
+        throw std::invalid_argument(version >= kPreviewDisplaySchemaVersion
+            ? "edits.exposure is required for RAW inputs (e.g. {\"mode\":\"preview_display\"} or {\"mode\":\"scene\"})"
+            : "edits.exposure is required for RAW inputs (e.g. {\"mode\":\"scene\"}, {\"mode\":\"preview\"}, or {\"mode\":\"sensor\"})");
+    }
+}
+
 CanonicalEditState parseSdrState(
     const Json& root,
     uint32_t version,
@@ -1285,7 +1308,8 @@ CanonicalEditState parseSdrState(
     if ((version >= 17 || sessionMode) && parsed.rasterInput && root.contains("x3f_mode"))
         throw std::invalid_argument("x3f_mode requires a raw input");
 
-    if (parsed.rasterInput && sessionMode) {
+    if (parsed.rasterInput) {
+        // 普通照片只有 sensor 一种曝光基准，省略 edits.exposure 或 mode 时默认 sensor / 0 EV。
         parsed.exposureMode = RawExposureMode::Sensor;
     }
 
@@ -1328,17 +1352,8 @@ CanonicalEditState parseSdrState(
                 sessionMode);
         }
 
-        if (!sessionMode || edits.contains("exposure")) {
-            const auto& exposure = required(edits, "exposure", "edits");
-            fields(exposure, "edits.exposure", {"mode", "ev", "brightness"});
-            if (!sessionMode || exposure.contains("mode")) {
-                const auto mode = text(required(exposure, "mode", "edits.exposure"), "edits.exposure.mode");
-                parsed.exposureMode = parseRawExposureMode(mode, version >= kPreviewDisplaySchemaVersion || !root.contains("schema_version"));
-            }
-            parsed.exposureEv = number(exposure, "ev", 0, -20, 20, "edits.exposure");
-            parsed.brightness = number(exposure, "brightness", 1, std::numeric_limits<float>::min(),
-                                       std::numeric_limits<float>::max(), "edits.exposure");
-        }
+        readSdrExposure(edits, version, version >= kPreviewDisplaySchemaVersion || !root.contains("schema_version"),
+                        sessionMode, parsed);
 
         if (edits.contains("white_balance")) {
             const auto& wb = edits.at("white_balance");

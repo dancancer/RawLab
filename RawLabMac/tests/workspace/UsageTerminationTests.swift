@@ -3,11 +3,14 @@ import AppKit
 final class EditorModel {
     var geometryDraftHasChanges = false
     var geometryDraftDeparturePending = false
+    var unsavedDeparturePromptActive = false
     var canSave = true
+    var allowDiscardOnSaveFailure = false
     var leave: (() -> Void)?
     var stay: (() -> Void)?
 
     func saveEdits() -> Bool { canSave }
+    func saveEditsOrConfirmClose() -> Bool { canSave || allowDiscardOnSaveFailure }
     func cancelGeometryDraft() { geometryDraftHasChanges = false }
     func requestLeavingGeometryDraft(_ action: @escaping () -> Void, onStay: @escaping () -> Void = {}) {
         geometryDraftDeparturePending = true
@@ -106,14 +109,29 @@ struct UsageTerminationTests {
         model.geometryDraftHasChanges = false
         model.geometryDraftDeparturePending = false
         model.canSave = false
+        model.allowDiscardOnSaveFailure = false
         check(delegate.applicationShouldTerminate(application) == .terminateCancel, "failed save cancels termination")
         check(application.replies.isEmpty, "failed save never permits termination")
+
+        // 保存失败但用户选择“不保存并关闭”时，应继续退出
+        model.allowDiscardOnSaveFailure = true
+        let discardResult = delegate.applicationShouldTerminate(application)
+#if RAWLAB_RUM
+        check(discardResult == .terminateLater && UsageRUM.completions.count == 2, "discarding unsaved edits on quit waits for SDK")
+        UsageRUM.completions[1]()
+        drain()
+        check(application.replies == [true], "discarding unsaved edits replies after shutdown")
+#else
+        check(discardResult == .terminateNow && application.replies.isEmpty, "discarding unsaved edits allows termination")
+#endif
+        application.replies = []
+        model.allowDiscardOnSaveFailure = false
 
         model.canSave = true
         let result = delegate.applicationShouldTerminate(application)
 #if RAWLAB_RUM
-        check(result == .terminateLater && UsageRUM.completions.count == 2, "clean exit waits for SDK")
-        UsageRUM.completions[1]()
+        check(result == .terminateLater && UsageRUM.completions.count == 3, "clean exit waits for SDK")
+        UsageRUM.completions[2]()
         drain()
         check(application.replies == [true], "clean exit replies after shutdown")
 #else

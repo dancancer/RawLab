@@ -134,7 +134,7 @@ public partial class MainWindow
             if (PhotoInput.IsHDRContainer(path)) PhotoInput.ProbeHDR(path, out openedHDR);
             else if (PhotoInput.IsRaw(path)) PhotoInput.ProbeCameraRaw(path, out openedHDR);
             CancelViewingInput();
-            if (!ResolveTransformDraft() || !SaveEdits()) return;
+            if (!ResolveTransformDraft() || !SaveEditsOrConfirmSwitchPhoto()) return;
             ClearTransferNoticesOnSourceChange();
             ClearExternalReloadOnSourceChange();
             ClearSingleExportSizeEstimateCache();
@@ -304,6 +304,10 @@ public partial class MainWindow
         if (!documentController.Ready || documentController.Syncing || documentController.Exporting ||
             canvasController.Transform.Active || inspectorController.PendingAllReset != null ||
             documentController.File == null || ProcessingVersion.SelectedIndex is < 0 or >= ProcessingIdentity.MaxSupportedVersion) return;
+        var isRawSource = PhotoInput.IsRaw(documentController.File);
+        var isX3fSource = PhotoInput.IsX3f(documentController.File);
+        var isCameraRawHdr = previewController.HdrSource is { IsCameraRaw: true, IsProRAW: false };
+        if (!EditorAdjustmentRules.ShowsProcessingVersionPicker(isRawSource, isX3fSource, documentController.Settings, isCameraRawHdr)) return;
         var next = ProcessingVersion.SelectedIndex switch
         {
             0 => ProcessingIdentity.Legacy,

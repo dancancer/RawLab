@@ -167,8 +167,15 @@ class ProcessingIdentityTest {
         assertTrue(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = false, v4Off))
         assertTrue(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, v4Off))
         assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = false, v4Off, sourceSupportsRawDetail = false))
-        assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RASTER, isX3f = false, v4Off))
+        assertTrue(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RASTER, isX3f = false, v4Off))
         assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RASTER, isX3f = false, v4Off))
+        assertFalse(EditorAdjustmentRules.showsCaptureSharpeningCard(PhotoInputKind.RASTER, isX3f = false, v4Off))
+        assertFalse(EditorAdjustmentRules.showsCaptureSharpeningCard(PhotoInputKind.RASTER, isX3f = false, downgraded))
+        assertFalse(EditorAdjustmentRules.showsCameraInputProfileControls(PhotoInputKind.RASTER, isX3f = false, v4Off))
+        assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RASTER, isX3f = false, v4Off.withHDRMode(true, true)))
+        assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RASTER, isX3f = false, v4Off.withHDRMode(true, true), isCameraRawHDR = true))
+        assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RASTER, isX3f = false, v4Off.withHDRMode(true, true), isCameraRawHDR = true))
+        assertFalse(EditorAdjustmentRules.showsCaptureSharpeningCard(PhotoInputKind.RASTER, isX3f = false, v4Off.withHDRMode(true, true), isCameraRawHDR = true))
         assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = true, v4Off.copy(x3fMode = X3fMode.LEGACY)))
         assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RAW, isX3f = true, v4Off.copy(x3fMode = X3fMode.LEGACY)))
         assertFalse(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RAW, isX3f = true, v4Off.copy(x3fMode = X3fMode.NORMAL)))
@@ -228,6 +235,91 @@ class ProcessingIdentityTest {
             directory.deleteRecursively()
             legacyDir.deleteRecursively()
             badDir.deleteRecursively()
+        }
+    }
+
+    @Test fun editedRasterSwitchesV4ToV5PersistsReopensAndUndoes() {
+        val root = Files.createTempDirectory("rawlab-raster-v5-switch").toFile()
+        try {
+            val jpegFile = File(root, "edited.jpg").apply { writeText("jpg-bytes") }
+            val photo = com.rawlab.android.photo.ImportedPhoto(
+                android.net.TestUri.value,
+                "edited.jpg",
+                jpegFile,
+                inputKind = PhotoInputKind.RASTER,
+                identity = PhotoIdentity("content://test/edited.jpg"),
+            )
+            val editsDir = File(root, "edits")
+            val store = com.rawlab.android.editor.storage.EditorEditStore(editsDir)
+            val v4 = EditSettings(
+                exposure = 0.6f,
+                highlights = -0.25f,
+                shadows = 0.35f,
+                contrast = 1.15f,
+                exposureMode = 2,
+                customWb = false,
+                temperature = 7200f,
+                tint = 120f,
+                processing = ProcessingIdentity.V4,
+            )
+            EditStore(editsDir).save(photo.identity, v4)
+
+            val history = com.rawlab.android.editor.EditorAdjustmentHistory(store) { {} }
+            val initialRecord = store.readState(photo.identity, isX3f = false)
+            history.acceptSource(photo, initialRecord)
+
+            // 普通照片在 v4 下允许打开处理版本选择器，但只属于 RAW 的控件保持隐藏
+            assertTrue(EditorAdjustmentRules.showsProcessingVersionPicker(PhotoInputKind.RASTER, isX3f = false, v4))
+            assertFalse(EditorAdjustmentRules.showsRawDetailToggle(PhotoInputKind.RASTER, isX3f = false, v4))
+            assertFalse(EditorAdjustmentRules.showsCaptureSharpeningCard(PhotoInputKind.RASTER, isX3f = false, v4))
+            assertFalse(EditorAdjustmentRules.showsCameraInputProfileControls(PhotoInputKind.RASTER, isX3f = false, v4))
+            assertFalse(com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.usesRelativeSlider(v4, isRaw = false))
+
+            val switchedV5 = v4.selectProcessingVersion(5)
+            assertEquals(ProcessingIdentity.V5, switchedV5.processing)
+            assertEquals(v4.exposure, switchedV5.exposure, 0f)
+            assertEquals(v4.highlights, switchedV5.highlights, 0f)
+            assertEquals(v4.shadows, switchedV5.shadows, 0f)
+            assertEquals(v4.contrast, switchedV5.contrast, 0f)
+            assertEquals(7200f, switchedV5.temperature, 0f)
+            assertEquals(120f, switchedV5.tint, 0f)
+            assertFalse(switchedV5.customWb)
+            assertTrue(com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.usesRelativeSlider(switchedV5, isRaw = false))
+            assertEquals(
+                com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.sliderFromKelvin(7200f),
+                com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.sliderFromKelvin(switchedV5.temperature),
+                1e-6f,
+            )
+            assertEquals(100f, com.rawlab.android.adjustments.DisplayV5RelativeWhiteBalance.clampedTint(switchedV5.tint), 0f)
+
+            // 确认 TLV 和复制负载都下发 v5
+            val canonical = com.rawlab.android.engine.ParamsCanonicalState.fromSdr(switchedV5, isRaster = true)
+            val versionPayload = canonical.records.getValue(com.rawlab.android.engine.TlvTag.PROCESSING_VERSION).payload
+            val versionValue = java.nio.ByteBuffer.wrap(versionPayload).order(java.nio.ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+            assertEquals(5L, versionValue)
+            val payload = com.rawlab.android.adjustments.AdjustmentTransfer.capture(
+                com.rawlab.android.adjustments.AdjustmentScope.Full(modifiedOnly = false),
+                switchedV5,
+                com.rawlab.android.adjustments.AdjustmentTransferContext("edited.jpg", isRaw = false),
+            )
+            assertEquals(5, payload.source.processingVersion)
+
+            assertEquals(com.rawlab.android.editor.EditSaveState.SAVED, history.commit(photo, switchedV5).state)
+            val reopened = EditStore(editsDir).load(photo.identity)!!
+            assertEquals(ProcessingIdentity.V5, reopened.processing)
+            assertEquals(switchedV5, reopened)
+
+            // 撤销一步回到切换前的 v4，数值完全一致
+            val undone = history.session!!.undoPhoto(photo.identity).single()
+            assertEquals(com.rawlab.android.adjustments.AdjustmentStatus.APPLIED, undone.status)
+            assertEquals(v4, undone.saved?.settings)
+            assertEquals(v4, EditStore(editsDir).load(photo.identity))
+
+            // 切回 v4 也保留原有白平衡和调整数值
+            val switchedBack = switchedV5.selectProcessingVersion(4)
+            assertEquals(v4, switchedBack)
+        } finally {
+            root.deleteRecursively()
         }
     }
 }
