@@ -385,6 +385,22 @@ embed_dependency() {
         }')
 }
 embed_dependency "$APP/Contents/MacOS/RawLabMac"
+# 随应用包分发同一次编译的命令行程序：去符号、复用包内动态库、补齐相对查找路径，不留编译机路径。
+test -x "$BUILD/sony2fuji" || { echo "CLI executable not found: $BUILD/sony2fuji" >&2; exit 2; }
+cp "$BUILD/sony2fuji" "$APP/Contents/MacOS/sony2fuji"
+chmod u+w "$APP/Contents/MacOS/sony2fuji"
+strip "$APP/Contents/MacOS/sony2fuji"
+embed_dependency "$APP/Contents/MacOS/sony2fuji"
+if ! otool -l "$APP/Contents/MacOS/sony2fuji" | awk '
+    $1 == "cmd" && $2 == "LC_RPATH" { rpath = 1; next }
+    rpath && $1 == "path" {
+        sub(/^[[:space:]]*path /, ""); sub(/ \(offset [0-9]+\)$/, "");
+        if ($0 == "@executable_path/../Frameworks") found = 1
+        rpath = 0
+    }
+    END { exit(found ? 0 : 1) }'; then
+    install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/sony2fuji"
+fi
 bash "$ROOT/RawLabMac/scripts/sign-bundle.sh" "$APP"
 RAWLAB_RUM_EXPECTED="$([ -n "$RUM_LIB" ] && echo 1 || echo 0)" \
     RAWLAB_ARCH="$ARCH" \
