@@ -7,7 +7,8 @@
 #include <mutex>
 #include "base/cpu_executor.h"
 #include "base/processing_cancellation.h"
-#if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
+#if !defined(__ANDROID__) && !defined(SONY2FUJI_PLATFORM_ANDROID) && \
+    (defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE))
 #include <opencv2/core/utility.hpp>
 #endif
 
@@ -71,7 +72,9 @@ void runParallelStepRanges(Index count, Index block, Index cancelStep, bool para
     };
 
     int threadCap = 0;
-#if defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE)
+    // 安卓上 OpenCV 默认把线程上限设为 2，像素与行并行统一跟随 CpuExecutor 的线程预算。
+#if !defined(__ANDROID__) && !defined(SONY2FUJI_PLATFORM_ANDROID) && \
+    (defined(SONY2FUJI_ENABLE_CHROMA_DENOISE) || defined(SONY2FUJI_ENABLE_WAVELET_DENOISE))
     if (parallelEligible) {
         threadCap = cv::getNumThreads();
     }
