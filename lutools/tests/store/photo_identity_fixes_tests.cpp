@@ -443,6 +443,65 @@ void caseChangeDuringRead() {
     assert(rC.at("found").get<bool>() && near(exposureOf(rC), 1.0 + 0.1 * saves));
 }
 
+// 7. 同一个句柄给几个线程同时用：保存、resolve、补算互不干扰，错误信息各线程各存各的。
+void caseThreadsShareHandle() {
+    TempDirGuard guard("rawlab-fix-threads");
+    clearPhotoFingerprintCacheForTesting();
+    std::vector<std::filesystem::path> files;
+    std::vector<std::string> keys;
+    for (int i = 0; i < 6; ++i) {
+        files.push_back(guard.dir / pathFromUtf8("T" + std::to_string(i) + ".ARW"));
+        atomicWriteBytes(files.back(), makePayload(90000u + static_cast<size_t>(i), 700u + i));
+        keys.push_back(keyOf(files.back()));
+    }
+    sony2fuji_store* h = nullptr;
+    assert(sony2fuji_store_open(pathToUtf8(guard.dir / pathFromUtf8("store")).c_str(),
+                                SONY2FUJI_STORE_PLATFORM_MACOS, &h) == SONY2FUJI_STATUS_OK);
+    std::atomic<int> failures{0};
+    auto expectOk = [&](sony2fuji_status st) {
+        if (st != SONY2FUJI_STATUS_OK || std::strlen(sony2fuji_store_last_error(h)) != 0u) ++failures;
+    };
+    std::vector<std::thread> workers;
+    workers.emplace_back([&] {
+        for (int i = 0; i < 30; ++i) {
+            const int k = i % 6;
+            expectOk(sony2fuji_edits_upsert(h, keys[k].c_str(),
+                macRecord(macIdentity(files[k]), 0.01 * i, 1000 + i).c_str()));
+        }
+    });
+    workers.emplace_back([&] {
+        for (int i = 0; i < 30; ++i) {
+            sony2fuji_blob b{};
+            expectOk(sony2fuji_edits_resolve(h, keys[i % 6].c_str(), nullptr, 1, &b));
+            sony2fuji_release_blob(&b);
+        }
+    });
+    workers.emplace_back([&] {
+        for (int i = 0; i < 15; ++i) {
+            sony2fuji_blob b{};
+            expectOk(sony2fuji_edits_backfill_step(h, 4, nullptr, nullptr, &b));
+            sony2fuji_release_blob(&b);
+        }
+    });
+    workers.emplace_back([&] {
+        for (int i = 0; i < 30; ++i) {
+            sony2fuji_blob b{};
+            const sony2fuji_status st = sony2fuji_edits_resolve(h, "", nullptr, 1, &b);
+            const std::string err = sony2fuji_store_last_error(h);
+            if (st != SONY2FUJI_STATUS_INVALID_ARGUMENT || err.find("sony2fuji_edits_resolve") == std::string::npos ||
+                b.data != nullptr || b.size_bytes != 0u) {
+                ++failures;
+            }
+        }
+    });
+    for (auto& t : workers) t.join();
+    assert(failures.load() == 0);
+
+    std::thread([&] { (void)sony2fuji_edits_list_index(h, nullptr); }).join();
+    assert(std::strlen(sony2fuji_store_last_error(h)) == 0u);
+    sony2fuji_store_close(h);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -454,6 +513,7 @@ int main(int argc, char** argv) {
         {"missing-rules", caseMissingPhotoRules},
         {"save-keeps-snapshots", caseSaveKeepsSnapshotsWhenUnsure},
         {"change-during-read", caseChangeDuringRead},
+        {"threads", caseThreadsShareHandle},
     };
     if (argc == 3 && std::string(argv[1]) == "--case") {
         const auto it = cases.find(argv[2]);
