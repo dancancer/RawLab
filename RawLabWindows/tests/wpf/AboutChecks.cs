@@ -124,12 +124,7 @@ internal static class AboutChecks
         }
         finally
         {
-            if (window != null)
-            {
-                foreach (var settings in window.OwnedWindows.OfType<SettingsWindow>().ToArray()) settings.Close();
-                foreach (var about in window.OwnedWindows.OfType<AboutWindow>().ToArray()) about.Close();
-                window.Close();
-            }
+            TestWindowState.CloseAndWait(window);
             Loc.Changed -= ApplyLanguage;
             Loc.Initialize(previousLanguage);
             SynchronizationContext.SetSynchronizationContext(previousContext);

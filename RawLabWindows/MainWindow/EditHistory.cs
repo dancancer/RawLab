@@ -19,13 +19,16 @@ public partial class MainWindow
         }));
     }
 
-    private void BeginEditGesture() =>
+    private void BeginEditGesture()
+    {
+        CancelAutoAdjust();
         documentController.BeginEditGesture(
             canvasController.Transform.Active,
             CancelEditGesture,
             () => CurrentOrReadViewSource(),
             inspectorController.LookLibrary,
             SetSaveNotice);
+    }
 
     private void CancelEditGesture() =>
         documentController.CancelEditGesture(
@@ -61,6 +64,7 @@ public partial class MainWindow
     private void ApplyAdoptedEditToUi(PhotoEditState saved, PhotoEditState? previous)
     {
         if (documentController.File == null) return;
+        CancelAutoAdjust();
         var calibration = documentController.Settings.AsShot;
         var previousLook = previous?.Edit?.Look;
         var restored = saved.Edit?.Settings.Restore() ?? documentController.PrepareOpenBaselineDefaultSettings(documentController.File);

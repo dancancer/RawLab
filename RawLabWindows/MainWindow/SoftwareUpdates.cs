@@ -53,7 +53,7 @@ public partial class MainWindow
                documentController.Interacting || documentController.EditGesture != null,
         Unsaved: documentController.EditDirty,
         SaveFailed: documentController.EditStore == null || RetrySave.Visibility == Visibility.Visible,
-        TasksRunning: documentController.ForegroundBusy || documentController.AutoExposing || inspectorController.TransferPreparing ||
+        TasksRunning: documentController.ForegroundBusy || documentController.AutoAdjusting || inspectorController.TransferPreparing ||
                       previewController.Scheduler.Busy || previewController.EmbeddedScheduler.Busy ||
                       workspaceController.AiJob.State.IsRunning || documentController.BatchWindow?.UpdateTasksRunning == true,
         JournalFailed: documentController.UpdateJournalLoadFailed || documentController.BatchWindow?.UpdateJournalFailed == true);

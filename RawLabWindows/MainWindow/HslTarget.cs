@@ -32,7 +32,7 @@ public partial class MainWindow
         };
         ResultCanvas.HslTargetAllowed = point => new FrameworkElement[]
         {
-            NeutralLabel, FilmLabel, InfoOverlay, ExternalReloadBanner, HslTargetBanner, InspectionOverlayChip, FocusPointUnavailableChip, InspectionHud
+            NeutralLabel, FilmLabel, InfoOverlay, StoreRecoveryBanner, ExternalReloadBanner, HslTargetBanner, InspectionOverlayChip, FocusPointUnavailableChip, InspectionHud
         }.All(element => !element.IsVisible || !new Rect(element.TranslatePoint(new Point(), ResultCanvas), element.RenderSize).Contains(point));
     }
 

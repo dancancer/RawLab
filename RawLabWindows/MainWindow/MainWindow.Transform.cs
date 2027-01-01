@@ -87,6 +87,7 @@ public partial class MainWindow
 
     private void BeginTransform(TransformTool tool)
     {
+        CancelAutoAdjust();
         if (!canvasController.BeginTransform(tool, CanvasHost, ResolveTransformDraft, activeTool =>
             {
                 NeutralCanvas.Visibility = Visibility.Collapsed;

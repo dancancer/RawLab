@@ -587,7 +587,7 @@ public sealed class MainWindowDecompositionTests
             "EditDirty", "EditRevision", "OpenRevision", "ExportLongEdge", "ExportOutputSharpening",
             "LastExportedPath", "PreviewLongEdge", "RequestedPreviewLongEdge", "PreviewDeferred",
             "Interacting", "ForegroundBusy", "ClosingFlag", "CloseFinished", "UpdateQuitApproved",
-            "AutoExposing", "TransferPreparing", "AnalyticsDisposed", "ReadingFolder", "BrowsedFolder",
+            "AutoAdjusting", "TransferPreparing", "AnalyticsDisposed", "ReadingFolder", "BrowsedFolder",
             "OpeningPreview", "PhotoInfoModeValue", "ViewState", "WorkspaceLayoutInstance",
             "RecentLooksInstance", "RecentLooksPath", "WorkspaceWidthsPath", "ExportStagingDirectory",
             "PhotoPreviewCacheDirectory", "TransformDraft", "TransformPreviewReady", "HasHslAcceptedWork",
@@ -807,6 +807,7 @@ public sealed class MainWindowDecompositionTests
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, recursive: true);
         }
     }

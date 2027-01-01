@@ -663,7 +663,7 @@ public sealed class AgentRasterMaskTests
             IsTransformActive: () => false, GetTransformGeneration: () => 0, GetTransformTool: () => TransformTool.Geometry,
             IsPreviewResizeEnabled: () => false, StopPreviewResize: () => { }, StartPreviewResize: () => { },
             GetExactReady: () => true, SetExactReady: _ => { }, GetRenderFailed: () => false, SetRenderFailed: _ => { },
-            GetAutoExposing: () => false, SetAutoExposing: _ => { }, GetAppPaths: () => AppPaths.Default,
+            GetAutoAdjusting: () => false, SetAutoAdjusting: _ => { }, GetAppPaths: () => AppPaths.Default,
             GetAiDiagnostics: () => aiDiag, GetAiPreference: () => new AIGpuPreference(), GetAiJob: () => aiJob,
             GetRequestedGpuMode: () => 0, GetRequestedAIBackend: () => 0, ResolveAIModelDirectory: () => null,
             IsAIResultReady: () => true, ReconcileAI: () => { }, HandleAIFailure: _ => false,

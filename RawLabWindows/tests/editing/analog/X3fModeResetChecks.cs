@@ -116,6 +116,7 @@ internal static class X3fModeResetChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, recursive: true);
         }
 
@@ -237,6 +238,7 @@ internal static class X3fModeResetChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, recursive: true);
         }
     }
@@ -432,6 +434,7 @@ internal static class X3fModeResetChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, recursive: true);
         }
     }
@@ -601,6 +604,7 @@ internal static class X3fModeResetChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, recursive: true);
         }
     }
@@ -769,6 +773,7 @@ internal static class X3fModeResetChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, recursive: true);
         }
     }
@@ -924,6 +929,7 @@ internal static class X3fModeResetChecks
         {
             if (!string.IsNullOrEmpty(lockPath) && File.Exists(lockPath))
                 File.SetAttributes(lockPath, FileAttributes.Normal);
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, recursive: true);
         }
     }
@@ -1102,6 +1108,7 @@ internal static class X3fModeResetChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, recursive: true);
         }
     }
