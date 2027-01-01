@@ -22,11 +22,9 @@ private func waitForEditorIdle(_ model: EditorModel, _ label: String, timeout: T
 
 private func pendingFilmPreviewIDs(_ model: EditorModel) -> [String] {
     model.lookPreviewCache.pendingIDs(
-        for: .film,
-        masterPanelVisible: false,
+        for: .film, masterPanelVisible: false,
         filmPanelVisible: model.filmPreviewPanelVisible && model.lookPreviewInspectorVisible,
-        orderedFilmIDs: model.orderedFilmPreviewIDs,
-        visibleFilmIDs: model.visibleFilmPreviewIDs,
+        orderedFilmIDs: model.orderedFilmPreviewIDs, visibleFilmIDs: model.visibleFilmPreviewIDs,
         isFilmEligible: { model.isFilmPreviewEligible($0) }
     )
 }
@@ -35,8 +33,7 @@ private func pendingMasterRecipePreviewIDs(_ model: EditorModel) -> [String] {
     model.lookPreviewCache.pendingIDs(
         for: .masterRecipe,
         masterPanelVisible: model.masterRecipePreviewPanelVisible && model.lookPreviewInspectorVisible,
-        visibleMasterRecipeIDs: model.visibleMasterRecipePreviewIDs,
-        filmPanelVisible: false
+        visibleMasterRecipeIDs: model.visibleMasterRecipePreviewIDs, filmPanelVisible: false
     )
 }
 
@@ -74,17 +71,9 @@ private func makeRichImage(width: Int, height: Int) -> CGImage {
     let cs = CGColorSpace(name: CGColorSpace.sRGB)!
     let provider = CGDataProvider(data: Data(bytes) as CFData)!
     return CGImage(
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bitsPerPixel: 32,
-        bytesPerRow: width * 4,
-        space: cs,
-        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-        provider: provider,
-        decode: nil,
-        shouldInterpolate: false,
-        intent: .defaultIntent
+        width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+        space: cs, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
     )!
 }
 
@@ -100,24 +89,15 @@ private func extractRGBA8(_ cg: CGImage, width: Int, height: Int) -> [UInt8]? {
     var rgba = [UInt8](repeating: 0, count: width * height * 4)
     let cs = CGColorSpace(name: CGColorSpace.sRGB)!
     guard let ctx = CGContext(
-        data: &rgba,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: width * 4,
-        space: cs,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        data: &rgba, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
     ) else { return nil }
     ctx.interpolationQuality = .high
     ctx.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
     return rgba
 }
 
-private struct PixelDiffStats {
-    let mae: Double
-    let p95: Double
-    let maxChannel: Double
-}
+private struct PixelDiffStats { let mae: Double; let p95: Double; let maxChannel: Double }
 
 private func compareThumbnail(_ thumb: NSImage, toFullPreview full: CGImage) throws -> PixelDiffStats {
     guard let thumbCG = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
@@ -742,6 +722,64 @@ private func checkStaleRetentionAndFallback(dir: URL, bayerDNG: URL, testFilms: 
     print("PASS: LookPreviewChecks stale-retention, replacement, failure-fallback, and photo-switch clear")
 }
 
+private func checkExportResumeAndWindowClose(dir: URL, bayerDNG: URL, testFilms: [Film]) throws {
+    let photo = dir.appendingPathComponent("export-window.dng")
+    try FileManager.default.copyItem(at: bayerDNG, to: photo)
+    let model = EditorModel(lookDirectory: dir.appendingPathComponent("ew-looks", isDirectory: true),
+                            editDirectory: dir.appendingPathComponent("ew-edits", isDirectory: true),
+                            batchDirectory: dir.appendingPathComponent("ew-batch", isDirectory: true))
+    model.updatePreviewLongEdge(800)
+    model.films = [testFilms[0], testFilms[1]]
+    let ids = [LookPreviewPlan.neutralFilmItemID, testFilms[0].id, testFilms[1].id]
+    let recipeID = MasterRecipe.hamadaDaylightV2.id
+    model.open(photo)
+    try waitForEditorIdle(model, "export/window open")
+    model.setFilmPreviewCatalog(ids)
+    model.setFilmPreviewPanelVisible(true)
+    for id in ids { model.setFilmPreviewItemVisible(id, visible: true) }
+    model.setMasterRecipePreviewPanelVisible(true)
+    model.setMasterRecipePreviewItemVisible(recipeID, visible: true)
+    waitForLookPreviewsToSettle(model)
+
+    // 1. 刚改完参数立即导出：exporting=true 暂停小图，exporting=false 自动续算无需滚动
+    let beforeExport = Dictionary(uniqueKeysWithValues: ids.compactMap { id in model.liveFilmPreview(for: id).map { (id, $0) } })
+    try checkLP(beforeExport.count == ids.count && model.liveMasterRecipePreview(for: recipeID) != nil,
+                "previews must populate before export test")
+    model.settings.exposure = 0.45
+    model.scheduleFilmPreviews()
+    model.exporting = true
+    try checkLP(model.lookPreviewDebounce == nil, "exporting=true must pause look preview debounce immediately")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    try checkLP(model.liveFilmPreview(for: testFilms[0].id) === beforeExport[testFilms[0].id],
+                "exporting=true must keep old preview without finishing new render")
+    model.exporting = false
+    waitForLookPreviewsToSettle(model)
+    for id in ids {
+        let updated = model.liveFilmPreview(for: id)
+        try checkLP(updated != nil && updated !== beforeExport[id],
+                    "exporting=false must automatically resume and update film preview '\(id)'")
+    }
+
+    // 2. 关掉主窗口清掉两栏小图，重开窗口后照常算出来
+    model.setFilmPreviewPanelVisible(false)
+    model.setMasterRecipePreviewPanelVisible(false)
+    model.handleMainWindowDisappear()
+    try checkLP(model.filmPreviews.isEmpty && model.masterRecipePreviews.isEmpty && model.lookPreviewCache.totalCount == 0,
+                "closing main window must clear all look previews")
+    model.setFilmPreviewPanelVisible(true)
+    for id in ids { model.setFilmPreviewItemVisible(id, visible: true) }
+    model.setMasterRecipePreviewPanelVisible(true)
+    model.setMasterRecipePreviewItemVisible(recipeID, visible: true)
+    waitForLookPreviewsToSettle(model)
+    try checkLP(model.liveFilmPreview(for: testFilms[0].id) != nil && model.liveMasterRecipePreview(for: recipeID) != nil,
+                "reopening main window must render fresh film and master recipe previews")
+    model.setFilmPreviewPanelVisible(false)
+    model.setMasterRecipePreviewPanelVisible(false)
+    model.reclaimPreviewCaches(releaseEngine: true)
+    model.queue.sync {}
+    print("PASS: LookPreviewChecks export pause/resume and window-close clear/reopen")
+}
+
 func runLookPreviewChecks(root: URL, rootDir: URL, bayerDNG: URL, hdrHEIC: URL) throws {
     let dir = root.appendingPathComponent("film-look-previews", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -751,6 +789,7 @@ func runLookPreviewChecks(root: URL, rootDir: URL, bayerDNG: URL, hdrHEIC: URL) 
 
     try checkLifecyclePriorityCapAndErrors(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)
     try checkStaleRetentionAndFallback(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)
+    try checkExportResumeAndWindowClose(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)
     try checkPixelFidelity(dir: dir, bayerDNG: bayerDNG, hdrHEIC: hdrHEIC, testFilms: testFilms)
     try checkPerformance(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)
 }

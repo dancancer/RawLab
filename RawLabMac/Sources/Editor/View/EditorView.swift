@@ -230,8 +230,7 @@ struct EditorView: View {
             InspectionSamplerCache.shared.clear()
             AgentProbeSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()
-            model.clearMaskOverlayCache()
-            model.clearReferenceView(evictCache: true)
+            model.handleMainWindowDisappear()
         }
         .onChange(of: currentViewCommandSnapshot, initial: true) { _, _ in
             syncViewCommands()
