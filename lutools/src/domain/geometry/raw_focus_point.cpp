@@ -1137,7 +1137,7 @@ RenderStatus inspectRawFocusPoint(const std::string& inputPath, RawFocusPointInf
             }
             return mapLibRawOpenError(code);
         }
-        if (raw->error_count() != 0) {
+        if (exceedsToleratedRawErrorCount(raw->error_count())) {
             return RenderStatus::ProcessingError;
         }
 

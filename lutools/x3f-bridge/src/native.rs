@@ -65,6 +65,10 @@ fn open(path: &Path, control: Control<'_>) -> Result<Reader, sys::Error> {
 /// Pixels, width, height, and which white balance replaced an unusable setting.
 type Rendered = (Vec<f32>, u32, u32, Option<String>);
 
+fn format_wb_substitution((recorded, used): (String, String)) -> String {
+    format!("White balance {recorded:?} has no calibration in this file; rendered with {used:?}")
+}
+
 fn render_attempt(
     path: &Path,
     color_mode: Option<sys::ColorMode>,
@@ -91,11 +95,8 @@ fn render_attempt(
             }
         }
     }
-    let substitution = unsafe { sys::wb_substitution(reader.raw) }?.map(|(recorded, used)| {
-        format!(
-            "White balance {recorded:?} has no calibration in this file; rendered with {used:?}"
-        )
-    });
+    let substitution =
+        unsafe { sys::wb_substitution(reader.raw) }?.map(format_wb_substitution);
     let mut area = Area(sys::x3f_area16_t::default());
     let mut levels = sys::x3f_image_levels_t::default();
     unsafe {
@@ -195,12 +196,15 @@ unsafe fn has_camf_prop_list(raw: *mut sys::x3f_t, key: &std::ffi::CStr) -> bool
     }
 }
 
-pub fn read_classic_probe(path: &Path, cancel: &AtomicBool) -> Result<(Option<f64>, bool), sys::Error> {
+pub fn read_classic_probe(
+    path: &Path,
+    cancel: &AtomicBool,
+) -> Result<(Option<f64>, bool, Option<String>), sys::Error> {
     let control = Control::new(cancel);
     let reader = open(path, control)?;
     let mut iso = None;
     let mut is_true_engine = false;
-    unsafe {
+    let substitution = unsafe {
         let camf = sys::x3f_get_camf(reader.raw);
         if !camf.is_null() {
             sys::load_data(reader.raw, camf, control)?;
@@ -218,6 +222,7 @@ pub fn read_classic_probe(path: &Path, cancel: &AtomicBool) -> Result<(Option<f6
                 iso = Some(capture);
             }
         }
+        let substitution = sys::wb_substitution(reader.raw)?.map(format_wb_substitution);
         if iso.is_none() {
             let prop = sys::x3f_get_prop(reader.raw);
             if !prop.is_null() {
@@ -236,8 +241,9 @@ pub fn read_classic_probe(path: &Path, cancel: &AtomicBool) -> Result<(Option<f6
                 }
             }
         }
-    }
-    Ok((iso, is_true_engine))
+        substitution
+    };
+    Ok((iso, is_true_engine, substitution))
 }
 
 #[cfg(test)]

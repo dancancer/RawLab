@@ -586,6 +586,55 @@ class AutoAdjust(unittest.TestCase):
                 self.assertNotEqual(process.returncode, 0)
                 self.assertEqual(json.loads(process.stdout)["error"]["code"], code)
 
+    def test_auto_adjust_and_analyze_report_specific_errors_without_full_path(self):
+        # 1. 全黑图：明确报几乎全黑，不混入“格式不支持”。
+        black = self.root / "black_only.png"
+        write_png(black, 32, 32, lambda x, y: [0, 0, 0])
+        black_err = json.loads(self.run_cli("--auto-adjust", black, "--json").stdout)["error"]
+        self.assertEqual(black_err["code"], "unsupported")
+        self.assertIn("almost entirely black", black_err["message"])
+        self.assertNotIn("format is not supported", black_err["message"].lower())
+
+        # 2. 不支持的栅格图（带透明通道的 RGBA PNG）：报栅格格式不支持，不误报“几乎全黑”。
+        rgba = self.root / "alpha_rgba.png"
+        def chunk(tag, data):
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+        raw_rgba = b"".join(b"\x00" + bytes([120, 120, 120, 128] * 8) for _ in range(8))
+        rgba.write_bytes(
+            b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw_rgba))
+            + chunk(b"IEND", b"")
+        )
+        rgba_err = json.loads(self.run_cli("--auto-adjust", rgba, "--json").stdout)["error"]
+        self.assertEqual(rgba_err["code"], "unsupported")
+        self.assertIn("Unsupported display image format", rgba_err["message"])
+        self.assertNotIn("black", rgba_err["message"].lower())
+
+        # 3. 不支持的 RAW（伪造文件头）：给出 LibRaw 原因、不误报“几乎全黑”、不泄露完整路径。
+        fake_raw = self.root / "not_a_raw.dng"
+        fake_raw.write_bytes(b"NOT_A_RAW_FILE_PAYLOAD" * 8)
+        fake_err = json.loads(self.run_cli("--auto-adjust", fake_raw, "--json").stdout)["error"]
+        self.assertEqual(fake_err["code"], "unsupported")
+        self.assertIn("LibRaw open failed", fake_err["message"])
+        self.assertNotIn("black", fake_err["message"].lower())
+        self.assertNotIn(str(self.root), fake_err["message"])
+
+        # 4. 截断的 RAW：--auto-adjust 与 --analyze 均带出底层解码失败原因，不泄露完整路径。
+        if FIXTURES is not None and (FIXTURES / "bayer-demosaic.dng").is_file():
+            raw_bytes = (FIXTURES / "bayer-demosaic.dng").read_bytes()
+            trunc_raw = self.root / "truncated_cli.dng"
+            trunc_raw.write_bytes(raw_bytes[: len(raw_bytes) // 2])
+            for args in (("--auto-adjust", trunc_raw, "--json"), ("--input", trunc_raw, "--analyze", "--json")):
+                with self.subTest(args=args):
+                    proc = self.run_cli(*args)
+                    self.assertNotEqual(proc.returncode, 0)
+                    err = json.loads(proc.stdout)["error"]
+                    self.assertIn(err["code"], ("processing_error", "io_error"))
+                    self.assertIn("raw_", err["message"])
+                    self.assertNotEqual(err["message"].lower(), "processing error")
+                    self.assertNotIn(str(self.root), err["message"])
+
     def test_raw_analysis_without_a_recipe_uses_the_editor_defaults(self):
         if not RAW:
             self.skipTest("RAW fixture is not installed")

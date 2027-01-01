@@ -71,7 +71,9 @@ enum RenderError: LocalizedError, BatchRenderError {
             }
             return .failed(L10n.text("参数或输出路径无效。"))
         default:
-            return .failed(L10n.format("处理失败：%@", String(cString: sony2fuji_status_message(status))))
+            let detail = session.map { String(cString: sony2fuji_session_get_processing_error($0)) } ?? ""
+            let reason = detail.isEmpty ? String(cString: sony2fuji_status_message(status)) : detail
+            return .failed(L10n.format("处理失败：%@", reason))
         }
     }
 

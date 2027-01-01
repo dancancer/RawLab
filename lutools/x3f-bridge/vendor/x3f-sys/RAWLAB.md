@@ -53,10 +53,10 @@ The local changes preserve the existing output for neutral Merrill controls:
   that upstream can render unchanged, except for `Sunlight` in the header with
   only `Daylight` in the lists: it now reads all `Daylight` tables. The other
   spelling of the same setting comes next (`Shade`/`Shadow`,
-  `Fluorescent`/`Florescent`, `Sunlight`/`Daylight`). Only Merrill and Quattro
-  files then use the first calibrated name of `Auto`, `Sunlight`, `Daylight`.
-  The new `wb_substitution` reports that replacement, and fails when none of
-  them is calibrated.
+  `Fluorescent`/`Florescent`, `Sunlight`/`Daylight`). Classic, Merrill, and
+  Quattro files then use the first calibrated name of `Auto`, `Sunlight`,
+  `Daylight`. The new `wb_substitution` reports that replacement, and fails
+  when none of them is calibrated.
 
 The original stage and kernel
 regressions remain available from the bridge's locked dependency graph:

@@ -424,6 +424,7 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
         }
     });
     lastInputProfile_.outOfProPhotoPixels = outOfProPhotoTotal.load(std::memory_order_relaxed);
+    if (!unpackNotice_.empty()) lastError_ = unpackNotice_;
     return ErrorCode::Success;
 }
 
