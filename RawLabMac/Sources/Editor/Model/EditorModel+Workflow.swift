@@ -6,11 +6,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension EditorModel {
-    var canAutoExposure: Bool {
-        file != nil && result != nil && !importing && !autoExposing && !exporting &&
-            !aiState.isRunning && !isAgentTakeoverLocked && geometryDraft == nil && adjustmentSheet == nil
-    }
-
     func prepareBatch() -> Bool {
         guard canExport, let file else { return false }
         setCaptureSharpeningMaskPreview(false)
@@ -87,9 +82,14 @@ extension EditorModel {
         pendingOpenID=UUID(); importing=false
         cancelHSLTarget()
         cancelCurveTarget()
-        if file == url && result != nil, acceptedOriginalSource == referenceSource(url) { return }
+        let cloudOnly = isCloudOnlyPhoto(url)
+        if !cloudOnly, file == url && result != nil, acceptedOriginalSource == referenceSource(url) { return }
         recordOpenedPhotoForPrefetch(url)
-        cancelAdjacentPrefetch(unlessMatching: referenceSource(url))
+        if cloudOnly {
+            cancelAdjacentPrefetch()
+        } else {
+            cancelAdjacentPrefetch(unlessMatching: referenceSource(url))
+        }
         ParameterValueField.cancelPendingInputs()
         if geometryDraft != nil {
             requestLeavingGeometryDraft { [weak self] in self?.open(url) }
@@ -106,18 +106,70 @@ extension EditorModel {
             saveError = L10n.format("无法恢复调整：%@", String(describing: error.localizedDescription))
             return
         }
+        if cloudOnly {
+            let opening = UUID()
+            pendingOpenID = opening
+            importing = true
+            let store = editStore!
+            let materialize = materializeCloudOnlyPhoto
+            Self.cloudOpenQueue.async { [weak self] in
+                let outcome = Result<MacPhotoIdentityResolution, Error> {
+                    try materialize(url)
+                    return try store.inspectPhotoIdentity(for: url, allowCloudDownload: true)
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.pendingOpenID == opening else { return }
+                    self.importing = false
+                    switch outcome {
+                    case .success(let resolution):
+                        ParameterValueField.cancelPendingInputs()
+                        if self.hasActiveInteractiveCurveOrGrading { self.cancelAdjustmentInteraction() }
+                        guard self.saveEditsOrConfirmSwitchPhoto() else { return }
+                        self.continueOpenAfterCloudMaterialize(url, session: session, preResolved: resolution)
+                    case .failure(let unusable as UnusableEditRecordError):
+                        ParameterValueField.cancelPendingInputs()
+                        if self.hasActiveInteractiveCurveOrGrading { self.cancelAdjustmentInteraction() }
+                        guard self.saveEditsOrConfirmSwitchPhoto() else { return }
+                        self.continueOpenAfterCloudMaterialize(url, session: session, preResolved: nil, preResolvedUnusableError: unusable)
+                    case .failure(let error):
+                        self.error = error.localizedDescription
+                    }
+                }
+            }
+            return
+        }
+        continueOpenAfterCloudMaterialize(url, session: session, preResolved: nil)
+    }
+
+    private func continueOpenAfterCloudMaterialize(
+        _ url: URL,
+        session: AdjustmentTransferSession,
+        preResolved: MacPhotoIdentityResolution?,
+        preResolvedUnusableError: UnusableEditRecordError? = nil
+    ) {
         var restoredRecord: MacPhotoEditRecord
         do {
-            let openRepair = try editStore!.repairLegacyNormalX3fOnOpen(for: url)
-            restoredRecord = openRepair.record
-            if let writeError = openRepair.writeError {
-                DiagnosticCenter.appErrorDiagnostics.record(
-                    writeError as NSError,
-                    operation: .editPersistence,
-                    stage: "repairLegacyNormalX3fOnOpen"
-                )
+            if let preResolvedUnusableError {
+                throw preResolvedUnusableError
             }
-            if openRepair.repaired {
+            let store = editStore!
+            if try resolvePhotoIdentityBeforeOpen(url, store: store, preResolved: preResolved) {
+                restoredRecord = MacPhotoEditRecord(identity: try OriginalFileIdentity(url), state: nil)
+            } else {
+                let openRepair = try store.repairLegacyNormalX3fOnOpen(for: url, allowCloudDownload: true)
+                restoredRecord = openRepair.record
+                if let writeError = openRepair.writeError {
+                    DiagnosticCenter.appErrorDiagnostics.record(
+                        writeError as NSError,
+                        operation: .editPersistence,
+                        stage: "repairLegacyNormalX3fOnOpen"
+                    )
+                }
+                if openRepair.repaired {
+                    session.rememberExternalSave(restoredRecord)
+                }
+            }
+            if session.knownRecord(forPath: restoredRecord.identity.path) != nil {
                 session.rememberExternalSave(restoredRecord)
             }
         } catch let unusable as UnusableEditRecordError {
@@ -430,26 +482,6 @@ extension EditorModel {
                     return
                 }
                 self.openingPreview = image
-            }
-        }
-    }
-    func autoExposure() {
-        guard let file, result != nil, !importing, !autoExposing, !exporting, geometryDraft == nil else { return }
-        let snapshot = settings, revision = editRevision
-        let source = sourceRevision, opening = pendingOpenID
-        let gpuMode = desiredEngineGPUMode
-        autoExposing = true
-        queue.async { [weak self] in
-            let result = Result { try RenderEngine(gpuMode: gpuMode).autoExposure(file, settings: snapshot) }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.autoExposing = false
-                guard self.file == file, self.sourceRevision == source, self.pendingOpenID == opening,
-                      self.editRevision == revision, self.settings == snapshot else { return }
-                switch result {
-                case .success(let ev): self.settings.set(.exposure, to: ev)
-                case .failure(let error): self.error = error.localizedDescription
-                }
             }
         }
     }

@@ -126,7 +126,7 @@ struct MacCollectionExportPreparation {
         if activeFile == photo.url {
             guard let activeRecord, !activeAIBusy else { throw AdjustmentTransferError.draftRequiresPreflight }
             record = activeRecord
-        } else { record = try store.readState(for: photo.url) }
+        } else { record = try store.readState(for: photo.url, allowCloudDownload: true) }
         guard record.identity == photo.original else { throw BatchExportFailure.changedInput }
         var sdrFallback = false
         let info = try probeHDRSource(photo.url, { sdrFallback = true })

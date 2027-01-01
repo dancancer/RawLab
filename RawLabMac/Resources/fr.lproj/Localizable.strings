@@ -101,6 +101,7 @@
 "HDR 模式暂不支持局部蒙版或污点修复。" = "Les masques locaux et le correcteur localisé ne sont pas disponibles en mode HDR.";
 "HDR 模式暂不支持此工具。" = "Cet outil n’est pas encore disponible en mode HDR.";
 "HDR 模式暂不支持污点修复。" = "Le correcteur localisé n’est pas disponible en mode HDR.";
+"HDR 模式暂不支持自动调整。" = "Le réglage automatique n’est pas encore pris en charge en mode HDR.";
 "HDR 照片用 HDR JPEG，其余用 JPEG" = "HDR JPEG pour les photos HDR, JPEG pour les autres";
 "HDR 照片需要 macOS 15 或 iOS 18 及以上版本。" = "Les photos HDR nécessitent macOS 15 ou iOS 18 ou ultérieur.";
 "HDR 相机配置" = "Profil de caméra HDR";
@@ -179,6 +180,7 @@
 "不支持此照片、外观或处理方式。请检查文件兼容性和处理设置。" = "Cette photo, ce look ou ce mode de traitement n’est pas pris en charge. Vérifiez la compatibilité des fichiers et les réglages de traitement.";
 "不是支持的 RAW 文件" = "Il ne s'agit pas d'un fichier RAW pris en charge";
 "不是支持的图像文件" = "Fichier image non pris en charge";
+"不沿用" = "Ne pas conserver";
 "不能覆盖原始文件。" = "Le fichier d’origine ne peut pas être écrasé.";
 "不适用" = "Sans objet";
 "不透明度" = "Opacité";
@@ -245,6 +247,7 @@
 "仿制" = "Cloner";
 "传感器基准" = "Référence du capteur";
 "传统曲线" = "Courbe classique";
+"伪红外模式暂不支持自动调整。" = "Le réglage automatique n’est pas pris en charge en mode X3F ancien.";
 "伪红外（旧版）" = "Faux infrarouge (ancien)";
 "估算中…" = "Estimation…";
 "估算文件大小" = "Taille estimée du fichier";
@@ -336,6 +339,7 @@
 "关闭观察层" = "Sans calque";
 "关闭镜头选择" = "Fermer la sélection d’objectif";
 "其他" = "Autres";
+"其余照片也这样处理" = "Appliquer aux autres photos";
 "兼容导入" = "Importation compatible";
 "兼容导入 · 未验证" = "Compatible · Non vérifié";
 "内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。" = "Mémoire insuffisante pour cette opération HDR (%@ requis, %@ disponibles). Essayez d’exporter en SDR ou à une taille réduite.";
@@ -910,6 +914,7 @@
 "无法生成预览，请检查照片、LUT 和颜色配置。" = "Impossible de générer l’aperçu. Vérifiez la photo, la LUT et les réglages colorimétriques.";
 "无法确认更新或恢复状态，请保留全部文件并联系支持。" = "L’état de la mise à jour ou de la récupération est incertain. Conservez tous les fichiers et contactez l’assistance.";
 "无法自动调整曝光：%@" = "Impossible d’ajuster automatiquement l’exposition : %@";
+"无法自动调整：%@" = "Impossible d’appliquer le réglage automatique : %@";
 "无法解码普通图片：%@" = "Impossible de décoder l’image : %@";
 "无法计算直方图" = "Impossible de calculer l'histogramme";
 "无法识别原始照片，调整尚未保存。" = "Impossible d’identifier la photo originale ; les réglages n’ont pas été enregistrés.";
@@ -1005,6 +1010,7 @@
 "最终导出：%@ 张" = "Export final · Photos : %@";
 "最近使用" = "Récents";
 "最近由 Agent 调整" = "Modification récente de l'agent";
+"有 %@ 张照片的内容变了" = "Le contenu de %@ photos a changé";
 "有可用更新" = "Mise à jour disponible";
 "有多个匹配镜头，请手动选择" = "Plusieurs objectifs correspondent ; choisissez manuellement";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "Le fichier du modèle est introuvable sur le serveur (HTTP 404). Réessayez plus tard ou mettez à jour l’app.";
@@ -1122,6 +1128,7 @@
 "正在等待编辑和任务处理完成" = "En attente de la fin des modifications et du traitement des tâches";
 "正在等待预览、导出或批量任务结束" = "En attente de la fin de l’aperçu, de l’exportation ou de la tâche par lots";
 "正在编辑另一目录的照片" = "Retouche d’une photo d’un autre dossier";
+"正在自动调整…" = "Réglage automatique en cours…";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Enregistrement détaillé actif (désactivation automatique après 30 minutes ou après le prochain redémarrage). Reproduisez le problème puis enregistrez ou envoyez les journaux.";
 "正在识别主体…" = "Détection du sujet…";
 "正在识别物体…" = "Détection de l’objet…";
@@ -1185,6 +1192,8 @@
 "没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "La bibliothèque d’éditions est introuvable et a été restaurée à partir de la sauvegarde du %@. Les réglages effectués depuis peuvent être perdus.";
 "没有被忽略或不支持的项。" = "Aucun élément ignoré ou non pris en charge.";
 "油润复古 · 城市胶片" = "Vintage riche · film urbain";
+"沿用" = "Conserver";
+"沿用之前的调整？" = "Conserver les réglages précédents ?";
 "洋红" = "Magenta";
 "洋红 (M)" = "Magenta (M)";
 "洋红色" = "Magentas";
@@ -1265,6 +1274,7 @@
 "画笔" = "Pinceau";
 "画笔大小" = "Taille du pinceau";
 "画笔模式" = "Mode pinceau";
+"画面几乎全黑或暂不支持自动调整。" = "L’image est presque entièrement noire ou n’est pas prise en charge par le réglage automatique.";
 "画面差异较大，已保留旧版本。" = "Le rendu est trop différent. La version précédente est conservée.";
 "画面比例" = "Format de l’image";
 "画面锐度估算" = "Estimation de netteté d'image";
@@ -1420,7 +1430,8 @@
 "自动蒙版（边缘感知）" = "Masque auto (détection des contours)";
 "自动裁切" = "Recadrage automatique";
 "自动裁边" = "Recadrage automatique";
-"自动调整曝光" = "Ajuster automatiquement l’exposition";
+"自动调整" = "Réglage automatique";
+"自动调整仅支持处理版本 v3 及以上。" = "Le réglage automatique nécessite la version de traitement v3 ou ultérieure.";
 "自动（按目标照片）" = "Automatique (pour chaque photo cible)";
 "自定义" = "Personnalisé";
 "自定义技能文件" = "Fichier skill personnalisé";
@@ -1587,6 +1598,7 @@
 "返回调整后" = "Revenir à après";
 "返回选片集合" = "Revenir à la collection de photos";
 "还是不对？可以重新画框，或者退回到开头，直接点物体。" = "Toujours pas bon ? Tracez un nouveau cadre, ou revenez au début et cliquez sur l’objet.";
+"这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。" = "Le contenu de la photo à cet emplacement a changé : elle a peut-être été modifiée par une autre app ou remplacée par une autre photo.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Ces modifications n’ont pas encore été appliquées. Appliquez-les et quittez, abandonnez-les ou continuez à modifier.";
 "这台 Mac 不支持选择主体。" = "La sélection du sujet n’est pas prise en charge sur ce Mac.";
 "这次的边缘没有修细，可以用画笔修整。" = "Les contours n’ont pas été affinés cette fois. Vous pouvez les retoucher au pinceau.";

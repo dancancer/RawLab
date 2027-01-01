@@ -1221,7 +1221,11 @@ private actor MacPhotoPreviewWorker {
     }
     nonisolated func record(for url: URL) async throws -> MacPhotoEditRecord {
         try Task.checkCancellation()
-        return try MacEditPersistence(directory: editDirectory).readState(for: url)
+        let dir = editDirectory
+        return try await Task.detached(priority: .utility) {
+            try Task.checkCancellation()
+            return try MacEditPersistence(directory: dir).readState(for: url)
+        }.value
     }
     func image(for record: MacPhotoEditRecord, films: [Film]) async throws -> (key: PhotoPreviewCacheKey, image: NSImage) {
         defer {

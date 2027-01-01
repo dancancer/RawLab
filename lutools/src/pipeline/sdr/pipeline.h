@@ -328,7 +328,7 @@ public:
 
     bool aiEnabled() const noexcept;
     uint8_t aiDenoiseMode() const noexcept;
-    bool captureSharpeningActive() const noexcept;
+    bool captureSharpeningActive(bool allowAI = true) const noexcept;
     RenderStatus setAiDevice(const char* deviceId);
     std::string aiDiagnosticsJson() const;
     RenderStatus setAiDenoise(const AiDenoiseConfig& config);
@@ -422,6 +422,12 @@ public:
         const char* editStateJson,
         float& outExposureEv
     );
+    RenderStatus estimateAutoAdjustWithOptions(
+        const RenderExecutionOptions& options,
+        const char* editStateJson,
+        AutoAdjustScene scene,
+        AutoAdjustReport& outReport
+    );
     RenderStatus sampleWbProbeWithOptions(
         const RenderExecutionOptions& options,
         const char* editStateJson,
@@ -506,12 +512,14 @@ private:
         std::string& outBaseSourceKey,
         std::string& outFileKey,
         std::string& outWbBaseKey,
-        std::string& outPreviewExposureKey
+        std::string& outPreviewExposureKey,
+        bool allowAI = true
     );
     // 只读文件头得到解码后的尺寸；有些格式要解码才知道，返回 false。
     bool probeRawNativeSize(
         const RenderParams& params, const std::string& baseSourceKey, int& knownW, int& knownH);
     struct MaskOverlaySource;
+    struct ScopedIsolatedRawDecode;
     bool useSessionRawForMaskOverlay(const RenderParams& local, MaskOverlaySource& source) const;
     RenderStatus decodeRawForMaskOverlay(const RenderParams& local, X3fMode x3fMode, MaskOverlaySource& source);
     // allowReduced：可以返回上次解码后缩小的图，它的像素只够 maskOverlayWorkImage 用。

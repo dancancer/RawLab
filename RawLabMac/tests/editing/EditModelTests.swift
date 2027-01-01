@@ -2420,6 +2420,7 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             defer { try? FileManager.default.removeItem(at: wbRoot) }
             try runRasterWhiteBalanceChecks(root: wbRoot, bayerDNG: bayerDng)
             try runMasterRecipePreviewChecks(root: wbRoot, bayerDNG: bayerDng, lensDB: lensXml, analogAssetsDir: analogDir)
+            try runAutoAdjustChecks(root: wbRoot, bayerDNG: bayerDng, hdrHEIC: hdrHeic)
             try runLookPreviewChecks(root: wbRoot, rootDir: rootDir, bayerDNG: bayerDng, hdrHEIC: hdrHeic)
             try runLookPreviewSwitchChecks(root: wbRoot, rootDir: rootDir, bayerDNG: bayerDng)
         }
@@ -2429,6 +2430,9 @@ private func pixels(_ image: CGImage) -> Data { image.dataProvider!.data! as Dat
             try FileManager.default.createDirectory(at: backupRoot, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: backupRoot) }
             try StoreBackupChecks.run(root: backupRoot)
+            try PhotoIdentityChecks.run(root: backupRoot)
+            try PhotoIdentityFlowChecks.run(root: backupRoot)
+            try PhotoIdentityRegressionChecks.run(root: backupRoot)
         }
     }
 }

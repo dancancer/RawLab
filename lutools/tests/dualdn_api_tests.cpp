@@ -1,4 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/ffi/sony2fuji_auto_adjust.h"
 #include "sony2fuji/processing_version.h"
 #include "sony2fuji/raw_processor.h"
 #include "backends/ai/ansel_runtime.h"
@@ -19,6 +20,29 @@
 #include <nlohmann/json.hpp>
 
 void require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
+
+// 开启 AI 降噪但尚未准备缓存时，自动调整估算必须直接走原始 RAW 并成功返回。
+void verifyAutoAdjustWithAiEnabled(sony2fuji_session* session, const char* rawPath) {
+    sony2fuji_render_options_v1 opts{};
+    opts.version = SONY2FUJI_RENDER_OPTIONS_V1_VERSION;
+    opts.struct_size = sizeof(opts);
+    opts.input_type = SONY2FUJI_INPUT_RAW;
+    opts.input_path = rawPath;
+    opts.output_target = SONY2FUJI_TARGET_BUFFER;
+    opts.output_format = SONY2FUJI_OUTPUT_RGBA8;
+    opts.size_mode = SONY2FUJI_SIZE_NATIVE;
+    opts.intent = SONY2FUJI_INTENT_FINAL;
+    constexpr const char* kEditJson =
+        "{\"schema_version\":29,\"processing\":{\"family\":\"rawlab\",\"version\":5,\"quality\":\"standard\"},"
+        "\"input\":{\"type\":\"raw\"},\"ai_denoise_blend\":0.75,\"ai_denoise_mode\":\"quality\","
+        "\"edits\":{\"exposure\":{\"mode\":\"preview_display\"},\"denoise\":{\"raw_level\":0,\"chroma_mode\":0}}}";
+    sony2fuji_auto_adjust_result_v1 res{};
+    res.version = SONY2FUJI_AUTO_ADJUST_RESULT_VERSION;
+    res.struct_size = sizeof(res);
+    require(sony2fuji_session_estimate_auto_adjust_json(
+                session, &opts, kEditJson, SONY2FUJI_AUTO_ADJUST_SCENE_AUTO, &res) == SONY2FUJI_STATUS_OK,
+            "auto-adjust must succeed while AI denoise is enabled without prepared AI cache");
+}
 
 int main(int argc, char** argv) {
     sony2fuji_session* session = nullptr;
@@ -79,6 +103,7 @@ int main(int argc, char** argv) {
             require(sony2fuji_session_set_ai_denoise(session, &config) == SONY2FUJI_STATUS_UNSUPPORTED, "unsupported build accepted AI");
         } else {
             require(sony2fuji_session_set_ai_denoise(session, &config) == SONY2FUJI_STATUS_OK, "enabled AI config");
+            verifyAutoAdjustWithAiEnabled(session, argv[1]);
             request.wb_mode = SONY2FUJI_WB_AUTO;
             require(sony2fuji_process(session, &request, &buffer) == SONY2FUJI_STATUS_UNSUPPORTED,
                     "unsupported AI auto WB misreported as cache miss");

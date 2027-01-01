@@ -18,6 +18,24 @@ private func storeError(status: sony2fuji_status, store: OpaquePointer?) -> Core
     return CoreBackendError(status: Int32(status.rawValue), reason: "store", message: msg)
 }
 
+private final class NativeBackfillCancelBox {
+    let predicate: () -> Bool
+    init(_ predicate: @escaping () -> Bool) { self.predicate = predicate }
+}
+
+private func nativeBackfillCancelTrampoline(_ ctx: UnsafeMutableRawPointer?) -> Int32 {
+    guard let ctx else { return 0 }
+    let box = Unmanaged<NativeBackfillCancelBox>.fromOpaque(ctx).takeUnretainedValue()
+    return box.predicate() ? 1 : 0
+}
+
+private func withOptionalCString<R>(_ value: String?, _ body: (UnsafePointer<CChar>?) throws -> R) rethrows -> R {
+    if let value {
+        return try value.withCString { try body($0) }
+    }
+    return try body(nil)
+}
+
 private final class NativeEditStoreInstance: CoreEditStoreInstance {
     private let store: OpaquePointer
     private let lock = NSLock()
@@ -49,20 +67,7 @@ private final class NativeEditStoreInstance: CoreEditStoreInstance {
         return seq
     }
 
-    func getEdit(photoKey: String, includeTombstone: Bool) throws -> CoreEditStoreEntry? {
-        lock.lock(); defer { lock.unlock() }
-        var found: Int32 = 0
-        var blob = sony2fuji_blob()
-        defer { sony2fuji_release_blob(&blob) }
-        let status = photoKey.withCString { keyPtr in
-            sony2fuji_edits_get(store, keyPtr, includeTombstone ? 1 : 0, &found, &blob)
-        }
-        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
-        guard found != 0 else { return nil }
-        let data = takeBlobData(&blob)
-        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw CoreBackendError(status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue), reason: "corrupt", message: "Invalid edit entry JSON")
-        }
+    private func parseEditEntry(from obj: [String: Any], fallbackPhotoKey: String) throws -> CoreEditStoreEntry {
         let identityObj = obj["identity"] ?? [String: Any]()
         let stateObj = obj["state"] ?? [String: Any]()
         let unknownObj = obj["unknown_slices"] ?? [String: Any]()
@@ -73,7 +78,7 @@ private final class NativeEditStoreInstance: CoreEditStoreInstance {
         let sourceNote = obj["source_note"] as? String ?? ""
         let sourceTimestampMs = (obj["source_timestamp_ms"] as? NSNumber)?.int64Value ?? 0
         return CoreEditStoreEntry(
-            photoKey: obj["photo_key"] as? String ?? photoKey,
+            photoKey: obj["photo_key"] as? String ?? fallbackPhotoKey,
             platformKind: obj["platform_kind"] as? String ?? "",
             identityJSON: identityData,
             stateJSON: stateData,
@@ -88,6 +93,60 @@ private final class NativeEditStoreInstance: CoreEditStoreInstance {
                 sourceTimestampMs: sourceTimestampMs
             )
         )
+    }
+
+    private func parseResolveResult(from data: Data, fallbackPhotoKey: String) throws -> CoreEditResolveResult {
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreBackendError(
+                status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue),
+                reason: "corrupt",
+                message: "Invalid edit resolve JSON"
+            )
+        }
+        let resolutionRaw = obj["resolution"] as? String ?? "none"
+        let resolution = CoreEditResolutionKind(rawValue: resolutionRaw) ?? .none
+        let found = obj["found"] as? Bool ?? false
+        let matchedFromKey = obj["matched_from_key"] as? String ?? ""
+        let copiedSnapshotCount = (obj["copied_snapshot_count"] as? NSNumber)?.intValue ?? 0
+        let currentFingerprint = obj["current_fingerprint"] as? String ?? ""
+        let record: CoreEditStoreEntry?
+        if let recObj = obj["record"] as? [String: Any] {
+            record = try parseEditEntry(from: recObj, fallbackPhotoKey: fallbackPhotoKey)
+        } else {
+            record = nil
+        }
+        let previousRecord: CoreEditStoreEntry?
+        if let prevObj = obj["previous_record"] as? [String: Any] {
+            previousRecord = try parseEditEntry(from: prevObj, fallbackPhotoKey: fallbackPhotoKey)
+        } else {
+            previousRecord = nil
+        }
+        return CoreEditResolveResult(
+            resolution: resolution,
+            found: found,
+            matchedFromKey: matchedFromKey,
+            copiedSnapshotCount: copiedSnapshotCount,
+            record: record,
+            previousRecord: previousRecord,
+            currentFingerprint: currentFingerprint
+        )
+    }
+
+    func getEdit(photoKey: String, includeTombstone: Bool) throws -> CoreEditStoreEntry? {
+        lock.lock(); defer { lock.unlock() }
+        var found: Int32 = 0
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = photoKey.withCString { keyPtr in
+            sony2fuji_edits_get(store, keyPtr, includeTombstone ? 1 : 0, &found, &blob)
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        guard found != 0 else { return nil }
+        let data = takeBlobData(&blob)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreBackendError(status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue), reason: "corrupt", message: "Invalid edit entry JSON")
+        }
+        return try parseEditEntry(from: obj, fallbackPhotoKey: photoKey)
     }
 
     func upsertEdit(photoKey: String, recordJSON: String) throws {
@@ -343,6 +402,118 @@ private final class NativeEditStoreInstance: CoreEditStoreInstance {
             recoveredFromBackup: obj["recovered_from_backup"] as? Bool ?? false,
             backupDate: obj["backup_date"] as? String ?? "",
             quarantinedFile: obj["quarantined_file"] as? String ?? ""
+        )
+    }
+
+    func resolveEdit(
+        photoKey: String,
+        currentIdentityJSON: String?,
+        allowCloudDownload: Bool
+    ) throws -> CoreEditResolveResult? {
+        // 核心内部自带互斥与锁外读盘，此处不拿 self.lock，避免慢盘读图阻塞正常保存。
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = photoKey.withCString { keyPtr in
+            withOptionalCString(currentIdentityJSON) { idPtr in
+                sony2fuji_edits_resolve(store, keyPtr, idPtr, allowCloudDownload ? 1 : 0, &blob)
+            }
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        let data = takeBlobData(&blob)
+        return try parseResolveResult(from: data, fallbackPhotoKey: photoKey)
+    }
+
+    func resolveEditDecision(
+        photoKey: String,
+        currentIdentityJSON: String?,
+        currentFingerprint: String?,
+        adoptPrevious: Bool
+    ) throws -> CoreEditResolveResult? {
+        // 核心内部自带锁，不拿 self.lock。
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = photoKey.withCString { keyPtr in
+            withOptionalCString(currentIdentityJSON) { idPtr in
+                withOptionalCString(currentFingerprint) { fpPtr in
+                    sony2fuji_edits_resolve_decision(store, keyPtr, idPtr, fpPtr, adoptPrevious ? 1 : 0, &blob)
+                }
+            }
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        let data = takeBlobData(&blob)
+        return try parseResolveResult(from: data, fallbackPhotoKey: photoKey)
+    }
+
+    func listEditIndex() throws -> CoreEditIndexList? {
+        // 核心内部自带锁，不拿 self.lock。
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status = sony2fuji_edits_list_index(store, &blob)
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        let data = takeBlobData(&blob)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreBackendError(
+                status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue),
+                reason: "corrupt",
+                message: "Invalid edit index JSON"
+            )
+        }
+        let rawEntries = obj["entries"] as? [[String: Any]] ?? []
+        let entries = rawEntries.map { item in
+            CoreEditIndexEntry(
+                photoKey: item["photo_key"] as? String ?? "",
+                lookupKey: item["lookup_key"] as? String ?? "",
+                fileSize: (item["file_size"] as? NSNumber)?.uint64Value ?? 0,
+                mtimeNs: (item["mtime_ns"] as? NSNumber)?.int64Value ?? 0,
+                hasEdit: item["has_edit"] as? Bool ?? false,
+                hasSnapshots: item["has_snapshots"] as? Bool ?? false
+            )
+        }
+        let rawSizes = obj["candidate_sizes"] as? [NSNumber] ?? []
+        let candidateSizes = rawSizes.map(\.uint64Value)
+        return CoreEditIndexList(entries: entries, candidateSizes: candidateSizes)
+    }
+
+    func backfillStep(
+        maxItems: UInt32,
+        shouldCancel: (() -> Bool)?
+    ) throws -> CoreEditBackfillStepResult? {
+        // 后台补算在核心锁外读照片，此处不拿 self.lock，避免阻塞前台保存。
+        var blob = sony2fuji_blob()
+        defer { sony2fuji_release_blob(&blob) }
+        let status: sony2fuji_status
+        if let shouldCancel {
+            let box = NativeBackfillCancelBox(shouldCancel)
+            status = withExtendedLifetime(box) {
+                let rawCtx = Unmanaged.passUnretained(box).toOpaque()
+                return sony2fuji_edits_backfill_step(store, maxItems, nativeBackfillCancelTrampoline, rawCtx, &blob)
+            }
+        } else {
+            status = sony2fuji_edits_backfill_step(store, maxItems, nil, nil, &blob)
+        }
+        if status == SONY2FUJI_STATUS_CANCELLED {
+            throw CoreBackendError(
+                status: Int32(status.rawValue),
+                reason: "cancelled",
+                message: String(cString: sony2fuji_status_message(status))
+            )
+        }
+        guard status == SONY2FUJI_STATUS_OK else { throw storeError(status: status, store: store) }
+        let data = takeBlobData(&blob)
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw CoreBackendError(
+                status: Int32(SONY2FUJI_STATUS_IO_ERROR.rawValue),
+                reason: "corrupt",
+                message: "Invalid backfill step JSON"
+            )
+        }
+        return CoreEditBackfillStepResult(
+            processed: (obj["processed"] as? NSNumber)?.intValue ?? 0,
+            updated: (obj["updated"] as? NSNumber)?.intValue ?? 0,
+            skippedMissing: (obj["skipped_missing"] as? NSNumber)?.intValue ?? 0,
+            skippedCloudOnly: (obj["skipped_cloud_only"] as? NSNumber)?.intValue ?? 0,
+            remainingEstimate: (obj["remaining_estimate"] as? NSNumber)?.intValue ?? 0,
+            doneForSession: obj["done_for_session"] as? Bool ?? true
         )
     }
 }

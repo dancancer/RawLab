@@ -101,6 +101,7 @@
 "HDR 模式暂不支持局部蒙版或污点修复。" = "Local masks and spot heal are unavailable in HDR mode.";
 "HDR 模式暂不支持此工具。" = "This tool is not available in HDR mode yet.";
 "HDR 模式暂不支持污点修复。" = "Spot heal is unavailable in HDR mode.";
+"HDR 模式暂不支持自动调整。" = "Auto-adjust is not yet supported in HDR mode.";
 "HDR 照片用 HDR JPEG，其余用 JPEG" = "HDR JPEG for HDR photos, JPEG for the rest";
 "HDR 照片需要 macOS 15 或 iOS 18 及以上版本。" = "HDR photos require macOS 15 or iOS 18 or later.";
 "HDR 相机配置" = "HDR camera profile";
@@ -179,6 +180,7 @@
 "不支持此照片、外观或处理方式。请检查文件兼容性和处理设置。" = "This photo, look, or processing mode is not supported. Check file compatibility and processing settings.";
 "不是支持的 RAW 文件" = "Not a supported RAW file";
 "不是支持的图像文件" = "Unsupported image file";
+"不沿用" = "Don't Keep";
 "不能覆盖原始文件。" = "The original file cannot be overwritten.";
 "不适用" = "Not applicable";
 "不透明度" = "Opacity";
@@ -245,6 +247,7 @@
 "仿制" = "Clone";
 "传感器基准" = "Sensor reference";
 "传统曲线" = "Legacy Curve";
+"伪红外模式暂不支持自动调整。" = "Auto-adjust is not supported in legacy X3F mode.";
 "伪红外（旧版）" = "False infrared (legacy)";
 "估算中…" = "Estimating…";
 "估算文件大小" = "Estimated file size";
@@ -336,6 +339,7 @@
 "关闭观察层" = "Overlay Off";
 "关闭镜头选择" = "Close Lens Selection";
 "其他" = "Other";
+"其余照片也这样处理" = "Apply to remaining photos";
 "兼容导入" = "Compatibility import";
 "兼容导入 · 未验证" = "Compatible · Unverified";
 "内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。" = "Not enough memory for this HDR operation (needs %@, %@ available). Try exporting as SDR or using a smaller size.";
@@ -910,6 +914,7 @@
 "无法生成预览，请检查照片、LUT 和颜色配置。" = "Unable to generate preview. Check the photo, LUT, and color settings.";
 "无法确认更新或恢复状态，请保留全部文件并联系支持。" = "The update or recovery status is uncertain. Keep all files and contact support.";
 "无法自动调整曝光：%@" = "Unable to auto-adjust exposure: %@";
+"无法自动调整：%@" = "Unable to auto-adjust: %@";
 "无法解码普通图片：%@" = "Unable to decode the image: %@";
 "无法计算直方图" = "Unable to calculate histogram";
 "无法识别原始照片，调整尚未保存。" = "Unable to Identify the Original Photo; Adjustments Were Not Saved.";
@@ -1005,6 +1010,7 @@
 "最终导出：%@ 张" = "Final export · Photos: %@";
 "最近使用" = "Recent";
 "最近由 Agent 调整" = "Recent Agent Edit";
+"有 %@ 张照片的内容变了" = "%@ Photos Have Changed Contents";
 "有可用更新" = "Update available";
 "有多个匹配镜头，请手动选择" = "Multiple Lens Matches; Choose Manually";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "The model archive was not found on the server (HTTP 404). Try again later or update the app.";
@@ -1122,6 +1128,7 @@
 "正在等待编辑和任务处理完成" = "Waiting for editing and task processing to finish";
 "正在等待预览、导出或批量任务结束" = "Waiting for the preview, export, or batch task to finish";
 "正在编辑另一目录的照片" = "Editing a photo in another folder";
+"正在自动调整…" = "Auto-adjusting…";
 "正在记录详细诊断日志（30 分钟或下次重启后自动关闭）。请复现问题后导出或上传。" = "Recording detailed diagnostic logs (turns off automatically after 30 minutes or the next restart). Reproduce the issue, then save or upload.";
 "正在识别主体…" = "Finding subject…";
 "正在识别物体…" = "Finding object…";
@@ -1185,6 +1192,8 @@
 "没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "The edit library was missing and restored from the %@ backup. Adjustments made after that may be lost.";
 "没有被忽略或不支持的项。" = "No skipped or unsupported items.";
 "油润复古 · 城市胶片" = "Rich vintage · urban film";
+"沿用" = "Keep";
+"沿用之前的调整？" = "Keep Previous Adjustments?";
 "洋红" = "Magenta";
 "洋红 (M)" = "Magenta (M)";
 "洋红色" = "Magentas";
@@ -1265,6 +1274,7 @@
 "画笔" = "Brush";
 "画笔大小" = "Brush Size";
 "画笔模式" = "Brush Mode";
+"画面几乎全黑或暂不支持自动调整。" = "The image is nearly black or not supported for auto-adjust.";
 "画面差异较大，已保留旧版本。" = "The appearance differs too much. The previous version is retained.";
 "画面比例" = "Image Aspect Ratio";
 "画面锐度估算" = "Image sharpness estimate";
@@ -1420,7 +1430,8 @@
 "自动蒙版（边缘感知）" = "Auto Mask (Edge-Aware)";
 "自动裁切" = "Automatic crop";
 "自动裁边" = "Auto Crop";
-"自动调整曝光" = "Auto-adjust exposure";
+"自动调整" = "Auto Adjust";
+"自动调整仅支持处理版本 v3 及以上。" = "Auto Adjust requires Processing v3 or later.";
 "自动（按目标照片）" = "Automatic (per target photo)";
 "自定义" = "Custom";
 "自定义技能文件" = "Custom Skill File";
@@ -1587,6 +1598,7 @@
 "返回调整后" = "Return to after";
 "返回选片集合" = "Return to photo collection";
 "还是不对？可以重新画框，或者退回到开头，直接点物体。" = "Still not right? Draw a new box, or step back to the start and click the object.";
+"这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。" = "The photo at this location has different contents: it may have been modified by another app, or replaced with another photo.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
 "这台 Mac 不支持选择主体。" = "Select Subject is not supported on this Mac.";
 "这次的边缘没有修细，可以用画笔修整。" = "The edges weren’t refined this time. You can touch them up with the brush.";

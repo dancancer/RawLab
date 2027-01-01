@@ -197,6 +197,7 @@ std::shared_ptr<const LensCorrectionTransform> Pipeline::lensTransformForFocusPo
         LensCorrectionOptions lensOpts;
         std::string effectivePath;
         std::shared_ptr<const LensCorrectionDatabase> db;
+        std::shared_ptr<PipelineRawCache> rawCache;
         bool dbTried = false;
         uint64_t dbRev = 0;
         {
@@ -213,6 +214,8 @@ std::shared_ptr<const LensCorrectionTransform> Pipeline::lensTransformForFocusPo
             db = state_->lensDatabase;
             dbTried = state_->lensDatabaseTried;
             dbRev = state_->lensDatabaseRevision;
+            // 在 stateMutex_ 内取一份 rawCache_ 指针，避免与隔离解码换指针并发竞争。
+            rawCache = rawCache_;
         }
 
         std::string fileKey;
@@ -223,25 +226,25 @@ std::shared_ptr<const LensCorrectionTransform> Pipeline::lensTransformForFocusPo
 
         bool haveMeta = false;
         LensMetadata meta{};
-        if (rawCache_) {
+        if (rawCache) {
             std::lock_guard<std::mutex> lock(stateMutex_);
-            const std::string& lookupKey = hasKey ? fileKey : rawCache_->focusLensKeyFile;
+            const std::string& lookupKey = hasKey ? fileKey : rawCache->focusLensKeyFile;
             if (!lookupKey.empty() &&
-                rawCache_->focusLensTransform &&
-                rawCache_->focusLensKeyFile == lookupKey &&
-                rawCache_->focusLensActiveW == activeW &&
-                rawCache_->focusLensActiveH == activeH &&
-                rawCache_->focusLensDbRevision == dbRev &&
-                rawCache_->focusLensOptions == lensOpts) {
-                return rawCache_->focusLensTransform;
+                rawCache->focusLensTransform &&
+                rawCache->focusLensKeyFile == lookupKey &&
+                rawCache->focusLensActiveW == activeW &&
+                rawCache->focusLensActiveH == activeH &&
+                rawCache->focusLensDbRevision == dbRev &&
+                rawCache->focusLensOptions == lensOpts) {
+                return rawCache->focusLensTransform;
             }
-            if (hasKey && rawCache_->lensMetadataKey == fileKey) {
-                meta = rawCache_->cachedLensMetadata;
+            if (hasKey && rawCache->lensMetadataKey == fileKey) {
+                meta = rawCache->cachedLensMetadata;
                 haveMeta = true;
-            } else if (!hasKey && effectivePath.empty() && !rawCache_->lensMetadataKey.empty()) {
-                fileKey = rawCache_->lensMetadataKey;
+            } else if (!hasKey && effectivePath.empty() && !rawCache->lensMetadataKey.empty()) {
+                fileKey = rawCache->lensMetadataKey;
                 hasKey = true;
-                meta = rawCache_->cachedLensMetadata;
+                meta = rawCache->cachedLensMetadata;
                 haveMeta = true;
             }
         }
@@ -268,17 +271,17 @@ std::shared_ptr<const LensCorrectionTransform> Pipeline::lensTransformForFocusPo
         auto transform = std::make_shared<LensCorrectionTransform>(
             db, meta, lensOpts, static_cast<int>(activeW), static_cast<int>(activeH), 3);
 
-        if (rawCache_ && hasKey) {
+        if (rawCache && hasKey) {
             std::lock_guard<std::mutex> lock(stateMutex_);
-            rawCache_->lensMetadataKey = fileKey;
-            rawCache_->cachedLensMetadata = meta;
+            rawCache->lensMetadataKey = fileKey;
+            rawCache->cachedLensMetadata = meta;
             if (state_->lensDatabaseRevision == dbRev) {
-                rawCache_->focusLensKeyFile = std::move(fileKey);
-                rawCache_->focusLensActiveW = activeW;
-                rawCache_->focusLensActiveH = activeH;
-                rawCache_->focusLensDbRevision = dbRev;
-                rawCache_->focusLensOptions = std::move(lensOpts);
-                rawCache_->focusLensTransform = transform;
+                rawCache->focusLensKeyFile = std::move(fileKey);
+                rawCache->focusLensActiveW = activeW;
+                rawCache->focusLensActiveH = activeH;
+                rawCache->focusLensDbRevision = dbRev;
+                rawCache->focusLensOptions = std::move(lensOpts);
+                rawCache->focusLensTransform = transform;
             }
         }
         return transform;

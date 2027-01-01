@@ -2872,8 +2872,8 @@ void LocalMasksSpotHealTests::testADragStaysOnItsPhoto() {
 void LocalMasksSpotHealTests::testASliderDragStaysOnItsPhoto() {
     CanvasWindow w;
     QVERIFY(w.window && w.ready);
-    const QString next = createSyntheticTestPng(w.tmp.filePath(QStringLiteral("photo2.png")));
-    const QString last = createSyntheticTestPng(w.tmp.filePath(QStringLiteral("photo3.png")));
+    const QString next = createSyntheticTestPng(w.tmp.filePath(QStringLiteral("photo2.png")), 324, 200);
+    const QString last = createSyntheticTestPng(w.tmp.filePath(QStringLiteral("photo3.png")), 328, 200);
     QVERIFY(w.open(next));
     w.ctrl->setExposureEv(-1.0, false);
     QVERIFY(w.open(w.photo));

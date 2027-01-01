@@ -1,12 +1,15 @@
 #include "WorkflowController.h"
 #include "../DevelopController.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QMetaObject>
 #include <QPointer>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 
 namespace rawlab {
 namespace {
@@ -146,21 +149,78 @@ bool WorkflowController::startBatchExport(
     (void)owner_->flushPendingSave();
     QDir().mkpath(cleanDir);
 
-    const QString prefix = sanitizePrefix(filenamePrefix);
-    const auto policy = static_cast<BatchExportConflictPolicy>(std::clamp(conflictPolicy, 0, 2));
-    const ExportOptions::Format fmt = (format == static_cast<int>(ExportOptions::Format::Tiff16))
+    PendingBatchExportRequest req{};
+    req.cleanDir = cleanDir;
+    req.targets = targets;
+    req.prefix = sanitizePrefix(filenamePrefix);
+    req.policy = static_cast<BatchExportConflictPolicy>(std::clamp(conflictPolicy, 0, 2));
+    req.fmt = (format == static_cast<int>(ExportOptions::Format::Tiff16))
         ? ExportOptions::Format::Tiff16 : ExportOptions::Format::Jpeg;
-    const QString ext = (fmt == ExportOptions::Format::Tiff16) ? QStringLiteral("tif") : QStringLiteral("jpg");
+    req.colorSpace = colorSpace;
+    req.jpegQuality = jpegQuality;
+    req.tiffCompression = tiffCompression;
+    req.longEdge = longEdge;
+    req.outputSharpening = outputSharpening;
+    req.includeLocation = includeLocation;
+    req.includeSerials = includeSerials;
+
+    batchExportRunning_ = true;
+    batchExportTotal_ = targets.size();
+    batchExportCompleted_ = 0;
+    batchExportSucceeded_ = 0;
+    batchExportFailed_ = 0;
+    batchExportSkipped_ = 0;
+    batchExportItems_.clear();
+    batchExportStatusMessage_ = QStringLiteral("%1 0 / %2")
+        .arg(owner_->trKey(QStringLiteral("正在批量导出")))
+        .arg(batchExportTotal_);
+    if (owner_->photoIdentity_) {
+        owner_->photoIdentity_->setBatchExportPaused(true);
+    }
+    emit batchExportChanged();
+
+    const QString activeCanon = owner_->hasPhoto() ? WorkspaceFolderModel::canonicalizePath(owner_->currentPath_) : QString();
+    QStringList precheckTargets;
+    for (const QString& p : targets) {
+        if (activeCanon.isEmpty() || WorkspaceFolderModel::canonicalizePath(p) != activeCanon) {
+            precheckTargets.push_back(p);
+        }
+    }
+
+    if (owner_->photoIdentity_ && !precheckTargets.isEmpty()) {
+        QPointer<WorkflowController> self(this);
+        owner_->photoIdentity_->runBatchPrecheck(
+            precheckTargets,
+            [self, req] {
+                if (self && self->batchExportRunning_) {
+                    self->launchBatchExportAfterPrecheck(req);
+                }
+            },
+            [self] {
+                if (self && self->batchExportRunning_) {
+                    self->cancelBatchExportAfterPrecheck();
+                }
+            }
+        );
+        return true;
+    }
+
+    launchBatchExportAfterPrecheck(req);
+    return batchExportRunning_;
+}
+
+void WorkflowController::launchBatchExportAfterPrecheck(const PendingBatchExportRequest& req) {
+    const QString ext = (req.fmt == ExportOptions::Format::Tiff16) ? QStringLiteral("tif") : QStringLiteral("jpg");
     const QString activeCanon = owner_->hasPhoto() ? WorkspaceFolderModel::canonicalizePath(owner_->currentPath_) : QString();
 
     std::vector<BatchExportItemSpec> specs;
-    specs.reserve(static_cast<size_t>(targets.size()));
+    specs.reserve(static_cast<size_t>(req.targets.size()));
     batchExportItems_.clear();
-    batchExportItems_.reserve(targets.size());
-    const QStringList resolvedOutputs = resolveBatchOutputPaths(targets, cleanDir, prefix, ext);
+    batchExportItems_.reserve(req.targets.size());
+    const QStringList resolvedOutputs = resolveBatchOutputPaths(req.targets, req.cleanDir, req.prefix, ext);
 
-    for (int i = 0; i < targets.size(); ++i) {
-        const QString& path = targets.at(i);
+    for (int i = 0; i < req.targets.size(); ++i) {
+        const QString& path = req.targets.at(i);
         const QFileInfo fi(path);
         const QString& outPath = resolvedOutputs.at(i);
 
@@ -175,7 +235,7 @@ bool WorkflowController::startBatchExport(
             st.params.aiDenoiseEnabled = st.params.aiDenoiseEnabled || owner_->ai_->requested();
         } else {
             detectBatchPhotoKind(path, isRaster, isX3f);
-            const bool loaded = owner_->editStore_.loadPhotoEdit(path, owner_->catalog_, st, nullptr, true);
+            const bool loaded = owner_->editStore_.loadPhotoEdit(path, owner_->catalog_, st, nullptr, true, true);
             if (!loaded) {
                 st.params.rasterInput = isRaster;
                 st.params.x3fInput = isX3f;
@@ -190,17 +250,17 @@ bool WorkflowController::startBatchExport(
         }
 
         ExportOptions opts{};
-        opts.format = fmt;
-        opts.colorSpace = static_cast<uint32_t>(std::clamp(colorSpace, 0, 3));
-        opts.jpegQuality = static_cast<uint32_t>(std::clamp(jpegQuality, 1, 100));
-        opts.tiffCompression = (tiffCompression == static_cast<int>(SONY2FUJI_TIFF_COMPRESSION_LZW))
+        opts.format = req.fmt;
+        opts.colorSpace = static_cast<uint32_t>(std::clamp(req.colorSpace, 0, 3));
+        opts.jpegQuality = static_cast<uint32_t>(std::clamp(req.jpegQuality, 1, 100));
+        opts.tiffCompression = (req.tiffCompression == static_cast<int>(SONY2FUJI_TIFF_COMPRESSION_LZW))
             ? static_cast<uint32_t>(SONY2FUJI_TIFF_COMPRESSION_LZW)
             : static_cast<uint32_t>(SONY2FUJI_TIFF_COMPRESSION_DEFLATE);
-        opts.longEdge = static_cast<uint32_t>(std::clamp(longEdge, 0, 65500));
-        opts.outputSharpening = static_cast<uint32_t>(std::clamp(outputSharpening, 0, 3));
+        opts.longEdge = static_cast<uint32_t>(std::clamp(req.longEdge, 0, 65500));
+        opts.outputSharpening = static_cast<uint32_t>(std::clamp(req.outputSharpening, 0, 3));
         opts.metadataPrivacyFlags = SONY2FUJI_METADATA_PRIVACY_NONE;
-        if (includeLocation) opts.metadataPrivacyFlags |= SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION;
-        if (includeSerials) opts.metadataPrivacyFlags |= SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS;
+        if (req.includeLocation) opts.metadataPrivacyFlags |= SONY2FUJI_METADATA_PRIVACY_INCLUDE_LOCATION;
+        if (req.includeSerials) opts.metadataPrivacyFlags |= SONY2FUJI_METADATA_PRIVACY_INCLUDE_SERIAL_NUMBERS;
         opts.outputPath = outPath;
 
         BatchExportItemSpec spec{};
@@ -210,12 +270,12 @@ bool WorkflowController::startBatchExport(
         spec.editStateJson = buildSessionEditStateJson(st, owner_->catalog_, isRaster, path, &opts);
         spec.isRaster = isRaster;
         spec.usesAi = st.params.aiDenoiseEnabled && !isRaster;
-        spec.outputFormat = (fmt == ExportOptions::Format::Tiff16) ? SONY2FUJI_OUTPUT_TIFF : SONY2FUJI_OUTPUT_JPEG;
+        spec.outputFormat = (req.fmt == ExportOptions::Format::Tiff16) ? SONY2FUJI_OUTPUT_TIFF : SONY2FUJI_OUTPUT_JPEG;
         spec.jpegQuality = opts.jpegQuality;
         spec.longEdge = opts.longEdge;
         spec.metadataPrivacyFlags = opts.metadataPrivacyFlags;
         spec.gpuMode = static_cast<sony2fuji_gpu_mode>(owner_->gpuMode_);
-        spec.conflictPolicy = policy;
+        spec.conflictPolicy = req.policy;
         specs.push_back(std::move(spec));
 
         batchExportItems_.push_back(QVariantMap{
@@ -228,15 +288,7 @@ bool WorkflowController::startBatchExport(
         });
     }
 
-    batchExportRunning_ = true;
     batchExportTotal_ = static_cast<int>(specs.size());
-    batchExportCompleted_ = 0;
-    batchExportSucceeded_ = 0;
-    batchExportFailed_ = 0;
-    batchExportSkipped_ = 0;
-    batchExportStatusMessage_ = QStringLiteral("%1 0 / %2")
-        .arg(owner_->trKey(QStringLiteral("正在批量导出")))
-        .arg(batchExportTotal_);
     emit batchExportChanged();
 
     QPointer<WorkflowController> self(this);
@@ -258,20 +310,40 @@ bool WorkflowController::startBatchExport(
     );
     if (!started) {
         batchExportRunning_ = false;
+        if (owner_->photoIdentity_) {
+            owner_->photoIdentity_->setBatchExportPaused(false);
+        }
         emit batchExportChanged();
     }
-    return started;
+}
+
+void WorkflowController::cancelBatchExportAfterPrecheck() {
+    handleBatchFinished(true, 0, 0, 0);
 }
 
 void WorkflowController::cancelBatchExport() {
     if (!batchExportRunning_) return;
+    if (owner_->photoIdentity_ && owner_->photoIdentity_->hasPendingBatchWork()) {
+        owner_->photoIdentity_->cancelBatchPrecheck();
+        handleBatchFinished(true, 0, 0, 0);
+        return;
+    }
     batchRunner_.cancel();
     batchExportStatusMessage_ = owner_->trKey(QStringLiteral("正在取消批量导出…"));
     emit batchExportChanged();
 }
 
 bool WorkflowController::waitForBatchExportFinished(int timeoutMs) {
-    return batchRunner_.waitForFinished(timeoutMs);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(1, timeoutMs));
+    while (batchExportRunning_ || batchRunner_.isRunning() ||
+           (owner_ != nullptr && owner_->photoIdentity_ && owner_->photoIdentity_->hasPendingBatchWork())) {
+        QCoreApplication::processEvents();
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return batchRunner_.waitForFinished(std::max(1, timeoutMs));
 }
 
 void WorkflowController::handleBatchItemUpdate(const BatchExportItemUpdate& upd) {
@@ -310,6 +382,9 @@ void WorkflowController::handleBatchItemUpdate(const BatchExportItemUpdate& upd)
 
 void WorkflowController::handleBatchFinished(bool cancelled, int succeeded, int failed, int skipped) {
     batchExportRunning_ = false;
+    if (owner_ != nullptr && owner_->photoIdentity_) {
+        owner_->photoIdentity_->setBatchExportPaused(false);
+    }
     batchExportSucceeded_ = succeeded;
     batchExportFailed_ = failed;
     batchExportSkipped_ = skipped;

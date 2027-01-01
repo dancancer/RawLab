@@ -387,7 +387,7 @@ public extension EditTransferSession where Identity == OriginalFileIdentity, Rec
             storeHasPendingCommits: { store.hasPendingCommits }, storeFlushPendingCommits: { store.flushPendingCommits() },
             prepareSync: { if Thread.isMainThread { _ = store.flushPendingCommits() } else { store.waitForPendingIO() } },
             readPreparedTarget: { target, _ in
-                let original = try store.readState(for: target.url)
+                let original = try store.readState(for: target.url, allowCloudDownload: true)
                 if let expectedIdentity = target.targetIdentity, expectedIdentity != original.identity { throw AdjustmentCommitError.photoChanged }
                 let stored = try original.state ?? target.resolveDefaultState?() ?? target.defaultState
                 return (original, try target.resolveMetadata?(stored) ?? stored, target.context)

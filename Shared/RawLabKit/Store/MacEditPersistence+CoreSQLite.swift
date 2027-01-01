@@ -9,7 +9,7 @@ extension MacEditPersistence {
         try customWriteHook(Data(), probeURL)
     }
 
-    func recordCoreWriteFingerprint(_ sqlStore: CoreEditStoreInstance) {
+    func recordCoreWriteFingerprint(_ sqlStore: CoreEditStoreInstance, triggerDailyBackup: Bool = true) {
         let seq = try? sqlStore.notifySequence()
         let notifyURL = directory.appendingPathComponent(".edits.notify")
         let resolvedNotify = notifyURL.resolvingSymlinksInPath().standardizedFileURL.path
@@ -17,13 +17,20 @@ extension MacEditPersistence {
         let editsFP = FileStatFingerprint(resolvedPath: directory.appendingPathComponent("edits.json").resolvingSymlinksInPath().standardizedFileURL.path)
         writeFingerprintLock.lock()
         let prevSeq = _lastCoreWriteNotifySequence
-        _lastCoreWriteNotifySequence = seq
+        if let prevSeq, let seq {
+            _lastCoreWriteNotifySequence = max(prevSeq, seq)
+        } else {
+            _lastCoreWriteNotifySequence = seq
+        }
         _lastCoreWriteFingerprint = notifyFP ?? editsFP
         writeFingerprintLock.unlock()
-        if let prevSeq, let seq, seq > prevSeq + 1 {
-            notifyPossibleRecovery()
+        if triggerDailyBackup {
+            if let prevSeq, let seq, seq > prevSeq + 1 {
+                notifyPossibleRecovery()
+            }
+            notifySuccessfulSaveForDailyBackup(sqlStore)
+            notifySuccessfulWriteForPhotoIdentityBackfill()
         }
-        notifySuccessfulSaveForDailyBackup(sqlStore)
     }
 
     func rawCoreSnapshot(identity: OriginalFileIdentity, sqlStore: CoreEditStoreInstance) throws -> MacPhotoEditRecord {
@@ -32,13 +39,13 @@ extension MacEditPersistence {
         }
         if entry.isUnusable {
             let record = try Self.parseRecord(Data(entry.rawUnusableBlob.utf8))
-            return MacPhotoEditRecord(identity: identity, state: record.identity == identity ? record.state : nil)
+            return MacPhotoEditRecord(identity: identity, state: record.identity.matchesSameFile(as: identity) ? record.state : nil)
         }
         let idObj = try JSONSerialization.jsonObject(with: entry.identityJSON)
         let stateObj = try JSONSerialization.jsonObject(with: entry.stateJSON)
         let combined = try JSONSerialization.data(withJSONObject: ["identity": idObj, "state": stateObj], options: [])
         let record = try Self.parseRecord(combined)
-        return MacPhotoEditRecord(identity: identity, state: record.identity == identity ? record.state : nil)
+        return MacPhotoEditRecord(identity: identity, state: record.identity.matchesSameFile(as: identity) ? record.state : nil)
     }
 
     func coreSnapshot(identity: OriginalFileIdentity, sqlStore: CoreEditStoreInstance) throws -> MacPhotoEditRecord {

@@ -23,6 +23,7 @@ struct AdjustmentTransferView: View {
     @State private var preparing = false
     @State private var message: String?
     @State private var operationGeneration = UUID()
+    @State private var contentCheckCancelFlag: BatchContentCheckCancelFlag?
     @StateObject private var preflight = AdjustmentTransferPreflight()
     @State private var historyID: UUID?
     @State private var historyUndo = true
@@ -349,6 +350,8 @@ struct AdjustmentTransferView: View {
         }
     }
     private func invalidatePreparation() {
+        contentCheckCancelFlag?.cancel()
+        contentCheckCancelFlag = nil
         preflight.cancel()
         operationGeneration = UUID(); preparing = false
         prepared = nil; pasteResults = []; historyResults = []; message = nil; historyID = nil; historyPhoto = nil
@@ -360,23 +363,39 @@ struct AdjustmentTransferView: View {
         let session: AdjustmentTransferSession
         do { session = try model.requireAdjustmentSession() }
         catch { message = model.adjustmentErrorMessage(error); return }
+        let excludedID = kind == .synchronize ? model.adjustmentSheetExcludedIdentity : nil
         let prepareTargets = model.adjustmentTransferTargetPreparation(targets, payload: payload, excludingSource: excludedSource,
-            excludingIdentity: kind == .synchronize ? model.adjustmentSheetExcludedIdentity : nil, collection: kind == .synchronize)
+            excludingIdentity: excludedID, collection: kind == .synchronize)
+        let scanURLs = targets.filter { url in
+            let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+            guard path != excludedSource else { return false }
+            if let excludedID, (try? MacBatchExportItem.resourceKey(url)) == excludedID { return false }
+            return true
+        }
         preparing = true
         let generation = UUID(), source = model.sourceRevision
         operationGeneration = generation
-        preflight.start({ shouldCancel in
-            try session.prepare(payload: payload, targets: prepareTargets(shouldCancel),
-                action: kind == .synchronize ? .synchronize : preset == nil ? .paste : .preset,
-                shouldCancel: shouldCancel)
-        }, completed: { result in
-            guard generation == operationGeneration, source == model.sourceRevision else { return }
-            preparing = false
-            switch result {
-            case .success(let value): prepared = value
-            case .failure(let error): message = model.adjustmentErrorMessage(error)
-            }
-        })
+        let cancelFlag = BatchContentCheckCancelFlag()
+        contentCheckCancelFlag = cancelFlag
+        model.resolveBatchContentChangedIfNeeded(
+            urls: scanURLs,
+            on: DispatchQueue.global(qos: .userInitiated),
+            isCancelled: { cancelFlag.isCancelled }
+        ) {
+            guard generation == operationGeneration, source == model.sourceRevision, !cancelFlag.isCancelled else { return }
+            preflight.start({ shouldCancel in
+                try session.prepare(payload: payload, targets: prepareTargets(shouldCancel),
+                    action: kind == .synchronize ? .synchronize : preset == nil ? .paste : .preset,
+                    shouldCancel: shouldCancel)
+            }, completed: { result in
+                guard generation == operationGeneration, source == model.sourceRevision else { return }
+                preparing = false
+                switch result {
+                case .success(let value): prepared = value
+                case .failure(let error): message = model.adjustmentErrorMessage(error)
+                }
+            })
+        }
     }
     private func sourceName(_ payload: AdjustmentTransferPayload) -> String {
         if let preset { return preset.name }

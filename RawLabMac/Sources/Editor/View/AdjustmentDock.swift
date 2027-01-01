@@ -839,8 +839,7 @@ struct AdjustmentDock: View {
                 }
             }
         ), showsTicks: showsTicks, specOverride: activeSpec, onEditingChanged: model.setInteracting,
-        onAuto: parameter == .exposure ? model.autoExposure : nil,
-        autoBusy: model.autoExposing, compact: true, titleOverride: title)
+        compact: true, titleOverride: title)
         .id("\(parameter.rawValue).\(resetVersion).\(model.settings.processing.version)")
         .disabled(model.result == nil)
     }

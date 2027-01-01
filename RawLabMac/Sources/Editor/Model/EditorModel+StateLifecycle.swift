@@ -284,6 +284,7 @@ extension EditorModel {
             canvasState.detailScale = 1
             sourceNativeSize = nil
             wbEyedropperEnabled = false; wbProbeSampling = false; wbProbeNotice = nil
+            cancelAutoAdjust()
             pointColorEyedropperEnabled = false; selectedPointColorSwatchIndex = 0
             resetLocalEditsForNewSource()
             closeQuickPresets()
@@ -401,9 +402,9 @@ extension EditorModel {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
         }
     }
-    var autoExposing: Bool {
-        get { statusStateSlice.autoExposing }
-        set { statusStateSlice.autoExposing = newValue }
+    var autoAdjusting: Bool {
+        get { statusStateSlice.autoAdjusting }
+        set { statusStateSlice.autoAdjusting = newValue }
     }
     var previewThumbnailAIRunning: Bool {
         get { statusStateSlice.previewThumbnailAIRunning }
@@ -617,7 +618,7 @@ extension EditorModel {
         }
     }
     private var canChangePhotoSettings: Bool {
-        file != nil && !busy && !importing && !exporting && !aiState.isRunning && !lookLibraryBusy &&
+        file != nil && !busy && !importing && !exporting && !autoAdjusting && !aiState.isRunning && !lookLibraryBusy &&
             !missingFilm && !missingMasterRecipe && geometryDraft == nil && !isAgentTakeoverLocked
     }
     var canApplySettings: Bool { canChangePhotoSettings && hasResult && !previewOutdated }

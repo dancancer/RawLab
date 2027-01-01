@@ -93,6 +93,12 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/EditHistoryLedger.cpp
     Bridge/EditStoreBridge.h
     Bridge/EditStoreBridge.cpp
+    Bridge/Store/SharedEditStore.h
+    Bridge/Store/SharedEditStore.cpp
+    Bridge/Store/EditStoreServices.h
+    Bridge/Store/EditStoreServices.cpp
+    Bridge/Store/PhotoIdentityController.h
+    Bridge/Store/PhotoIdentityController.cpp
     Bridge/Store/EditStoreBridge+RecordCodec.cpp
     Bridge/EditStoreBridge+CurveColor.cpp
     Bridge/EditStoreBridge+DetailEffects.cpp
@@ -330,6 +336,8 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workspace/ProcessingPopup.qml
         Qml/workspace/ExportDialog.qml
         Qml/workspace/ExternalReloadBanner.qml
+        Qml/workspace/PhotoContentChangedDialog.qml
+        Qml/workspace/StoreRecoveryBanner.qml
         Qml/workspace/InspectorDock.qml
         Qml/workspace/StatusBarRow.qml
         Qml/workspace/WelcomeView.qml
@@ -627,6 +635,17 @@ qt_add_executable(photo_marks_tests tests/photo_marks_tests.cpp)
 target_compile_options(photo_marks_tests PRIVATE -Wall -Wextra)
 target_link_libraries(photo_marks_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME photo_marks_tests COMMAND photo_marks_tests)
+
+foreach(test photo_identity_tests photo_identity_services_tests)
+    qt_add_executable(${test} tests/identity/${test}.cpp)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${test} PRIVATE
+        RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+        RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+    )
+    target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
 
 add_executable(display_v5_wb_scale_tests tests/color/display_v5_wb_scale_tests.cpp)
 target_compile_options(display_v5_wb_scale_tests PRIVATE -Wall -Wextra)

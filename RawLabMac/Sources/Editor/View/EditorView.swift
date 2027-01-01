@@ -345,6 +345,7 @@ struct EditorView: View {
         .background(MacGeometryWindowGuard(
             model: model,
             onWillClose: { [weak model = self.model] in
+                model?.cancelAutoAdjust()
                 model?.clearReferenceView(evictCache: true)
             },
             onWindowChange: { window in
@@ -414,6 +415,7 @@ struct EditorView: View {
             HStack(spacing: 9) {
                 Text(L10n.text("调整栏")).font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 6)
+                AutoAdjustButton(model: model)
                 Button {
                     showsSnapshots.toggle()
                 } label: {

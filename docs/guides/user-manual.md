@@ -36,7 +36,7 @@ RawLab edits your photos completely offline and never touches the original files
 ### Five Steps to Your First Export
 
 1. **Open a photo or folder**: Press `Cmd+O` on Mac (`Ctrl+O` on Windows) or drag a folder straight into the window. Previously edited photos keep their saved look unchanged.
-2. **Balance light and white balance**: Expand **Light** on the right. Press `Cmd/Ctrl+U` for Auto Exposure if the frame is too dark or bright, then pull **Highlights** down or lift **Shadows** up — slider values you are used to in Lightroom give a close result here. Press `W` and click a neutral gray area if the color feels too warm or cool.
+2. **Balance light and white balance**: Expand **Light** on the right. If the frame is too dark or bright, press `Cmd+U` (or click the magic wand at the top of the inspector) for **Auto Adjust** on Mac, or press `Ctrl+U` for **Auto Exposure** on Windows, then pull **Highlights** down or lift **Shadows** up — slider values you are used to in Lightroom give a close result here. Press `W` and click a neutral gray area if the color feels too warm or cool.
 3. **Choose a look or master recipe**: Open **Looks** and try one of the 24 film looks or 13 master recipes. Master recipes keep your own Exposure, Temperature, Tint, Highlights, and Shadows intact while layering their color style on top. Drag **Strength (0–200%)** to dial the look in.
 4. **Compare against the original**: Hold `\` at any time to see the unedited photo, or press `Shift+Y` to drag a before/after split line across the canvas.
 5. **Export your finished photo**: Press `Cmd/Ctrl+Shift+E`, choose JPEG, PNG, TIFF, or rendered DNG, and save. Press `Cmd/Ctrl+Z` anytime to undo a step, or `Cmd/Ctrl+Shift+R` to reset the photo.
@@ -300,7 +300,7 @@ In RawLab 0.20, the basic sliders have been rebuilt so your muscle memory from L
 
 ### Light Controls & Tone Curve
 
-1. **Exposure & tone**: Drag **Exposure** (`±5 EV` in SDR, `±4 EV` in HDR) or press `Cmd/Ctrl+U` for Auto Exposure. Pull **Highlights** down to hold sky and cloud detail, lift **Shadows** to open dark foregrounds, and set **Whites**, **Blacks**, and **Contrast**.
+1. **Exposure & tone**: Drag **Exposure** (`±5 EV` in SDR, `±4 EV` in HDR). For a quick starting point, press `Cmd+U` (or click the magic wand at the top of the inspector) for **Auto Adjust** on Mac (sets exposure, white balance, contrast, highlights, shadows, whites, blacks, and vibrance together; not yet available in HDR mode), or press `Ctrl+U` for **Auto Exposure** on Windows. Pull **Highlights** down to hold sky and cloud detail, lift **Shadows** to open dark foregrounds, and set **Whites**, **Blacks**, and **Contrast**.
 2. **Tone Curve**: Switch between **RGB**, individual **Red / Green / Blue** channels, **Luminosity** (adjusts brightness without shifting saturation), and **4-band Parametric** sliders. Drag black or white endpoints freely along either edge to create matte blacks or soft film highlights, or click the target button and drag directly up or down on the photo. Press `Cmd/Ctrl+Z` to step back, or double-click any slider to reset it.
 
 ![RawLab for Mac Light panel and Tone Curve interactive graph](../images/manual/mac-light-curve-en.jpg)
@@ -716,6 +716,8 @@ Your edits, named snapshots, and presets are saved locally on your device:
 
 **Daily Automatic Backups & Corruption Recovery**: RawLab creates up to one background daily backup of your edit and preset libraries inside each store's `Backups/` folder (`Edits/Backups/edits-YYYY-MM-DD.db` and `Presets/Backups/presets-YYYY-MM-DD.db`). Empty libraries and libraries unchanged since the previous backup are skipped, and the 10 most recent distinct backups are kept per library (older ones are pruned automatically). If `edits.db` is damaged or missing when opened, RawLab preserves the damaged file, if there is one, as `edits.db.corrupt-*` in the same folder, restores from the newest verified backup without modifying the original backup file, and shows a notice; if no usable backup is found, it creates a fresh empty library and notifies you.
 
+**Edits Follow Your Photos**: On desktop, your saved adjustments and named snapshots stay with the photo even if you rename it, move it to another folder, copy it, move it to a different drive, or restore it from a backup. A copied photo starts with the same adjustments, and edits made afterward remain independent for each copy. On Linux, star ratings, pick/reject flags, and color labels follow along as well. If the file contents at an existing path change (for example, after another app rewrites the file or you replace it with a different photo), RawLab asks once before opening, batch exporting, or batch synchronizing whether to keep the previous adjustments.
+
 > **Compatibility with RawLab 0.19.2 and earlier**: Upgrade all devices that share an edit or preset library together, and avoid opening 0.20 libraries in 0.19.x apps. Back up your library folder first if you may roll back. Listing `0.20` snapshots in `0.19.2` shows them as unusable in `0.19.2`, though they recover automatically back in `0.20` (unless a conflicting snapshot with the same name was created meanwhile). On Mac, iPhone, iPad, Android, and Windows, 0.19.2 rejects 0.20 edits and format 6 master recipes (on Windows 0.19.2, older-version edits switched to the new preview brightness baseline can still downgrade to scene brightness, and Android 0.19.2 cannot list presets if a 0.20 preset is present). On Linux `0.19.0`–`0.19.2`, opening 0.20 edits does not warn — it clamps the processing version to `4`, reverts preview brightness to legacy on save, and ignores format 6 recipe overlays. See the [0.20.0 Release Notes](../releases/v0.20/v0.20.0.md#compatibility-and-upgrading) for full details.
 
 ### Troubleshooting Matrix
@@ -780,7 +782,7 @@ Your edits, named snapshots, and presets are saved locally on your device:
 | Action | macOS | Windows |
 | --- | --- | --- |
 | Open photo / Quick export | `Cmd+O` / `Cmd+Shift+E` | `Ctrl+O` / `Ctrl+Shift+E` |
-| Auto Exposure | `Cmd+U` | `Ctrl+U` |
+| Auto Adjust (Mac) / Auto Exposure (Windows) | `Cmd+U` | `Ctrl+U` |
 | Undo / Redo | `Cmd+Z` / `Cmd+Shift+Z` (`Cmd+Y`) | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Copy / Paste / Reset Adjustments | `Cmd+Shift+C` / `V` / `R` | `Ctrl+Shift+C` / `V` / `R` |
 | Open Global Settings | `Cmd+,` | `Ctrl+,` |

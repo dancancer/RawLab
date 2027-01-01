@@ -193,6 +193,7 @@ public:
     );
     Q_INVOKABLE void cancelBatchExport();
     bool waitForBatchExportFinished(int timeoutMs = 30000);
+    bool waitForPendingBatchTransfer(int timeoutMs = 10000);
 
 signals:
     void presetsChanged();
@@ -209,6 +210,23 @@ private:
     const UserPresetEntry* findPresetById(const QString& id) const;
     bool applyTransferPayloadToActivePhoto(const QJsonObject& payload, const QString& historyLabel, QString* errorOut);
     int applyTransferPayloadToPaths(const QJsonObject& payload, const QStringList& targetPaths, const QString& historyLabel, QString* statusOut);
+    int runBatchTransferWithPrecheck(const QJsonObject& payload, const QStringList& targetPaths, const QString& historyLabel, bool isPreset);
+    struct PendingBatchExportRequest {
+        QString cleanDir;
+        QStringList targets;
+        QString prefix;
+        BatchExportConflictPolicy policy = BatchExportConflictPolicy::UniqueSuffix;
+        ExportOptions::Format fmt = ExportOptions::Format::Jpeg;
+        int colorSpace = 0;
+        int jpegQuality = 92;
+        int tiffCompression = 0;
+        int longEdge = 0;
+        int outputSharpening = 0;
+        bool includeLocation = false;
+        bool includeSerials = false;
+    };
+    void launchBatchExportAfterPrecheck(const PendingBatchExportRequest& req);
+    void cancelBatchExportAfterPrecheck();
     void reportTransferNotice(const QString& message, bool isError);
     QStringList resolveCullTargets(bool applyToSelection) const;
     PhotoCullMetadata firstTargetMarks(const QStringList& targets) const;
