@@ -148,6 +148,11 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
         if (cropToolActive_ || straightenInteracting_) lookPreviews_->onBusyWorkStarted();
         else lookPreviews_->onEditorIdle();
     });
+    connect(workflow_.get(), &WorkflowController::batchExportChanged, this, [this] {
+        if (lookPreviews_ && workflow_ && workflow_->batchExportRunning() && lookPreviews_->isRunning()) {
+            lookPreviews_->onBusyWorkStarted();
+        }
+    });
 
     worker_ = std::make_unique<DevelopWorker>(
         [this](std::shared_ptr<const RenderedFrame> frame) {

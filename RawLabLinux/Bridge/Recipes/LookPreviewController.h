@@ -53,7 +53,6 @@ public:
     Q_INVOKABLE void setVisibleBundledLookIds(const QStringList& ids);
     Q_INVOKABLE void clearForMemoryPressure();
     Q_INVOKABLE void invalidateBundledLook(const QString& lookId);
-    Q_INVOKABLE void invalidateMasterRecipe(const QString& recipeId);
 
     void setDataDir(const QString& dataDir);
     QString settingsPath() const;
@@ -76,15 +75,12 @@ public:
     bool isDebounceActive() const noexcept { return debounceTimer_.isActive(); }
     uint64_t renderDispatchCount() const noexcept { return renderDispatchCount_; }
     size_t cachedCount() const noexcept { return cache_.totalCount(); }
-    size_t cachedCount(LookPreviewDomain domain) const noexcept { return cache_.domainCount(domain); }
-    size_t maxCachedEntries() const noexcept { return cache_.maxEntries(); }
     void setMaxCachedEntries(size_t maxEntries);
     void setRefreshDebounceMs(int ms);
     void setNeighborPadding(int padding);
     QStringList pendingMasterRecipeIds() const;
     QStringList pendingBundledLookIds() const;
     void scheduleActivePreviews(bool immediate);
-    void pumpNext();
 
 signals:
     void stateChanged();
@@ -104,11 +100,15 @@ private:
     // 统一把“开关关闭”视为面板不可见的同类条件，避免在各处分散判断。
     bool isEffectivePanelVisible() const noexcept { return livePreviewsEnabled_ && panelVisible_ && windowActive_; }
     bool isDomainPanelActive(LookPreviewDomain domain) const noexcept;
+    bool hasPendingWork() const;
+    int retryDelayMs() const noexcept;
     bool canPump() const;
     void applyLivePreviewsEnabled(bool enabled, bool persist);
     void cancelInFlightWork();
     void syncDomainKeys(bool onlyActive);
+    void armRetryIfPending();
     void schedulePump(bool immediate);
+    void pumpNext();
 
     DevelopController* owner_ = nullptr;
     QString dataDir_;

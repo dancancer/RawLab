@@ -157,7 +157,6 @@ public:
     bool hasFailed(LookPreviewDomain domain, const QString& itemId) const;
 
     void clear();
-    void clearDomain(LookPreviewDomain domain);
     void cancelInFlight(std::optional<LookPreviewDomain> domain = std::nullopt);
 
     // 同步基线键：同一张照片仅改参数时保留旧图并标为待更新，换照片或清空时立即清掉该组旧图。
@@ -170,6 +169,8 @@ public:
 
     // 外观被删除、替换或目录重载失效时，立即清除受影响条目的缓存。
     bool invalidateItems(LookPreviewDomain domain, const QSet<QString>& itemIds);
+    // 仅保留仍在有效目录里的条目，清除已移除或不可用条目的缓存与失败记录。
+    bool retainValidItems(LookPreviewDomain domain, const QSet<QString>& validIds);
 
     // 将当前可见项标为最近使用，降低被 LRU 提前淘汰的概率。
     void touchVisible(const std::unordered_set<LookPreviewItemId, LookPreviewItemIdHash>& items);

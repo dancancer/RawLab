@@ -342,20 +342,6 @@ void LookPreviewCache::clear() {
     entries_.clear();
 }
 
-void LookPreviewCache::clearDomain(LookPreviewDomain domain) {
-    auto& st = domainState(domain);
-    ++st.generation;
-    st.key.reset();
-    st.failedIds.clear();
-    for (auto it = entries_.begin(); it != entries_.end(); ) {
-        if (it->first.domain == domain) {
-            it = entries_.erase(it);
-        } else {
-            ++it;
-        }
-    }
-}
-
 void LookPreviewCache::cancelInFlight(std::optional<LookPreviewDomain> domain) {
     if (!domain.has_value()) {
         ++masterState_.generation;
@@ -373,9 +359,20 @@ bool LookPreviewCache::syncKey(
     if (outClearedImages != nullptr) *outClearedImages = false;
     auto& st = domainState(domain);
     if (!nextKey.has_value()) {
+        bool removed = false;
         const bool hadAny = st.key.has_value() || domainCount(domain) > 0u;
-        if (outClearedImages != nullptr) *outClearedImages = domainCount(domain) > 0u;
-        clearDomain(domain);
+        ++st.generation;
+        st.key.reset();
+        st.failedIds.clear();
+        for (auto it = entries_.begin(); it != entries_.end(); ) {
+            if (it->first.domain == domain) {
+                it = entries_.erase(it);
+                removed = true;
+            } else {
+                ++it;
+            }
+        }
+        if (outClearedImages != nullptr) *outClearedImages = removed;
         return hadAny;
     }
     if (st.key.has_value() && *st.key == *nextKey) {
@@ -422,6 +419,28 @@ bool LookPreviewCache::invalidateItems(LookPreviewDomain domain, const QSet<QStr
             removedAny = true;
         }
     }
+    return removedAny;
+}
+
+bool LookPreviewCache::retainValidItems(LookPreviewDomain domain, const QSet<QString>& validIds) {
+    auto& st = domainState(domain);
+    bool removedAny = false;
+    for (auto it = entries_.begin(); it != entries_.end(); ) {
+        if (it->first.domain == domain && !validIds.contains(it->first.itemId)) {
+            it = entries_.erase(it);
+            removedAny = true;
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = st.failedIds.begin(); it != st.failedIds.end(); ) {
+        if (!validIds.contains(*it)) {
+            it = st.failedIds.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (removedAny) ++st.generation;
     return removedAny;
 }
 

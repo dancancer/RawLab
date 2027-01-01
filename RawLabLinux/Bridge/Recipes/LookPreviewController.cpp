@@ -91,7 +91,11 @@ void LookPreviewController::setRecipesExpanded(bool expanded) {
         if (activeRequestId_ != 0u && activeHasMaster_) {
             cancelInFlightWork();
         }
-        if (!bundledExpanded_) debounceTimer_.stop();
+        if (bundledExpanded_ && hasPendingWork()) {
+            schedulePump(true);
+        } else if (!hasPendingWork()) {
+            debounceTimer_.stop();
+        }
     }
 }
 
@@ -107,7 +111,11 @@ void LookPreviewController::setBundledExpanded(bool expanded) {
         if (activeRequestId_ != 0u && !activeHasMaster_) {
             cancelInFlightWork();
         }
-        if (!recipesExpanded_) debounceTimer_.stop();
+        if (recipesExpanded_ && hasPendingWork()) {
+            schedulePump(true);
+        } else if (!hasPendingWork()) {
+            debounceTimer_.stop();
+        }
     }
 }
 
@@ -183,6 +191,8 @@ void LookPreviewController::setVisibleMasterRecipeIds(const QStringList& ids) {
         if (isDomainPanelActive(LookPreviewDomain::MasterRecipe)) {
             scheduleActivePreviews(true);
         }
+    } else if (!hasPendingWork()) {
+        debounceTimer_.stop();
     }
 }
 
@@ -202,6 +212,8 @@ void LookPreviewController::setVisibleBundledLookIds(const QStringList& ids) {
         if (isDomainPanelActive(LookPreviewDomain::BundledLook)) {
             scheduleActivePreviews(true);
         }
+    } else if (!hasPendingWork()) {
+        debounceTimer_.stop();
     }
 }
 
@@ -225,20 +237,6 @@ void LookPreviewController::invalidateBundledLook(const QString& lookId) {
         emit previewUpdated(static_cast<int>(LookPreviewDomain::BundledLook), lookId);
     }
     if (isDomainPanelActive(LookPreviewDomain::BundledLook)) {
-        scheduleActivePreviews(true);
-    }
-}
-
-void LookPreviewController::invalidateMasterRecipe(const QString& recipeId) {
-    if (recipeId.isEmpty()) return;
-    const bool removed = cache_.invalidateItems(LookPreviewDomain::MasterRecipe, {recipeId});
-    if (activeRequestId_ != 0u && activeHasMaster_) {
-        cancelInFlightWork();
-    }
-    if (removed) {
-        emit previewUpdated(static_cast<int>(LookPreviewDomain::MasterRecipe), recipeId);
-    }
-    if (isDomainPanelActive(LookPreviewDomain::MasterRecipe)) {
         scheduleActivePreviews(true);
     }
 }
@@ -288,17 +286,19 @@ void LookPreviewController::onMainFrameSettled() {
 void LookPreviewController::onBusyWorkStarted() {
     debounceTimer_.stop();
     cancelInFlightWork();
+    // 只要还有待算项且面板可见、开关打开，先挂上重查计时器，忙完后不必依赖每个调用点各自叫醒。
+    armRetryIfPending();
 }
 
 void LookPreviewController::onEditorIdle() {
-    if (isEffectivePanelVisible()) {
-        schedulePump(false);
-    }
+    if (!owner_ || !owner_->hasPhoto() || !isEffectivePanelVisible()) return;
+    syncDomainKeys(true);
+    schedulePump(false);
 }
 
 void LookPreviewController::onCatalogChanged() {
     if (!owner_) return;
-    // 检查目录变更后被移除或不可用的条目，立即清出缓存。
+    // 直接对照有效目录清理已移除或不可用条目的缓存，覆盖屏外已缓存项。
     QSet<QString> availableBundled;
     for (const auto& look : owner_->catalog().bundledLooks()) {
         if (look.available && !look.lutPath.isEmpty()) availableBundled.insert(look.id);
@@ -308,21 +308,10 @@ void LookPreviewController::onCatalogChanged() {
         if (!r.retired && !r.rawRecipe.isEmpty()) availableRecipes.insert(r.id);
     }
 
-    bool anyRemoved = false;
-    QSet<QString> staleBundled;
-    for (const QString& id : visibleBundledLookIds_) {
-        if (!availableBundled.contains(id)) staleBundled.insert(id);
+    bool anyRemoved = cache_.retainValidItems(LookPreviewDomain::BundledLook, availableBundled);
+    if (cache_.retainValidItems(LookPreviewDomain::MasterRecipe, availableRecipes)) {
+        anyRemoved = true;
     }
-    for (const auto& look : owner_->catalog().bundledLooks()) {
-        if (!look.available) staleBundled.insert(look.id);
-    }
-    if (cache_.invalidateItems(LookPreviewDomain::BundledLook, staleBundled)) anyRemoved = true;
-
-    QSet<QString> staleRecipes;
-    for (const auto& r : owner_->catalog().masterRecipes()) {
-        if (r.retired || r.rawRecipe.isEmpty()) staleRecipes.insert(r.id);
-    }
-    if (cache_.invalidateItems(LookPreviewDomain::MasterRecipe, staleRecipes)) anyRemoved = true;
 
     if (anyRemoved) {
         emit previewsReset();
@@ -423,13 +412,30 @@ void LookPreviewController::handleWorkerResult(const LookPreviewResult& result) 
 }
 
 void LookPreviewController::pumpNext() {
-    if (!canPump()) return;
+    if (!owner_ || !owner_->worker_ || !owner_->hasPhoto_ || owner_->currentPath_.isEmpty()) {
+        debounceTimer_.stop();
+        return;
+    }
+    if (!isEffectivePanelVisible() || (!recipesExpanded_ && !bundledExpanded_)) {
+        debounceTimer_.stop();
+        return;
+    }
+    if (activeRequestId_ != 0u) return;
+
+    if (!canPump()) {
+        // 暂时不能算但还有待算项时，沿用现有计时器稍后再看一眼；算完或无待算项则停下计时器。
+        armRetryIfPending();
+        return;
+    }
 
     syncDomainKeys(true);
 
     const bool masterActive = isDomainPanelActive(LookPreviewDomain::MasterRecipe);
     const bool bundledActive = isDomainPanelActive(LookPreviewDomain::BundledLook);
-    if (!masterActive && !bundledActive) return;
+    if (!masterActive && !bundledActive) {
+        debounceTimer_.stop();
+        return;
+    }
 
     const std::optional<LookPreviewItemId> next = cache_.nextPendingItem(
         masterActive,
@@ -440,7 +446,10 @@ void LookPreviewController::pumpNext() {
         visibleBundledLookIds_,
         neighborPadding_
     );
-    if (!next.has_value()) return;
+    if (!next.has_value()) {
+        debounceTimer_.stop();
+        return;
+    }
 
     const auto domain = next->domain;
     const auto keyOpt = cache_.key(domain);
@@ -596,20 +605,58 @@ bool LookPreviewController::isDomainPanelActive(LookPreviewDomain domain) const 
     return (domain == LookPreviewDomain::MasterRecipe) ? recipesExpanded_ : bundledExpanded_;
 }
 
+bool LookPreviewController::hasPendingWork() const {
+    if (!owner_ || !owner_->worker_ || !owner_->hasPhoto_ || owner_->currentPath_.isEmpty()) return false;
+    if (!isEffectivePanelVisible()) return false;
+    const bool masterActive = isDomainPanelActive(LookPreviewDomain::MasterRecipe);
+    const bool bundledActive = isDomainPanelActive(LookPreviewDomain::BundledLook);
+    if (!masterActive && !bundledActive) return false;
+    return cache_.nextPendingItem(
+        masterActive,
+        orderedMasterRecipeIds(),
+        visibleMasterRecipeIds_,
+        bundledActive,
+        orderedBundledLookIds(),
+        visibleBundledLookIds_,
+        neighborPadding_
+    ).has_value();
+}
+
+int LookPreviewController::retryDelayMs() const noexcept {
+    // 平时沿用现有的 200ms 计时器；若测试将防抖设为 0，保留 20ms 保底避免忙时紧循环空转。
+    return (debounceMs_ > 0) ? debounceMs_ : 20;
+}
+
 bool LookPreviewController::canPump() const {
     if (!owner_ || !owner_->worker_ || !owner_->hasPhoto_ || owner_->currentPath_.isEmpty()) return false;
     if (activeRequestId_ != 0u) return false;
     if (!isEffectivePanelVisible()) return false;
     if (!recipesExpanded_ && !bundledExpanded_) return false;
-    // 主画面渲染、拖滑杆、放大查看（局部高清加载）、导出、裁切、蒙版预览或 AI 阻塞时始终让路。
+    // 主画面渲染、拖滑杆、放大查看（局部高清加载）、单张/批量导出、裁切、蒙版预览或 AI 阻塞时始终让路。
     if (owner_->busy_ || owner_->settleTimer_.isActive() || owner_->history_.gestureActive()) return false;
     if (owner_->settledEpoch_ == 0u || owner_->settledEpoch_ != owner_->paramEpoch_) return false;
     if (owner_->exporting_ || owner_->cropToolActive_ || owner_->straightenInteracting_) return false;
+    if (owner_->workflow_ && owner_->workflow_->batchExportRunning()) return false;
     if (owner_->detailRoiTimer_.isActive()) return false;
     if (owner_->captureSharpeningMaskPreviewActive_ || owner_->sharpenMaskPreviewActive_) return false;
     if (owner_->ai_ && ((owner_->ai_->requested() && owner_->ai_->working()) || owner_->ai_->previewBlocked())) return false;
     if (owner_->worker_->hasUrgentOrOverlayWork()) return false;
     return true;
+}
+
+void LookPreviewController::armRetryIfPending() {
+    if (activeRequestId_ != 0u) return;
+    if (!owner_ || !owner_->hasPhoto_ || owner_->settledEpoch_ == 0u || owner_->settledEpoch_ != owner_->paramEpoch_) {
+        debounceTimer_.stop();
+        return;
+    }
+    if (hasPendingWork()) {
+        if (!debounceTimer_.isActive()) {
+            debounceTimer_.start(retryDelayMs());
+        }
+    } else {
+        debounceTimer_.stop();
+    }
 }
 
 void LookPreviewController::cancelInFlightWork() {
@@ -643,7 +690,9 @@ void LookPreviewController::syncDomainKeys(bool onlyActive) {
 
 void LookPreviewController::schedulePump(bool immediate) {
     debounceTimer_.stop();
-    if (!isEffectivePanelVisible() || (!recipesExpanded_ && !bundledExpanded_)) return;
+    if (activeRequestId_ != 0u || !owner_ || !owner_->hasPhoto_) return;
+    if (owner_->settledEpoch_ == 0u || owner_->settledEpoch_ != owner_->paramEpoch_) return;
+    if (!hasPendingWork()) return;
     if (immediate || debounceMs_ <= 0) {
         pumpNext();
     } else {
