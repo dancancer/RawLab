@@ -71,56 +71,58 @@ public sealed partial class EditStore
             }
         }
 
+        private NativeHandleLease OpenTransientLease(EditStore owner) =>
+            new(owner.OpenNativeStoreWithRecovery(FullDir));
+
         internal NativeHandleLease AcquireLease(EditStore owner)
         {
             if (owner.IsDisposed)
-                return new NativeHandleLease(owner.OpenNativeStoreWithRecovery(FullDir));
+                return OpenTransientLease(owner);
 
+            var disposedDuringFastCheck = false;
             var isNested = threadLeaseDepth.Value > 0;
             lock (handleGate)
             {
                 if (owner.IsDisposed)
-                    goto Transient;
+                {
+                    disposedDuringFastCheck = true;
+                }
                 // 同线程嵌套拿第二份租约时，即便正在关闭也直接复用现有句柄（关闭方需等计数归零，句柄仍有效），避免互相等死。
-                if ((!closing || isNested) && handle is { IsInvalid: false, IsClosed: false } existing)
+                else if ((!closing || isNested) && handle is { IsInvalid: false, IsClosed: false } existing)
                 {
                     activeLeases++;
                     threadLeaseDepth.Value = threadLeaseDepth.Value + 1;
                     return new NativeHandleLease(this, existing);
                 }
             }
+            if (disposedDuringFastCheck)
+                return OpenTransientLease(owner);
 
             lock (ProcessGate)
             {
-                if (owner.IsDisposed)
-                    goto Transient;
-                var opened = EnsureHandleOpenLocked(owner);
-                if (opened == null)
-                    goto Transient;
-                lock (handleGate)
+                if (!owner.IsDisposed && EnsureHandleOpenLocked(owner) != null)
                 {
-                    while (closing && threadLeaseDepth.Value == 0)
-                        Monitor.Wait(handleGate);
-                    if (owner.IsDisposed)
-                        goto Transient;
-                    if (handle is not { IsInvalid: false, IsClosed: false })
+                    lock (handleGate)
                     {
-                        opened = EnsureHandleOpenLocked(owner);
-                        if (opened == null)
-                            goto Transient;
+                        while (closing && threadLeaseDepth.Value == 0)
+                            Monitor.Wait(handleGate);
+                        if (!owner.IsDisposed)
+                        {
+                            var active = handle is { IsInvalid: false, IsClosed: false }
+                                ? handle
+                                : EnsureHandleOpenLocked(owner);
+                            if (active != null)
+                            {
+                                activeLeases++;
+                                threadLeaseDepth.Value = threadLeaseDepth.Value + 1;
+                                return new NativeHandleLease(this, active);
+                            }
+                        }
                     }
-                    else
-                    {
-                        opened = handle;
-                    }
-                    activeLeases++;
-                    threadLeaseDepth.Value = threadLeaseDepth.Value + 1;
-                    return new NativeHandleLease(this, opened);
                 }
             }
 
-        Transient:
-            return new NativeHandleLease(owner.OpenNativeStoreWithRecovery(FullDir));
+            return OpenTransientLease(owner);
         }
 
         internal bool TryAcquireExistingLease(out NativeHandleLease lease)
@@ -239,9 +241,7 @@ public sealed partial class EditStore
         SharedNativeStores.GetOrAdd(fullDir, key => new SharedNativeStore(key, dataDir));
 
     private NativeHandleLease AcquireNativeLease() =>
-        IsDisposed
-            ? new NativeHandleLease(OpenNativeStoreWithRecovery(NormalizeDirectoryKey(directory)))
-            : sharedNativeStore!.AcquireLease(this);
+        sharedNativeStore!.AcquireLease(this);
 
     internal IDisposable AcquireHandleLeaseForTests() =>
         AcquireNativeLease();
