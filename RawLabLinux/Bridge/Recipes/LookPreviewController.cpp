@@ -4,12 +4,44 @@
 #include "../Loupe/LoupeController.h"
 #include "../AiDenoise/AiDenoiseController.h"
 
+#include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 
 #include <algorithm>
 
 namespace rawlab {
+namespace {
+
+constexpr QLatin1StringView kLivePreviewsKey("live_previews");
+
+// 读取本机习惯文件：不存在时得到空对象，软链接或内容损坏时返回 false。
+bool loadSettingsObject(const QString& path, QJsonObject& out) {
+    out = {};
+    const QFileInfo info(path);
+    if (info.isSymLink()) return false;
+    if (!info.exists()) return true;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject()) return false;
+    out = doc.object();
+    return true;
+}
+
+bool saveSettingsObject(const QString& path, const QJsonObject& obj) {
+    const QFileInfo info(path);
+    if (info.isSymLink()) return false;
+    const QByteArray bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+    QSaveFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+}
+
+}  // namespace
 
 LookPreviewController::LookPreviewController(DevelopController* owner)
     : QObject(owner), owner_(owner) {
@@ -84,11 +116,54 @@ void LookPreviewController::setWindowActive(bool active) {
     windowActive_ = active;
     emit stateChanged();
     if (active) {
-        if (panelVisible_) scheduleActivePreviews(true);
+        if (isEffectivePanelVisible()) scheduleActivePreviews(true);
     } else {
         debounceTimer_.stop();
         cancelInFlightWork();
         cache_.cancelInFlight();
+    }
+}
+
+void LookPreviewController::setDataDir(const QString& dataDir) {
+    dataDir_ = dataDir;
+    QJsonObject settings;
+    const bool loaded = !dataDir_.isEmpty() && loadSettingsObject(settingsPath(), settings);
+    const QJsonValue val = loaded ? settings.value(kLivePreviewsKey) : QJsonValue();
+    // 没存过、文件损坏或字段类型不对时一律默认打开。
+    const bool enabled = val.isBool() ? val.toBool() : true;
+    applyLivePreviewsEnabled(enabled, false);
+}
+
+QString LookPreviewController::settingsPath() const {
+    return dataDir_.isEmpty() ? QString() : QDir(dataDir_).filePath(QStringLiteral("Looks/settings.json"));
+}
+
+void LookPreviewController::setLivePreviewsEnabled(bool enabled) {
+    applyLivePreviewsEnabled(enabled, true);
+}
+
+void LookPreviewController::toggleLivePreviews() {
+    setLivePreviewsEnabled(!livePreviewsEnabled_);
+}
+
+void LookPreviewController::applyLivePreviewsEnabled(bool enabled, bool persist) {
+    if (persist && !dataDir_.isEmpty()) {
+        QJsonObject settings;
+        (void)loadSettingsObject(settingsPath(), settings);
+        settings.insert(QStringLiteral("version"), 1);
+        settings.insert(kLivePreviewsKey, enabled);
+        if (QDir(dataDir_).mkpath(QStringLiteral("Looks"))) {
+            (void)saveSettingsObject(settingsPath(), settings);
+        }
+    }
+    if (livePreviewsEnabled_ == enabled) return;
+    livePreviewsEnabled_ = enabled;
+    emit livePreviewsEnabledChanged();
+    emit stateChanged();
+    if (!livePreviewsEnabled_) {
+        clearForMemoryPressure();
+    } else {
+        scheduleActivePreviews(true);
     }
 }
 
@@ -190,8 +265,8 @@ void LookPreviewController::onMainRenderScheduled(bool interactive) {
     debounceTimer_.stop();
     cancelInFlightWork();
     // 同一张照片改参数时只把旧图标记为待更新并继续显示，不闪回图标；
-    // 面板关闭期间若基线变化则不急着清，待面板打开时再按同源规则更新。
-    if (panelVisible_) {
+    // 面板关闭或开关关着时直接跳过。
+    if (isEffectivePanelVisible()) {
         syncDomainKeys(true);
     }
     (void)interactive;
@@ -199,8 +274,7 @@ void LookPreviewController::onMainRenderScheduled(bool interactive) {
 
 void LookPreviewController::onMainFrameSettled() {
     if (!owner_ || !owner_->hasPhoto()) return;
-    if (!panelVisible_) {
-        // 面板不可见时不渲染，只确保不保留失效来源。
+    if (!isEffectivePanelVisible()) {
         return;
     }
     const bool hadMasterImages = cache_.domainCount(LookPreviewDomain::MasterRecipe) > 0u;
@@ -217,7 +291,7 @@ void LookPreviewController::onBusyWorkStarted() {
 }
 
 void LookPreviewController::onEditorIdle() {
-    if (panelVisible_ && windowActive_) {
+    if (isEffectivePanelVisible()) {
         schedulePump(false);
     }
 }
@@ -253,14 +327,14 @@ void LookPreviewController::onCatalogChanged() {
     if (anyRemoved) {
         emit previewsReset();
     }
-    if (panelVisible_) {
+    if (isEffectivePanelVisible()) {
         syncDomainKeys(true);
         schedulePump(true);
     }
 }
 
 void LookPreviewController::onDisplayColorChanged() {
-    if (!panelVisible_) return;
+    if (!isEffectivePanelVisible()) return;
     syncDomainKeys(true);
     schedulePump(false);
 }
@@ -307,7 +381,7 @@ void LookPreviewController::scheduleActivePreviews(bool immediate) {
         onPhotoClearedOrSwitched();
         return;
     }
-    if (!panelVisible_ || !windowActive_) {
+    if (!isEffectivePanelVisible()) {
         debounceTimer_.stop();
         cancelInFlightWork();
         return;
@@ -439,6 +513,7 @@ void LookPreviewController::pumpNext() {
     activeHasMaster_ = (domain == LookPreviewDomain::MasterRecipe);
     activeJobKey_ = *keyOpt;
     activeJobGeneration_ = generation;
+    ++renderDispatchCount_;
     owner_->worker_->enqueueLookPreview(std::move(job));
 }
 
@@ -517,14 +592,14 @@ std::unordered_set<LookPreviewItemId, LookPreviewItemIdHash> LookPreviewControll
 }
 
 bool LookPreviewController::isDomainPanelActive(LookPreviewDomain domain) const noexcept {
-    if (!panelVisible_ || !windowActive_) return false;
+    if (!isEffectivePanelVisible()) return false;
     return (domain == LookPreviewDomain::MasterRecipe) ? recipesExpanded_ : bundledExpanded_;
 }
 
 bool LookPreviewController::canPump() const {
     if (!owner_ || !owner_->worker_ || !owner_->hasPhoto_ || owner_->currentPath_.isEmpty()) return false;
     if (activeRequestId_ != 0u) return false;
-    if (!windowActive_ || !panelVisible_) return false;
+    if (!isEffectivePanelVisible()) return false;
     if (!recipesExpanded_ && !bundledExpanded_) return false;
     // 主画面渲染、拖滑杆、放大查看（局部高清加载）、导出、裁切、蒙版预览或 AI 阻塞时始终让路。
     if (owner_->busy_ || owner_->settleTimer_.isActive() || owner_->history_.gestureActive()) return false;
@@ -568,7 +643,7 @@ void LookPreviewController::syncDomainKeys(bool onlyActive) {
 
 void LookPreviewController::schedulePump(bool immediate) {
     debounceTimer_.stop();
-    if (!panelVisible_ || !windowActive_ || (!recipesExpanded_ && !bundledExpanded_)) return;
+    if (!isEffectivePanelVisible() || (!recipesExpanded_ && !bundledExpanded_)) return;
     if (immediate || debounceMs_ <= 0) {
         pumpNext();
     } else {

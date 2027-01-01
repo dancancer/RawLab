@@ -183,32 +183,97 @@ ColumnLayout {
         onFocusFinished: root.focusFinished()
     }
 
-    // Master Recipes (14)
-    Button {
-        Layout.fillWidth: true
-        implicitHeight: 24
+    // 大师配方与内置外观标题行右侧共用的“实时预览”同步开关按钮。
+    component LivePreviewToggleButton: Button {
+        id: toggleBtn
+        readonly property bool isOn: Boolean(root.controller.lookPreviews && root.controller.lookPreviews.livePreviewsEnabled)
+        implicitWidth: 22
+        implicitHeight: 22
         padding: 0
+        hoverEnabled: true
         focusPolicy: Qt.NoFocus
-        onClicked: root.recipesExpanded = !root.recipesExpanded
-        contentItem: RowLayout {
-            spacing: 6
-            Text {
-                Layout.fillWidth: true
+        // 不用 checkable: true，避免点击时破坏与 livePreviewsEnabled 的同步绑定；状态与读屏均绑定到 isOn。
+        onClicked: if (root.controller.lookPreviews) root.controller.lookPreviews.toggleLivePreviews()
+
+        ToolTip.visible: hovered
+        ToolTip.delay: 400
+        ToolTip.text: root.controller.trKey("用当前照片显示每种外观的效果")
+
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: root.controller.trKey("实时预览")
+        Accessible.description: root.controller.trKey("用当前照片显示每种外观的效果")
+        Accessible.checkable: true
+        Accessible.checked: toggleBtn.isOn
+
+        contentItem: Item {
+            EditorIcon {
+                anchors.centerIn: parent
+                width: 13
+                height: 13
+                kind: "Photo"
+                color: toggleBtn.isOn ? "#f2ce48" : "#b1b1bc"
+            }
+        }
+        background: Rectangle {
+            radius: 4
+            color: toggleBtn.down
+                   ? "#515662"
+                   : (toggleBtn.isOn
+                      ? "#34332d"
+                      : (toggleBtn.hovered ? "#41454d" : "transparent"))
+            border.width: toggleBtn.isOn ? 1 : 0
+            border.color: toggleBtn.isOn ? "#8cf2ce48" : "transparent"
+        }
+    }
+
+    // Master Recipes (14)
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 4
+
+        Button {
+            Layout.fillWidth: true
+            implicitHeight: 24
+            padding: 0
+            focusPolicy: Qt.NoFocus
+            onClicked: root.recipesExpanded = !root.recipesExpanded
+            contentItem: Text {
                 text: root.controller.trKey("大师配方") + " (" + root.controller.masterRecipes.length + ")"
                 color: "#b1b1bc"
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
                 verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
             }
-            EditorIcon {
-                Layout.preferredWidth: 12
-                Layout.preferredHeight: 12
-                kind: "ChevronDown"
-                rotation: root.recipesExpanded ? 0 : -90
-                color: "#b1b1bc"
+            background: Rectangle { color: "transparent" }
+        }
+
+        LivePreviewToggleButton {
+            objectName: "recipesLivePreviewToggle"
+        }
+
+        Button {
+            implicitWidth: 22
+            implicitHeight: 22
+            padding: 0
+            hoverEnabled: true
+            focusPolicy: Qt.NoFocus
+            onClicked: root.recipesExpanded = !root.recipesExpanded
+            contentItem: Item {
+                EditorIcon {
+                    anchors.centerIn: parent
+                    width: 12
+                    height: 12
+                    kind: "ChevronDown"
+                    rotation: root.recipesExpanded ? 0 : -90
+                    color: "#b1b1bc"
+                }
+            }
+            background: Rectangle {
+                radius: 4
+                color: parent.hovered ? "#41454d" : "transparent"
             }
         }
-        background: Rectangle { color: "transparent" }
     }
 
     ColumnLayout {
@@ -350,31 +415,53 @@ ColumnLayout {
     }
 
     // Bundled Looks (24)
-    Button {
+    RowLayout {
         Layout.fillWidth: true
-        implicitHeight: 24
-        padding: 0
-        focusPolicy: Qt.NoFocus
-        onClicked: root.bundledExpanded = !root.bundledExpanded
-        contentItem: RowLayout {
-            spacing: 6
-            Text {
-                Layout.fillWidth: true
+        spacing: 4
+
+        Button {
+            Layout.fillWidth: true
+            implicitHeight: 24
+            padding: 0
+            focusPolicy: Qt.NoFocus
+            onClicked: root.bundledExpanded = !root.bundledExpanded
+            contentItem: Text {
                 text: root.controller.trKey("内置外观") + " (" + root.controller.bundledLooks.length + ")"
                 color: "#b1b1bc"
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
                 verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
             }
-            EditorIcon {
-                Layout.preferredWidth: 12
-                Layout.preferredHeight: 12
-                kind: "ChevronDown"
-                rotation: root.bundledExpanded ? 0 : -90
-                color: "#b1b1bc"
+            background: Rectangle { color: "transparent" }
+        }
+
+        LivePreviewToggleButton {
+            objectName: "bundledLivePreviewToggle"
+        }
+
+        Button {
+            implicitWidth: 22
+            implicitHeight: 22
+            padding: 0
+            hoverEnabled: true
+            focusPolicy: Qt.NoFocus
+            onClicked: root.bundledExpanded = !root.bundledExpanded
+            contentItem: Item {
+                EditorIcon {
+                    anchors.centerIn: parent
+                    width: 12
+                    height: 12
+                    kind: "ChevronDown"
+                    rotation: root.bundledExpanded ? 0 : -90
+                    color: "#b1b1bc"
+                }
+            }
+            background: Rectangle {
+                radius: 4
+                color: parent.hovered ? "#41454d" : "transparent"
             }
         }
-        background: Rectangle { color: "transparent" }
     }
 
     GridLayout {

@@ -31,6 +31,7 @@ class LookPreviewController : public QObject {
     Q_PROPERTY(bool recipesExpanded READ recipesExpanded WRITE setRecipesExpanded NOTIFY stateChanged)
     Q_PROPERTY(bool bundledExpanded READ bundledExpanded WRITE setBundledExpanded NOTIFY stateChanged)
     Q_PROPERTY(bool windowActive READ windowActive WRITE setWindowActive NOTIFY stateChanged)
+    Q_PROPERTY(bool livePreviewsEnabled READ livePreviewsEnabled WRITE setLivePreviewsEnabled NOTIFY livePreviewsEnabledChanged)
 
 public:
     explicit LookPreviewController(DevelopController* owner);
@@ -40,16 +41,22 @@ public:
     bool recipesExpanded() const noexcept { return recipesExpanded_; }
     bool bundledExpanded() const noexcept { return bundledExpanded_; }
     bool windowActive() const noexcept { return windowActive_; }
+    bool livePreviewsEnabled() const noexcept { return livePreviewsEnabled_; }
 
     Q_INVOKABLE void setPanelVisible(bool visible);
     Q_INVOKABLE void setRecipesExpanded(bool expanded);
     Q_INVOKABLE void setBundledExpanded(bool expanded);
     Q_INVOKABLE void setWindowActive(bool active);
+    Q_INVOKABLE void setLivePreviewsEnabled(bool enabled);
+    Q_INVOKABLE void toggleLivePreviews();
     Q_INVOKABLE void setVisibleMasterRecipeIds(const QStringList& ids);
     Q_INVOKABLE void setVisibleBundledLookIds(const QStringList& ids);
     Q_INVOKABLE void clearForMemoryPressure();
     Q_INVOKABLE void invalidateBundledLook(const QString& lookId);
     Q_INVOKABLE void invalidateMasterRecipe(const QString& recipeId);
+
+    void setDataDir(const QString& dataDir);
+    QString settingsPath() const;
 
     QImage liveImage(LookPreviewDomain domain, const QString& itemId) const;
     bool hasLiveImage(LookPreviewDomain domain, const QString& itemId) const;
@@ -64,8 +71,10 @@ public:
     void onDisplayColorChanged();
     void handleWorkerResult(const LookPreviewResult& result);
 
-    // 供测试与性能基准直接检查队列、上限与缓存状态。
+    // 供测试与性能基准直接检查队列、上限、调度次数与缓存状态。
     bool isRunning() const noexcept { return activeRequestId_ != 0u; }
+    bool isDebounceActive() const noexcept { return debounceTimer_.isActive(); }
+    uint64_t renderDispatchCount() const noexcept { return renderDispatchCount_; }
     size_t cachedCount() const noexcept { return cache_.totalCount(); }
     size_t cachedCount(LookPreviewDomain domain) const noexcept { return cache_.domainCount(domain); }
     size_t maxCachedEntries() const noexcept { return cache_.maxEntries(); }
@@ -79,6 +88,7 @@ public:
 
 signals:
     void stateChanged();
+    void livePreviewsEnabledChanged();
     void previewUpdated(int domain, const QString& itemId);
     void previewsReset();
 
@@ -91,18 +101,23 @@ private:
     QStringList orderedBundledLookIds() const;
     std::unordered_set<LookPreviewItemId, LookPreviewItemIdHash> protectedVisibleItems() const;
 
+    // 统一把“开关关闭”视为面板不可见的同类条件，避免在各处分散判断。
+    bool isEffectivePanelVisible() const noexcept { return livePreviewsEnabled_ && panelVisible_ && windowActive_; }
     bool isDomainPanelActive(LookPreviewDomain domain) const noexcept;
     bool canPump() const;
+    void applyLivePreviewsEnabled(bool enabled, bool persist);
     void cancelInFlightWork();
     void syncDomainKeys(bool onlyActive);
     void schedulePump(bool immediate);
 
     DevelopController* owner_ = nullptr;
+    QString dataDir_;
     LookPreviewCache cache_;
     QTimer debounceTimer_;
     int debounceMs_ = LookPreviewPlan::kRefreshDebounceMs;
     int neighborPadding_ = LookPreviewPlan::kDefaultNeighborPadding;
 
+    bool livePreviewsEnabled_ = true;
     bool panelVisible_ = false;
     bool recipesExpanded_ = true;
     bool bundledExpanded_ = true;
@@ -114,6 +129,7 @@ private:
     uint64_t nextRequestId_ = 0u;
     uint64_t activeRequestId_ = 0u;
     uint64_t cancelEpoch_ = 0u;
+    uint64_t renderDispatchCount_ = 0u;
     bool activeHasMaster_ = false;
     std::optional<LookPreviewBaselineKey> activeJobKey_;
     uint64_t activeJobGeneration_ = 0u;

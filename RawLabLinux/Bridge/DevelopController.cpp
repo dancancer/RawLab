@@ -140,6 +140,7 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     ai_ = std::make_unique<AiDenoiseController>(this);
     ai_->setDataDir(editStore_.dataDir());
     lookPreviews_ = std::make_unique<LookPreviewController>(this);
+    lookPreviews_->setDataDir(editStore_.dataDir());
     connect(this, &DevelopController::catalogChanged, lookPreviews_.get(), &LookPreviewController::onCatalogChanged);
     connect(loupe_.get(), &LoupeController::colorProfileChanged, lookPreviews_.get(), &LookPreviewController::onDisplayColorChanged);
     connect(this, &DevelopController::geometryUiChanged, this, [this] {

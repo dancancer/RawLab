@@ -31,15 +31,10 @@ void DevelopController::setDataDir(const QString& dirPath) {
         workflow_->setDataDir(editStore_.dataDir());
         workflow_->onFolderChanged();
     }
-    if (loupe_) {
-        loupe_->setDataDir(editStore_.dataDir());
-    }
-    if (agent_) {
-        agent_->setDataDir(editStore_.dataDir());
-    }
-    if (ai_) {
-        ai_->setDataDir(editStore_.dataDir());
-    }
+    if (loupe_) loupe_->setDataDir(editStore_.dataDir());
+    if (agent_) agent_->setDataDir(editStore_.dataDir());
+    if (ai_) ai_->setDataDir(editStore_.dataDir());
+    if (lookPreviews_) lookPreviews_->setDataDir(editStore_.dataDir());
     emit persistenceChanged();
     emit folderChanged();
 }
