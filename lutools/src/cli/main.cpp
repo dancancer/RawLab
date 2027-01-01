@@ -74,6 +74,29 @@ void printVersion() {
     std::cout << "Copyright (c) 2026\n";
 }
 
+bool isRasterPhotoByContent(const char* inputPath) {
+    if (!inputPath || !*inputPath) return false;
+    // 传入中性文件名按内容识别：JPEG/PNG/HEIC 直接提示；TIFF 容器仅在扩展名为 .tif/.tiff 时提示。
+    sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_UNKNOWN;
+    sony2fuji_file_container container = SONY2FUJI_FILE_CONTAINER_UNKNOWN;
+    if (sony2fuji_detect_file_kind(inputPath, "probe.bin", nullptr, &kind, &container) != SONY2FUJI_STATUS_OK)
+        return false;
+    if (kind == SONY2FUJI_FILE_KIND_RASTER) return true;
+    if (container != SONY2FUJI_FILE_CONTAINER_TIFF) return false;
+    auto ext = std::filesystem::u8path(inputPath).extension().u8string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return ext == ".tif" || ext == ".tiff";
+}
+
+void printRasterDirectHint() {
+    std::cerr << "Error: direct '<input> -o <output>' mode only handles RAW files. "
+                 "For regular photos (JPEG, PNG, TIFF, HEIC), use --recipe instead, e.g.:\n"
+                 "  sony2fuji --recipe recipe.json\n"
+                 "Example recipe.json:\n"
+                 R"(  {"schema_version":4,"input":{"path":"photo.jpg","type":"raster"},"edits":{},"output":{"path":"out.jpg","format":"jpeg"}})"
+                 "\n";
+}
+
 struct Options {
     std::string inputFile;
     std::string lutFile;
@@ -249,6 +272,8 @@ bool parseArguments(int argc, char* argv[], Options& options) {
     }
 
     if (!options.noLut && options.lutFile.empty()) {
+        // 缺 -l/--no-lut 前先识别普通照片，避免让用户先补 --no-lut 才看到 --recipe 提示。
+        if (isRasterPhotoByContent(options.inputFile.c_str())) { printRasterDirectHint(); std::exit(1); }
         std::cerr << "错误: 请提供 LUT 文件 (-l) 或使用 --no-lut 直接输出\n";
         return false;
     }
@@ -273,20 +298,6 @@ OutputFormat getOutputFormat(const std::string& filename) {
         }
     }
     return OutputFormat::JPEG;
-}
-
-bool isRasterPhotoByContent(const char* inputPath) {
-    if (!inputPath || !*inputPath) return false;
-    // 传入中性文件名按内容识别：JPEG/PNG/HEIC 直接提示；TIFF 容器仅在扩展名为 .tif/.tiff 时提示。
-    sony2fuji_file_kind kind = SONY2FUJI_FILE_KIND_UNKNOWN;
-    sony2fuji_file_container container = SONY2FUJI_FILE_CONTAINER_UNKNOWN;
-    if (sony2fuji_detect_file_kind(inputPath, "probe.bin", nullptr, &kind, &container) != SONY2FUJI_STATUS_OK)
-        return false;
-    if (kind == SONY2FUJI_FILE_KIND_RASTER) return true;
-    if (container != SONY2FUJI_FILE_CONTAINER_TIFF) return false;
-    auto ext = std::filesystem::u8path(inputPath).extension().u8string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    return ext == ".tif" || ext == ".tiff";
 }
 
 int processRequest(
@@ -376,12 +387,7 @@ int processRequest(
              status == SONY2FUJI_STATUS_PROCESSING_ERROR ||
              status == SONY2FUJI_STATUS_IO_ERROR) &&
             isRasterPhotoByContent(request.input_path)) {
-            std::cerr << "Error: direct '<input> -o <output>' mode only handles RAW files. "
-                         "For regular photos (JPEG, PNG, TIFF, HEIC), use --recipe instead, e.g.:\n"
-                         "  sony2fuji --recipe recipe.json\n"
-                         "Example recipe.json:\n"
-                         R"(  {"schema_version":4,"input":{"path":"photo.jpg","type":"raster"},"edits":{},"output":{"path":"out.jpg","format":"jpeg"}})"
-                         "\n";
+            printRasterDirectHint();
             return 1;
         }
         std::cerr << "Processing failed: " << sony2fuji_status_message(status) << '\n';

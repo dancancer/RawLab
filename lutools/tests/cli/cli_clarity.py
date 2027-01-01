@@ -201,18 +201,20 @@ class CliClarityTests(unittest.TestCase):
             ("jpeg-as-arw", jpg_as_arw),
             ("png-as-arw", png_as_arw),
         ):
-            with self.subTest(kind=label):
-                out_file = self.root / f"out_{label}.jpg"
-                res = self.run_cli(path, "-o", out_file, "--no-lut")
-                self.assertEqual(res.returncode, 1, res.stderr)
-                self.assertFalse(out_file.exists())
-                self.assertIn("RAW", res.stderr)
-                self.assertIn("--recipe", res.stderr)
-                for fmt_name in ("JPEG", "PNG", "TIFF", "HEIC"):
-                    self.assertIn(fmt_name, res.stderr)
-                match = re.search(r"(\{[^\n]+\})", res.stderr)
-                self.assertIsNotNone(match, f"Expected copyable JSON example in stderr: {res.stderr!r}")
-                extracted_example = json.loads(match.group(1))
+            for mode_name, extra_args in (("no-lut", ("--no-lut",)), ("plain", ())):
+                with self.subTest(kind=label, mode=mode_name):
+                    out_file = self.root / f"out_{label}_{mode_name}.jpg"
+                    res = self.run_cli(path, "-o", out_file, *extra_args)
+                    self.assertEqual(res.returncode, 1, res.stderr)
+                    self.assertFalse(out_file.exists())
+                    self.assertIn("RAW", res.stderr)
+                    self.assertIn("--recipe", res.stderr)
+                    self.assertNotIn("请提供 LUT 文件", res.stderr)
+                    for fmt_name in ("JPEG", "PNG", "TIFF", "HEIC"):
+                        self.assertIn(fmt_name, res.stderr)
+                    match = re.search(r"(\{[^\n]+\})", res.stderr)
+                    self.assertIsNotNone(match, f"Expected copyable JSON example in stderr: {res.stderr!r}")
+                    extracted_example = json.loads(match.group(1))
 
         # 验证提示里给出的示例配方确实能直接照抄并跑通。
         self.assertIsNotNone(extracted_example)
@@ -250,15 +252,73 @@ class CliClarityTests(unittest.TestCase):
                 self.assertNotIn("--recipe", res.stderr)
 
     def test_wrong_extension_raw_still_processes_normally(self) -> None:
-        if RAW is None:
-            self.skipTest("real RAW fixture not provided")
-        misnamed_raw = self.root / "actually_raw.jpg"
-        shutil.copyfile(RAW, misnamed_raw)
-        out_file = self.root / "misnamed_raw_out.jpg"
-        res = self.run_cli(misnamed_raw, "-o", out_file, "--no-lut")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertTrue(out_file.is_file() and out_file.stat().st_size > 0)
-        self.assertNotIn("--recipe", res.stderr)
+        raw_fixture = FIXTURES / "bayer-demosaic.dng"
+        self.assertTrue(raw_fixture.is_file(), f"missing bundled RAW fixture: {raw_fixture}")
+        for ext in (".jpg", ".tif"):
+            with self.subTest(ext=ext):
+                misnamed_raw = self.root / f"actually_raw{ext}"
+                shutil.copyfile(raw_fixture, misnamed_raw)
+                out_file = self.root / f"misnamed_raw_{ext.lstrip('.')}_out.jpg"
+                res = self.run_cli(misnamed_raw, "-o", out_file, "--no-lut")
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertTrue(out_file.is_file() and out_file.stat().st_size > 0)
+                self.assertNotIn("--recipe", res.stderr)
+
+                # 未带 -l/--no-lut 时，错扩展名真 RAW 仍应报缺 LUT，不应误判为普通照片。
+                no_lut_res = self.run_cli(misnamed_raw, "-o", self.root / f"no_lut_{ext.lstrip('.')}.jpg")
+                self.assertEqual(no_lut_res.returncode, 1)
+                self.assertIn("LUT", no_lut_res.stderr)
+                self.assertNotIn("--recipe", no_lut_res.stderr)
+
+    def test_unicode_odd_cjk_emoji_tiff_direct_and_omitted_exposure(self) -> None:
+        src_png = self.root / "base.png"
+        _write_png(src_png, width=16, height=12)
+        unicode_tif = self.root / "奇数中文名😀.tif"
+        self._export_raster_fixture(src_png, unicode_tif, "tiff")
+
+        # 直接传入（带或不带 --no-lut）均按普通照片给出 --recipe 提示。
+        for mode_name, extra_args in (("plain", ()), ("no-lut", ("--no-lut",))):
+            with self.subTest(direct_mode=mode_name):
+                out_direct = self.root / f"直传输出😀_{mode_name}.jpg"
+                res = self.run_cli(unicode_tif, "-o", out_direct, *extra_args)
+                self.assertEqual(res.returncode, 1)
+                self.assertFalse(out_direct.exists())
+                self.assertIn("--recipe", res.stderr)
+
+        # 配方省略 edits.exposure 与显式 sensor/0 EV 在奇数汉字+表情路径上逐像素一致。
+        omitted_out = self.root / "奇数输出省略😀.png"
+        explicit_out = self.root / "奇数输出显式😀.png"
+        omitted_recipe = self.root / "奇数配方省略😀.json"
+        explicit_recipe = self.root / "奇数配方显式😀.json"
+        omitted_recipe.write_text(
+            json.dumps(
+                {
+                    "schema_version": 4,
+                    "input": {"path": str(unicode_tif), "type": "raster"},
+                    "edits": {},
+                    "output": {"path": str(omitted_out), "format": "png"},
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        explicit_recipe.write_text(
+            json.dumps(
+                {
+                    "schema_version": 4,
+                    "input": {"path": str(unicode_tif), "type": "raster"},
+                    "edits": {"exposure": {"mode": "sensor", "ev": 0}},
+                    "output": {"path": str(explicit_out), "format": "png"},
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        r1 = self.run_cli("--recipe", omitted_recipe)
+        r2 = self.run_cli("--recipe", explicit_recipe)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertEqual(omitted_out.read_bytes(), explicit_out.read_bytes())
 
     def test_raster_recipe_omitted_exposure_matches_explicit_sensor_zero_pixel_for_pixel(self) -> None:
         src_png = self.root / "grad.png"
@@ -323,27 +383,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=pathlib.Path, required=True)
     parser.add_argument("--repo-root", type=pathlib.Path, required=True)
-    parser.add_argument("--raw", type=str)
-    parser.add_argument("--default-raw", type=str)
+    parser.add_argument("--fixtures", type=pathlib.Path, required=True)
     arguments, remaining = parser.parse_known_args()
     CLI = arguments.cli.resolve()
     REPO_ROOT = arguments.repo_root.resolve()
-    if arguments.raw:
-        if not pathlib.Path(arguments.raw).is_file():
-            print(f"FAIL cli_clarity: --raw does not exist: {arguments.raw}", file=sys.stderr)
-            sys.exit(1)
-        RAW = pathlib.Path(arguments.raw).resolve()
-    else:
-        env_raw = os.environ.get("RAWLAB_TEST_RAW", "")
-        if env_raw and not pathlib.Path(env_raw).is_file():
-            print(f"FAIL cli_clarity: RAWLAB_TEST_RAW does not exist: {env_raw}", file=sys.stderr)
-            sys.exit(1)
-        if arguments.default_raw and pathlib.Path(arguments.default_raw).is_file():
-            RAW = pathlib.Path(arguments.default_raw).resolve()
-        elif env_raw:
-            RAW = pathlib.Path(env_raw).resolve()
-        else:
-            RAW = None
+    FIXTURES = arguments.fixtures.resolve()
     result = unittest.main(argv=[__file__, *remaining], exit=False).result
     if not result.wasSuccessful():
         sys.exit(1)

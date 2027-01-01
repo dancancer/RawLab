@@ -86,10 +86,10 @@ if(NOT IOS AND NOT ANDROID)
         rawlab_add_test(
             NAME cli_clarity
             COMMAND ${Python3_EXECUTABLE}
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/test_cli_clarity.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli/cli_clarity.py"
                 --cli $<TARGET_FILE:sony2fuji_cli>
                 --repo-root "${CMAKE_CURRENT_SOURCE_DIR}/.."
-                ${CLI_RAW_ARGS}
+                --fixtures "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
             LABELS cli recipe ci_macos_arm64 ci_macos_x86_64 ci_windows
         )
         if(SONY2FUJI_LIBRAW_RAWLAB_PATCHES AND APPLE)
