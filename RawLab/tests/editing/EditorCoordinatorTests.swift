@@ -334,6 +334,7 @@ struct EditorCoordinatorTests {
         ImageMaskChecks.run()
         ObjectMaskChecks.run()
         testProcessingVersionPickerAndRawDetailToggle()
+        testEditedRasterProcessingV4ToV5PersistenceAndUndo()
         testCameraInputProfileControls()
         testInteractiveSliderSchedulingUsesZeroDelay()
         testCaptureSharpeningV2ControlsAndLifecycle()
@@ -1357,11 +1358,118 @@ struct EditorCoordinatorTests {
 
         backend.isRawSource = false
         backend.isRasterSource = true
-        check(!coordinator.showsProcessingVersionPicker && !coordinator.canChangeProcessingVersion &&
-              !coordinator.showsRawDetailToggle,
-              "Raster photo hides processing version picker and RAW detail toggle")
+        check(coordinator.showsProcessingVersionPicker && coordinator.canChangeProcessingVersion &&
+              !coordinator.showsRawDetailToggle && !coordinator.canToggleRawDetail &&
+              !coordinator.showsCaptureSharpeningToolEntry && !coordinator.showsCameraInputProfileControls,
+              "Raster SDR photo shows processing version picker while hiding RAW-only controls")
+        coordinator.selectProcessingVersion(.v5)
+        check(coordinator.settings.processing == .v5, "Raster photo switches cleanly to processing v5")
         coordinator.selectProcessingVersion(.v3)
-        check(coordinator.settings.processing == .v4, "Raster photo ignores selectProcessingVersion(.v3)")
+        check(coordinator.settings.processing == .v3, "Raster photo switches cleanly to processing v3")
+        coordinator.switchProcessingToV4ForCaptureSharpening()
+        check(coordinator.settings.processing == .v3,
+              "Raster photo ignores switchProcessingToV4ForCaptureSharpening even when version picker is visible")
+
+        coordinator.settings.hdr = HDRSettings()
+        coordinator.settings.hdr?.mode = .hdr
+        backend.isCameraRawHDR = false
+        check(!coordinator.showsProcessingVersionPicker && !coordinator.canChangeProcessingVersion,
+              "Raster HDR editing hides processing version picker")
+        backend.isCameraRawHDR = true
+        check(!coordinator.showsProcessingVersionPicker && !coordinator.canChangeProcessingVersion,
+              "Raster HDR hides processing version picker even if isCameraRawHDR flag is set")
+        coordinator.selectProcessingVersion(.v5)
+        check(coordinator.settings.processing == .v3, "Hidden picker during raster HDR editing ignores changes")
+        backend.isCameraRawHDR = false
+        coordinator.settings.hdr = nil
+
+        backend.hasImage = false
+        check(!coordinator.showsProcessingVersionPicker && !coordinator.canChangeProcessingVersion,
+              "No open photo hides processing version picker")
+        backend.hasImage = true
+    }
+
+    static func testEditedRasterProcessingV4ToV5PersistenceAndUndo() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-raster-v5-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+        backend.isRawSource = false
+        backend.isRasterSource = true
+        backend.isX3fSource = false
+        backend.rawSourceSupportsDetail = false
+
+        var v4 = RawSettings.default
+        v4.processing = .v4
+        v4.exposureMode = .sensor
+        v4.exposure = 0.6
+        v4.highlights = -0.25
+        v4.shadows = 0.35
+        v4.temperature = 7200
+        v4.tint = 120
+        coordinator.settings = v4
+
+        let identity = PhotoIdentity(resourceIdentifier: "raster-v5-photo", contentIdentifier: "jpeg-bytes")
+        let persistence = try! EditPersistence(directory: tempDir.appendingPathComponent("edits"))
+        let initialRecord = try! persistence.readState(for: identity, isX3f: false)
+        let session = IOSAdjustmentTransferSession(store: persistence)
+        let seedOutcome = session.commitEdit(expected: initialRecord, state: PhotoEditState(settings: v4), displayName: "edited.jpg")
+        check(seedOutcome.status == .applied, "Seeding edited v4 JPEG succeeds")
+        let savedV4 = seedOutcome.saved!
+
+        check(coordinator.showsProcessingVersionPicker && coordinator.canChangeProcessingVersion,
+              "Edited v4 JPEG allows changing processing version")
+        check(!DisplayV5RelativeWhiteBalance.usesRelativeSlider(settings: coordinator.settings, isRaw: false),
+              "Edited v4 JPEG uses Kelvin WB scale before switching to v5")
+
+        backend.savedSettingsHistory.removeAll()
+        backend.previewUpdates.removeAll()
+        coordinator.selectProcessingVersion(.v5)
+        coordinator.handleSettingsChange(coordinator.settings)
+        check(coordinator.settings.processing == .v5 &&
+              coordinator.settings.exposure == 0.6 &&
+              coordinator.settings.highlights == -0.25 &&
+              coordinator.settings.shadows == 0.35 &&
+              coordinator.settings.temperature == 7200 &&
+              coordinator.settings.tint == 120,
+              "Switching edited JPEG from v4 to v5 preserves all adjustment and WB storage values")
+        check(backend.savedSettingsHistory.last?.processing == .v5 &&
+              backend.previewUpdates.last?.quality == .final &&
+              backend.previewUpdates.last?.settings.processing == .v5,
+              "Switching raster photo to v5 saves and requests final preview with v5")
+        check(DisplayV5RelativeWhiteBalance.usesRelativeSlider(settings: coordinator.settings, isRaw: false) &&
+              DisplayV5RelativeWhiteBalance.clampedTint(coordinator.settings.tint) == 100,
+              "Edited JPEG switches to v5 relative WB scale while clamping out-of-range tint only for display")
+        let sessionJSON = CanonicalEditRecipe.processingSessionStateJSON(processingVersion: coordinator.settings.processing.version)
+        check(sessionJSON.contains("\"version\":5"), "Canonical processing session JSON emits version 5 for raster")
+        let transferPayload = try! IOSAdjustmentTransfer.capture(
+            scope: .all,
+            snapshot: PhotoEditState(settings: coordinator.settings),
+            context: AdjustmentTransferContext(identifier: "edited.jpg", isRaw: false)
+        )
+        check(transferPayload.source.processingVersion == 5, "Copied payload from v5 raster records processing_version 5")
+
+        let switchOutcome = session.commitEdit(expected: savedV4, state: PhotoEditState(settings: coordinator.settings), displayName: "edited.jpg")
+        check(switchOutcome.status == .applied, "Committing v4 -> v5 raster switch creates one history step")
+
+        let reopenedPersistence = try! EditPersistence(directory: tempDir.appendingPathComponent("edits"))
+        let reopened = try! reopenedPersistence.readState(for: identity, isX3f: false).state!.settings
+        check(reopened.processing == .v5 &&
+              reopened.exposure == 0.6 &&
+              reopened.temperature == 7200 &&
+              reopened.tint == 120,
+              "Reopening saved JPEG preserves v5 and all parameter values")
+
+        let undoOutcomes = session.undoPhoto(identity)
+        check(undoOutcomes.count == 1 && undoOutcomes[0].status == .applied, "One undo step reverts raster v4 -> v5 switch")
+        let restored = undoOutcomes[0].saved!.state!.settings
+        check(restored == v4, "Undo restores exact pre-switch v4 raster settings")
+        let afterUndoOnDisk = try! EditPersistence(directory: tempDir.appendingPathComponent("edits")).readState(for: identity, isX3f: false).state!.settings
+        check(afterUndoOnDisk == v4, "Persisted store after undo matches exact pre-switch v4 raster settings")
+
+        coordinator.selectProcessingVersion(.v4)
+        check(coordinator.settings == v4, "Switching back from v5 to v4 preserves all raster settings")
     }
 
     static func testCameraInputProfileControls() {
