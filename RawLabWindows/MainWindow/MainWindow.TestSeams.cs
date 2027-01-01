@@ -8,7 +8,15 @@ namespace RawLab.Windows;
 public partial class MainWindow
 {
     internal AppPaths Paths => documentController.Paths;
-    internal EditStore? EditStoreInstance { get => documentController.EditStore; set => documentController.Persistence.RebindStore(value); }
+    internal EditStore? EditStoreInstance
+    {
+        get => documentController.EditStore;
+        set
+        {
+            documentController.Persistence.RebindStore(value);
+            StartStoreBackgroundMaintenance(value, takeRecoveryNotice: true);
+        }
+    }
     internal BatchJournal BatchJournalInstance { get => documentController.BatchJournal; set => documentController.BatchJournal = value; }
     internal AdjustmentPresetStore PresetStoreInstance { get => inspectorController.PresetStore; set => inspectorController.PresetStore = value; }
     internal Library LibraryInstance => workspaceController.Library;
@@ -212,6 +220,7 @@ public partial class MainWindow
     internal void ExitHslTargetClickedForTests(object sender, RoutedEventArgs e) => ExitHslTargetClicked(sender, e);
     internal void BeginEditGestureForTests() => BeginEditGesture();
     internal void CancelEditGestureForTests() => CancelEditGesture();
+    internal void EnsureEditorNotBusyForAgentForTests() => EnsureEditorNotBusyForAgent();
 
     internal void IsolateForTests(AppPaths isolatedPaths, UsageAnalytics isolatedAnalytics, string? editDirectory = null)
     {
@@ -250,6 +259,7 @@ public partial class MainWindow
             workspaceController.PhotoPreviewsInstance = null;
         }
         StartExternalStoreWatcher();
+        StartStoreBackgroundMaintenance(documentController.EditStore, takeRecoveryNotice: true);
         ClearLookPreviews();
     }
 
@@ -264,6 +274,19 @@ public partial class MainWindow
     internal void SetLiveLookPreviewsEnabledForTests(bool enabled, bool persist = true) => SetLiveLookPreviewsEnabled(enabled, persist);
 
     internal bool HasActiveExternalReloadBannerForTests => ExternalReloadBanner.Visibility == Visibility.Visible;
+    internal bool StoreRecoveryBannerVisibleForTests => StoreRecoveryBanner.Visibility == Visibility.Visible;
+    internal string StoreRecoveryBannerTextForTests => StoreRecoveryBannerText.Text;
+    internal void DismissStoreRecoveryBannerForTests() => DismissStoreRecoveryBannerClicked(this, new RoutedEventArgs());
+    internal Func<string, PhotoContentChangedDecision?>? ConfirmContentChangedDecisionForTests
+    {
+        get => documentController.ConfirmContentChangedDecision;
+        set => documentController.ConfirmContentChangedDecision = value;
+    }
+    internal Func<int, IReadOnlyList<string>, bool?>? ConfirmBatchContentChangedDecisionForTests
+    {
+        get => documentController.ConfirmBatchContentChangedDecision;
+        set => documentController.ConfirmBatchContentChangedDecision = value;
+    }
     internal bool HasUnsavedManualDraftForTests => HasUnsavedManualDraft;
     internal void ReloadExternalUpdateForTests() => ReloadExternalUpdate();
     internal void KeepManualDraftOnExternalUpdateForTests() => KeepManualDraftOnExternalUpdate();

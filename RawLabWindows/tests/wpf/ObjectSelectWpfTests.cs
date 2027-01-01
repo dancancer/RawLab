@@ -430,13 +430,15 @@ public sealed partial class ObjectSelectWpfTests
         static Dictionary<string, byte[]> SnapshotEdits(string dir) =>
             Directory.Exists(dir)
                 ? Directory.GetFiles(dir, "*", SearchOption.AllDirectories)
-                    .Where(p => !p.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) &&
+                    .Where(p => !Path.GetRelativePath(dir, p).StartsWith("Backups" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                                !p.EndsWith(".lock", StringComparison.OrdinalIgnoreCase) &&
                                 !p.EndsWith("-shm", StringComparison.OrdinalIgnoreCase) &&
                                 !(p.EndsWith("-wal", StringComparison.OrdinalIgnoreCase) && new FileInfo(p).Length == 0))
                     .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(p => Path.GetRelativePath(dir, p), ReadSharedBytes, StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
 
+        window.EditStoreInstance!.WaitForPendingBackup();
         var beforeRecord = window.EditStoreInstance!.ReadState(editor.Photo("a.png"));
         var beforeHistoryId = window.TransferSessionForTests.PhotoHistoryID(editor.Photo("a.png"), undo: true);
         var beforeSnapshot = SnapshotEdits(window.Paths.EditsDirectory);

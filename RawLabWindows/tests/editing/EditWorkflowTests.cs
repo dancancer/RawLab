@@ -1022,6 +1022,7 @@ public sealed class EditWorkflowTests
         finally
         {
             Loc.Initialize(previousLanguage);
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -1186,6 +1187,7 @@ public sealed class EditWorkflowTests
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(persistenceRoot);
             Directory.Delete(persistenceRoot, recursive: true);
         }
     }

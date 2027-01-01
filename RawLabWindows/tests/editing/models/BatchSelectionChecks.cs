@@ -201,7 +201,7 @@ static class BatchSelectionChecks
                 "Add upgrades previously-missing sentinel entry in place and clears failure");
 
             RunCommitRollbackChecks();
-        }finally{Directory.Delete(root,true);}
+        }finally{EditStore.ReleaseNativeStoresUnder(root);Directory.Delete(root,true);}
         Console.WriteLine("PASS: collection identity, navigation, in-memory generation guards and frozen export");
     }
 
@@ -329,6 +329,7 @@ static class BatchSelectionChecks
             Check(threwDuplicateCommit,"Committed FrozenCollectionExport rejects duplicate Commit");
             journal.Discard(singleCommitJob);
         }finally {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root,true);
         }
     }

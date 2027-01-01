@@ -807,6 +807,7 @@ public sealed class MainWindowDecompositionTests
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, recursive: true);
         }
     }

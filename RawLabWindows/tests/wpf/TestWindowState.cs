@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Windows;
+using System.Windows.Threading;
 using RawLab.Windows;
 
 internal static class TestWindowState
@@ -75,5 +76,24 @@ internal static class TestWindowState
         var paths=CreateIsolatedPaths(output);
         var analytics=CreateDisabledAnalytics(paths);
         window.IsolateForTests(paths,analytics,editDirectory);
+    }
+    internal static void CloseAndWait(MainWindow? window, TimeSpan? timeout = null)
+    {
+        if (window == null) return;
+        foreach (var owned in window.OwnedWindows.OfType<Window>().ToArray())
+            try { owned.Close(); } catch { }
+        if (!window.CloseFinished)
+        {
+            window.UpdateQuitApproved = true;
+            window.Close();
+            var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(10));
+            while (!window.CloseFinished && window.IsLoaded && DateTime.UtcNow < deadline)
+            {
+                var frame = new DispatcherFrame();
+                window.Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
+                Dispatcher.PushFrame(frame);
+                Thread.Sleep(10);
+            }
+        }
     }
 }

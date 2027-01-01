@@ -141,6 +141,9 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             Loc.Changed -= RefreshLanguage;
+            CancelPendingCloudOpen();
+            documentController.StopActiveStoreMaintenance();
+            documentController.EditStore?.Dispose();
             ShutdownAgentSubsystem();
             InvalidateMaskOverlayCache();
             DisposeLookPreviews();
@@ -174,6 +177,7 @@ public partial class MainWindow : Window
         RefreshCopyLabels();
         RefreshRenderLabels();
         RefreshSaveNotice();
+        RefreshStoreRecoveryBanner();
         RefreshInspection();
         ScopesPanelHost?.RefreshLocalization();
         RefreshAgentUiState();

@@ -69,7 +69,7 @@ public sealed class AnalogEditPersistenceTests
             Assert.Null(saved["opticalDiffusion"]);
             Assert.Null(saved["filmEmulsion"]);
         }
-        finally { Directory.Delete(root, true); }
+        finally { EditStore.ReleaseNativeStoresUnder(root); Directory.Delete(root, true); }
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public sealed class AnalogEditPersistenceTests
             Assert.Null(state.Edit?.Settings.OpticalDiffusion);
             Assert.Null(state.Edit?.Settings.FilmEmulsion);
         }
-        finally { Directory.Delete(root, true); }
+        finally { EditStore.ReleaseNativeStoresUnder(root); Directory.Delete(root, true); }
     }
 
     [Fact]
@@ -126,6 +126,6 @@ public sealed class AnalogEditPersistenceTests
             Assert.Equal(OpticalDiffusionSettings.FromJson(Diffusion), OpticalDiffusionSettings.FromJson(edit!.Settings.OpticalDiffusion));
             Assert.Equal(FilmEmulsionSettings.FromJson(Emulsion), FilmEmulsionSettings.FromJson(edit.Settings.FilmEmulsion));
         }
-        finally { Directory.Delete(root, true); }
+        finally { EditStore.ReleaseNativeStoresUnder(root); Directory.Delete(root, true); }
     }
 }

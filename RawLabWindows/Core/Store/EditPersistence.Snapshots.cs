@@ -19,7 +19,8 @@ public sealed partial class EditStore
 
         lock (nativeProcessGate!)
         {
-            using var storeHandle = OpenNativeHandle();
+            using var lease = AcquireNativeLease();
+            var storeHandle = lease.Handle;
             var handle = storeHandle.DangerousGetHandle();
             var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
 
@@ -31,9 +32,7 @@ public sealed partial class EditStore
             var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
             if ((hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq)))
             {
-                InvalidateNativeCache();
-                BumpPathEpoch(canonicalPath);
-                UpdateWriteMarkersFromNative(storeHandle);
+                RecordNativeWriteCommitted(storeHandle, triggerMaintenance: false);
             }
 
             if (status != Native.StatusOk)
@@ -55,7 +54,8 @@ public sealed partial class EditStore
 
         lock (nativeProcessGate!)
         {
-            using var storeHandle = OpenNativeHandle();
+            using var lease = AcquireNativeLease();
+            var storeHandle = lease.Handle;
             var current = ReadNativeState(storeHandle, identity);
             return EnsurePreAgentBaselineSnapshotLocked(storeHandle, identity, current.Edit ?? fallbackEdit, fallbackEdit, options);
         }
@@ -131,9 +131,7 @@ public sealed partial class EditStore
         var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
         if (status == Native.StatusOk || (hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq)))
         {
-            InvalidateNativeCache();
-            BumpPathEpoch(canonicalPath);
-            UpdateWriteMarkersFromNative(storeHandle);
+            RecordNativeWriteCommitted(storeHandle, triggerMaintenance: status == Native.StatusOk);
         }
         if (status != Native.StatusOk)
             throw CreateSnapshotNativeException(status, nativeError);
@@ -179,7 +177,8 @@ public sealed partial class EditStore
 
         lock (nativeProcessGate!)
         {
-            using var storeHandle = OpenNativeHandle();
+            using var lease = AcquireNativeLease();
+            var storeHandle = lease.Handle;
             var handle = storeHandle.DangerousGetHandle();
             var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
 
@@ -191,9 +190,7 @@ public sealed partial class EditStore
             var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
             if (status == Native.StatusOk || (hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq)))
             {
-                InvalidateNativeCache();
-                BumpPathEpoch(canonicalPath);
-                UpdateWriteMarkersFromNative(storeHandle);
+                RecordNativeWriteCommitted(storeHandle, triggerMaintenance: status == Native.StatusOk);
             }
 
             if (status != Native.StatusOk)
@@ -213,7 +210,8 @@ public sealed partial class EditStore
 
         lock (nativeProcessGate!)
         {
-            using var storeHandle = OpenNativeHandle();
+            using var lease = AcquireNativeLease();
+            var storeHandle = lease.Handle;
             var handle = storeHandle.DangerousGetHandle();
             var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
 
@@ -225,9 +223,7 @@ public sealed partial class EditStore
             var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
             if (hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq))
             {
-                InvalidateNativeCache();
-                BumpPathEpoch(canonicalPath);
-                UpdateWriteMarkersFromNative(storeHandle);
+                RecordNativeWriteCommitted(storeHandle, triggerMaintenance: false);
             }
 
             if (status != Native.StatusOk)
@@ -254,7 +250,8 @@ public sealed partial class EditStore
 
         lock (nativeProcessGate!)
         {
-            using var storeHandle = OpenNativeHandle();
+            using var lease = AcquireNativeLease();
+            var storeHandle = lease.Handle;
             var handle = storeHandle.DangerousGetHandle();
             var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
 
@@ -266,9 +263,7 @@ public sealed partial class EditStore
             var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
             if (status == Native.StatusOk || (hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq)))
             {
-                InvalidateNativeCache();
-                BumpPathEpoch(canonicalPath);
-                UpdateWriteMarkersFromNative(storeHandle);
+                RecordNativeWriteCommitted(storeHandle, triggerMaintenance: status == Native.StatusOk);
             }
 
             if (status != Native.StatusOk)
@@ -288,7 +283,8 @@ public sealed partial class EditStore
 
         lock (nativeProcessGate!)
         {
-            using var storeHandle = OpenNativeHandle();
+            using var lease = AcquireNativeLease();
+            var storeHandle = lease.Handle;
             var handle = storeHandle.DangerousGetHandle();
             var hadBeforeSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var beforeSeq) == Native.StatusOk;
 
@@ -298,9 +294,7 @@ public sealed partial class EditStore
             var hasAfterSeq = Native.sony2fuji_store_notify_sequence(handle, Native.StoreNotifyDomainEdits, out var afterSeq) == Native.StatusOk;
             if (deleted != 0 || (hasAfterSeq && (!hadBeforeSeq || afterSeq != beforeSeq)))
             {
-                InvalidateNativeCache();
-                BumpPathEpoch(canonicalPath);
-                UpdateWriteMarkersFromNative(storeHandle);
+                RecordNativeWriteCommitted(storeHandle, triggerMaintenance: deleted != 0);
             }
 
             if (status != Native.StatusOk)

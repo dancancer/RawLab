@@ -419,14 +419,19 @@ internal sealed partial class EditorDocumentController : IDisposable
 
     internal (PhotoEditState Record, Adjustments Settings) LoadEditsForOpen(
         string input,
-        Func<string, Exception, bool> confirmReset)
+        Func<string, Exception, bool> confirmReset,
+        Func<string, PhotoContentChangedDecision?>? confirmContentChanged = null,
+        PhotoIdentityResolution? preResolved = null,
+        Exception? preResolvedError = null)
     {
         var activeStore = persistence.EnsureStore();
         PhotoEditState nextRecord;
         Adjustments nextSettings;
         try
         {
-            nextRecord = activeStore.ReadState(input);
+            if (preResolvedError != null) throw preResolvedError;
+            if (!TryResolveOpenPhotoEditState(activeStore, input, confirmContentChanged, preResolved, out nextRecord))
+                return (nextRecord, PrepareNewPhotoDefaultSettings(input));
             nextSettings = nextRecord.Edit?.Settings.Restore() ?? PrepareNewPhotoDefaultSettings(input);
             if (nextRecord.Edit != null && nextSettings.IsHDREditing)
             {
@@ -451,30 +456,11 @@ internal sealed partial class EditorDocumentController : IDisposable
     internal (PhotoEditState Record, bool HasSavedEdit) ApplyRestoredEdits(
         string input,
         LookLibrary? lookLibrary,
-        Func<string, Exception, bool> confirmReset)
-    {
-        var openRepair = TransferSession.RepairLegacyNormalX3fOnOpen(
-            input,
-            path => LoadEditsForOpen(path, confirmReset));
-        if (openRepair.WriteError is { } writeError)
-        {
-            diagnosticSession.RecordError("editPersistence", "repairLegacyNormalX3fOnOpen", writeError);
-            System.Diagnostics.Trace.TraceWarning(
-                "RawLab edit store failed to persist auto-repaired legacy normal X3F record ({0}: {1})",
-                writeError.GetType().Name,
-                DiagnosticSessionStore.CleanText(writeError.Message));
-        }
-        var (nextRecord, nextSettings, _) = openRepair;
-        var saved = nextRecord.Edit;
-        var activeStore = persistence.EnsureStore();
-        persistence.ApplyRestoredOpenState(input, nextRecord);
-        processingMigrationReceipt = activeStore.ReadProcessingMigration(input);
-        editGesture = null;
-        openBaselineCaptureSharpening = ResolveOpenBaselineCaptureSharpening(input, saved, nextSettings, captureSharpeningDefaults.ToNewRawSettings());
-        settings = nextSettings;
-        lut = saved == null ? null : ResolveLook(saved, lookLibrary);
-        return (nextRecord, saved != null);
-    }
+        Func<string, Exception, bool> confirmReset,
+        Func<string, PhotoContentChangedDecision?>? confirmContentChanged = null,
+        PhotoIdentityResolution? preResolved = null,
+        Exception? preResolvedError = null) =>
+        ApplyRestoredEditsCore(input, lookLibrary, confirmReset, confirmContentChanged, preResolved, preResolvedError);
 
     internal void BeginEditGesture(
         bool transformActive,
@@ -805,6 +791,7 @@ internal sealed partial class EditorDocumentController : IDisposable
 
     public void Dispose()
     {
+        StopActiveStoreMaintenance();
         externalStoreWatcher?.Dispose();
         externalStoreWatcher = null;
         processingMigrationCancellation?.Cancel();

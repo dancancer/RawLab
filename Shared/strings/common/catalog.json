@@ -1359,6 +1359,14 @@
     "ja": "対応していない画像ファイル",
     "zh-Hans": "不是支持的图像文件"
   },
+  "不沿用": {
+    "de": "Nicht übernehmen",
+    "en": "Don't Keep",
+    "es": "No conservar",
+    "fr": "Ne pas conserver",
+    "ja": "引き継がない",
+    "zh-Hans": "不沿用"
+  },
   "不能覆盖原始文件。": {
     "de": "Die Originaldatei kann nicht überschrieben werden.",
     "en": "The original file cannot be overwritten.",
@@ -2566,6 +2574,14 @@
     "fr": "Autres",
     "ja": "その他",
     "zh-Hans": "其他"
+  },
+  "其余照片也这样处理": {
+    "de": "Für übrige Fotos genauso verfahren",
+    "en": "Apply to remaining photos",
+    "es": "Aplicar al resto de las fotos",
+    "fr": "Appliquer aux autres photos",
+    "ja": "残りの写真にも同じ操作を適用",
+    "zh-Hans": "其余照片也这样处理"
   },
   "兼容导入": {
     "de": "Kompatibilitätsimport",
@@ -7983,6 +7999,14 @@
     "ja": "エージェントによる最近の調整",
     "zh-Hans": "最近由 Agent 调整"
   },
+  "有 {0} 张照片的内容变了": {
+    "de": "Der Inhalt von {0} Fotos hat sich geändert",
+    "en": "{0} Photos Have Changed Contents",
+    "es": "El contenido de {0} fotos ha cambiado",
+    "fr": "Le contenu de {0} photos a changé",
+    "ja": "{0} 枚の写真の内容が変わっています",
+    "zh-Hans": "有 {0} 张照片的内容变了"
+  },
   "有可用更新": {
     "de": "Update verfügbar",
     "en": "Update available",
@@ -9399,6 +9423,14 @@
     "ja": "カメラが見つかりません。カメラを接続待機画面にしたままにしてください。",
     "zh-Hans": "没有找到相机。请保持相机处于等待连接画面。"
   },
+  "没有找到编辑库，已用 {0} 的备份恢复。这之后的调整可能丢失。": {
+    "de": "Die Bearbeitungsbibliothek wurde nicht gefunden und aus dem Backup vom {0} wiederhergestellt. Danach vorgenommene Anpassungen könnten verloren sein.",
+    "en": "The edit library was missing and restored from the {0} backup. Adjustments made after that may be lost.",
+    "es": "No se encontró la biblioteca de ediciones y se restauró desde la copia de seguridad del {0}. Es posible que se hayan perdido los ajustes posteriores.",
+    "fr": "La bibliothèque d’éditions est introuvable et a été restaurée à partir de la sauvegarde du {0}. Les réglages effectués depuis peuvent être perdus.",
+    "ja": "編集ライブラリが見つからなかったため、{0} のバックアップから復元しました。それ以降の調整は失われている可能性があります。",
+    "zh-Hans": "没有找到编辑库，已用 {0} 的备份恢复。这之后的调整可能丢失。"
+  },
   "没有新的照片": {
     "de": "Keine neuen Fotos",
     "en": "No new photos",
@@ -9438,6 +9470,22 @@
     "fr": "Vintage riche · film urbain",
     "ja": "オイリーなレトロ · 都市フィルム",
     "zh-Hans": "油润复古 · 城市胶片"
+  },
+  "沿用": {
+    "de": "Übernehmen",
+    "en": "Keep",
+    "es": "Conservar",
+    "fr": "Conserver",
+    "ja": "引き継ぐ",
+    "zh-Hans": "沿用"
+  },
+  "沿用之前的调整？": {
+    "de": "Vorherige Anpassungen übernehmen?",
+    "en": "Keep Previous Adjustments?",
+    "es": "¿Conservar los ajustes anteriores?",
+    "fr": "Conserver les réglages précédents ?",
+    "ja": "以前の調整を引き継ぎますか？",
+    "zh-Hans": "沿用之前的调整？"
   },
   "洋红": {
     "de": "Magenta",
@@ -11127,6 +11175,22 @@
     "ja": "編集",
     "zh-Hans": "编辑"
   },
+  "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。": {
+    "de": "Die Bearbeitungsbibliothek war beschädigt und es wurde kein verwendbares Backup gefunden, daher wurde eine neue leere Bibliothek erstellt; die beschädigte Datei wurde im selben Ordner behalten.",
+    "en": "The edit library was damaged and no usable backup was found, so a new empty library was created; the damaged file was kept in the same folder.",
+    "es": "La biblioteca de ediciones estaba dañada y no se encontró ninguna copia de seguridad utilizable, por lo que se creó una biblioteca vacía nueva; el archivo dañado se conservó en la misma carpeta.",
+    "fr": "La bibliothèque d’éditions était endommagée et aucune sauvegarde utilisable n’a été trouvée ; une nouvelle bibliothèque vide a été créée et le fichier endommagé a été conservé dans le même dossier.",
+    "ja": "編集ライブラリが破損しており、使用できるバックアップも見つからなかったため、空のライブラリを新しく作成しました。破損したファイルは同じフォルダに残してあります。",
+    "zh-Hans": "编辑库损坏，也没有可用的备份，已新建一个空库；损坏的文件保留在同一文件夹。"
+  },
+  "编辑库损坏，已用 {0} 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。": {
+    "de": "Die Bearbeitungsbibliothek war beschädigt und wurde aus dem Backup vom {0} wiederhergestellt. Danach vorgenommene Anpassungen könnten verloren sein; die beschädigte Datei wurde im selben Ordner behalten.",
+    "en": "The edit library was damaged and restored from the {0} backup. Adjustments made after that may be lost; the damaged file was kept in the same folder.",
+    "es": "La biblioteca de ediciones estaba dañada y se restauró desde la copia de seguridad del {0}. Es posible que se hayan perdido los ajustes posteriores; el archivo dañado se conservó en la misma carpeta.",
+    "fr": "La bibliothèque d’éditions était endommagée et a été restaurée à partir de la sauvegarde du {0}. Les réglages effectués depuis peuvent être perdus ; le fichier endommagé a été conservé dans le même dossier.",
+    "ja": "編集ライブラリが破損していたため、{0} のバックアップから復元しました。それ以降の調整は失われている可能性があります。破損したファイルは同じフォルダに残してあります。",
+    "zh-Hans": "编辑库损坏，已用 {0} 的备份恢复。这之后的调整可能丢失；损坏的文件保留在同一文件夹。"
+  },
   "编辑控制点": {
     "de": "Punkt bearbeiten",
     "en": "Edit point",
@@ -12718,6 +12782,14 @@
     "fr": "Aucun historique d’importation pour le moment",
     "ja": "読み込み履歴はまだありません",
     "zh-Hans": "还没有导入记录"
+  },
+  "这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。": {
+    "de": "Der Inhalt des Fotos an diesem Ort hat sich geändert: Es wurde möglicherweise von einer anderen App verändert oder durch ein anderes Foto ersetzt.",
+    "en": "The photo at this location has different contents: it may have been modified by another app, or replaced with another photo.",
+    "es": "El contenido de la foto en esta ubicación ha cambiado: es posible que otra app la haya modificado o que se haya reemplazado por otra foto.",
+    "fr": "Le contenu de la photo à cet emplacement a changé : elle a peut-être été modifiée par une autre app ou remplacée par une autre photo.",
+    "ja": "この場所の写真の内容が変わっています。別のアプリで書き換えられたか、別の写真に差し替えられた可能性があります。",
+    "zh-Hans": "这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。"
   },
   "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。": {
     "de": "Diese Änderungen wurden noch nicht angewendet. Wenden Sie sie an und verlassen Sie die Bearbeitung, verwerfen Sie sie oder bearbeiten Sie weiter.",

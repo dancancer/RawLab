@@ -206,6 +206,7 @@ public sealed class CameraInputProfileModelTests
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }
@@ -262,6 +263,7 @@ public sealed class CameraInputProfileModelTests
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
         }
     }

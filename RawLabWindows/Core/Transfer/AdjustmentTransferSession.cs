@@ -41,6 +41,12 @@ public sealed class AdjustmentTransferSession(EditStore store)
     public AdjustmentPayload? Clipboard {get;private set;}
     public bool IsCurrentSave(PhotoEditState saved)=>saved.SameAs(knownRecords.GetValueOrDefault(saved.Identity.Path));
     internal void RememberExternalSave(PhotoEditState saved)=>Remember(saved);
+    internal void AlignReopenedRecord(PhotoEditState restored)
+    {
+        var key = restored.Identity.Path;
+        if (knownRecords.TryGetValue(key, out var existing) && !existing.SameAs(restored))
+            Remember(restored);
+    }
     private static bool TryBuildLegacyNormalX3fRepair(
         PhotoEditState loaded,Adjustments settings,out PhotoEditState repairedState)
     {
@@ -67,7 +73,7 @@ public sealed class AdjustmentTransferSession(EditStore store)
         string input,Func<string,(PhotoEditState Record,Adjustments Settings)>? load = null)
     {
         load ??= path => {
-            var state=store.ReadState(path);
+            var state=store.ReadState(path, allowCloudDownload: true);
             return (state,state.Edit?.Settings.Restore() ?? PhotoInput.PrepareDefaultSettings(path));
         };
         for(var attempt=0;;attempt++)
@@ -130,7 +136,7 @@ public sealed class AdjustmentTransferSession(EditStore store)
             try {
                 if(target.IsCurrent?.Invoke()==false)throw Draft();
                 var generation=EditGeneration(id);
-                var rawOriginal=store.ReadState(id);
+                var rawOriginal=store.ReadState(id, allowCloudDownload: true);
                 if(!target.DefaultEdit.Identity.SameFile(rawOriginal.Identity))throw new PhotoChangedException();
                 var original=X3fModeReset.RepairLegacyNormalX3f(rawOriginal).State;
                 var before=original.Edit ?? X3fModeReset.RepairLegacyNormalX3f(new PhotoEditState(original.Identity,target.DefaultEdit)).State.Edit!;

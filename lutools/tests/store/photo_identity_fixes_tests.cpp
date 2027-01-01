@@ -108,7 +108,7 @@ double exposureOf(const Json& resolved) {
     return resolved.at("record").at("state").at("settings").at("exposure").get<double>();
 }
 
-bool near(double a, double b) {
+bool isNear(double a, double b) {
     return std::abs(a - b) < 1e-6;
 }
 
@@ -205,7 +205,7 @@ void caseSeqUpgrade() {
     const auto movedSecond = dirB / pathFromUtf8("DSC_0002.ARW");
     std::filesystem::rename(files[1], movedSecond);
     const Json r = Json::parse(store->resolveEditJson(keyOf(movedSecond)));
-    assert(r.at("resolution") == "copied" && near(exposureOf(r), 0.2));
+    assert(r.at("resolution") == "copied" && isNear(exposureOf(r), 0.2));
 
     std::set<std::string> listed;
     const Json index = Json::parse(store->listEditsIndexJson());
@@ -249,8 +249,8 @@ void caseSeqForeignWrite() {
 
     const Json r = Json::parse(store->resolveEditJson(keyA));
     assert(r.at("found").get<bool>());
-    assert(!near(exposureOf(r), -2.5));
-    assert(near(exposureOf(r), 0.40));
+    assert(!isNear(exposureOf(r), -2.5));
+    assert(isNear(exposureOf(r), 0.40));
 }
 
 // 2. 没补指纹就搬走（按名字、大小、时间接回）、改过、又搬回来：要拿到最新的编辑。
@@ -270,12 +270,12 @@ void caseUnfingerprintedMoveBack() {
     std::filesystem::rename(fileA, fileB);
     const std::string keyB = keyOf(fileB);
     const Json atB = Json::parse(store->resolveEditJson(keyB));
-    assert(atB.at("resolution") == "copied" && near(exposureOf(atB), 0.1));
+    assert(atB.at("resolution") == "copied" && isNear(exposureOf(atB), 0.1));
     store->upsertEdit(keyB, macRecord(macIdentity(fileB), 0.2, 2000));
 
     std::filesystem::rename(fileB, fileA);
     const Json back = Json::parse(store->resolveEditJson(keyA));
-    assert(back.at("found").get<bool>() && near(exposureOf(back), 0.2));
+    assert(back.at("found").get<bool>() && isNear(exposureOf(back), 0.2));
 }
 
 // 3a. 整个文件夹搬走、改过、又整个搬回来：搬回后原文件夹不在了，也要拿到最新的编辑。
@@ -302,7 +302,7 @@ void caseFolderMoveBack() {
 
     std::filesystem::rename(dirY, dirX);
     const Json back = Json::parse(store->resolveEditJson(keyX));
-    assert(back.at("found").get<bool>() && near(exposureOf(back), 0.2));
+    assert(back.at("found").get<bool>() && isNear(exposureOf(back), 0.2));
 }
 
 // 3b. “搬走还是盘没插”的判断规则：不碰磁盘，三个平台的规则都在这里测。
@@ -389,7 +389,7 @@ void caseSaveKeepsSnapshotsWhenUnsure() {
     assert(store->getProcessingMigration(key, mig));
     EditRecordEntry rec;
     assert(store->getEdit(key, false, rec));
-    assert(near(Json::parse(rec.canonicalStateJson).at("settings").at("exposure").get<double>(), 0.7));
+    assert(isNear(Json::parse(rec.canonicalStateJson).at("settings").at("exposure").get<double>(), 0.7));
     assert(rawCount(dataDir, "SELECT COUNT(*) FROM displaced_edits;") >= 1);
 }
 
@@ -423,10 +423,10 @@ void caseChangeDuringRead() {
     const Json rB = Json::parse(store->resolveEditJson(keyB));
     setMidReadHookForTesting({});
     assert(hookCalls >= 1);
-    assert(rB.at("found").get<bool>() && near(exposureOf(rB), 0.90));
+    assert(rB.at("found").get<bool>() && isNear(exposureOf(rB), 0.90));
     EditRecordEntry recA;
     assert(store->getEdit(keyA, false, recA));
-    assert(near(Json::parse(recA.canonicalStateJson).at("settings").at("exposure").get<double>(), 0.40));
+    assert(isNear(Json::parse(recA.canonicalStateJson).at("settings").at("exposure").get<double>(), 0.40));
 
     // 一直在变：每次查看照片文件时都有人存进新编辑（身份对不上当前文件，每次都要读内容），重来 2 次后不写库。
     // 这里借“是不是云盘仅在线”的测试回调当钩子：它每次读内容前都会调用（命中指纹缓存时也调用）。
@@ -446,7 +446,7 @@ void caseChangeDuringRead() {
     setCloudOnlyTestPredicateForTesting({});
     assert(saves == 3);
     assert(store->notifySequence(StoreDomain::Edits) == seqBefore + static_cast<uint64_t>(saves));
-    assert(rC.at("found").get<bool>() && near(exposureOf(rC), 1.0 + 0.1 * saves));
+    assert(rC.at("found").get<bool>() && isNear(exposureOf(rC), 1.0 + 0.1 * saves));
 }
 
 // 7. 同一个句柄给几个线程同时用：保存、resolve、补算互不干扰，错误信息各线程各存各的。
@@ -541,7 +541,7 @@ void caseResetNotRevivedByJson() {
     EditRecordEntry rec;
     assert(!store->getEdit("/照片/B.ARW", false, rec));
     assert(store->getEdit("/照片/C.ARW", false, rec));
-    assert(near(Json::parse(rec.canonicalStateJson).at("settings").at("exposure").get<double>(), 0.9));
+    assert(isNear(Json::parse(rec.canonicalStateJson).at("settings").at("exposure").get<double>(), 0.9));
     assert(store->getEdit("/照片/只有快照.ARW", false, rec));
     const Json after = Json::parse(sony2fuji::platform::readFileBytes(jsonPath, 3, "io_error"));
     assert(!after.at("records").contains("/照片/B.ARW"));

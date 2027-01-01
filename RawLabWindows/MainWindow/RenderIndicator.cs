@@ -11,7 +11,7 @@ public partial class MainWindow
     private long renderIndicatorRevision = -1;
     private long settledOpenRevision = -1;
 
-    private bool LongTaskBusy => workspaceController.AiJob.State.IsRunning || documentController.ProcessingMigrationBusy;
+    private bool LongTaskBusy => workspaceController.AiJob.State.IsRunning || documentController.ProcessingMigrationBusy || cloudOpenPending;
 
     private bool RenderBusy =>
         (previewController.Scheduler.Busy && previewController.Scheduler.Revision != previewController.QuietViewportRevision) ||
