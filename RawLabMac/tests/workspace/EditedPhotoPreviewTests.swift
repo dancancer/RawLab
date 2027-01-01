@@ -237,6 +237,8 @@ private struct SidebarThumbnail: View {
 
         try await verifyDownloadedAIModelThumbnailAndRefresh(in: root, sampleImage: image)
         print("PASS: unbundled downloaded AI model resolves for thumbnails and model install/remove triggers preview refresh")
+
+        try await PhotoIdentityPreviewChecks.run()
     }
 
     @MainActor static func verifyWorkerEngineLifecycleAndAIModelPassthrough(in root: URL, sampleImage: CGImage) async throws {

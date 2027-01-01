@@ -8,6 +8,8 @@ rawlab_mac_compile_native editor-model "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/tests/editing/RasterWhiteBalanceChecks.swift" \
     "$ROOT/RawLabMac/tests/editing/MasterRecipePreviewChecks.swift" \
     "$ROOT/RawLabMac/tests/editing/StoreBackupChecks.swift" \
+    "$ROOT/RawLabMac/tests/workspace/PhotoIdentityChecks.swift" \
+    "$ROOT/RawLabMac/tests/workspace/PhotoIdentityFlowChecks.swift" \
     "$ROOT/RawLabMac/tests/rendering/LookPreviewChecks.swift" \
     "$ROOT/RawLabMac/tests/rendering/LookPreviewSwitchChecks.swift" \
     "$ROOT/RawLabMac/tests/editing/EditModelTests.swift"
