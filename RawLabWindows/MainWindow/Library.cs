@@ -191,6 +191,7 @@ public partial class MainWindow
                 if (StringComparer.OrdinalIgnoreCase.Equals(inspectorController.Films[index].Path, path))
                     inspectorController.Films[index] = inspectorController.Films[index] with { Name = lookLibrary.DisplayName(path, newName) };
             }
+            InvalidateFilmLookPreview(path);
             BuildFilms();
         }
         catch (Exception error) { Report(error); }
@@ -211,6 +212,8 @@ public partial class MainWindow
         try
         {
             await Task.Run(() => lookLibrary.RemoveUnreadable(bad));
+            if (!string.IsNullOrEmpty(bad.FileName))
+                InvalidateFilmLookPreview(Path.Combine(documentController.Paths.LooksDirectory, bad.FileName));
             BuildFilms();
         }
         catch (Exception error) { Report(error); }
