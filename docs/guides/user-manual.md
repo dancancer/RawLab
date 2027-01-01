@@ -71,7 +71,7 @@ RawLab edits your photos completely offline and never touches the original files
 | Built-in Darkroom Assistant | Yes | Yes | Yes | Not included | Not included |
 | Hardware GPU acceleration (with automatic CPU fallback; up to 200 MP, 128 MP Android bitmap) | Yes | Yes | Yes | Yes | Yes |
 | Hardware GPU AI Denoise (on-demand download) | Yes (~124 MB) | Not included | Yes (~249 MB) | Not included | Not included |
-| Custom `.cube` / `.rlook` / `.dcp` / `.xmp` import | Yes | Yes | Yes | Yes | Not included yet |
+| Custom `.cube` / `.rlook` / `.dcp` / `.xmp` import | Yes | Yes | Yes | Yes | Yes |
 | Wide-gamut export (`sRGB`/`P3`/`Adobe RGB`/`ProPhoto`), 16-bit TIFF, privacy toggles & JPEG size estimate | Yes | Yes | Yes | Yes | Yes |
 | HDR editing & compatible export | macOS 15+ (HDR JPEG / HEIF) | macOS 15+ (HDR JPEG / HEIF) | Yes (HDR JPEG) | Yes (HDR JPEG) | iOS 18+ (HDR JPEG / HEIF) |
 | Sony Wi-Fi import & live tethering | Command line (experimental) | Command line (experimental) | Not included | **Supported** | **Preview** |
@@ -277,7 +277,7 @@ When you want film behavior modeled from real film emulsions and print papers ra
 
 ### Importing `.cube`, `.rlook`, `.dcp` & Read-Only `.xmp`
 
-1. Choose **File → Import Look…** on desktop (or tap **Import** on Android) to load `.cube` LUTs, `.rlook` looks, or `.dcp` camera profiles for RAW photos.
+1. Choose **File → Import Look…** on desktop, tap **Import** on Android, or tap **+** in the looks panel on iPhone and iPad (also **… → Import Look**) to load `.cube` LUTs, `.rlook` looks, or `.dcp` camera profiles for RAW photos.
 2. You can also import **Lightroom `.xmp` presets** and Enhanced Profiles read-only — RawLab copies supported sliders into your preset library and never writes back to your original `.xmp` files. Basic sliders (including relative Temperature and Tint on ordinary photos), HSL, curves, color grading, calibration, vignette, grain, sharpening, and defringe import cleanly; unsupported items like Adobe masks, Point Color, Adobe denoise, and lens profiles are clearly listed as skipped in the import summary.
 
 > **Tip**: If you move or delete an imported `.cube`, `.rlook`, or `.dcp` file on disk, RawLab shows a missing-look banner instead of erasing your photo's adjustments. Restore the file or choose another look to continue normally.
