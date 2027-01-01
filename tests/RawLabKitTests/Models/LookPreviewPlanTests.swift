@@ -243,4 +243,122 @@ final class LookPreviewPlanTests: XCTestCase {
         XCTAssertEqual(pendingRecipes.first, MasterRecipe.hamadaDaylightV2.id)
         XCTAssertEqual(pendingRecipes.count, MasterRecipe.selectableRecipes.count)
     }
+
+    func testSameSourceBaselineChangeKeepsStalePreviewsUntilReplacedOrFailed() {
+        var cache = LookPreviewCache<String>(maxEntries: 24)
+        var settingsA = Adjustments()
+        settingsA.exposure = 0.0
+        var settingsB = settingsA
+        settingsB.exposure = 0.65
+        settingsB.strength = 0.55
+
+        let filmKey1 = LookPreviewPlan.makeFilmKey(sourceID: "photo-a.RAF#1", settings: settingsA, isRaw: true)!
+        let filmKey2 = LookPreviewPlan.makeFilmKey(sourceID: "photo-a.RAF#1", settings: settingsB, isRaw: true)!
+        let filmKeyOtherPhoto = LookPreviewPlan.makeFilmKey(sourceID: "photo-b.RAF#2", settings: settingsB, isRaw: true)!
+
+        let recipeKey1 = MasterRecipePreviewPlan.makeKey(sourceID: "photo-a.RAF#1", settings: settingsA, isRaw: true)!
+        let recipeKey2 = MasterRecipePreviewPlan.makeKey(sourceID: "photo-a.RAF#1", settings: settingsB, isRaw: true)!
+        let recipeKeyOtherPhoto = MasterRecipePreviewPlan.makeKey(sourceID: "photo-b.RAF#2", settings: settingsB, isRaw: true)!
+
+        let orderedFilms = ["", "film-1", "film-2", "film-3"]
+        let visibleFilms: Set<String> = ["", "film-1", "film-2"]
+        let visibleRecipes: Set<String> = [MasterRecipe.hamadaDaylightV2.id, MasterRecipe.takashiYasuiZen.id]
+
+        cache.syncFilmKey(filmKey1)
+        cache.syncMasterRecipeKey(recipeKey1)
+        for id in visibleFilms {
+            XCTAssertTrue(cache.acceptFilm("old-\(id)", for: id, generation: cache.filmGeneration, key: filmKey1))
+        }
+        for id in visibleRecipes {
+            XCTAssertTrue(cache.acceptMasterRecipe("old-\(id)", for: id, generation: cache.masterRecipeGeneration, key: recipeKey1))
+        }
+
+        // 同一张照片改参数：旧图保留显示，但标为待更新，待算列表包含全部可见项
+        XCTAssertTrue(cache.syncFilmKey(filmKey2))
+        XCTAssertTrue(cache.syncMasterRecipeKey(recipeKey2))
+        for id in visibleFilms {
+            XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .film, itemID: id)), "old-\(id)")
+            XCTAssertTrue(cache.isStale(LookPreviewItemID(domain: .film, itemID: id)))
+        }
+        for id in visibleRecipes {
+            XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .masterRecipe, itemID: id)), "old-\(id)")
+            XCTAssertTrue(cache.isStale(LookPreviewItemID(domain: .masterRecipe, itemID: id)))
+        }
+
+        let pendingFilms = cache.pendingIDs(
+            for: .film,
+            masterPanelVisible: false,
+            filmPanelVisible: true,
+            orderedFilmIDs: orderedFilms,
+            visibleFilmIDs: visibleFilms,
+            filmNeighborPadding: 0
+        )
+        XCTAssertEqual(Set(pendingFilms), visibleFilms, "改参数后待算列表必须包含全部可见胶片项")
+
+        let pendingRecipes = cache.pendingIDs(
+            for: .masterRecipe,
+            masterPanelVisible: true,
+            visibleMasterRecipeIDs: visibleRecipes,
+            filmPanelVisible: false
+        )
+        XCTAssertEqual(Array(pendingRecipes.prefix(visibleRecipes.count)).sorted(), visibleRecipes.sorted(),
+                       "改参数后可见大师配方必须排在待算队列最前")
+
+        // 算好一张替换一张，其余仍保留旧图
+        XCTAssertTrue(cache.acceptFilm("new-film-1", for: "film-1", generation: cache.filmGeneration, key: filmKey2))
+        XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .film, itemID: "film-1")), "new-film-1")
+        XCTAssertFalse(cache.isStale(LookPreviewItemID(domain: .film, itemID: "film-1")))
+        XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .film, itemID: "film-2")), "old-film-2")
+
+        XCTAssertTrue(cache.acceptMasterRecipe(
+            "new-hamada",
+            for: MasterRecipe.hamadaDaylightV2.id,
+            generation: cache.masterRecipeGeneration,
+            key: recipeKey2
+        ))
+        XCTAssertEqual(
+            cache.image(for: LookPreviewItemID(domain: .masterRecipe, itemID: MasterRecipe.hamadaDaylightV2.id)),
+            "new-hamada"
+        )
+        XCTAssertEqual(
+            cache.image(for: LookPreviewItemID(domain: .masterRecipe, itemID: MasterRecipe.takashiYasuiZen.id)),
+            "old-\(MasterRecipe.takashiYasuiZen.id)"
+        )
+
+        // 被取消的渲染不算失败：cancelInFlight 后旧图仍在且继续排在待算队列中
+        cache.cancelInFlight()
+        XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .film, itemID: "film-2")), "old-film-2")
+        XCTAssertTrue(cache.isStale(LookPreviewItemID(domain: .film, itemID: "film-2")))
+        let pendingAfterCancel = cache.pendingIDs(
+            for: .film,
+            masterPanelVisible: false,
+            filmPanelVisible: true,
+            orderedFilmIDs: orderedFilms,
+            visibleFilmIDs: visibleFilms,
+            filmNeighborPadding: 0
+        )
+        XCTAssertTrue(pendingAfterCancel.contains("film-2"), "取消后的待更新项必须保留旧图并等待后续重算")
+
+        // 重算失败：该项退回图标（移出旧图），不再重入队列，其他项不受影响
+        cache.markFilmFailed("film-2", generation: cache.filmGeneration, key: filmKey2)
+        XCTAssertNil(cache.image(for: LookPreviewItemID(domain: .film, itemID: "film-2")),
+                     "胶片重算失败后必须清除过时旧图以退回图标")
+        XCTAssertEqual(cache.image(for: LookPreviewItemID(domain: .film, itemID: "film-1")), "new-film-1")
+
+        cache.markMasterRecipeFailed(
+            MasterRecipe.takashiYasuiZen.id,
+            generation: cache.masterRecipeGeneration,
+            key: recipeKey2
+        )
+        XCTAssertNil(
+            cache.image(for: LookPreviewItemID(domain: .masterRecipe, itemID: MasterRecipe.takashiYasuiZen.id)),
+            "大师配方重算失败后必须清除过时旧图以退回图标"
+        )
+
+        // 换照片：两栏旧图马上全部清空
+        XCTAssertTrue(cache.syncFilmKey(filmKeyOtherPhoto))
+        XCTAssertTrue(cache.syncMasterRecipeKey(recipeKeyOtherPhoto))
+        XCTAssertTrue(cache.filmImages.isEmpty, "换照片后胶片小图必须立即清空")
+        XCTAssertTrue(cache.masterRecipeImages.isEmpty, "换照片后大师配方小图必须立即清空")
+    }
 }

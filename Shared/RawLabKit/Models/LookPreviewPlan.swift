@@ -167,6 +167,7 @@ public struct LookPreviewCache<Image> {
     private struct Entry {
         var image: Image
         var lastUsed: UInt64
+        var stale: Bool = false
     }
 
     public let maxEntries: Int
@@ -208,6 +209,10 @@ public struct LookPreviewCache<Image> {
 
     public func hasImage(for item: LookPreviewItemID) -> Bool {
         entries[item] != nil
+    }
+
+    public func isStale(_ item: LookPreviewItemID) -> Bool {
+        entries[item]?.stale == true
     }
 
     public func hasFailed(_ item: LookPreviewItemID) -> Bool {
@@ -253,7 +258,7 @@ public struct LookPreviewCache<Image> {
         }
     }
 
-    /// 同步大师配方基线键；键变化时清空该域旧图并递增代号。
+    /// 同步大师配方基线键；同一张照片仅改参数时保留旧图并标为待更新，换照片或清空时立即清掉旧图。
     @discardableResult
     public mutating func syncMasterRecipeKey(_ nextKey: MasterRecipePreviewKey?) -> Bool {
         guard let nextKey else {
@@ -262,14 +267,21 @@ public struct LookPreviewCache<Image> {
             return hadState
         }
         guard masterRecipeKey != nextKey else { return false }
+        let sameSource = masterRecipeKey?.sourceID == nextKey.sourceID
         masterRecipeKey = nextKey
         masterRecipeGeneration &+= 1
         failedMasterRecipeIDs.removeAll(keepingCapacity: false)
-        entries = entries.filter { $0.key.domain != .masterRecipe }
+        if sameSource {
+            for key in entries.keys where key.domain == .masterRecipe {
+                entries[key]?.stale = true
+            }
+        } else {
+            entries = entries.filter { $0.key.domain != .masterRecipe }
+        }
         return true
     }
 
-    /// 同步胶片外观基线键；键变化时清空该域旧图并递增代号。
+    /// 同步胶片外观基线键；同一张照片仅改参数时保留旧图并标为待更新，换照片或清空时立即清掉旧图。
     @discardableResult
     public mutating func syncFilmKey(_ nextKey: FilmLookPreviewKey?) -> Bool {
         guard let nextKey else {
@@ -278,10 +290,17 @@ public struct LookPreviewCache<Image> {
             return hadState
         }
         guard filmKey != nextKey else { return false }
+        let sameSource = filmKey?.sourceID == nextKey.sourceID
         filmKey = nextKey
         filmGeneration &+= 1
         failedFilmIDs.removeAll(keepingCapacity: false)
-        entries = entries.filter { $0.key.domain != .film }
+        if sameSource {
+            for key in entries.keys where key.domain == .film {
+                entries[key]?.stale = true
+            }
+        } else {
+            entries = entries.filter { $0.key.domain != .film }
+        }
         return true
     }
 
@@ -342,6 +361,7 @@ public struct LookPreviewCache<Image> {
     ) {
         guard masterRecipeGeneration == generation, masterRecipeKey == key else { return }
         failedMasterRecipeIDs.insert(recipeID)
+        entries.removeValue(forKey: LookPreviewItemID(domain: .masterRecipe, itemID: recipeID))
     }
 
     public mutating func markFilmFailed(
@@ -351,6 +371,7 @@ public struct LookPreviewCache<Image> {
     ) {
         guard filmGeneration == generation, filmKey == key else { return }
         failedFilmIDs.insert(filmID)
+        entries.removeValue(forKey: LookPreviewItemID(domain: .film, itemID: filmID))
     }
 
     /// 选出下一个最该渲染的小图：始终先算任一可见面板的当前可见项，再算邻近项与其余项。
@@ -440,7 +461,9 @@ public struct LookPreviewCache<Image> {
     }
 
     private func needsRender(_ item: LookPreviewItemID) -> Bool {
-        entries[item] == nil && !hasFailed(item)
+        guard !hasFailed(item) else { return false }
+        guard let entry = entries[item] else { return true }
+        return entry.stale
     }
 
     private mutating func insert(
@@ -449,7 +472,7 @@ public struct LookPreviewCache<Image> {
         protectedVisible: Set<LookPreviewItemID>
     ) {
         clock &+= 1
-        entries[item] = Entry(image: image, lastUsed: clock)
+        entries[item] = Entry(image: image, lastUsed: clock, stale: false)
         while entries.count > maxEntries {
             let candidate = entries
                 .filter { $0.key != item && !protectedVisible.contains($0.key) }

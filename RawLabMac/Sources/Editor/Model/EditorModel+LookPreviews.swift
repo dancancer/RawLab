@@ -27,8 +27,10 @@ extension EditorModel {
 
     func liveMasterRecipePreview(for recipeID: String) -> NSImage? {
         // 先读取 `masterRecipePreviews`，确保 SwiftUI `@Observable` 在首次挂载（key 尚为 nil）时也能订阅更新。
+        // 同一张照片改参数时只要来源一致就继续显示旧图，直到新图算好替换。
         guard let live = masterRecipePreviews[recipeID],
-              lookPreviewCache.masterRecipeKey == currentMasterRecipePreviewKey else {
+              let currentKey = currentMasterRecipePreviewKey,
+              lookPreviewCache.masterRecipeKey?.sourceID == currentKey.sourceID else {
             return nil
         }
         return live
@@ -36,8 +38,10 @@ extension EditorModel {
 
     func liveFilmPreview(for filmID: String) -> NSImage? {
         // 先读取 `filmPreviews`，确保 SwiftUI `@Observable` 在首次挂载时即可建立依赖订阅。
+        // 同一张照片改参数时只要来源一致就继续显示旧图，直到新图算好替换。
         guard let live = filmPreviews[filmID],
-              lookPreviewCache.filmKey == currentFilmPreviewKey else {
+              let currentKey = currentFilmPreviewKey,
+              lookPreviewCache.filmKey?.sourceID == currentKey.sourceID else {
             return nil
         }
         return live
@@ -381,6 +385,7 @@ extension EditorModel {
                     }
                 } else if !wasCancelled {
                     self.lookPreviewCache.markMasterRecipeFailed(recipe.id, generation: generation, key: key)
+                    self.syncPublishedLookPreviews()
                 }
             }
 
@@ -402,6 +407,7 @@ extension EditorModel {
                         generation: lookPreviewCache.filmGeneration,
                         key: key
                     )
+                    syncPublishedLookPreviews()
                     pumpNextLookPreview()
                     return
                 }
@@ -433,6 +439,7 @@ extension EditorModel {
                     }
                 } else if !wasCancelled {
                     self.lookPreviewCache.markFilmFailed(filmID, generation: generation, key: key)
+                    self.syncPublishedLookPreviews()
                 }
             }
         }
@@ -475,7 +482,7 @@ extension EditorModel {
         }
         guard let film = resolvedFilmForPreview(id: filmID) else { return false }
         if film.requiresAnalog && !adjustmentAnalogAvailable { return false }
-        return FileManager.default.isReadableFile(atPath: film.url.path)
+        return true
     }
 
     private func currentProtectedVisibleLookItems() -> Set<LookPreviewItemID> {

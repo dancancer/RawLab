@@ -579,6 +579,154 @@ private func checkPerformance(dir: URL, bayerDNG: URL, testFilms: [Film]) throws
     print("PASS: LookPreviewChecks performance measurements")
 }
 
+private func checkStaleRetentionAndFallback(dir: URL, bayerDNG: URL, testFilms: [Film]) throws {
+    let photoA = dir.appendingPathComponent("stale-a.dng")
+    let photoB = dir.appendingPathComponent("stale-b.dng")
+    try FileManager.default.copyItem(at: bayerDNG, to: photoA)
+    try FileManager.default.copyItem(at: bayerDNG, to: photoB)
+    let removableLUT = dir.appendingPathComponent("removable-look.cube")
+    try FileManager.default.copyItem(at: testFilms[0].url, to: removableLUT)
+
+    let model = EditorModel(
+        lookDirectory: dir.appendingPathComponent("stale-looks", isDirectory: true),
+        editDirectory: dir.appendingPathComponent("stale-edits", isDirectory: true),
+        batchDirectory: dir.appendingPathComponent("stale-batch", isDirectory: true)
+    )
+    model.updatePreviewLongEdge(800)
+    let removableFilm = Film(name: "Removable Film", url: removableLUT, managedID: "removable-look-test")
+    model.films = [removableFilm, testFilms[0], testFilms[1]]
+    let orderedIDs = [LookPreviewPlan.neutralFilmItemID] + model.films.map(\.id)
+    let visibleRecipes = [MasterRecipe.hamadaDaylightV2.id, MasterRecipe.takashiYasuiZen.id]
+
+    model.open(photoA)
+    try waitForEditorIdle(model, "stale open photoA")
+    model.setFilmPreviewCatalog(orderedIDs)
+    model.setFilmPreviewPanelVisible(true)
+    for id in orderedIDs { model.setFilmPreviewItemVisible(id, visible: true) }
+    model.setMasterRecipePreviewPanelVisible(true)
+    for id in visibleRecipes { model.setMasterRecipePreviewItemVisible(id, visible: true) }
+    waitForLookPreviewsToSettle(model)
+
+    let oldFilms = Dictionary(uniqueKeysWithValues: orderedIDs.compactMap { id in
+        model.liveFilmPreview(for: id).map { (id, $0) }
+    })
+    let oldRecipes = Dictionary(uniqueKeysWithValues: visibleRecipes.compactMap { id in
+        model.liveMasterRecipePreview(for: id).map { (id, $0) }
+    })
+    try checkLP(oldFilms.count == orderedIDs.count && oldRecipes.count == visibleRecipes.count,
+                "initial film & master recipe previews must all populate before parameter tweak")
+
+    // 1. 同一张照片改参数（拖滑杆中暂停渲染）：旧图依然全部显示，待算列表包含全部可见项
+    model.setInteracting(true)
+    model.settings.exposure = 0.5
+    model.settings.strength = 0.65
+    for id in orderedIDs {
+        try checkLP(model.liveFilmPreview(for: id) === oldFilms[id],
+                    "film preview '\(id)' must keep showing old image immediately after parameter change")
+    }
+    for id in visibleRecipes {
+        try checkLP(model.liveMasterRecipePreview(for: id) === oldRecipes[id],
+                    "master recipe preview '\(id)' must keep showing old image immediately after parameter change")
+    }
+    model.scheduleFilmPreviews(immediate: true)
+    model.scheduleMasterRecipePreviews(immediate: true)
+    for id in orderedIDs {
+        try checkLP(model.liveFilmPreview(for: id) === oldFilms[id],
+                    "film preview '\(id)' must keep showing old image after syncing updated baseline key")
+    }
+    for id in visibleRecipes {
+        try checkLP(model.liveMasterRecipePreview(for: id) === oldRecipes[id],
+                    "master recipe preview '\(id)' must keep showing old image after syncing updated baseline key")
+    }
+    let pendingFilms = model.filmPreviewQueueIDs
+    let pendingRecipes = model.masterRecipePreviewQueue.map(\.id)
+    try checkLP(Set(orderedIDs).isSubset(of: Set(pendingFilms)),
+                "pending film queue after parameter change must include all visible items")
+    try checkLP(Set(visibleRecipes).isSubset(of: Set(pendingRecipes)),
+                "pending master recipe queue after parameter change must include all visible items")
+
+    // 2. 放开滑杆并算好后，旧图替换为新图
+    model.setInteracting(false)
+    try waitForEditorIdle(model, "stale render after exposure change")
+    waitForLookPreviewsToSettle(model)
+    for id in orderedIDs {
+        let updated = model.liveFilmPreview(for: id)
+        try checkLP(updated != nil && updated !== oldFilms[id],
+                    "film preview '\(id)' must swap to newly rendered image once ready")
+    }
+    for id in visibleRecipes {
+        let updated = model.liveMasterRecipePreview(for: id)
+        try checkLP(updated != nil && updated !== oldRecipes[id],
+                    "master recipe preview '\(id)' must swap to newly rendered image once ready")
+    }
+
+    // 3. 被取消的渲染不算失败：旧图保留且后续重算
+    let neutralID = LookPreviewPlan.neutralFilmItemID
+    let beforeCancelNeutral = model.liveFilmPreview(for: neutralID)
+    let beforeCancelFilm = model.liveFilmPreview(for: testFilms[0].id)
+    model.settings.exposure = -0.15
+    model.scheduleFilmPreviews(immediate: true)
+    model.pauseLookPreviews()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    try checkLP(model.liveFilmPreview(for: neutralID) === beforeCancelNeutral &&
+                model.liveFilmPreview(for: testFilms[0].id) === beforeCancelFilm,
+                "cancelled re-render must keep showing old film previews instead of falling back to icon")
+    try checkLP(model.filmPreviewQueueIDs.contains(neutralID) &&
+                model.filmPreviewQueueIDs.contains(testFilms[0].id),
+                "cancelled re-render must remain pending for subsequent render")
+    model.scheduleFilmPreviews(immediate: true)
+    waitForLookPreviewsToSettle(model)
+    try checkLP(model.liveFilmPreview(for: neutralID) != nil &&
+                model.liveFilmPreview(for: neutralID) !== beforeCancelNeutral &&
+                model.liveFilmPreview(for: testFilms[0].id) != nil &&
+                model.liveFilmPreview(for: testFilms[0].id) !== beforeCancelFilm,
+                "cancelled film previews must re-render cleanly once resumed")
+
+    // 4. 重算失败：损坏/丢失的项退回图标（返回 nil），其余正常项继续换新
+    try FileManager.default.removeItem(at: removableLUT)
+    let survivingBeforeFail = model.liveFilmPreview(for: testFilms[0].id)
+    model.settings.exposure = -0.35
+    model.schedule(forceExact: true)
+    try waitForEditorIdle(model, "stale render before failure check")
+    model.scheduleFilmPreviews(immediate: true)
+    waitForLookPreviewsToSettle(model)
+    try checkLP(model.liveFilmPreview(for: removableFilm.id) == nil,
+                "failed film re-render must clear stale image and fall back to icon")
+    try checkLP(model.liveFilmPreview(for: testFilms[0].id) != nil &&
+                model.liveFilmPreview(for: testFilms[0].id) !== survivingBeforeFail,
+                "healthy film preview must still refresh after sibling failure")
+
+    // 5. 大师配方重算失败：也必须退回图标不留过时旧图
+    model.setFilmPreviewPanelVisible(false)
+    model.queue.sync { model.engine = nil }
+    try FileManager.default.removeItem(at: photoA)
+    model.settings.exposure = -0.55
+    model.scheduleMasterRecipePreviews(immediate: true)
+    waitForLookPreviewsToSettle(model)
+    for id in visibleRecipes {
+        try checkLP(model.liveMasterRecipePreview(for: id) == nil,
+                    "failed master recipe re-render '\(id)' must clear stale image and fall back to icon")
+    }
+
+    // 6. 换照片后两栏小图立刻清空，绝不显示上一张照片
+    model.setFilmPreviewPanelVisible(true)
+    model.open(photoB)
+    for id in orderedIDs {
+        try checkLP(model.liveFilmPreview(for: id) == nil,
+                    "switching photo must immediately clear film preview '\(id)'")
+    }
+    for id in visibleRecipes {
+        try checkLP(model.liveMasterRecipePreview(for: id) == nil,
+                    "switching photo must immediately clear master recipe preview '\(id)'")
+    }
+    try waitForEditorIdle(model, "stale open photoB")
+    model.setFilmPreviewPanelVisible(false)
+    model.setMasterRecipePreviewPanelVisible(false)
+    model.reclaimPreviewCaches(releaseEngine: true)
+    model.queue.sync {}
+    print("PASS: LookPreviewChecks stale-retention, replacement, failure-fallback, and photo-switch clear")
+}
+
 func runLookPreviewChecks(root: URL, rootDir: URL, bayerDNG: URL, hdrHEIC: URL) throws {
     let dir = root.appendingPathComponent("film-look-previews", isDirectory: true)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -587,6 +735,7 @@ func runLookPreviewChecks(root: URL, rootDir: URL, bayerDNG: URL, hdrHEIC: URL) 
     try checkLP(testFilms.count >= 20, "expected >= 20 bundled/fixture LUTs, got \(testFilms.count)")
 
     try checkLifecyclePriorityCapAndAnalog(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)
+    try checkStaleRetentionAndFallback(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)
     try checkPixelFidelity(dir: dir, bayerDNG: bayerDNG, hdrHEIC: hdrHEIC, testFilms: testFilms)
     try checkPerformance(dir: dir, bayerDNG: bayerDNG, testFilms: testFilms)
 }
