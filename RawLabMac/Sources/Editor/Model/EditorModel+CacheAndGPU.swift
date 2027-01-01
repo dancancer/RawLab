@@ -54,6 +54,7 @@ extension EditorModel {
     /// 主窗口关闭但程序仍运行时，统一中止在途自动调整并清理蒙版叠加、参考图与外观小图缓存。
     func handleMainWindowDisappear() {
         cancelAutoAdjust()
+        exitMaskLayerIsolation(reschedule: false)
         clearMaskOverlayCache()
         clearReferenceView(evictCache: true)
         clearAllLookPreviews()

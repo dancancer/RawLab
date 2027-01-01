@@ -114,7 +114,7 @@ struct EditorView: View {
             model.setClippingOverlayEnabled(enabled)
         }
         .onChange(of: showInspector, initial: true) { _, visible in
-            model.setLookPreviewInspectorVisible(visible)
+            model.setLookPreviewInspectorVisible(visible); if !visible { model.exitMaskLayerIsolation() }
         }
         .onChange(of: savedPhotoMargins, initial: true) { _, margins in
             if viewing.margins != margins {

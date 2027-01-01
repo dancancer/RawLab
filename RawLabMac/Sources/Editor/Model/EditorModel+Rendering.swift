@@ -83,7 +83,7 @@ extension EditorModel {
             previewOutdated = true
             invalidateEditedThumbnail(for: file)
         }
-        let preview = geometryPreviewSettings
+        let preview = canvasPreviewSettings
         let interactive = geometryDraft == nil && scheduler.interacting && !forceExact
         let work = renderWork(file: file, preview: preview,
                               edge: renderPreviewLongEdge,
@@ -119,7 +119,8 @@ extension EditorModel {
         let activeFilm = activeAgentPreviewFilmID.flatMap { resolvedAgentFilm(for: $0) } ?? selectedFilm
         let effectiveLUT: URL? = degradedLook ? nil : (preview.masterRecipe?.lutURL(forSettingsVersion: preview.recipeSettingsVersion) ?? activeFilm?.url)
         let source = verifiedSource ?? referenceSource(file)
-        let eligibleForExactScope = activeAgentPreviewSettings == nil && !degradedLook && geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
+        let isolatedID = (activeAgentPreviewSettings == nil && geometryDraft == nil) ? activeIsolatedMaskLayerID : nil
+        let eligibleForExactScope = activeAgentPreviewSettings == nil && isolatedID == nil && !degradedLook && geometryDraft == nil && !scheduler.interacting && !preview.activeAIDenoise &&
             (!preview.isHDREditing || preview.hdr?.missingResourceMessage == nil) &&
             source.modified != nil && source.size != nil
         let lookIdentity = eligibleForExactScope ? effectiveLUT.flatMap { try? OriginalFileIdentity($0) } : nil
@@ -129,7 +130,8 @@ extension EditorModel {
                           edge: edge, pass: pass,
                           draftEpoch: geometryDraftEpoch, editingGeometry: geometryDraft != nil,
                           previewScope: scope, includeClipping: clippingOverlayEnabled,
-                          tileRenderID: detailTileRenderID, baselineCaptureSharpening: openBaselineCaptureSharpening,
+                          tileRenderID: detailTileRenderID, isolatedMaskLayerID: isolatedID,
+                          baselineCaptureSharpening: openBaselineCaptureSharpening,
                           sourceIsProRAW: rawHDRSource?.isProRAW ?? false)
     }
 
@@ -332,6 +334,7 @@ extension EditorModel {
             publishedResult.lensInfo = prevLens
         }
         self.result = publishedResult
+        self.publishedResultIsolatedMaskLayerID = request.value.isolatedMaskLayerID
         self.publishedResultTileRenderID = (!isProgressivePreview && request.value.pass == .exact) ? request.value.tileRenderID : nil
         if request.value.pass == .interactive { clearDetailTiles() }
         if request.value.settings.geometrySettings.isIdentity {
@@ -418,6 +421,7 @@ extension EditorModel {
                 if publishedResult.lensInfo == nil, completion == .publishInteractive, !request.value.source.raster,
                    let prevLens = self.result?.lensInfo { publishedResult.lensInfo = prevLens }
                 self.result = publishedResult
+                self.publishedResultIsolatedMaskLayerID = request.value.isolatedMaskLayerID
                 self.publishedResultTileRenderID = completion == .publishExact ? request.value.tileRenderID : nil
                 if completion == .publishInteractive && (!detailTiles.isEmpty || detailLoading) { clearDetailTiles() }
                 if let originalSourceSize {
@@ -508,8 +512,10 @@ extension EditorModel {
     /// 屏幕上的完整画面属于当前调整时，直接交给缩略图，省掉一次渲染。
     /// 缩略图只认已经写进磁盘的记录，所以要等保存完成；只改了不起作用的蒙版时不会再有新画面，由保存完成时补交。
     func shareCompletedEditPreview() {
-        guard !hasPendingEditCommits, !previewOutdated, publishedResultTileRenderID == photoRevision,
+        guard activeIsolatedMaskLayerID == nil,
+              !hasPendingEditCommits, !previewOutdated, publishedResultTileRenderID == photoRevision,
               let result, let shown = hslAcceptedRequest?.value, !shown.editingGeometry,
+              shown.isolatedMaskLayerID == nil,
               let committedEdit, isRecordModified(committedEdit), committedEdit.state == editState(settings: shown.settings),
               shown.lut == nil || shown.previewScope?.look == shown.lut.flatMap({ try? OriginalFileIdentity($0) }) else { return }
         completedEditPreview = .init(record: committedEdit, image: result.image)
@@ -672,7 +678,9 @@ final class MacViewportTileEngine {
 
 extension EditorModel {
     var detailTileRenderID: UUID {
-        activeAgentPreviewSettings != nil ? agentController.previewOverrideRevision : photoRevision
+        if activeAgentPreviewSettings != nil { return agentController.previewOverrideRevision }
+        if activeIsolatedMaskLayerID != nil { return maskIsolationRevision }
+        return photoRevision
     }
 
     func clearDetailTiles(evictCache: Bool = false, releaseEngine: Bool = false) {
@@ -701,7 +709,7 @@ extension EditorModel {
     }
 
     func scheduleDetailTilesIfNeeded(explicitRequest: PhotoDetailRequest? = nil) {
-        let preview = geometryPreviewSettings
+        let preview = canvasPreviewSettings
         let tileRenderID = detailTileRenderID
         guard let file,
               let result,
