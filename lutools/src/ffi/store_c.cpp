@@ -1,4 +1,5 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/ffi/sony2fuji_store_backup.h"
 
 #include "domain/store/edit_store_sqlite.h"
 #include "platform/file_lock.h"

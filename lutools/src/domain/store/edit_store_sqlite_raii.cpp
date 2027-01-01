@@ -181,14 +181,173 @@ void writeBackupBytesOnce(const std::string& rawBytes, const std::filesystem::pa
     platform::atomicWriteBytes(backupFile, rawBytes);
 }
 
-bool hasSqliteHeader100(const std::filesystem::path& p) {
+SqliteHeaderProbe probeSqliteHeader100(const std::filesystem::path& p, std::string* outReason) {
+    std::error_code ec;
+    const auto st = std::filesystem::symlink_status(p, ec);
+    if (ec) {
+        if (outReason) *outReason = ec.message();
+        return SqliteHeaderProbe::Unreadable;
+    }
+    if (!std::filesystem::exists(st) || !std::filesystem::is_regular_file(st)) {
+        if (outReason) *outReason = "Database path is not a readable regular file";
+        return SqliteHeaderProbe::Unreadable;
+    }
     std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
+    if (!in.is_open()) {
+        if (outReason) *outReason = "Cannot open database file for reading";
+        return SqliteHeaderProbe::Unreadable;
+    }
     char hdr[100]{};
     in.read(hdr, sizeof(hdr));
-    if (in.gcount() < 100) return false;
+    if (in.bad()) {
+        if (outReason) *outReason = "I/O error while reading database header";
+        return SqliteHeaderProbe::Unreadable;
+    }
+    if (in.gcount() < 100) {
+        return SqliteHeaderProbe::Corrupt;
+    }
     static constexpr char kMagic[16] = {'S','Q','L','i','t','e',' ','f','o','r','m','a','t',' ','3','\0'};
-    return std::memcmp(hdr, kMagic, 16) == 0;
+    if (std::memcmp(hdr, kMagic, 16) != 0) {
+        return SqliteHeaderProbe::Corrupt;
+    }
+    return SqliteHeaderProbe::Valid;
+}
+
+bool hasSqliteHeader100(const std::filesystem::path& p) {
+    return probeSqliteHeader100(p) == SqliteHeaderProbe::Valid;
+}
+
+DbOpenOutcome openAndValidateStoreDb(
+    const std::filesystem::path& dbPath,
+    bool isEdits,
+    bool noCkptOnClose,
+    bool existedBeforeOpen,
+    sqlite3*& db,
+    bool& outSchemaReady,
+    std::string& outErr) {
+    outSchemaReady = false;
+    outErr.clear();
+
+    auto closeQuietly = [&]() {
+        if (db) {
+            sqlite3_close_v2(db);
+            db = nullptr;
+        }
+    };
+
+    if (existedBeforeOpen) {
+        const SqliteHeaderProbe probe = probeSqliteHeader100(dbPath, &outErr);
+        if (probe == SqliteHeaderProbe::Unreadable) {
+            return DbOpenOutcome::FailedIo;
+        }
+        if (probe == SqliteHeaderProbe::Corrupt) {
+            outErr = "Invalid or truncated SQLite database header";
+            return DbOpenOutcome::Corrupt;
+        }
+    }
+
+    const std::string utf8Path = platform::pathToUtf8(dbPath);
+    const int rc = sqlite3_open_v2(
+        utf8Path.c_str(),
+        &db,
+        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+        nullptr);
+    if (rc != SQLITE_OK || !db) {
+        outErr = db ? sqlite3_errmsg(db) : ("sqlite3_open_v2 failed: " + std::to_string(rc));
+        closeQuietly();
+        return isSqliteCorruptRc(rc) ? DbOpenOutcome::Corrupt : DbOpenOutcome::FailedIo;
+    }
+
+    try {
+        if (noCkptOnClose) {
+            sqlite3_db_config(db, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
+        }
+        execSql(db, "PRAGMA busy_timeout=5000;");
+        execSql(db, "PRAGMA foreign_keys=ON;");
+        if (existedBeforeOpen) {
+            int totalTables = 0;
+            {
+                SqliteStmt stAll(db, "SELECT count(*) FROM sqlite_master WHERE type='table';");
+                if (stAll.stepRow(db)) totalTables = stAll.colInt(0);
+            }
+            if (totalTables > 0) {
+                {
+                    SqliteStmt qc(db, "PRAGMA quick_check(1);");
+                    if (!qc.stepRow(db) || qc.colText(0) != "ok") {
+                        outErr = "SQLite quick_check failed";
+                        closeQuietly();
+                        return DbOpenOutcome::Corrupt;
+                    }
+                }
+                if (isEdits) {
+                    SqliteStmt stReq(db,
+                        "SELECT count(*) FROM sqlite_master WHERE type='table' "
+                        "AND name IN ('store_meta','edit_records','processing_migrations');");
+                    if (!stReq.stepRow(db) || stReq.colInt(0) != 3) {
+                        outErr = "Missing required edits tables";
+                        closeQuietly();
+                        return DbOpenOutcome::Corrupt;
+                    }
+                    const std::string schemaVer = getMetaValue(db, "schema_version");
+                    if (schemaVer != "1" && schemaVer != "2") {
+                        outErr = "Unrecognized edits schema_version";
+                        closeQuietly();
+                        return DbOpenOutcome::Corrupt;
+                    }
+                    SqliteStmt stSnap(db,
+                        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='edit_snapshots';");
+                    const bool hasSnapshotsTable = stSnap.stepRow(db) && stSnap.colInt(0) == 1;
+                    bool hasProvenanceCols = false;
+                    if (schemaVer == "2" && hasSnapshotsTable) {
+                        SqliteStmt stCols(db, "PRAGMA table_info(edit_records);");
+                        bool hasKind = false, hasNote = false, hasTs = false;
+                        while (stCols.stepRow(db)) {
+                            const std::string colName = stCols.colText(1);
+                            if (colName == "source_kind") hasKind = true;
+                            else if (colName == "source_note") hasNote = true;
+                            else if (colName == "source_timestamp_ms") hasTs = true;
+                        }
+                        hasProvenanceCols = hasKind && hasNote && hasTs;
+                    }
+                    outSchemaReady = (schemaVer == "2") && hasSnapshotsTable && hasProvenanceCols;
+                } else {
+                    SqliteStmt stReq(db,
+                        "SELECT count(*) FROM sqlite_master WHERE type='table' "
+                        "AND name IN ('store_meta','presets','retired_preset_ids');");
+                    if (!stReq.stepRow(db) || stReq.colInt(0) != 3) {
+                        outErr = "Missing required presets tables";
+                        closeQuietly();
+                        return DbOpenOutcome::Corrupt;
+                    }
+                    outSchemaReady = (getMetaValue(db, "registry_version") == "1");
+                }
+            }
+        }
+        bool alreadyWal = false;
+        if (existedBeforeOpen) {
+            SqliteStmt jm(db, "PRAGMA journal_mode;");
+            if (jm.stepRow(db)) {
+                std::string mode = jm.colText(0);
+                for (char& ch : mode) {
+                    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+                }
+                alreadyWal = (mode == "wal");
+            }
+        }
+        if (!alreadyWal) {
+            execSql(db, "PRAGMA journal_mode=WAL;");
+        }
+        execSql(db, "PRAGMA synchronous=NORMAL;");
+        return DbOpenOutcome::Ok;
+    } catch (const SqliteCorruptError& e) {
+        outErr = e.what();
+        closeQuietly();
+        return DbOpenOutcome::Corrupt;
+    } catch (const StoreError& e) {
+        outErr = e.what();
+        closeQuietly();
+        return DbOpenOutcome::FailedIo;
+    }
 }
 
 std::string readFileStatSignature(const std::filesystem::path& p, uint64_t& outSize) {

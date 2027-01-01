@@ -67,6 +67,31 @@ void setMetaValue(sqlite3* db, const char* key, const std::string& value);
 std::string utcTimestampCompact();
 bool isSymlinkCheck(const std::filesystem::path& p);
 void writeBackupBytesOnce(const std::string& rawBytes, const std::filesystem::path& backupFile);
+enum class SqliteHeaderProbe {
+    Valid,
+    Corrupt,
+    Unreadable,
+};
+
+enum class DbOpenOutcome {
+    Ok,
+    Corrupt,
+    FailedIo,
+};
+
+// 统一判定“确认损坏”与“临时打不开/IO 失败”：
+// 只有文件可读但头/长度不对、SQLITE_CORRUPT/SQLITE_NOTADB、quick_check 失败、
+// 缺表或版本号不认得才返回 Corrupt；权限、IO、忙碌等一律返回 FailedIo，原库不动。
+DbOpenOutcome openAndValidateStoreDb(
+    const std::filesystem::path& dbPath,
+    bool isEdits,
+    bool noCkptOnClose,
+    bool existedBeforeOpen,
+    sqlite3*& db,
+    bool& outSchemaReady,
+    std::string& outErr);
+
+SqliteHeaderProbe probeSqliteHeader100(const std::filesystem::path& p, std::string* outReason = nullptr);
 bool hasSqliteHeader100(const std::filesystem::path& p);
 std::string readFileStatSignature(const std::filesystem::path& p, uint64_t& outSize);
 

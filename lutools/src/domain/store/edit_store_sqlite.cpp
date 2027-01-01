@@ -134,85 +134,10 @@ std::string allocateUniqueStoreUuid(
 
 namespace {
 
-bool openAndValidateEditsDb(
-    const std::filesystem::path& editsDbPath,
-    bool noCkptOnClose,
-    bool existedBeforeOpen,
-    sqlite3*& editsDb,
-    bool& outSchemaReady) {
-    outSchemaReady = false;
-    const std::string utf8Path = platform::pathToUtf8(editsDbPath);
-    const int rc = sqlite3_open_v2(
-        utf8Path.c_str(),
-        &editsDb,
-        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
-        nullptr);
-    if (rc != SQLITE_OK || !editsDb) {
-        return false;
-    }
-    try {
-        if (noCkptOnClose) {
-            sqlite3_db_config(editsDb, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
-        }
-        execSql(editsDb, "PRAGMA busy_timeout=5000;");
-        execSql(editsDb, "PRAGMA foreign_keys=ON;");
-        if (existedBeforeOpen) {
-            int totalTables = 0;
-            {
-                SqliteStmt stAll(editsDb, "SELECT count(*) FROM sqlite_master WHERE type='table';");
-                if (stAll.stepRow(editsDb)) totalTables = stAll.colInt(0);
-            }
-            if (totalTables > 0) {
-                {
-                    SqliteStmt qc(editsDb, "PRAGMA quick_check(1);");
-                    if (!qc.stepRow(editsDb) || qc.colText(0) != "ok") {
-                        return false;
-                    }
-                }
-                SqliteStmt stReq(editsDb,
-                    "SELECT count(*) FROM sqlite_master WHERE type='table' "
-                    "AND name IN ('store_meta','edit_records','processing_migrations');");
-                if (!stReq.stepRow(editsDb) || stReq.colInt(0) != 3) {
-                    return false;
-                }
-                const std::string schemaVer = getMetaValue(editsDb, "schema_version");
-                if (schemaVer != "1" && schemaVer != "2") {
-                    return false;
-                }
-                SqliteStmt stSnap(editsDb,
-                    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='edit_snapshots';");
-                const bool hasSnapshotsTable = stSnap.stepRow(editsDb) && stSnap.colInt(0) == 1;
-                bool hasProvenanceCols = false;
-                if (schemaVer == "2" && hasSnapshotsTable) {
-                    SqliteStmt stCols(editsDb, "PRAGMA table_info(edit_records);");
-                    bool hasKind = false;
-                    bool hasNote = false;
-                    bool hasTs = false;
-                    while (stCols.stepRow(editsDb)) {
-                        const std::string colName = stCols.colText(1);
-                        if (colName == "source_kind") hasKind = true;
-                        else if (colName == "source_note") hasNote = true;
-                        else if (colName == "source_timestamp_ms") hasTs = true;
-                    }
-                    hasProvenanceCols = hasKind && hasNote && hasTs;
-                }
-                outSchemaReady = (schemaVer == "2") && hasSnapshotsTable && hasProvenanceCols;
-            }
-        }
-        bool alreadyWal = false;
-        if (existedBeforeOpen) {
-            SqliteStmt jm(editsDb, "PRAGMA journal_mode;");
-            if (jm.stepRow(editsDb)) {
-                alreadyWal = (asciiLower(jm.colText(0)) == "wal");
-            }
-        }
-        if (!alreadyWal) {
-            execSql(editsDb, "PRAGMA journal_mode=WAL;");
-        }
-        execSql(editsDb, "PRAGMA synchronous=NORMAL;");
-        return true;
-    } catch (const StoreError&) {
-        return false;
+void closeDbHandleQuietly(sqlite3*& db) {
+    if (db) {
+        sqlite3_close_v2(db);
+        db = nullptr;
     }
 }
 
@@ -298,67 +223,6 @@ void createEditsSchemaAndCheckColumns(
     }
     if (getMetaValue(editsDb, "notify_seq").empty()) {
         setMetaValue(editsDb, "notify_seq", "0");
-    }
-}
-
-bool openAndValidatePresetsDb(
-    const std::filesystem::path& presetsDbPath,
-    bool noCkptOnClose,
-    bool existedBeforeOpen,
-    sqlite3*& presetsDb,
-    bool& outSchemaReady) {
-    outSchemaReady = false;
-    const std::string utf8Path = platform::pathToUtf8(presetsDbPath);
-    const int rc = sqlite3_open_v2(
-        utf8Path.c_str(),
-        &presetsDb,
-        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
-        nullptr);
-    if (rc != SQLITE_OK || !presetsDb) {
-        return false;
-    }
-    try {
-        if (noCkptOnClose) {
-            sqlite3_db_config(presetsDb, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
-        }
-        execSql(presetsDb, "PRAGMA busy_timeout=5000;");
-        execSql(presetsDb, "PRAGMA foreign_keys=ON;");
-        if (existedBeforeOpen) {
-            int totalTables = 0;
-            {
-                SqliteStmt stAll(presetsDb, "SELECT count(*) FROM sqlite_master WHERE type='table';");
-                if (stAll.stepRow(presetsDb)) totalTables = stAll.colInt(0);
-            }
-            if (totalTables > 0) {
-                {
-                    SqliteStmt qc(presetsDb, "PRAGMA quick_check(1);");
-                    if (!qc.stepRow(presetsDb) || qc.colText(0) != "ok") {
-                        return false;
-                    }
-                }
-                SqliteStmt stReq(presetsDb,
-                    "SELECT count(*) FROM sqlite_master WHERE type='table' "
-                    "AND name IN ('store_meta','presets','retired_preset_ids');");
-                if (!stReq.stepRow(presetsDb) || stReq.colInt(0) != 3) {
-                    return false;
-                }
-                outSchemaReady = (getMetaValue(presetsDb, "registry_version") == "1");
-            }
-        }
-        bool alreadyWal = false;
-        if (existedBeforeOpen) {
-            SqliteStmt jm(presetsDb, "PRAGMA journal_mode;");
-            if (jm.stepRow(presetsDb)) {
-                alreadyWal = (asciiLower(jm.colText(0)) == "wal");
-            }
-        }
-        if (!alreadyWal) {
-            execSql(presetsDb, "PRAGMA journal_mode=WAL;");
-        }
-        execSql(presetsDb, "PRAGMA synchronous=NORMAL;");
-        return true;
-    } catch (const StoreError&) {
-        return false;
     }
 }
 
@@ -557,18 +421,24 @@ void EditStoreSqlite::ensureEditsOpenLocked(bool allowMigrate) {
     }
 
     bool existedBeforeOpen = std::filesystem::exists(editsDbPath_, ec);
-    const uintmax_t preSize = existedBeforeOpen ? std::filesystem::file_size(editsDbPath_, ec) : 0;
-    if (existedBeforeOpen && (preSize < 100 || !hasSqliteHeader100(editsDbPath_))) {
-        existedBeforeOpen = recoverCorruptDbLocked(
-            editsDbPath_, editsNotifyPath_, editsDb_, StoreDomain::Edits, lastSummary_.quarantinedEditsPath);
+    if (ec) {
+        throw StoreError(3, "io_error", "Cannot stat edits.db: " + ec.message());
     }
 
     bool schemaReady = false;
-    if (!openAndValidateEditsDb(editsDbPath_, noCkptOnClose_, existedBeforeOpen, editsDb_, schemaReady)) {
+    std::string openErr;
+    const DbOpenOutcome openOutcome = openAndValidateStoreDb(
+        editsDbPath_, true, noCkptOnClose_, existedBeforeOpen, editsDb_, schemaReady, openErr);
+    if (openOutcome == DbOpenOutcome::FailedIo) {
+        throw StoreError(3, "io_error", "Cannot open edits.db: " + openErr);
+    }
+    if (openOutcome == DbOpenOutcome::Corrupt) {
         existedBeforeOpen = recoverCorruptDbLocked(
             editsDbPath_, editsNotifyPath_, editsDb_, StoreDomain::Edits, lastSummary_.quarantinedEditsPath);
-        if (!openAndValidateEditsDb(editsDbPath_, noCkptOnClose_, existedBeforeOpen, editsDb_, schemaReady)) {
-            throw StoreError(6, "output_io_error", "Failed to initialize edits.db after quarantine");
+        if (openAndValidateStoreDb(
+                editsDbPath_, true, noCkptOnClose_, existedBeforeOpen, editsDb_, schemaReady, openErr)
+            != DbOpenOutcome::Ok) {
+            throw StoreError(6, "output_io_error", "Failed to initialize edits.db after quarantine: " + openErr);
         }
     }
 
@@ -611,18 +481,24 @@ void EditStoreSqlite::ensurePresetsOpenLocked(bool allowMigrate) {
     }
 
     bool existedBeforeOpen = std::filesystem::exists(presetsDbPath_, ec);
-    const uintmax_t preSize = existedBeforeOpen ? std::filesystem::file_size(presetsDbPath_, ec) : 0;
-    if (existedBeforeOpen && (preSize < 100 || !hasSqliteHeader100(presetsDbPath_))) {
-        existedBeforeOpen = recoverCorruptDbLocked(
-            presetsDbPath_, presetsNotifyPath_, presetsDb_, StoreDomain::Presets, lastSummary_.quarantinedPresetsPath);
+    if (ec) {
+        throw StoreError(3, "io_error", "Cannot stat presets.db: " + ec.message());
     }
 
     bool schemaReady = false;
-    if (!openAndValidatePresetsDb(presetsDbPath_, noCkptOnClose_, existedBeforeOpen, presetsDb_, schemaReady)) {
+    std::string openErr;
+    const DbOpenOutcome openOutcome = openAndValidateStoreDb(
+        presetsDbPath_, false, noCkptOnClose_, existedBeforeOpen, presetsDb_, schemaReady, openErr);
+    if (openOutcome == DbOpenOutcome::FailedIo) {
+        throw StoreError(3, "io_error", "Cannot open presets.db: " + openErr);
+    }
+    if (openOutcome == DbOpenOutcome::Corrupt) {
         existedBeforeOpen = recoverCorruptDbLocked(
             presetsDbPath_, presetsNotifyPath_, presetsDb_, StoreDomain::Presets, lastSummary_.quarantinedPresetsPath);
-        if (!openAndValidatePresetsDb(presetsDbPath_, noCkptOnClose_, existedBeforeOpen, presetsDb_, schemaReady)) {
-            throw StoreError(6, "output_io_error", "Failed to initialize presets.db after quarantine");
+        if (openAndValidateStoreDb(
+                presetsDbPath_, false, noCkptOnClose_, existedBeforeOpen, presetsDb_, schemaReady, openErr)
+            != DbOpenOutcome::Ok) {
+            throw StoreError(6, "output_io_error", "Failed to initialize presets.db after quarantine: " + openErr);
         }
     }
 
@@ -698,14 +574,19 @@ void EditStoreSqlite::executeWithEditsCorruptRecoveryLocked(const std::function<
     try {
         fn();
     } catch (const SqliteCorruptError&) {
-        if (editsDb_) { sqlite3_close_v2(editsDb_); editsDb_ = nullptr; }
+        closeDbHandleQuietly(editsDb_);
         std::error_code ec;
+        const bool existsNow = std::filesystem::exists(editsDbPath_, ec);
+        if (ec) throw StoreError(3, "io_error", "Cannot stat edits.db: " + ec.message());
         bool ready = false;
-        const bool existsNow = std::filesystem::exists(editsDbPath_, ec) && !ec;
-        const uintmax_t sizeNow = existsNow ? std::filesystem::file_size(editsDbPath_, ec) : 0;
-        const bool ok = existsNow && !ec && sizeNow >= 100 && hasSqliteHeader100(editsDbPath_) &&
-                        openAndValidateEditsDb(editsDbPath_, noCkptOnClose_, true, editsDb_, ready);
-        if (!ok) {
+        std::string openErr;
+        const DbOpenOutcome recheck = existsNow
+            ? openAndValidateStoreDb(editsDbPath_, true, noCkptOnClose_, true, editsDb_, ready, openErr)
+            : DbOpenOutcome::Corrupt;
+        if (recheck == DbOpenOutcome::FailedIo) {
+            throw StoreError(3, "io_error", "Cannot reopen edits.db: " + openErr);
+        }
+        if (recheck == DbOpenOutcome::Corrupt) {
             const bool restored = recoverCorruptDbLocked(
                 editsDbPath_, editsNotifyPath_, editsDb_, StoreDomain::Edits, lastSummary_.quarantinedEditsPath);
             ensureEditsOpenLocked(!restored);
@@ -719,14 +600,19 @@ void EditStoreSqlite::executeWithPresetsCorruptRecoveryLocked(const std::functio
     try {
         fn();
     } catch (const SqliteCorruptError&) {
-        if (presetsDb_) { sqlite3_close_v2(presetsDb_); presetsDb_ = nullptr; }
+        closeDbHandleQuietly(presetsDb_);
         std::error_code ec;
+        const bool existsNow = std::filesystem::exists(presetsDbPath_, ec);
+        if (ec) throw StoreError(3, "io_error", "Cannot stat presets.db: " + ec.message());
         bool ready = false;
-        const bool existsNow = std::filesystem::exists(presetsDbPath_, ec) && !ec;
-        const uintmax_t sizeNow = existsNow ? std::filesystem::file_size(presetsDbPath_, ec) : 0;
-        const bool ok = existsNow && !ec && sizeNow >= 100 && hasSqliteHeader100(presetsDbPath_) &&
-                        openAndValidatePresetsDb(presetsDbPath_, noCkptOnClose_, true, presetsDb_, ready);
-        if (!ok) {
+        std::string openErr;
+        const DbOpenOutcome recheck = existsNow
+            ? openAndValidateStoreDb(presetsDbPath_, false, noCkptOnClose_, true, presetsDb_, ready, openErr)
+            : DbOpenOutcome::Corrupt;
+        if (recheck == DbOpenOutcome::FailedIo) {
+            throw StoreError(3, "io_error", "Cannot reopen presets.db: " + openErr);
+        }
+        if (recheck == DbOpenOutcome::Corrupt) {
             const bool restored = recoverCorruptDbLocked(
                 presetsDbPath_, presetsNotifyPath_, presetsDb_, StoreDomain::Presets, lastSummary_.quarantinedPresetsPath);
             ensurePresetsOpenLocked(!restored);

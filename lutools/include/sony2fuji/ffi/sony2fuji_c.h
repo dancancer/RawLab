@@ -2429,13 +2429,26 @@ typedef enum sony2fuji_store_platform {
     SONY2FUJI_STORE_PLATFORM_ANDROID = 4
 } sony2fuji_store_platform;
 
-sony2fuji_status sony2fuji_store_open(const char* data_dir, sony2fuji_store_platform platform, sony2fuji_store** out_store);
+sony2fuji_status sony2fuji_store_open(
+    const char* data_dir,
+    sony2fuji_store_platform platform,
+    sony2fuji_store** out_store
+);
+
 void sony2fuji_store_close(sony2fuji_store* store);
+
 const char* sony2fuji_store_last_error(const sony2fuji_store* store);
-sony2fuji_status sony2fuji_store_migrate_legacy(sony2fuji_store* store, sony2fuji_blob* out_blob);
-sony2fuji_status sony2fuji_store_notify_sequence(sony2fuji_store* store, uint32_t domain, uint64_t* out_seq);
-sony2fuji_status sony2fuji_store_backup_if_due(sony2fuji_store* store, sony2fuji_blob* out_blob);
-sony2fuji_status sony2fuji_store_take_recovery_notice(sony2fuji_store* store, sony2fuji_blob* out_blob);
+
+sony2fuji_status sony2fuji_store_migrate_legacy(
+    sony2fuji_store* store,
+    sony2fuji_blob* out_blob
+);
+
+sony2fuji_status sony2fuji_store_notify_sequence(
+    sony2fuji_store* store,
+    uint32_t domain,
+    uint64_t* out_seq
+);
 
 sony2fuji_status sony2fuji_edits_upsert(
     sony2fuji_store* store,

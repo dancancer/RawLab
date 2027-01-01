@@ -3,6 +3,7 @@
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
+#include "sony2fuji/ffi/sony2fuji_store_backup.h"
 #include "sqlite3.h"
 
 #include <algorithm>
@@ -18,7 +19,9 @@
 #include <thread>
 #include <vector>
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#include <windows.h>
+#else
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -712,6 +715,96 @@ void testPresetsRecoveryAndMidSessionBackupRestore() {
     }
 }
 
+// 13b. 权限不足/文件被独占打不开时，绝不得把健康库当作损坏挪走或用旧备份覆盖（edits.db 与 presets.db 均测）。
+void testUnreadableDbDoesNotQuarantineOrLoseData() {
+    TempDirGuard guard("rawlab-backup-unreadable-no-quarantine");
+    const auto dataDir = guard.dir / pathFromUtf8("data");
+    const auto editsDir = dataDir / pathFromUtf8("Edits");
+    const auto presetsDir = dataDir / pathFromUtf8("Presets");
+    const auto editsDb = editsDir / pathFromUtf8("edits.db");
+    const auto presetsDb = presetsDir / pathFromUtf8("presets.db");
+
+    {
+        auto store = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+        for (int i = 0; i < 30; ++i) {
+            const std::string key = "/Perm/IMG_" + std::to_string(i) + ".ARW";
+            store->upsertEdit(key, makeEditRecord(key, 0.1 * (i % 5)));
+        }
+        for (int i = 0; i < 5; ++i) {
+            char idBuf[64];
+            std::snprintf(idBuf, sizeof(idBuf), "44444444-4444-4444-8444-%012d", i + 1);
+            (void)store->upsertPresetJson(makePresetRequest(idBuf, "PermPreset_" + std::to_string(i), 0.2));
+        }
+        // 同时准备备份，确保“暂时打不开”既不挪走原库，也不拿旧备份覆盖。
+        const auto bak = store->backupIfDue("2027-01-01");
+        assert(bak.edits.status == BackupStatus::Created);
+        assert(bak.presets.status == BackupStatus::Created);
+        // 备份后再写一条新记录，恢复权限后必须还在。
+        store->upsertEdit("/Perm/AfterBackup.ARW", makeEditRecord("/Perm/AfterBackup.ARW", 0.95));
+        (void)store->upsertPresetJson(makePresetRequest("44444444-4444-4444-8444-000000000099", "AfterBackupPreset", 0.5));
+    }
+
+#if !defined(_WIN32)
+    if (::geteuid() != 0) {
+        // 去掉 edits.db 读权限：打开必须报错、不能出现 .corrupt- 文件。
+        assert(::chmod(editsDb.c_str(), 0000) == 0);
+        bool editsThrew = false;
+        try {
+            (void)EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::MacOS);
+        } catch (const StoreError&) {
+            editsThrew = true;
+        }
+        assert(editsThrew);
+        assert(countCorruptFiles(editsDir, "edits.db") == 0);
+        assert(::chmod(editsDb.c_str(), 0644) == 0);
+
+        // 去掉 presets.db 读权限：打开必须报错、不能出现 .corrupt- 文件。
+        assert(::chmod(presetsDb.c_str(), 0000) == 0);
+        bool presetsThrew = false;
+        try {
+            (void)EditStoreSqlite::openPresetsOnly(dataDir, StorePlatform::MacOS);
+        } catch (const StoreError&) {
+            presetsThrew = true;
+        }
+        assert(presetsThrew);
+        assert(countCorruptFiles(presetsDir, "presets.db") == 0);
+        assert(::chmod(presetsDb.c_str(), 0644) == 0);
+    }
+#else
+    // Windows 无 POSIX chmod 000，用独占句柄打开文件模拟暂时不可读。
+    auto verifyLockedOpenFailsWithoutQuarantine = [&](const std::filesystem::path& dbFile,
+                                                      const std::filesystem::path& dir,
+                                                      const std::string& prefix,
+                                                      bool isEdits) {
+        HANDLE h = ::CreateFileW(
+            dbFile.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        assert(h != INVALID_HANDLE_VALUE);
+        bool threw = false;
+        try {
+            if (isEdits) (void)EditStoreSqlite::openEditsOnly(dataDir, StorePlatform::Windows);
+            else (void)EditStoreSqlite::openPresetsOnly(dataDir, StorePlatform::Windows);
+        } catch (const StoreError&) {
+            threw = true;
+        }
+        ::CloseHandle(h);
+        assert(threw);
+        assert(countCorruptFiles(dir, prefix) == 0);
+    };
+    verifyLockedOpenFailsWithoutQuarantine(editsDb, editsDir, "edits.db", true);
+    verifyLockedOpenFailsWithoutQuarantine(presetsDb, presetsDir, "presets.db", false);
+#endif
+
+    // 恢复权限/释放独占后重新打开：全部 31 条编辑与 6 条预设一条不少，且没有恢复提示。
+    auto reopened = EditStoreSqlite::open(dataDir, StorePlatform::MacOS);
+    assert(!reopened->takeRecoveryNotice().hasNotice);
+    const Json listed = Json::parse(reopened->listEditsJson());
+    assert(listed.at("keys").size() == 31);
+    EditRecordEntry afterBak;
+    assert(reopened->getEdit("/Perm/AfterBackup.ARW", false, afterBak));
+    const Json presetsListed = Json::parse(reopened->listPresetsJson());
+    assert(presetsListed.at("presets").size() == 6);
+}
+
 // 14. 5 万条记录大库备份用时基准。
 void testLargeStore50kBackupTiming() {
     TempDirGuard guard("rawlab-backup-50k");
@@ -747,6 +840,7 @@ int main() {
     testTwoProcessesSimultaneousCorruptRecovery();
     testUnicodeEmojiPathAndCApi();
     testPresetsRecoveryAndMidSessionBackupRestore();
+    testUnreadableDbDoesNotQuarantineOrLoseData();
     testLargeStore50kBackupTiming();
     std::cout << "edit_store_backup_tests passed\n";
     return 0;

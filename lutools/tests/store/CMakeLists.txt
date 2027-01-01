@@ -142,7 +142,7 @@ if(NOT IOS AND NOT ANDROID)
     )
     rawlab_add_test(
         NAME edit_store_backup
-        SOURCES tests/edit_store_backup_tests.cpp
+        SOURCES tests/store/edit_store_backup_tests.cpp
         INCLUDES src third_party
         LIBRARIES sony2fuji_core Threads::Threads
         COMPILE_OPTIONS ${RAWLAB_UNDEBUG_FLAG}
