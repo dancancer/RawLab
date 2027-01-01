@@ -134,6 +134,7 @@ public sealed class EditSaveQueueTests
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
@@ -250,6 +251,7 @@ public sealed class EditSaveQueueTests
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
@@ -298,6 +300,7 @@ public sealed class EditSaveQueueTests
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
@@ -453,6 +456,7 @@ public sealed class EditSaveQueueTests
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
@@ -612,6 +616,7 @@ public sealed class EditSaveQueueTests
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }

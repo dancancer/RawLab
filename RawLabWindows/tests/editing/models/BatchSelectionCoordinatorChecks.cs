@@ -229,6 +229,7 @@ static class BatchSelectionCoordinatorChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -326,6 +327,7 @@ static class BatchSelectionCoordinatorChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -375,6 +377,7 @@ static class BatchSelectionCoordinatorChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -437,6 +440,7 @@ static class BatchSelectionCoordinatorChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -491,6 +495,7 @@ static class BatchSelectionCoordinatorChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -564,6 +569,7 @@ static class BatchSelectionCoordinatorChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }
@@ -609,6 +615,7 @@ static class BatchSelectionCoordinatorChecks
         }
         finally
         {
+            EditStore.ReleaseNativeStoresUnder(root);
             Directory.Delete(root, true);
         }
     }

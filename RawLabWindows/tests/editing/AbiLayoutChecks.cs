@@ -274,6 +274,14 @@ internal static class AbiLayoutChecks
         "sony2fuji_object_result_release",
         // sony2fuji_agent_mask_edit.h 不在共用的 ABI 清单里，由 AgentRasterMaskTests 用真实调用检查。
         "sony2fuji_apply_agent_mask_edit",
+        // sony2fuji_photo_identity.h 与 sony2fuji_store_backup.h 不在共用的 ABI 清单里，由 PhotoIdentityPersistenceTests 用真实调用检查。
+        "sony2fuji_photo_fingerprint_file",
+        "sony2fuji_edits_resolve",
+        "sony2fuji_edits_resolve_decision",
+        "sony2fuji_edits_list_index",
+        "sony2fuji_edits_backfill_step",
+        "sony2fuji_store_backup_if_due",
+        "sony2fuji_store_take_recovery_notice",
     };
 
     private sealed record EnumTypeMirror(
