@@ -1,6 +1,7 @@
 #include "sony2fuji/sony2fuji.h"
 #include "sony2fuji/ffi/sony2fuji_c.h"
 #include "agent_commands.h"
+#include "version.generated.h"
 #include <iostream>
 #include <string>
 #include <vector>
@@ -17,7 +18,7 @@ using namespace sony2fuji;
 
 
 void printUsage(const char* programName) {
-    std::cout << "Sony to Fuji LUT Tool v" << getVersionString() << "\n\n";
+    std::cout << cli_version::kRawLabVersionLine << "\n\n";
     std::cout << "用法:\n";
     std::cout << "  " << programName << " <输入RAW文件> -o <输出文件> [选项]\n\n";
     std::cout << "  " << programName << " --recipe <编辑JSON文件> [--print-recipe] [--lens-database <path>]\n";
@@ -68,7 +69,7 @@ void printUsage(const char* programName) {
 }
 
 void printVersion() {
-    std::cout << "Sony to Fuji LUT Tool v" << getVersionString() << "\n";
+    std::cout << cli_version::kRawLabVersionLine << "\n";
     std::cout << "Copyright (c) 2026\n";
 }
 
