@@ -14,7 +14,7 @@ Popup {
     modal: true
     focus: true
     closePolicy: Popup.NoAutoClose
-    padding: 20
+    padding: 18
 
     onOpened: {
         applyRemainingCheck.checked = false
@@ -44,10 +44,10 @@ Popup {
     }
 
     background: Rectangle {
-        color: "#25272d"
+        color: Theme.popupSurface
         border.width: 1
-        border.color: "#f2ce48"
-        radius: 8
+        border.color: Theme.outline
+        radius: Theme.radiusPopup
     }
 
     contentItem: ColumnLayout {
@@ -90,41 +90,46 @@ Popup {
             spacing: 10
 
             Rectangle {
-                width: 30
-                height: 30
-                radius: 6
-                color: "#29f2ce48"
-                border.width: 1
-                border.color: "#f2ce48"
+                Layout.preferredWidth: 30
+                Layout.preferredHeight: 30
+                radius: Theme.radiusControl
+                color: Theme.selectedSurface
 
                 EditorIcon {
                     anchors.centerIn: parent
                     width: 16
                     height: 16
                     kind: "Info"
-                    color: "#f2ce48"
+                    color: Theme.accent
                 }
             }
 
             Text {
                 objectName: "photoContentChangedTitle"
                 Layout.fillWidth: true
+                Layout.preferredWidth: 0
                 text: (root.photoId && root.photoId.decisionDialogBatch && root.photoId.decisionBatchCount > 1)
                     ? root.controller.trKey("有 {0} 张照片的内容变了").replace("{0}", String(root.photoId.decisionBatchCount))
                     : root.controller.trKey("沿用之前的调整？")
-                color: "#f3f4f8"
-                font.pixelSize: 15
+                color: Theme.foreground
+                font.pixelSize: Theme.titleSize
                 font.weight: Font.DemiBold
                 wrapMode: Text.WordWrap
             }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: Theme.divider
         }
 
         Text {
             objectName: "photoContentChangedBody"
             Layout.fillWidth: true
             text: root.controller.trKey("这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。")
-            color: "#b1b1bc"
-            font.pixelSize: 12
+            color: Theme.muted
+            font.pixelSize: Theme.bodySize
             wrapMode: Text.WordWrap
             lineHeight: 1.4
         }
@@ -132,6 +137,7 @@ Popup {
         CheckBox {
             id: applyRemainingCheck
             objectName: "applyToRemainingCheckbox"
+            Layout.fillWidth: true
             visible: !(root.photoId && root.photoId.decisionDialogBatch)
             checked: false
             focusPolicy: Qt.ClickFocus
@@ -139,24 +145,25 @@ Popup {
             contentItem: Text {
                 leftPadding: 22
                 text: parent.text
-                color: "#eeeef2"
-                font.pixelSize: 12
+                color: Theme.foreground
+                font.pixelSize: Theme.bodySize
+                wrapMode: Text.WordWrap
                 verticalAlignment: Text.AlignVCenter
             }
             indicator: Rectangle {
                 implicitWidth: 15
                 implicitHeight: 15
                 y: (parent.height - height) / 2
-                radius: 3
-                color: parent.checked ? "#f2ce48" : "#212124"
+                radius: Theme.radiusPreview
+                color: parent.checked ? Theme.accent : Theme.inputSurface
                 border.width: 1
-                border.color: parent.checked ? "#f2ce48" : "#787882"
+                border.color: parent.checked ? Theme.accent : Theme.subtle
                 Text {
                     anchors.centerIn: parent
                     visible: parent.parent.checked
                     text: "✓"
-                    color: "#252110"
-                    font.pixelSize: 10
+                    color: Theme.accentText
+                    font.pixelSize: Theme.smallSize
                     font.bold: true
                 }
             }
@@ -165,59 +172,34 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             Layout.topMargin: 4
-            spacing: 10
+            spacing: 8
 
             Item { Layout.fillWidth: true }
 
-            Button {
+            FlatButton {
                 id: discardBtn
                 objectName: "discardPreviousAdjustmentsButton"
-                implicitHeight: 32
+                implicitHeight: 30
                 leftPadding: 14
                 rightPadding: 14
                 focusPolicy: Qt.NoFocus
+                text: root.controller.trKey("不沿用")
                 onClicked: if (root.photoId) {
                     root.photoId.discardPreviousAdjustments(!root.photoId.decisionDialogBatch && applyRemainingCheck.checked)
                 }
-
-                contentItem: Text {
-                    text: root.controller.trKey("不沿用")
-                    color: "#eeeef2"
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 5
-                    color: discardBtn.hovered ? "#42454f" : "#32353d"
-                    border.width: 1
-                    border.color: "#525560"
-                }
             }
 
-            Button {
+            FlatButton {
                 id: keepBtn
                 objectName: "keepPreviousAdjustmentsButton"
-                implicitHeight: 32
-                leftPadding: 16
-                rightPadding: 16
+                primary: true
+                implicitHeight: 30
+                leftPadding: 18
+                rightPadding: 18
                 focusPolicy: Qt.NoFocus
+                text: root.controller.trKey("沿用")
                 onClicked: if (root.photoId) {
                     root.photoId.keepPreviousAdjustments(!root.photoId.decisionDialogBatch && applyRemainingCheck.checked)
-                }
-
-                contentItem: Text {
-                    text: root.controller.trKey("沿用")
-                    color: "#1b1c20"
-                    font.pixelSize: 12
-                    font.weight: Font.DemiBold
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 5
-                    color: keepBtn.hovered ? "#f7da6e" : "#f2ce48"
                 }
             }
         }

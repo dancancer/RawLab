@@ -49,65 +49,6 @@ ColumnLayout {
         return withCurrent(out.length > 0 ? out : ["Shadow-Retaining Mist"], root.diffState.family)
     }
 
-    component DarkCombo: ComboBox {
-        id: combo
-        Layout.preferredHeight: 28
-        focusPolicy: Qt.NoFocus
-        contentItem: Text {
-            leftPadding: 8
-            rightPadding: 22
-            text: combo.displayText
-            color: "#eeeef2"
-            font.pixelSize: 12
-            elide: Text.ElideRight
-            verticalAlignment: Text.AlignVCenter
-        }
-        background: Rectangle {
-            radius: 4
-            color: "#212124"
-            border.width: 1
-            border.color: combo.popup.visible ? "#f2ce48" : "#444449"
-        }
-        delegate: ItemDelegate {
-            width: Math.max(0, combo.width - 8)
-            height: 28
-            highlighted: combo.highlightedIndex === index
-            contentItem: Text {
-                text: modelData
-                color: highlighted ? "#f2ce48" : "#eeeef2"
-                font.pixelSize: 12
-                elide: Text.ElideRight
-                verticalAlignment: Text.AlignVCenter
-            }
-            background: Rectangle {
-                color: highlighted ? "#41454d" : "transparent"
-            }
-        }
-        popup: Popup {
-            y: combo.height + 2
-            width: combo.width
-            padding: 4
-            contentItem: ListView {
-                clip: true
-                implicitHeight: Math.min(contentHeight, 320)
-                model: combo.popup.visible ? combo.delegateModel : null
-                currentIndex: combo.highlightedIndex
-            }
-            background: Rectangle {
-                radius: 5
-                color: "#292c32"
-                border.width: 1
-                border.color: "#444449"
-            }
-        }
-    }
-
-    Rectangle {
-        Layout.fillWidth: true
-        Layout.preferredHeight: 1
-        color: "#444449"
-    }
-
     // 1. Optical Diffusion
     RowLayout {
         Layout.fillWidth: true
@@ -116,8 +57,8 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             text: root.controller.trKey("1. 物理柔光镜")
-            color: root.diffState.enabled ? "#f2ce48" : "#eeeef2"
-            font.pixelSize: 12
+            color: Theme.foreground
+            font.pixelSize: Theme.bodySize
             font.weight: Font.DemiBold
         }
 
@@ -133,7 +74,7 @@ ColumnLayout {
         visible: Boolean(root.diffState.enabled)
         spacing: 8
 
-        DarkCombo {
+        DarkComboBox {
             id: diffFamilyCombo
             objectName: "analogDiffusionFamilyCombo"
             Layout.fillWidth: true
@@ -146,7 +87,6 @@ ColumnLayout {
             onModelChanged: syncIdx()
             onActivated: function(index) {
                 if (model[index] === root.diffState.family) return
-                // Presets differ between families, and an unknown pair fails to render.
                 const presets = root.diffusionPresets(model[index])
                 const patch = { "family": model[index] }
                 if (presets.length > 0) patch.preset = presets[0]
@@ -165,11 +105,11 @@ ColumnLayout {
 
             Text {
                 text: root.controller.trKey("档位")
-                color: "#b1b1bc"
-                font.pixelSize: 12
+                color: Theme.muted
+                font.pixelSize: Theme.bodySize
             }
 
-            DarkCombo {
+            DarkComboBox {
                 objectName: "analogDiffusionPresetCombo"
                 Layout.fillWidth: true
                 model: root.withCurrent(root.diffusionPresets(root.diffState.family), root.diffState.preset)
@@ -182,7 +122,6 @@ ColumnLayout {
 
         ParameterRow {
             Layout.fillWidth: true
-            iconKind: "Bloom"
             label: root.controller.trKey("柔光强度")
             value: Number(root.diffState.intensity !== undefined ? root.diffState.intensity : 1.0) * 100.0
             from: 0.0
@@ -205,8 +144,8 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             text: root.controller.trKey("2. 胶片显影")
-            color: root.filmState.enabled ? "#f2ce48" : "#eeeef2"
-            font.pixelSize: 12
+            color: Theme.foreground
+            font.pixelSize: Theme.bodySize
             font.weight: Font.DemiBold
         }
 
@@ -227,12 +166,12 @@ ColumnLayout {
             visible: root.controller.lookKind !== "neutral"
             Layout.fillWidth: true
             text: root.controller.trKey("已接管传统外观色彩渲染，关闭后将自动恢复原所选外观。")
-            color: "#b1b1bc"
-            font.pixelSize: 11
+            color: Theme.muted
+            font.pixelSize: Theme.captionSize
             wrapMode: Text.WordWrap
         }
 
-        DarkCombo {
+        DarkComboBox {
             id: filmStockCombo
             objectName: "analogFilmStockCombo"
             Layout.fillWidth: true
@@ -258,54 +197,29 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 6
 
-            Button {
+            FlatButton {
                 objectName: "analogPrintModeBtn"
                 Layout.fillWidth: true
-                implicitHeight: 24
-                focusPolicy: Qt.NoFocus
-                readonly property bool selected: (root.filmState.output_mode || "print") !== "negative_scan"
+                Layout.preferredWidth: 0
+                compact: true
+                selected: (root.filmState.output_mode || "print") !== "negative_scan"
+                text: root.controller.trKey("相纸印相")
                 onClicked: root.controller.updateAnalogFilmEmulsion({ "output_mode": "print" }, false)
-                contentItem: Text {
-                    text: root.controller.trKey("相纸印相")
-                    color: parent.selected ? "#252110" : "#eeeef2"
-                    font.pixelSize: 11
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 4
-                    color: parent.selected ? "#f2ce48" : "#212124"
-                    border.width: 1
-                    border.color: parent.selected ? "#f2ce48" : "#444449"
-                }
             }
 
-            Button {
+            FlatButton {
                 objectName: "analogNegativeScanModeBtn"
                 Layout.fillWidth: true
-                implicitHeight: 24
-                focusPolicy: Qt.NoFocus
-                readonly property bool selected: (root.filmState.output_mode || "print") === "negative_scan"
+                Layout.preferredWidth: 0
+                compact: true
+                selected: (root.filmState.output_mode || "print") === "negative_scan"
+                text: root.controller.trKey("底片扫描")
                 onClicked: root.controller.updateAnalogFilmEmulsion({ "output_mode": "negative_scan" }, false)
-                contentItem: Text {
-                    text: root.controller.trKey("底片扫描")
-                    color: parent.selected ? "#252110" : "#eeeef2"
-                    font.pixelSize: 11
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 4
-                    color: parent.selected ? "#f2ce48" : "#212124"
-                    border.width: 1
-                    border.color: parent.selected ? "#f2ce48" : "#444449"
-                }
             }
         }
 
         ParameterRow {
             Layout.fillWidth: true
-            iconKind: "Strength"
             label: root.controller.trKey("胶片强度")
             value: Number(root.filmState.strength !== undefined ? root.filmState.strength : 1.0) * 100.0
             from: 0.0
@@ -328,7 +242,6 @@ ColumnLayout {
 
             ParameterRow {
                 Layout.fillWidth: true
-                iconKind: "Exposure"
                 label: root.controller.trKey("曝光")
                 value: Number(parent.scanState.exposure_ev || 0.0)
                 from: -4.0
@@ -344,7 +257,6 @@ ColumnLayout {
 
             ParameterRow {
                 Layout.fillWidth: true
-                iconKind: "Contrast"
                 label: root.controller.trKey("对比度")
                 value: Number(parent.scanState.contrast !== undefined ? parent.scanState.contrast : 1.0)
                 from: 0.5

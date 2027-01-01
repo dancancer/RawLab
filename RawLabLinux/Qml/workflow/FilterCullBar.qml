@@ -16,7 +16,7 @@ Rectangle {
     signal escapeFocusRequested()
 
     implicitHeight: 74
-    color: "#25262a"
+    color: Theme.dockSurface
 
     readonly property var colorPalette: [
         { id: "red", hex: "#e25555" },
@@ -97,25 +97,14 @@ Rectangle {
                     { val: -1, label: "淘汰" },
                     { val: 2, label: "未淘汰" }
                 ]
-                delegate: Button {
+                delegate: FlatButton {
                     required property var modelData
                     readonly property bool active: root.wf && root.wf.filterFlag === modelData.val
-                    implicitHeight: 24; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.NoFocus
+                    compact: true
+                    implicitHeight: 24
+                    selected: active
+                    text: root.controller.trKey(modelData.label)
                     onClicked: if (root.wf) root.wf.setFilterFlag(active ? 0 : modelData.val)
-                    contentItem: Text {
-                        text: root.controller.trKey(modelData.label)
-                        color: parent.active ? "#252110" : "#d8d8e2"
-                        font.pixelSize: 10
-                        font.weight: parent.active ? Font.DemiBold : Font.Normal
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.active ? "#f2ce48" : (parent.hovered ? "#34363e" : "#1c1d21")
-                        border.width: 1
-                        border.color: parent.active ? "#f2ce48" : "#3a3c44"
-                    }
                 }
             }
 
@@ -143,45 +132,23 @@ Rectangle {
             }
 
             // Edited only pill
-            Button {
+            FlatButton {
                 objectName: "filterEditedOnlyButton"
-                readonly property bool active: root.wf && root.wf.filterEditedOnly
-                implicitHeight: 24; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.NoFocus
+                compact: true
+                implicitHeight: 24
+                selected: root.wf && root.wf.filterEditedOnly
+                text: root.controller.trKey("仅已编辑")
                 onClicked: if (root.wf) root.wf.setFilterEditedOnly(!root.wf.filterEditedOnly)
-                contentItem: Text {
-                    text: root.controller.trKey("仅已编辑")
-                    color: parent.active ? "#252110" : "#d8d8e2"
-                    font.pixelSize: 10
-                    font.weight: parent.active ? Font.DemiBold : Font.Normal
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 4
-                    color: parent.active ? "#f2ce48" : (parent.hovered ? "#34363e" : "#1c1d21")
-                    border.width: 1
-                    border.color: parent.active ? "#f2ce48" : "#3a3c44"
-                }
             }
 
-            Button {
+            FlatButton {
                 objectName: "clearFiltersButton"
                 visible: root.wf && root.wf.hasActiveFilter
-                implicitHeight: 24; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.NoFocus
+                compact: true
+                destructive: true
+                implicitHeight: 24
+                text: root.controller.trKey("重置筛选")
                 onClicked: if (root.wf) root.wf.clearFilters()
-                contentItem: Text {
-                    text: root.controller.trKey("重置筛选")
-                    color: "#ffb09b"
-                    font.pixelSize: 10
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 4
-                    color: parent.hovered ? "#3b2a2b" : "#2b2122"
-                    border.width: 1
-                    border.color: "#7a4448"
-                }
             }
 
             Item { Layout.fillWidth: true }
@@ -200,21 +167,19 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 6
 
-            Button {
+            FlatButton {
                 objectName: "selectAllVisibleButton"
-                implicitHeight: 24; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.NoFocus
+                compact: true; implicitHeight: 24
                 enabled: root.wf && root.wf.filteredFolderPhotoCount > 0
+                text: root.controller.trKey("全选")
                 onClicked: if (root.wf) root.wf.selectAllVisible()
-                contentItem: Text { text: root.controller.trKey("全选"); color: parent.enabled ? "#eeeef2" : "#6c6d78"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.hovered ? "#34363e" : "#1c1d21"; border.width: 1; border.color: "#3a3c44" }
             }
 
-            Button {
-                implicitHeight: 24; leftPadding: 8; rightPadding: 8; focusPolicy: Qt.NoFocus
+            FlatButton {
+                compact: true; implicitHeight: 24
                 enabled: root.wf && root.wf.selectedPhotoCount > 0
+                text: root.controller.trKey("取消选择")
                 onClicked: if (root.wf) root.wf.clearSelection()
-                contentItem: Text { text: root.controller.trKey("取消选择"); color: parent.enabled ? "#eeeef2" : "#6c6d78"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.hovered ? "#34363e" : "#1c1d21"; border.width: 1; border.color: "#3a3c44" }
             }
 
             Text {
@@ -256,51 +221,37 @@ Rectangle {
 
             Item { Layout.fillWidth: true; visible: !root.wf || root.wf.transferStatusMessage.length === 0 }
 
-            Button {
+            FlatButton {
                 objectName: "copyAdjustmentsBarButton"
-                implicitHeight: 24; leftPadding: 9; rightPadding: 9; focusPolicy: Qt.NoFocus
+                compact: true; implicitHeight: 24
                 enabled: root.controller.hasPhoto && !(root.controller.agent && root.controller.agent.takeoverLocked)
+                text: root.controller.trKey("复制调整")
                 onClicked: root.copyScopeRequested()
-                contentItem: Text { text: root.controller.trKey("复制调整"); color: parent.enabled ? "#eeeef2" : "#6c6d78"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.hovered ? "#34363e" : "#1c1d21"; border.width: 1; border.color: "#3a3c44" }
             }
 
-            Button {
+            FlatButton {
                 objectName: "pasteAdjustmentsBarButton"
-                implicitHeight: 24; leftPadding: 9; rightPadding: 9; focusPolicy: Qt.NoFocus
+                compact: true; implicitHeight: 24
                 enabled: !(root.controller.agent && root.controller.agent.takeoverLocked) && root.wf && root.wf.hasClipboard && (root.wf.selectedPhotoCount > 0 || root.controller.hasPhoto)
+                text: root.controller.trKey("粘贴调整")
                 onClicked: if (root.wf) root.wf.pasteToSelectedPhotos()
-                contentItem: Text { text: root.controller.trKey("粘贴调整"); color: parent.enabled ? "#eeeef2" : "#6c6d78"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.hovered ? "#34363e" : "#1c1d21"; border.width: 1; border.color: "#3a3c44" }
             }
 
-            Button {
+            FlatButton {
                 objectName: "syncAdjustmentsBarButton"
-                implicitHeight: 24; leftPadding: 9; rightPadding: 9; focusPolicy: Qt.NoFocus
+                compact: true; implicitHeight: 24
                 enabled: !(root.controller.agent && root.controller.agent.takeoverLocked) && root.controller.hasPhoto && root.wf && root.wf.selectedPhotoCount >= 2
+                text: root.controller.trKey("同步至所选")
                 onClicked: root.syncScopeRequested()
-                contentItem: Text { text: root.controller.trKey("同步至所选"); color: parent.enabled ? "#eeeef2" : "#6c6d78"; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 4; color: parent.hovered ? "#34363e" : "#1c1d21"; border.width: 1; border.color: "#3a3c44" }
             }
 
-            Button {
+            FlatButton {
                 objectName: "batchExportBarButton"
-                implicitHeight: 24; leftPadding: 10; rightPadding: 10; focusPolicy: Qt.NoFocus
+                compact: true; implicitHeight: 24
+                selected: enabled
                 enabled: !(root.controller.agent && root.controller.agent.takeoverLocked) && root.wf && root.wf.batchTargetCount > 0
+                text: root.controller.trKey("批量导出") + " (" + (root.wf ? root.wf.batchTargetCount : 0) + ")"
                 onClicked: root.batchExportRequested()
-                contentItem: Text {
-                    readonly property int cnt: root.wf ? root.wf.batchTargetCount : 0
-                    text: root.controller.trKey("批量导出") + " (" + cnt + ")"
-                    color: parent.enabled ? "#252110" : "#6c6d78"
-                    font.pixelSize: 10
-                    font.weight: Font.DemiBold
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 4
-                    color: parent.enabled ? (parent.hovered ? "#f7da6b" : "#f2ce48") : "#2b2d33"
-                }
             }
         }
     }

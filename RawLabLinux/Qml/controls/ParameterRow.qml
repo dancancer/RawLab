@@ -5,6 +5,7 @@ import RawLabLinux
 
 Item {
     id: root
+    // 保留 iconKind 属性兼容已有调用方，界面上不再在名称前显示图标。
     property string iconKind: ""
     property string label: ""
     property real value: 0.0
@@ -30,13 +31,17 @@ Item {
     implicitHeight: col.implicitHeight
     opacity: enabled ? 1.0 : 0.4
 
-    function formatValue(v) {
+    function formatNumber(v) {
         const factor = Math.pow(10, decimals)
         const rounded = Math.round(v * factor) / factor
         const clean = Math.abs(rounded) < 0.0005 ? 0.0 : rounded
         const prefix = (clean > 0.0005 && from < 0) ? "+" : ""
-        const num = Number(clean).toFixed(decimals)
-        return unit.length > 0 ? (prefix + num + " " + unit) : (prefix + num)
+        return prefix + Number(clean).toFixed(decimals)
+    }
+
+    function formatValue(v) {
+        const num = formatNumber(v)
+        return unit.length > 0 ? (num + " " + unit) : num
     }
 
     ColumnLayout {
@@ -51,40 +56,21 @@ Item {
 
             Item {
                 Layout.fillWidth: true
-                implicitHeight: labelRow.implicitHeight
+                Layout.preferredWidth: 0
+                implicitHeight: Math.max(22, labelText.implicitHeight)
 
-                Row {
-                    id: labelRow
+                Text {
+                    id: labelText
+                    objectName: "parameterRowLabel"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    spacing: 5
-
-                    EditorIcon {
-                        visible: root.iconKind.length > 0
-                        width: 14
-                        height: 14
-                        anchors.verticalCenter: parent.verticalCenter
-                        kind: root.iconKind
-                        color: root.modified ? "#f2ce48" : "#b1b1bc"
-                    }
-
-                    Text {
-                        text: root.label
-                        width: Math.min(implicitWidth, labelRow.parent.width - x - (root.modified ? 9 : 0))
-                        elide: root.wrapLabel ? Text.ElideNone : Text.ElideRight
-                        wrapMode: root.wrapLabel ? Text.Wrap : Text.NoWrap
-                        anchors.verticalCenter: parent.verticalCenter
-                        font.pixelSize: 12
-                        color: root.modified ? "#f2ce48" : "#eeeef2"
-                    }
-
-                    Rectangle {
-                        visible: root.modified
-                        width: 4
-                        height: 4
-                        radius: 2
-                        anchors.verticalCenter: parent.verticalCenter
-                        color: "#f2ce48"
-                    }
+                    text: root.label
+                    elide: root.wrapLabel ? Text.ElideNone : Text.ElideRight
+                    wrapMode: root.wrapLabel ? Text.Wrap : Text.NoWrap
+                    font.pixelSize: Theme.bodySize
+                    // 名称始终保持白色，改过时只让数值变黄。
+                    color: Theme.foreground
                 }
 
                 MouseArea {
@@ -94,30 +80,47 @@ Item {
                 }
             }
 
-            Rectangle {
-                Layout.preferredWidth: 72
-                Layout.preferredHeight: 22
-                radius: 4
-                color: "#212124"
-                border.width: 1
-                border.color: root.modified ? "#73f2ce48" : "#444449"
+            RowLayout {
+                spacing: 4
+                Layout.alignment: Qt.AlignVCenter
 
-                Text {
-                    anchors.fill: parent
-                    anchors.leftMargin: 6
-                    anchors.rightMargin: 6
-                    text: root.formatValue(slider.value)
-                    color: root.modified ? "#f2ce48" : "#eeeef2"
-                    font.family: "monospace"
-                    font.pixelSize: 11
-                    horizontalAlignment: Text.AlignRight
-                    verticalAlignment: Text.AlignVCenter
+                Rectangle {
+                    objectName: "parameterRowValueBox"
+                    Layout.preferredWidth: 54
+                    Layout.preferredHeight: 22
+                    radius: Theme.radiusSmall
+                    color: Theme.inputSurface
+                    border.width: 1
+                    border.color: Theme.outline
+
+                    Text {
+                        objectName: "parameterRowValueText"
+                        anchors.fill: parent
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
+                        text: root.formatNumber(slider.value)
+                        color: root.modified ? Theme.accent : Theme.foreground
+                        font.family: "monospace"
+                        font.pixelSize: Theme.captionSize
+                        horizontalAlignment: Text.AlignRight
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: root.enabled
+                        onDoubleClicked: root.valueEdited(root.defaultValue, false)
+                    }
                 }
 
-                MouseArea {
-                    anchors.fill: parent
-                    enabled: root.enabled
-                    onDoubleClicked: root.valueEdited(root.defaultValue, false)
+                Text {
+                    objectName: "parameterRowUnitText"
+                    visible: root.unit.length > 0
+                    text: root.unit
+                    color: Theme.muted
+                    font.pixelSize: Theme.captionSize
+                    Layout.minimumWidth: 14
+                    verticalAlignment: Text.AlignVCenter
                 }
             }
         }
@@ -160,30 +163,23 @@ Item {
                 width: slider.availableWidth
                 height: 12
 
+                // 灰色轨道（不画黄色填充段），默认值位置留一个小圆点。
                 Rectangle {
                     id: track
                     anchors.verticalCenter: parent.verticalCenter
                     width: parent.width
-                    height: 3
-                    radius: 1.5
-                    color: "#4c4c54"
+                    height: Theme.sliderTrackHeight
+                    radius: Theme.sliderTrackHeight / 2.0
+                    color: Theme.outline
 
                     Rectangle {
-                        x: Math.round(root.originRatio * parent.width)
-                        y: -3
-                        width: 1
-                        height: 9
-                        color: "#848490"
-                    }
-
-                    Rectangle {
-                        readonly property real lo: Math.min(root.originRatio, root.valueRatio)
-                        readonly property real hi: Math.max(root.originRatio, root.valueRatio)
-                        x: lo * parent.width
-                        width: Math.max(0, (hi - lo) * parent.width)
-                        height: parent.height
-                        radius: 1.5
-                        color: "#f2ce48"
+                        objectName: "parameterRowOriginDot"
+                        x: Math.round(root.originRatio * parent.width) - 2.5
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 5
+                        height: 5
+                        radius: 2.5
+                        color: Theme.muted
                     }
                 }
             }
@@ -191,12 +187,12 @@ Item {
             handle: Rectangle {
                 x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
                 y: slider.topPadding + slider.availableHeight / 2 - height / 2
-                width: 14
-                height: 14
-                radius: 7
-                color: slider.pressed ? "#ffffff" : "#ececf2"
+                width: Theme.sliderThumbSize
+                height: Theme.sliderThumbSize
+                radius: Theme.sliderThumbSize / 2.0
+                color: slider.pressed ? "#ffffff" : Theme.foreground
                 border.width: 1
-                border.color: "#1c1c1e"
+                border.color: Theme.canvasSurface
             }
         }
     }

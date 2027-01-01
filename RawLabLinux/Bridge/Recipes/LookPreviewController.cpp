@@ -300,6 +300,7 @@ void LookPreviewController::onCatalogChanged() {
     if (!owner_) return;
     // 直接对照有效目录清理已移除或不可用条目的缓存，覆盖屏外已缓存项。
     QSet<QString> availableBundled;
+    availableBundled.insert(LookPreviewPlan::kNeutralBundledLookId);
     for (const auto& look : owner_->catalog().bundledLooks()) {
         if (look.available && !look.lutPath.isEmpty()) availableBundled.insert(look.id);
     }
@@ -491,6 +492,22 @@ void LookPreviewController::pumpNext() {
         job.editStateJson = buildSessionEditStateJson(
             previewState, owner_->catalog_, owner_->isRasterPhoto_, owner_->currentPath_, nullptr
         );
+    } else if (next->itemId == LookPreviewPlan::kNeutralBundledLookId) {
+        // “中性”格子复用内置外观基线（去掉外观与配方，保留照片当前曝光/白平衡/裁切/蒙版等调整）。
+        const DarkroomState previewState = LookPreviewPlan::buildBundledLookBaseline(
+            owner_->state_,
+            owner_->isRasterPhoto_,
+            owner_->isX3fPhoto_,
+            owner_->catalog_.analogAvailable(),
+            colorCfg,
+            asShotWb
+        );
+        job.params = previewState.params;
+        if (previewState.requiresJsonCommit()) {
+            job.editStateJson = buildSessionEditStateJson(
+                previewState, owner_->catalog_, owner_->isRasterPhoto_, owner_->currentPath_, nullptr
+            );
+        }
     } else {
         const BundledLookInfo* look = owner_->catalog_.findBundledLook(next->itemId);
         if (look == nullptr || !look->available || look->lutPath.isEmpty() || !QFileInfo::exists(look->lutPath)) {
@@ -579,6 +596,7 @@ QStringList LookPreviewController::orderedMasterRecipeIds() const {
 QStringList LookPreviewController::orderedBundledLookIds() const {
     QStringList ids;
     if (!owner_) return ids;
+    ids.append(LookPreviewPlan::kNeutralBundledLookId);
     for (const auto& look : owner_->catalog_.bundledLooks()) {
         ids.append(look.id);
     }
