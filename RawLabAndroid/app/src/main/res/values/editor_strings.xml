@@ -577,12 +577,19 @@
     <string name="mask_kind_luminance_range">"Luminance Range"</string>
     <string name="mask_kind_radial">"Radial Gradient"</string>
     <string name="mask_kind_raster">"Image Mask"</string>
+    <string name="mask_layer_copy_suffix">"copy"</string>
     <string name="mask_layer_count">"%1$d layers"</string>
     <string name="mask_layer_default_name">"Mask %1$d"</string>
     <string name="mask_layer_disable">"Turn off this layer\'s adjustments"</string>
     <string name="mask_layer_disabled_enable">"Enable"</string>
     <string name="mask_layer_disabled_notice">"This layer is off, so its adjustments have no effect."</string>
+    <string name="mask_layer_duplicate">"Duplicate Layer"</string>
+    <string name="mask_layer_duplicate_invert">"Duplicate and Invert"</string>
     <string name="mask_layer_enable">"Turn on this layer\'s adjustments"</string>
+    <string name="mask_layer_more_actions">"More layer actions"</string>
+    <string name="mask_layer_show_all">"Show All"</string>
+    <string name="mask_layer_show_only">"Show Only This Layer"</string>
+    <string name="mask_layer_showing_only">"Showing only “%1$s”"</string>
     <string name="mask_low_sat_strength">"Protection Strength"</string>
     <string name="mask_midpoint">"Midpoint"</string>
     <string name="mask_move_down">"Move Down"</string>
@@ -783,6 +790,7 @@
     <string name="storage_system_photo_copies_summary">"%1$d files · %2$s"</string>
     <string name="subject_added">"The mask “Subject” was added."</string>
     <string name="subject_added_hidden">"The mask “Subject” was added. Mask Overlay is off, so the photo looks unchanged."</string>
+    <string name="subject_background_layer_name">"Background"</string>
     <string name="subject_damaged_error">"The downloaded file was incomplete and has been removed. Download it again."</string>
     <string name="subject_detecting">"Finding subject…"</string>
     <string name="subject_download">"Download and Select"</string>
@@ -808,6 +816,7 @@
     <string name="subject_net_error">"The download didn’t finish. Check your connection and try again."</string>
     <string name="subject_none">"No clear subject was found."</string>
     <string name="subject_select">"Select Subject"</string>
+    <string name="subject_select_background">"Select Background"</string>
     <string name="subject_server_error">"The model isn’t available right now. Try again later or update RawLab."</string>
     <string name="subject_space_error">"Not enough storage. About %1$d MB must be free."</string>
     <string name="subject_stack_full">"Mask data has reached its limit. Delete masks you no longer need first."</string>
