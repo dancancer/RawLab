@@ -245,7 +245,7 @@ void RAWProcessor::Impl::invalidateState() {
     inspectedCameraHDRHeight_ = 0;
     x3fProcessor_.reset();
     displayReferred_ = false;
-    lastError_.clear(); unpackFailureDetail_.clear();
+    lastError_.clear(); unpackFailureDetail_.clear(); unpackNotice_.clear();
     rawProcessor_->recycle();
     filepath_.clear();
     sourceReady_ = false;

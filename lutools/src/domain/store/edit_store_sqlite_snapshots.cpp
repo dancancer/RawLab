@@ -323,10 +323,10 @@ std::string EditStoreSqlite::createEditSnapshotJson(const std::string& requestJs
             insSt.bindInt64(8, parsed.createdAt);
             insSt.bindInt64(9, parsed.updatedAt);
             insSt.stepDone(editsDb_);
+            recordSnapshotFingerprintRowInTxLocked(parsed.photoKey, lookupKey, parsed.updatedAt);
             seq = bumpNotifySeqInTxLocked(editsDb_);
             tx.commit();
         }
-
         outJson = dumpCompactJson(snapshotEntryToJson(
             sid, parsed.photoKey, parsed.rendition, parsed.normalizedName,
             parsed.schemaVersion, parsed.canonicalPayload, parsed.createdAt, parsed.updatedAt));
@@ -456,7 +456,7 @@ std::string EditStoreSqlite::ensureAutoSnapshotInTxLocked(
     insSt.bindInt64(8, createdAt);
     insSt.bindInt64(9, createdAt);
     insSt.stepDone(editsDb_);
-
+    recordSnapshotFingerprintRowInTxLocked(photoKey, lookupKey, createdAt);
     if (!sessionMetaKey.empty()) {
         setMetaValue(editsDb_, sessionMetaKey.c_str(), sid);
     }
@@ -616,7 +616,6 @@ std::string EditStoreSqlite::listEditSnapshotsJson(const std::string& photoKey, 
             quarantineSeq = bumpNotifySeqInTxLocked(editsDb_);
             tx.commit();
         }
-
         outJson = dumpSafeJson(Json{
             {"schema_version", 2},
             {"photo_key", photoKey},
@@ -631,7 +630,6 @@ std::string EditStoreSqlite::listEditSnapshotsJson(const std::string& photoKey, 
     }
     return outJson;
 }
-
 bool EditStoreSqlite::getEditSnapshotJson(const std::string& snapshotId, std::string& outSnapshotJson) {
     if (snapshotId.empty()) throw StoreError(2, "invalid_argument", "snapshot_id cannot be empty");
     requireValidUtf8(snapshotId, "snapshot_id");

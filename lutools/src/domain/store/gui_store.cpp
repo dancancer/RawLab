@@ -238,6 +238,36 @@ GuiStoreResult savePresetFromRequestJson(const std::string& requestJson, const G
     }
 }
 
+namespace {
+
+void resolveRelocatedPhotoBeforeBridgeSync(
+    store::EditStoreSqlite& store,
+    bool isWindows,
+    const GuiStoreFileIdentity& identity) {
+    Json curIdObj;
+    if (isWindows) {
+        curIdObj = {
+            {"Path", identity.path},
+            {"Length", identity.size},
+            {"Modified", identity.winModifiedTicks},
+            {"Created", identity.winCreatedTicks},
+        };
+        if (!identity.winFileId.empty()) {
+            curIdObj["FileID"] = identity.winFileId;
+        }
+    } else {
+        curIdObj = {
+            {"fileNumber", identity.macFileNumber},
+            {"modified", identity.macModified},
+            {"path", identity.path},
+            {"size", identity.size},
+        };
+    }
+    (void)store.resolveEditJson(identity.path, store::dumpCompactJson(curIdObj), /*allowCloudDownload=*/true);
+}
+
+}  // namespace
+
 GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, const GuiStoreOptions& options) {
     try {
         const std::optional<GuiStorePlatform> target = options.targetPlatform.has_value()
@@ -326,6 +356,8 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
             (void)store::fillRasterMaskData(adjustments.at("local_masks"), "");
         }
         auto store = EditStoreSqlite::openEditsOnly(dataDir, isWindows ? StorePlatform::Windows : StorePlatform::MacOS);
+
+        resolveRelocatedPhotoBeforeBridgeSync(*store, isWindows, identity);
 
         if (autoSnap.enabled) autoSnap.newPhotoRecordJson = newPhotoRecordJson(isWindows, identity, isRaster);
 

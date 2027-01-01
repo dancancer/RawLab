@@ -254,6 +254,8 @@ val compileHostCameraJni by tasks.registering {
         File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_snapshots.cpp"),
         File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_presets.cpp"),
         File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_edits.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_identity.cpp"),
+        File(repoRoot, "lutools/src/domain/store/edit_store_sqlite_identity_index.cpp"),
         File(repoRoot, "lutools/src/domain/store/gui_store_capture_sharpening.cpp"),
         File(repoRoot, "lutools/src/domain/store/edit_store_gui_bridge.cpp"),
         File(repoRoot, "lutools/src/domain/color/camera_input_profile.cpp"),

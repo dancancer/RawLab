@@ -1,5 +1,6 @@
 #include "domain/store/edit_store_sqlite_internal.h"
 #include "base/sha256.h"
+#include "domain/store/edit_store_identity_sql.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -252,6 +253,7 @@ void createEditsSchemaAndCheckColumns(
     if (getMetaValue(editsDb, "notify_seq").empty()) {
         setMetaValue(editsDb, "notify_seq", "0");
     }
+    createIdentityTablesSql(editsDb);
 }
 
 }
@@ -296,7 +298,7 @@ std::unique_ptr<EditStoreSqlite> EditStoreSqlite::openPresetsOnly(
 }
 
 EditStoreSqlite::EditStoreSqlite(std::filesystem::path dataDir, StorePlatform platform)
-    : dataDir_(std::move(dataDir)), platform_(platform) {
+    : dataDir_(std::move(dataDir)), platform_(platform), linuxLegacyTimeCompat_(defaultLinuxLegacyTimeCompat()) {
 #if defined(_WIN32)
     const char* editsLockName = "edits.json.lock";
     const char* presetsLockName = "presets.json.lock";

@@ -173,7 +173,7 @@ fn decode(
     if pipeline == 0 {
         return run_in_bounded_pool(|| {
             let settings = settings::parse(&header)?;
-            let (capture_iso, is_true_engine) =
+            let (capture_iso, is_true_engine, note) =
                 native::read_classic_probe(path, cancel).map_err(|e| e.to_string())?;
             // Classic TRUE sensors (DP1/DP1S/DP1X/DP2/DP2S/DP2X/SD15) use pre-dark-subtracted
             // counts handled by `classic_highlight` when `highlight_recovery` is false.
@@ -209,9 +209,9 @@ fn decode(
                 let gain = dp1s::scene_gain(&settings)?;
                 let extended =
                     highlight_extend::extend_srgb_to_linear(&pixels, &scene.data, gain, cancel)?;
-                Ok((extended, scene.width, scene.height, orientation, 2, None))
+                Ok((extended, scene.width, scene.height, orientation, 2, note))
             } else {
-                Ok((pixels, scene.width, scene.height, orientation, 1, None))
+                Ok((pixels, scene.width, scene.height, orientation, 1, note))
             }
         });
     }

@@ -423,10 +423,6 @@ unsafe fn resolve_wb(x3f: *mut x3f_t) -> (*mut c_char, bool) {
             return (spelling.as_ptr().cast_mut(), false);
         }
     }
-    // Classic 没有定义代用白平衡，仍由调用方报告缺少校准。
-    if unsafe { crate::color_modes::sensor(x3f) }.is_err() {
-        return (recorded, false);
-    }
     for neutral in NEUTRAL_WB {
         if unsafe { wb_is_calibrated(x3f, neutral.as_ptr().cast_mut()) } {
             return (neutral.as_ptr().cast_mut(), true);

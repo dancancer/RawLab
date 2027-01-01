@@ -500,7 +500,7 @@ RenderStatus Pipeline::processImpl(
     PipelineRenderEngine engine(*this, params, outBuffer, preHsl, std::move(previewLut), migrationFrame, outImage);
     const RenderStatus status = engine.run();
     // 只在成功时公布：失败时调用方会把这段文本当作失败原因显示。
-    if (status == RenderStatus::Ok && fieldCaches_->lastRenderWasNormalX3f) {
+    if (status == RenderStatus::Ok && fieldCaches_->lastRenderWasRaw) {
         fieldCaches_->x3fError = rawCache_->x3fNotice;
     }
     return status;
