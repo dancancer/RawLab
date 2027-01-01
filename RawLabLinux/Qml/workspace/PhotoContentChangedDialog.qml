@@ -54,9 +54,34 @@ Popup {
         focus: root.opened
         spacing: 12
 
-        Keys.onEscapePressed: {
+        function isImeComposing() {
+            const focused = root.contentItem && root.contentItem.Window.window
+                ? root.contentItem.Window.window.activeFocusItem
+                : null
+            return Boolean(focused && focused.preeditText && focused.preeditText.length > 0)
+        }
+
+        Keys.onReturnPressed: function(event) {
+            if (event.isAutoRepeat || isImeComposing()) return
+            if (root.photoId && root.photoId.decisionDialogOpen) {
+                root.photoId.keepPreviousAdjustments(!root.photoId.decisionDialogBatch && applyRemainingCheck.checked)
+                event.accepted = true
+            }
+        }
+
+        Keys.onEnterPressed: function(event) {
+            if (event.isAutoRepeat || isImeComposing()) return
+            if (root.photoId && root.photoId.decisionDialogOpen) {
+                root.photoId.keepPreviousAdjustments(!root.photoId.decisionDialogBatch && applyRemainingCheck.checked)
+                event.accepted = true
+            }
+        }
+
+        Keys.onEscapePressed: function(event) {
+            if (event.isAutoRepeat || isImeComposing()) return
             if (root.photoId && root.photoId.decisionDialogOpen) {
                 root.photoId.dismissDecisionDialog()
+                event.accepted = true
             }
         }
 

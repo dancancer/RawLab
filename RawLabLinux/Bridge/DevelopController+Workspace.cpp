@@ -263,7 +263,14 @@ void DevelopController::evaluateExternalEditsChange() {
     }
 
     DarkroomState diskState{};
-    const bool loaded = editStore_.loadPhotoEdit(currentPath_, catalog_, diskState, nullptr, true, true);
+    PhotoIdentityResolutionInfo extResolution{};
+    const bool loaded = editStore_.loadPhotoEdit(
+        currentPath_, catalog_, diskState, nullptr, true, true, &extResolution
+    );
+    if (extResolution.needsDecision()) {
+        // 外部改动检查撞上同位置内容已变：保持当前打开照片的样子不动，不重置成中性。
+        return;
+    }
     if (!loaded) {
         diskState = DarkroomState{};
         diskState.params.x3fInput = isX3fPhoto_;

@@ -7,6 +7,7 @@
 #include "Workspace/PhotoMarkStore.h"
 #include "Workspace/ThumbnailCache.h"
 #include "Workspace/WorkspaceFolderModel.h"
+#include "../agent/agent_rpc_client.h"
 #include "sony2fuji_c.h"
 #include "sony2fuji_photo_identity.h"
 
@@ -504,6 +505,95 @@ private slots:
 
         // 清理会话记住的决断，避免影响后续用例。
         rawlab::SharedEditStore::setSessionContentChangedDecision(dataDir, std::nullopt);
+        QVERIFY(c2.worker().waitForIdle(5000));
+    }
+
+    // 补充单第 4 条：内容变更弹窗开着时，助手（MCP）修改被拒绝且旧记录逐字节不变；点“沿用”后同一请求成功。
+    void testAgentBlockedWhileContentChangedDialogOpen() {
+        QTemporaryDir tempDir(QStringLiteral("/tmp/rl-id-agent-XXXXXX"));
+        QVERIFY(tempDir.isValid());
+        const QString dataDir = tempDir.filePath(QStringLiteral("data"));
+        const QString dir = tempDir.filePath(QStringLiteral("photos"));
+        QVERIFY(QDir().mkpath(dir));
+        rawlab::SharedEditStore::setSessionContentChangedDecision(dataDir, std::nullopt);
+
+        const QString photo = createSynthPng(QDir(dir).filePath(QStringLiteral("agent_target.png")), 141);
+        {
+            rawlab::DevelopController c1;
+            initController(c1, dataDir);
+            c1.openFile(photo);
+            c1.setExposureEv(0.70, false);
+            QVERIFY(c1.flushPendingSave());
+            QTRY_VERIFY_WITH_TIMEOUT(!c1.photoIdentity()->isBackfillActive(), 8000);
+            QVERIFY(c1.photoIdentity()->waitForBackfillIdle(5000));
+            QVERIFY(c1.worker().waitForIdle(5000));
+        }
+
+        // 记录旧编辑库记录原文，随后把同路径照片换成不同内容。
+        const QString canon = rawlab::WorkspaceFolderModel::canonicalizePath(photo);
+        auto readRawDbBlob = [&]() -> QByteArray {
+            sony2fuji_store* s = nullptr;
+            if (sony2fuji_store_open(dataDir.toUtf8().constData(), SONY2FUJI_STORE_PLATFORM_MACOS, &s) != SONY2FUJI_STATUS_OK || !s) {
+                return {};
+            }
+            int32_t found = 0;
+            sony2fuji_blob b{};
+            QByteArray out;
+            if (sony2fuji_edits_get(s, canon.toUtf8().constData(), 0, &found, &b) == SONY2FUJI_STATUS_OK && found != 0 && b.data != nullptr) {
+                out = QByteArray(static_cast<const char*>(b.data), static_cast<qsizetype>(b.size_bytes));
+            }
+            sony2fuji_release_blob(&b);
+            sony2fuji_store_close(s);
+            return out;
+        };
+        const QByteArray rawBefore = readRawDbBlob();
+        QVERIFY(!rawBefore.isEmpty());
+        QVERIFY(!createSynthPng(photo, 241, 60, 44).isEmpty());
+
+        rawlab::DevelopController c2;
+        initController(c2, dataDir);
+        QObject::connect(c2.agent(), &rawlab::AgentController::stateChanged, &c2, [&] {
+            if (c2.agent()->confirmationPending()) c2.agent()->allowPendingTakeover();
+        });
+        QVERIFY(c2.agent()->startIpcServer(tempDir.filePath(QStringLiteral("ipc")), QStringLiteral("win-id-agent")));
+        c2.openFile(photo);
+        QVERIFY(c2.photoIdentity()->decisionDialogOpen());
+        QTRY_VERIFY_WITH_TIMEOUT(c2.settledEpoch() > 0u, 15000);
+
+        const QJsonObject applyParams{
+            {QStringLiteral("session_id"), QStringLiteral("s-id")},
+            {QStringLiteral("photo"), canon},
+            {QStringLiteral("mode"), QStringLiteral("absolute")},
+            {QStringLiteral("changes"), QJsonObject{{QStringLiteral("light.exposure"), 1.25}}},
+            {QStringLiteral("provenance"), QJsonObject{
+                {QStringLiteral("source_kind"), QStringLiteral("agent_mcp")},
+                {QStringLiteral("source_note"), QStringLiteral("agent test")}
+            }}
+        };
+
+        // 询问框开着时：apply_edits 返回 Busy，且旧记录逐字节不变，restoreBeforeAgentEdit 也返回 false。
+        const QJsonObject blocked = callRpcPumpingEvents(
+            c2.agent()->endpointPath(), c2.agent()->bearerToken(),
+            QStringLiteral("apply_edits"), applyParams, 1
+        );
+        QVERIFY(blocked.contains(QStringLiteral("error")));
+        QCOMPARE(blocked.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt(),
+                 static_cast<int>(rawlab::AgentRpcErrorCode::Busy));
+        QCOMPARE(readRawDbBlob(), rawBefore);
+        QVERIFY(!c2.agent()->restoreBeforeAgentEdit());
+
+        // 选“沿用”之后，同一助手请求成功应用。
+        c2.photoIdentity()->keepPreviousAdjustments(false);
+        QVERIFY(!c2.photoIdentity()->decisionDialogOpen());
+        QVERIFY(std::abs(c2.exposureEv() - 0.70) < 1e-3);
+
+        const QJsonObject allowed = callRpcPumpingEvents(
+            c2.agent()->endpointPath(), c2.agent()->bearerToken(),
+            QStringLiteral("apply_edits"), applyParams, 2
+        );
+        QVERIFY2(allowed.contains(QStringLiteral("result")),
+                 qPrintable(QJsonDocument(allowed).toJson(QJsonDocument::Compact)));
+        QVERIFY(std::abs(c2.exposureEv() - 1.25) < 1e-3);
         QVERIFY(c2.worker().waitForIdle(5000));
     }
 

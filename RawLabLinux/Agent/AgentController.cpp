@@ -204,7 +204,8 @@ void AgentController::setConfirmTimeoutMsForTest(int timeoutMs) {
 }
 
 bool AgentController::restoreBeforeAgentEdit() {
-    if (!owner_ || !owner_->hasPhoto_ || owner_->currentPath_.isEmpty() || !owner_->editsRead_) return false;
+    if (!owner_ || !owner_->hasPhoto_ || owner_->currentPath_.isEmpty() || !owner_->editsRead_ ||
+        owner_->editingBlockedByIdentityDecision()) return false;
     if (session_.takeoverLocked()) return false;
     const QString snapId = session_.recentBaselineSnapshotId();
     if (snapId.isEmpty()) return false;
@@ -419,6 +420,16 @@ void AgentController::handleApplyEdits(const QJsonObject& params, AgentIpcServer
             uiMsg
         );
     }
+    if (owner_->editingBlockedByIdentityDecision()) {
+        const QString uiMsg = localizedText(QStringLiteral("这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。"));
+        showOutcome(uiMsg);
+        throw AgentRpcException(
+            AgentRpcErrorCode::Busy,
+            QStringLiteral("Waiting for the user to decide whether to keep previous adjustments for the open photo"),
+            {},
+            uiMsg
+        );
+    }
 
     if (request.sessionId.isEmpty()) {
         request.sessionId = session_.takeoverActive() && !session_.activeSessionId().isEmpty()
@@ -506,6 +517,15 @@ void AgentController::requireStillApplicable(const ApplyEditsRequest& request) {
             throw AgentRpcException(
                 AgentRpcErrorCode::Busy,
                 QStringLiteral("Saved edits for the open photo were not read because the file was missing on open; retry loading the photo first"),
+                {},
+                uiMsg
+            );
+        }
+        if (owner_->editingBlockedByIdentityDecision()) {
+            const QString uiMsg = localizedText(QStringLiteral("这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。"));
+            throw AgentRpcException(
+                AgentRpcErrorCode::Busy,
+                QStringLiteral("Waiting for the user to decide whether to keep previous adjustments for the open photo"),
                 {},
                 uiMsg
             );

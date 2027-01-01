@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlExtensionPlugin>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -167,6 +168,112 @@ private slots:
         QVERIFY(verify.loadPhotoEdit(p4Renamed, rawlab::CatalogRepository{}, st4, nullptr, true, true));
         QVERIFY(std::abs(st4.params.exposureEv - 0.88f) < 1e-3f);
         QVERIFY(ctrl.worker().waitForIdle(5000));
+    }
+
+    // 补充单第 1 条：补算进行中被暂停打断、又在回到 workerLoop 前立刻解除暂停时，不能停住，必须继续补完。
+    void test6b_backfillCancelledByBriefPauseResumesToCompletion() {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        const QString dataDir = tempDir.filePath(QStringLiteral("data"));
+        const QString dir = tempDir.filePath(QStringLiteral("photos"));
+        QVERIFY(QDir().mkpath(dir));
+
+        // 写入 48 个 256 KiB 文件的未补算编辑记录，让单步 backfill_step 有足够时间在途中收到 cancel_cb。
+        QStringList paths;
+        {
+            const auto store = rawlab::SharedEditStore::acquire(dataDir);
+            QVERIFY(store && store->isOpen());
+            for (int i = 0; i < 48; ++i) {
+                const QString p = createFixedSizeFile(
+                    QDir(dir).filePath(QStringLiteral("pulse_%1.arw").arg(i, 3, 10, QLatin1Char('0'))),
+                    static_cast<uint32_t>(500 + i),
+                    262144u
+                );
+                QVERIFY(!p.isEmpty());
+                paths.push_back(p);
+                const rawlab::PosixFileIdentity id = rawlab::readPosixFileIdentity(p);
+                QJsonObject rec{
+                    {QStringLiteral("identity"), rawlab::identityToJson(id)},
+                    {QStringLiteral("state"), QJsonObject{
+                        {QStringLiteral("filmID"), QString()},
+                        {QStringLiteral("settings"), QJsonObject{{QStringLiteral("exposure"), 0.42}}}
+                    }}
+                };
+                const QByteArray payload = QJsonDocument(rec).toJson(QJsonDocument::Compact);
+                QCOMPARE(sony2fuji_edits_upsert(store->rawHandle(), id.path.toUtf8().constData(), payload.constData()),
+                         SONY2FUJI_STATUS_OK);
+            }
+        }
+        rawlab::SharedEditStore::releaseForDataDir(dataDir);
+
+        rawlab::DevelopController ctrl;
+        ctrl.setGpuMode(SONY2FUJI_GPU_OFF);
+        ctrl.setPreviewLongEdge(128);
+        ctrl.setAutoSaveTimerEnabled(false);
+
+        rawlab::BackfillOptions opts{};
+        opts.initialDelayMs = 5;
+        opts.stepIntervalMs = 5;
+        opts.writeDebounceMs = 30;
+        opts.maxItemsPerStep = 48u;
+        ctrl.photoIdentity()->configureBackfillForTesting(opts);
+        ctrl.setDataDir(dataDir);
+
+        // 在一步进行中反复短暂暂停后立刻解除，触发 SONY2FUJI_STATUS_CANCELLED 且 pauseTokens_ 已空。
+        for (int pulse = 0; pulse < 8; ++pulse) {
+            QTest::qWait(4);
+            ctrl.photoIdentity()->setSingleExportPaused(true);
+            QTest::qWait(2);
+            ctrl.photoIdentity()->setSingleExportPaused(false);
+        }
+
+        // 等待补齐全部跑完并自动停下。
+        QTRY_VERIFY_WITH_TIMEOUT(!ctrl.photoIdentity()->isBackfillActive(), 10000);
+        QVERIFY(ctrl.photoIdentity()->waitForBackfillIdle(5000));
+
+        // 验证最后一张也真的补上了指纹（改名后立刻能认出来，没有因为中途被取消而停在半路）。
+        const QString lastMoved = QDir(dir).filePath(QStringLiteral("pulse_last_renamed.arw"));
+        QVERIFY(QFile::rename(paths.constLast(), lastMoved));
+        rawlab::EditStoreBridge verify;
+        verify.setDataDir(dataDir);
+        rawlab::DarkroomState st{};
+        QVERIFY(verify.loadPhotoEdit(lastMoved, rawlab::CatalogRepository{}, st, nullptr, true, true));
+        QVERIFY(std::abs(st.params.exposureEv - 0.42f) < 1e-3f);
+    }
+
+    // 补充单第 3 条：构造 DevelopController 后立刻 setDataDir(乙)，不能在默认 XDG 目录甲建库或建备份。
+    void test3_constructorDoesNotTouchDefaultXdgDataDirBeforeSetDataDir() {
+        QTemporaryDir dirA;
+        QTemporaryDir dirB;
+        QVERIFY(dirA.isValid() && dirB.isValid());
+
+        const QByteArray oldRawlabDir = qgetenv("RAWLAB_DATA_DIR");
+        const QByteArray oldXdg = qgetenv("XDG_DATA_HOME");
+        auto restoreEnv = qScopeGuard([&] {
+            if (oldRawlabDir.isNull()) qunsetenv("RAWLAB_DATA_DIR");
+            else qputenv("RAWLAB_DATA_DIR", oldRawlabDir);
+            if (oldXdg.isNull()) qunsetenv("XDG_DATA_HOME");
+            else qputenv("XDG_DATA_HOME", oldXdg);
+        });
+        qunsetenv("RAWLAB_DATA_DIR");
+        qputenv("XDG_DATA_HOME", dirA.path().toUtf8());
+
+        {
+            rawlab::DevelopController ctrl;
+            ctrl.setDataDir(dirB.path());
+            for (int i = 0; i < 5; ++i) {
+                QCoreApplication::processEvents();
+                QTest::qWait(10);
+            }
+            QVERIFY(ctrl.photoIdentity()->waitForPendingBackup(5000));
+            QVERIFY(ctrl.photoIdentity()->waitForBackfillIdle(5000));
+        }
+
+        const QDir defaultRawLabDir(QDir(dirA.path()).filePath(QStringLiteral("RawLab")));
+        QVERIFY2(!QFileInfo::exists(defaultRawLabDir.filePath(QStringLiteral("Edits/edits.db"))),
+                 "Constructor must not create Edits/edits.db in default XDG_DATA_HOME when setDataDir is called");
+        QVERIFY2(!QFileInfo::exists(defaultRawLabDir.filePath(QStringLiteral("Edits/Backups"))),
+                 "Constructor must not create Edits/Backups in default XDG_DATA_HOME when setDataDir is called");
     }
 
     // 测试 7：每日备份（启动一次、同日不重复、跨天首次保存再来一次）与恢复提示（只出现一次、三句话正确）。

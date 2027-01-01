@@ -379,8 +379,10 @@ private slots:
             QCOMPARE(resetRec.value(QStringLiteral("unknown_slices")).toObject()
                          .value(QStringLiteral("record_wrapperExtra")).toString(),
                      QStringLiteral("keep-wrapper"));
+            QVERIFY(resetRec.value(QStringLiteral("unknown_slices")).toObject()
+                        .value(QStringLiteral("settings")).toObject()
+                        .contains(QStringLiteral("futureSplineV99")));
         }
-        QVERIFY(resetRec.value(QStringLiteral("state")).toObject().value(QStringLiteral("settings")).toObject().contains(QStringLiteral("futureSplineV99")));
     }
 
     // exFAT/FAT 存储卡重新插上后文件号会变，照片没换，编辑不能丢；修改时间变了才算换过。
