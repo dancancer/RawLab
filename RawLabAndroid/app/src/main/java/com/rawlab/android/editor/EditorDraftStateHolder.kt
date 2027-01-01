@@ -10,6 +10,9 @@ import com.rawlab.android.geometry.GeometryRatio
 import com.rawlab.android.geometry.GeometrySettings
 import com.rawlab.android.photo.ImportedPhoto
 import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.LocalMaskDuplicateFailure
+import com.rawlab.android.settings.LocalMaskDuplicateOutcome
+import com.rawlab.android.settings.duplicatingLayer
 import com.rawlab.android.settings.rendersSamePhotoAs
 import com.rawlab.android.settings.synchronizeHDR
 import kotlinx.coroutines.Job
@@ -133,6 +136,7 @@ internal class EditorDraftStateHolder(
             draft = AdjustmentDraft.begin(group, current.edits, pair.originalAspect, pair.comparisonWidth / pair.comparisonHeight),
             previewResizePending = false,
             error = if (current.lookDegraded) current.error else null,
+            isolatedMaskLayerId = null,
         )
         if (group == AdjustmentGroup.GEOMETRY && !current.edits.geometry.isIdentity) renderDraft(false)
     }
@@ -163,21 +167,27 @@ internal class EditorDraftStateHolder(
             updateDraft(current, draft, interactive)
         } else {
             draftRevision += 1
-            mutable.value = current.copy(draft = draft)
+            val updated = current.copy(draft = draft)
+            mutable.value = updated.copy(isolatedMaskLayerId = updated.activeIsolatedMaskLayerId)
         }
         if (endsGesture && !session.editorActive) preserveEditorDraft()
     }
 
     fun updateDraft(current: EditorState, draft: AdjustmentDraft, interactive: Boolean = false) {
-        val next = current.copy(draft = if (interactive) draft else fitGeometryDraft(draft, current.preview))
+        val candidate = current.copy(draft = if (interactive) draft else fitGeometryDraft(draft, current.preview))
+        val next = candidate.copy(isolatedMaskLayerId = candidate.activeIsolatedMaskLayerId)
+        val isolationChanged = current.activeIsolatedMaskLayerId != next.activeIsolatedMaskLayerId
         draftRevision += 1
         mutable.value = next
+        if (isolationChanged) session.actions.clearDetailTiles()
         // 停手时照片没有变，但屏幕上还是拖动中的低清画面，也要补一张清楚的；已经在画清楚的就不打断它。
         val needsFinal = !interactive && !current.exact && (!current.rendering || draftRenderInteractive)
         if (!current.draftRenderEdits().rendersSamePhotoAs(next.draftRenderEdits()) ||
             (needsFinal && draft.group != AdjustmentGroup.GEOMETRY)
         ) {
             renderDraft(interactive)
+        } else if (isolationChanged && next.exact && draft.group != AdjustmentGroup.GEOMETRY) {
+            session.actions.scheduleDetailIfNeeded()
         }
     }
 
@@ -188,7 +198,8 @@ internal class EditorDraftStateHolder(
     }
 
     private fun EditorState.draftRenderEdits(): EditSettings =
-        if (draft?.group == AdjustmentGroup.GEOMETRY) visibleEdits.copy(geometry = GeometrySettings()).synchronizeHDR() else visibleEdits
+        if (draft?.group == AdjustmentGroup.GEOMETRY) visibleEdits.copy(geometry = GeometrySettings()).synchronizeHDR()
+        else canvasPreviewEdits
 
     fun renderDraft(interactive: Boolean) {
         val current = mutable.value
@@ -206,8 +217,88 @@ internal class EditorDraftStateHolder(
         )
         session.actions.submitRender(
             Work.Preview(photo, edits, interactive, session.gpuMode(), edge = interactiveEdge(1600, interactive),
-                draft = true, baselineCaptureSharpening = current.baselineCaptureSharpening),
+                draft = true, baselineCaptureSharpening = current.baselineCaptureSharpening,
+                isolatedMaskLayerId = current.activeIsolatedMaskLayerId),
         )
+    }
+
+    /** 切换「只看这一层」临时预览；再次点击同一图层退出，点击另一图层直接切换。 */
+    fun toggleIsolateMaskLayer(layerId: String) {
+        val current = mutable.value
+        val draft = current.draft ?: return
+        if (!current.controlsEnabled || draft.group != AdjustmentGroup.LOCAL_MASKS ||
+            current.visibleEdits.isHDREditing || draft.interacting
+        ) return
+        if (draft.value.localMasks.layers.none { it.id == layerId }) return
+        setIsolatedMaskLayerId(if (current.activeIsolatedMaskLayerId == layerId) null else layerId)
+    }
+
+    /** 退出「只看这一层」并按需恢复完整画布与清晰小块。 */
+    fun clearMaskLayerIsolation() {
+        if (mutable.value.isolatedMaskLayerId == null) return
+        setIsolatedMaskLayerId(null)
+    }
+
+    private fun setIsolatedMaskLayerId(nextId: String?) {
+        val current = mutable.value
+        if (current.isolatedMaskLayerId == nextId) return
+        val beforeEdits = current.draftRenderEdits()
+        val next = current.copy(isolatedMaskLayerId = nextId)
+        val afterEdits = next.draftRenderEdits()
+        draftRevision += 1
+        mutable.value = next
+        session.actions.clearDetailTiles()
+        if (next.draft != null && next.photo != null && !beforeEdits.rendersSamePhotoAs(afterEdits)) {
+            renderDraft(false)
+        } else if (next.draft != null && next.photo != null && next.exact) {
+            session.actions.scheduleDetailIfNeeded()
+        }
+    }
+
+    /** 复制或复制并反转指定蒙版图层，作为单独一步撤销写入当前草稿。 */
+    fun duplicateMaskLayer(
+        layerId: String,
+        invert: Boolean,
+        onBeforeWrite: () -> Unit = {},
+        onStackFull: () -> Unit = {},
+        onSuccess: () -> Unit = {},
+    ): Boolean {
+        val current = mutable.value
+        val draft = current.draft ?: return false
+        if (!current.controlsEnabled || draft.group != AdjustmentGroup.LOCAL_MASKS ||
+            current.visibleEdits.isHDREditing || draft.interacting
+        ) return false
+        val outcome = draft.value.localMasks.duplicatingLayer(
+            id = layerId,
+            invert = invert,
+            copySuffix = strings.text(R.string.mask_layer_copy_suffix),
+            fallbackName = { idx -> strings.format(R.string.mask_layer_default_name, arrayOf(idx + 1)) },
+        )
+        return when (outcome) {
+            is LocalMaskDuplicateOutcome.Success -> {
+                onBeforeWrite()
+                val copied = outcome.result.layer
+                val firstComp = copied.components.firstOrNull()
+                val nextDraft = draft.update(
+                    draft.value.copy(localMasks = outcome.result.stack),
+                    interactive = false,
+                ).withMaskSelection(
+                    layerId = copied.id,
+                    componentId = firstComp?.id,
+                    toolMode = firstComp?.kind?.wireValue ?: draft.maskToolMode,
+                )
+                updateDraftDirect(nextDraft, interactive = false)
+                onSuccess()
+                true
+            }
+            is LocalMaskDuplicateOutcome.Failure -> {
+                if (outcome.reason == LocalMaskDuplicateFailure.STACK_BUDGET_EXCEEDED) {
+                    mutable.value = mutable.value.copy(message = strings.text(R.string.subject_stack_full))
+                    onStackFull()
+                }
+                false
+            }
+        }
     }
 
     fun undoDraft() = changeDraftHistory { it.undo() }
@@ -276,7 +367,7 @@ internal class EditorDraftStateHolder(
                 val retainDegraded = current.lookDegraded && !edits.isHDREditing &&
                     edits.film == current.edits.film && edits.recipeID == current.edits.recipeID
                 mutable.value = mutable.value.copy(
-                    edits = edits, draft = null, rendering = true, exact = false, previewResizePending = false,
+                    edits = edits, draft = null, isolatedMaskLayerId = null, rendering = true, exact = false, previewResizePending = false,
                     lookDegraded = retainDegraded,
                     error = if (retainDegraded) strings.text(R.string.look_degraded_neutral_preview) else null,
                     saveState = saved.state, saveError = saved.formatMessage(strings),
@@ -299,14 +390,17 @@ internal class EditorDraftStateHolder(
         val saved = draftSaveBaseline.takeIf { failedDraftSave }
         failedDraftSave = false
         draftSaveBaseline = null
+        val wasIsolated = current.activeIsolatedMaskLayerId != null
+        val shown = current.draftRenderEdits()
         draftRevision += 1
         mutable.value = current.copy(
             draft = null,
+            isolatedMaskLayerId = null,
             saveState = saved?.first ?: current.saveState,
             saveError = if (saved != null) saved.second else current.saveError,
         )
-        val shown = current.draftRenderEdits()
-        if (shown == current.edits && current.exact && !current.rendering && !current.hasBlockingError) {
+        if (wasIsolated) session.actions.clearDetailTiles()
+        if (!wasIsolated && shown == current.edits && current.exact && !current.rendering && !current.hasBlockingError) {
             updatePreviewSize(requestedPreviewLongEdge)
             return
         }
@@ -348,8 +442,11 @@ internal class EditorDraftStateHolder(
             } ?: return
         draftRevision += 1
         draftSaveBaseline = current.saveState to current.saveError
-        // 关掉的蒙版区域只对当时打开的照片有效；重新打开后先显示出来，免得以为选区没了。
-        mutable.value = current.copy(draft = draft.copy(interacting = false, maskOverlayVisible = true))
+        // 关掉的蒙版区域只对当时打开的照片有效；重新打开后先显示出来，免得以为选区没了；「只看这一层」不跨重开保留。
+        mutable.value = current.copy(
+            draft = draft.copy(interacting = false, maskOverlayVisible = true),
+            isolatedMaskLayerId = null,
+        )
         renderDraft(false)
     }
 

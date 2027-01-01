@@ -100,7 +100,8 @@ internal class EditorPreviewCoordinator(
         val current = mutable.value
         val request = value.request
         if (current.photo != request.photo ||
-            !current.visibleEdits.rendersSamePhotoAs(request.edits) ||
+            request.isolatedMaskLayerId != current.activeIsolatedMaskLayerId ||
+            !current.canvasPreviewEdits.rendersSamePhotoAs(request.edits) ||
             session.sourceRevision != request.sourceRevision ||
             session.editRevision != request.editRevision ||
             !current.controlsEnabled ||
@@ -203,7 +204,7 @@ internal class EditorPreviewCoordinator(
         session.actions.recordHslAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
         session.actions.recordWbAcceptedPreview(request, settings, session.sourceRevision, session.currentRevision)
         session.emit(EditorSessionEvent.PreviewAccepted(request, settings, session.sourceRevision, session.currentRevision))
-        if (!request.interactive && !value.lookDegraded && !value.inputProfileDegraded) scope.launch {
+        if (!request.interactive && !value.lookDegraded && !value.inputProfileDegraded && request.isolatedMaskLayerId == null) scope.launch {
             runCatching { previewCache.accept(request.photo, request.edits, value.pair.result) }
         }
         session.actions.includeIndependentRecipeLook(settings)
@@ -395,7 +396,10 @@ internal class EditorPreviewCoordinator(
         val current = mutable.value
         val request = session.actions.acceptedHslPreviewRequest() ?: return
         val pair = current.preview ?: return
-        if (!current.exact || current.lookDegraded || current.inputProfileMissing || current.draft != null || request.interactive || current.photo?.identity != request.photo.identity) return
+        if (!current.exact || current.lookDegraded || current.inputProfileMissing || current.draft != null ||
+            current.activeIsolatedMaskLayerId != null || request.isolatedMaskLayerId != null ||
+            request.interactive || current.photo?.identity != request.photo.identity
+        ) return
         scope.launch { runCatching { previewCache.accept(request.photo, request.edits, pair.result) } }
     }
 
@@ -532,6 +536,7 @@ internal class EditorPreviewCoordinator(
 
     fun onBackground() {
         cancelAutoAdjust()
+        session.actions.clearMaskLayerIsolation()
         session.actions.preserveEditorDraft()
         session.actions.setEditorActive(false)
         session.emit(EditorSessionEvent.BackgroundRequested(active = false))
