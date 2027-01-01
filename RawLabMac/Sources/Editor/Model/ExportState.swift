@@ -72,6 +72,7 @@ extension EditorModel {
         set {
             guard exportState.exporting != newValue else { return }
             exportState.exporting = newValue
+            editStore?.setPhotoIdentityBackfillPaused(newValue)
             if newValue {
                 pauseLookPreviews()
             } else {

@@ -180,6 +180,7 @@
 "不支持此照片、外观或处理方式。请检查文件兼容性和处理设置。" = "This photo, look, or processing mode is not supported. Check file compatibility and processing settings.";
 "不是支持的 RAW 文件" = "Not a supported RAW file";
 "不是支持的图像文件" = "Unsupported image file";
+"不沿用" = "Don't Keep";
 "不能覆盖原始文件。" = "The original file cannot be overwritten.";
 "不适用" = "Not applicable";
 "不透明度" = "Opacity";
@@ -338,6 +339,7 @@
 "关闭观察层" = "Overlay Off";
 "关闭镜头选择" = "Close Lens Selection";
 "其他" = "Other";
+"其余照片也这样处理" = "Apply to remaining photos";
 "兼容导入" = "Compatibility import";
 "兼容导入 · 未验证" = "Compatible · Unverified";
 "内存不足（需要 %@，当前可用 %@），无法完成此 HDR 操作。您可以改为导出 SDR 或缩小导出尺寸。" = "Not enough memory for this HDR operation (needs %@, %@ available). Try exporting as SDR or using a smaller size.";
@@ -1008,6 +1010,7 @@
 "最终导出：%@ 张" = "Final export · Photos: %@";
 "最近使用" = "Recent";
 "最近由 Agent 调整" = "Recent Agent Edit";
+"有 %@ 张照片的内容变了" = "%@ Photos Have Changed Contents";
 "有可用更新" = "Update available";
 "有多个匹配镜头，请手动选择" = "Multiple Lens Matches; Choose Manually";
 "服务器上暂未找到模型文件（HTTP 404），请稍后重试或更新应用。" = "The model archive was not found on the server (HTTP 404). Try again later or update the app.";
@@ -1189,6 +1192,8 @@
 "没有找到编辑库，已用 %@ 的备份恢复。这之后的调整可能丢失。" = "The edit library was missing and restored from the %@ backup. Adjustments made after that may be lost.";
 "没有被忽略或不支持的项。" = "No skipped or unsupported items.";
 "油润复古 · 城市胶片" = "Rich vintage · urban film";
+"沿用" = "Keep";
+"沿用之前的调整？" = "Keep Previous Adjustments?";
 "洋红" = "Magenta";
 "洋红 (M)" = "Magenta (M)";
 "洋红色" = "Magentas";
@@ -1593,6 +1598,7 @@
 "返回调整后" = "Return to after";
 "返回选片集合" = "Return to photo collection";
 "还是不对？可以重新画框，或者退回到开头，直接点物体。" = "Still not right? Draw a new box, or step back to the start and click the object.";
+"这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。" = "The photo at this location has different contents: it may have been modified by another app, or replaced with another photo.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
 "这台 Mac 不支持选择主体。" = "Select Subject is not supported on this Mac.";
 "这次的边缘没有修细，可以用画笔修整。" = "The edges weren’t refined this time. You can touch them up with the brush.";

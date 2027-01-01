@@ -239,7 +239,7 @@ extension EditorModel {
                 }
                 context.validateLensRequest = { lens in
                     guard lens.distortion || lens.tca || lens.vignetting else { return }
-                    var request = try store?.state(for: url)?.settings ?? RenderEngine.defaultSettings(for: url, sourceIsHDR: sourceIsHDR.get(), defaults: defaultsStore)
+                    var request = try store?.state(for: url, allowCloudDownload: true)?.settings ?? RenderEngine.defaultSettings(for: url, sourceIsHDR: sourceIsHDR.get(), defaults: defaultsStore)
                     request.lensCorrection = lens
                     let frame = try tracker.withReader {
                         try RenderEngine(gpuMode: gpuMode).render(url, settings: request, lut: nil, edge: 256)

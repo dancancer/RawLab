@@ -219,6 +219,7 @@ rawlab_mac_editor_model_sources() {
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Geometry.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+Workflow.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+AutoAdjust.swift"
+        "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+PhotoIdentity.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+ResetAndHistory.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+NavigationAndSummary.swift"
         "$ROOT/RawLabMac/Sources/Editor/Model/EditorModel+LookLibrary.swift"
