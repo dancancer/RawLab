@@ -60,13 +60,15 @@ public partial class MainWindow
         HslTargetBannerCaption.Text = Loc.Text(curveActive ? "拖动照片调整曲线；退出目标模式后可平移。" : "拖动照片调整颜色；退出目标模式后可平移。");
         if (curveActive)
         {
-            var chTitle = canvasController.CurveTargetChannel switch
-            {
-                ToneCurveChannel.Red => Loc.Text("红"),
-                ToneCurveChannel.Green => Loc.Text("绿"),
-                ToneCurveChannel.Blue => Loc.Text("蓝"),
-                _ => "RGB"
-            };
+            var chTitle = canvasController.CurveTargetIsParametric
+                ? Loc.Text("参数曲线")
+                : canvasController.CurveTargetChannel switch
+                {
+                    ToneCurveChannel.Red => Loc.Text("红"),
+                    ToneCurveChannel.Green => Loc.Text("绿"),
+                    ToneCurveChannel.Blue => Loc.Text("蓝"),
+                    _ => "RGB"
+                };
             HslTargetBannerTitle.Text = Loc.Format("目标调整：{0}", chTitle);
             ResultCanvas.HslTargetPoint = canvasController.CurveTargetPoint;
         }
@@ -82,7 +84,7 @@ public partial class MainWindow
 
     private void ExitHslTargetClicked(object sender, RoutedEventArgs e)
     {
-        if (canvasController.CanvasProbes.IsCurveTarget) SetCurveTargetMode(false, canvasController.CurveTargetChannel);
+        if (canvasController.CanvasProbes.IsCurveTarget) SetCurveTargetMode(false, canvasController.CurveTargetChannel, canvasController.CurveTargetIsParametric);
         if (canvasController.CanvasProbes.IsHslTarget) SetHslTargetMode(false, canvasController.HslTargetAxis);
     }
 
@@ -93,10 +95,11 @@ public partial class MainWindow
     private void CancelHslTarget() => canvasController.CancelHslTarget(true, CanvasHost, RefreshHslTarget);
     private void KeyHslTarget(double delta) => canvasController.KeyHslTarget(delta, CanvasHost, RefreshHslTarget);
 
-    private void SetCurveTargetMode(bool enabled, ToneCurveChannel channel)
+    private void SetCurveTargetMode(bool enabled, ToneCurveChannel channel, bool isParametric = false)
     {
         CancelCurveTarget();
-        canvasController.CurveTargetChannel = channel;
+        canvasController.CurveTargetChannel = isParametric ? ToneCurveChannel.Rgb : channel;
+        canvasController.CurveTargetIsParametric = isParametric;
         if (enabled) ActivateCanvasProbe(CanvasProbeMode.CurveTarget);
         else canvasController.CanvasProbes.Deactivate(CanvasProbeMode.CurveTarget);
         RefreshCurveTarget();
@@ -105,8 +108,14 @@ public partial class MainWindow
     private void RefreshCurveTarget()
     {
         RefreshHslTarget();
-        CurveEditor.SetTarget(canvasController.CanvasProbes.IsCurveTarget, canvasController.CurveTargetChannel,
-            canvasController.CurveTarget.Waiting, canvasController.CurveTarget.Selection, canvasController.CurveTargetNotice);
+        CurveEditor.SetTarget(
+            canvasController.CanvasProbes.IsCurveTarget,
+            canvasController.CurveTargetChannel,
+            canvasController.CurveTargetIsParametric,
+            canvasController.CurveTarget.Waiting,
+            canvasController.CurveTarget.Selection,
+            canvasController.CurveTargetNotice,
+            canvasController.CurveTarget.SelectedParametricBand);
     }
 
     private void BeginCurveTarget(Point point, double? keyDelta = null) => canvasController.BeginCurveTarget(point, keyDelta, CanvasHost, RefreshCurveTarget);

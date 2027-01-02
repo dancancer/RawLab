@@ -67,6 +67,7 @@ extension ContentView {
                         toggleIsolate: { coordinator.toggleIsolateMaskLayer(id: $0) },
                         exitIsolate: { coordinator.exitMaskLayerIsolation(reschedule: true) }
                     ),
+                    histogramCurves: currentHistogram?.curves ?? .empty,
                     onEditingChanged: setSliderEditing,
                     onAddLayer: { addLocalMaskLayer(kind: $0) },
                     onAddComponent: { addComponentToSelectedLayer(kind: $0, op: $1) },
@@ -90,14 +91,25 @@ extension ContentView {
         } else if choosingMasterRecipe {
             masterRecipePanel
         } else if selectedAdjustment == .toneCurve {
-            IOSToneCurveControls(settings: Binding(get: { workingSettings.editingCurveSettings }, set: { workingSettings.editingCurveSettings = $0 }),
+            IOSToneCurveControls(
+                settings: Binding(get: { workingSettings.editingCurveSettings }, set: { workingSettings.editingCurveSettings = $0 }),
                 legacy: Binding(get: { AdjustmentKind.toneCurve.value(from: workingSettings) },
                                 set: { AdjustmentKind.toneCurve.setValue($0, in: &workingSettings) }),
-                usesExposureStops: workingSettings.isHDREditing, onEditingChanged: setSliderEditing, onCancelled: cancelSliderInteraction,
-                activeChannel: $coordinator.curveTargetChannel, targetEnabled: $coordinator.curveTargetEnabled,
-                targetWaiting: coordinator.curveTargetInteraction.isWaiting, targetNotice: coordinator.curveTargetNotice,
-                onCancelTarget: cancelCurveTarget)
-                .disabled(!viewModel.hasImage || editingLocked)
+                usesExposureStops: workingSettings.isHDREditing,
+                sourceIdentity: "\(viewModel.sourceRevision).\(workingSettings.isHDREditing)",
+                histogramCurves: currentHistogram?.curves ?? .empty,
+                onEditingChanged: setSliderEditing,
+                onCancelled: cancelSliderInteraction,
+                activeChannel: $coordinator.curveTargetChannel,
+                activeParametric: $coordinator.curveTargetParametric,
+                targetEnabled: $coordinator.curveTargetEnabled,
+                targetSelectedPoint: coordinator.curveTargetInteraction.selectedPointIndex,
+                targetActiveBand: coordinator.curveTargetInteraction.selectedParametricBand,
+                targetWaiting: coordinator.curveTargetInteraction.isWaiting,
+                targetNotice: coordinator.curveTargetNotice,
+                onCancelTarget: cancelCurveTarget
+            )
+            .disabled(!viewModel.hasImage || editingLocked)
         } else if selectedAdjustment == .colorGrading {
             IOSColorGradingControls(settings: Binding(get: { workingSettings.editingGradingSettings }, set: { workingSettings.editingGradingSettings = $0 }),
                 zone: $coordinator.gradingZone, globalSelected: $coordinator.gradingGlobalSelected,

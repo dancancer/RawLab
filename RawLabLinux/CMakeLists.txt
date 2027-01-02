@@ -92,6 +92,12 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/Recipes/DevelopWorker+LookPreviews.cpp
     Bridge/Ui/ParameterInputGuard.h
     Bridge/Ui/ParameterInputGuard.cpp
+    Bridge/Ui/ToneCurveInteraction.h
+    Bridge/Ui/ToneCurveInteraction.cpp Bridge/Ui/ToneCurveParametricInteraction.cpp
+    Bridge/Ui/ToneCurveController.h
+    Bridge/Ui/ToneCurveController.cpp
+    Bridge/Ui/LocalMaskCurveController.h
+    Bridge/Ui/LocalMaskCurveController.cpp
     Bridge/CanonicalRecipeBuilder.cpp
     Bridge/EditHistoryLedger.h
     Bridge/EditHistoryLedger.cpp
@@ -256,7 +262,7 @@ qt_add_library(rawlab_linux_core STATIC
     Viewport/RawViewportItem.cpp
     Viewport/RawViewportItem+SceneGraph.cpp
     Viewport/ToneCurveCanvasItem.h
-    Viewport/ToneCurveCanvasItem.cpp
+    Viewport/ToneCurveCanvasItem.cpp Viewport/ToneCurveCanvasItem+Paint.cpp
     Workspace/WorkspaceFolderModel.h
     Workspace/WorkspaceFolderModel.cpp
     Workspace/PhotoFileIdentity.h
@@ -295,6 +301,9 @@ qt_add_qml_module(rawlab_linux_core
         Qml/controls/ToolbarIconButton.qml
         Qml/controls/WorkspaceModeButton.qml
         Qml/controls/ParameterRow.qml
+        Qml/controls/ToneCurveHeaderIcon.qml
+        Qml/controls/ToneCurveCoordinateBar.qml
+        Qml/controls/ToneCurveContextMenu.qml
         Qml/controls/DarkSwitch.qml
         Qml/controls/DockSplitter.qml
         Qml/workspace/MenuBarRow.qml
@@ -493,6 +502,15 @@ qt_add_executable(histogram_item_tests tests/ui/histogram_item_tests.cpp)
 target_compile_options(histogram_item_tests PRIVATE -Wall -Wextra)
 target_link_libraries(histogram_item_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME histogram_item_tests COMMAND histogram_item_tests)
+
+qt_add_executable(tone_curve_panel_tests tests/ui/tone_curve_panel_tests.cpp)
+target_compile_options(tone_curve_panel_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(tone_curve_panel_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(tone_curve_panel_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME tone_curve_panel_tests COMMAND tone_curve_panel_tests)
 
 foreach(test auto_adjust_tests auto_adjust_ui_tests)
     qt_add_executable(${test} tests/auto_adjust/${test}.cpp)

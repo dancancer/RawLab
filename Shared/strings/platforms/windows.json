@@ -651,6 +651,12 @@
       ],
       "source": "{0} 通道"
     },
+    "{0}数值": {
+      "formats": [
+        "{0}"
+      ],
+      "source": "{0}数值"
+    },
     "{0}数值（{1}）": {
       "formats": [
         "{0}",
@@ -854,6 +860,10 @@
     "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光": {
       "formats": [],
       "source": "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光"
+    },
+    "中对比度": {
+      "formats": [],
+      "source": "中对比度"
     },
     "中性": {
       "formats": [],
@@ -1329,6 +1339,10 @@
     "全部调整": {
       "formats": [],
       "source": "全部调整"
+    },
+    "全部重置": {
+      "formats": [],
+      "source": "全部重置"
     },
     "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。": {
       "formats": [],
@@ -1918,9 +1932,17 @@
       "formats": [],
       "source": "在参考视图中对比"
     },
+    "在照片上取色并上下拖动": {
+      "formats": [],
+      "source": "在照片上取色并上下拖动"
+    },
     "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。": {
       "formats": [],
       "source": "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。"
+    },
+    "在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。": {
+      "formats": [],
+      "source": "在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。"
     },
     "在目录树中定位": {
       "formats": [],
@@ -2885,6 +2907,10 @@
     "强制 GPU": {
       "formats": [],
       "source": "强制 GPU"
+    },
+    "强对比度": {
+      "formats": [],
+      "source": "强对比度"
     },
     "强度": {
       "formats": [],
@@ -4906,6 +4932,10 @@
       "formats": [],
       "source": "滨田英明"
     },
+    "点击曲线添加或拖动控制点；按住 Alt 慢速微调；Ctrl+左右方向键切换控制点，方向键移动；双击、拖出画布或按 Delete 删除控制点。": {
+      "formats": [],
+      "source": "点击曲线添加或拖动控制点；按住 Alt 慢速微调；Ctrl+左右方向键切换控制点，方向键移动；双击、拖出画布或按 Delete 删除控制点。"
+    },
     "点击添加控制点；双击控制点或拖出画布可删除。": {
       "formats": [],
       "source": "点击添加控制点；双击控制点或拖出画布可删除。"
@@ -5471,6 +5501,10 @@
     "纽约电影 · 戏剧光影": {
       "formats": [],
       "source": "纽约电影 · 戏剧光影"
+    },
+    "线性": {
+      "formats": [],
+      "source": "线性"
     },
     "线性 sRGB": {
       "formats": [],
@@ -6300,6 +6334,10 @@
       "formats": [],
       "source": "载入照片后可用"
     },
+    "输入": {
+      "formats": [],
+      "source": "输入"
+    },
     "输入参考": {
       "formats": [],
       "source": "输入参考"
@@ -6732,6 +6770,10 @@
       "formats": [],
       "source": "重置全部 HSL？"
     },
+    "重置全部曲线": {
+      "formats": [],
+      "source": "重置全部曲线"
+    },
     "重置全部调整": {
       "formats": [],
       "source": "重置全部调整"
@@ -6748,6 +6790,10 @@
       "formats": [],
       "source": "重置几何编辑"
     },
+    "重置分割点": {
+      "formats": [],
+      "source": "重置分割点"
+    },
     "重置分割线": {
       "formats": [],
       "source": "重置分割线"
@@ -6759,6 +6805,10 @@
     "重置参数曲线": {
       "formats": [],
       "source": "重置参数曲线"
+    },
+    "重置四段": {
+      "formats": [],
+      "source": "重置四段"
     },
     "重置当前分区": {
       "formats": [],
@@ -6825,6 +6875,10 @@
     "重置调整": {
       "formats": [],
       "source": "重置调整"
+    },
+    "重置这条曲线": {
+      "formats": [],
+      "source": "重置这条曲线"
     },
     "重置透视": {
       "formats": [],
@@ -8920,6 +8974,14 @@
       "fr": "Comparaison par balayage, neutre à gauche, modifiée à droite",
       "ja": "スワイプ比較。左がニュートラル、右が調整後",
       "zh-Hans": "滑动对比，左侧中性，右侧修改后"
+    },
+    "点击曲线添加或拖动控制点；按住 Alt 慢速微调；Ctrl+左右方向键切换控制点，方向键移动；双击、拖出画布或按 Delete 删除控制点。": {
+      "de": "Auf die Kurve klicken, um Punkte hinzuzufügen oder zu ziehen; Alt für Feineinstellung halten; mit Strg+Links/Rechts Punkte wählen und mit Pfeiltasten verschieben; Doppelklick, Herausziehen oder Entf entfernt einen Punkt.",
+      "en": "Click the curve to add or drag a point; hold Alt for fine control; press Ctrl+Left/Right to select points and arrow keys to move; double-click, drag outside, or press Delete to remove a point.",
+      "es": "Haz clic en la curva para añadir o arrastrar un punto; mantén pulsada Alt para ajuste fino; usa Ctrl+Izquierda/Derecha para elegir puntos y las flechas para moverlos; haz doble clic, arrastra fuera o pulsa Supr para borrar un punto.",
+      "fr": "Cliquez sur la courbe pour ajouter ou déplacer un point ; maintenez Alt pour un réglage fin ; utilisez Ctrl+Gauche/Droite pour choisir un point et les flèches pour le déplacer ; double-cliquez, glissez hors du cadre ou appuyez sur Suppr pour supprimer.",
+      "ja": "カーブをクリックしてポイントを追加・移動、Alt を押しながら微調整、Ctrl+左右キーでポイント選択・矢印キーで移動、ダブルクリック・枠外へドラッグ・Delete で削除します。",
+      "zh-Hans": "点击曲线添加或拖动控制点；按住 Alt 慢速微调；Ctrl+左右方向键切换控制点，方向键移动；双击、拖出画布或按 Delete 删除控制点。"
     },
     "照片|": {
       "de": "Fotos|",

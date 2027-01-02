@@ -781,6 +781,7 @@ public partial class MainWindow
         BwMixerEditor.CancelInputs();
         CalibrationEditor.CancelInputs();
         CurveEditor.CancelInputs();
+        MaskEditor.CancelInputs();
         CaptureSharpeningCard.CancelInputs();
         var draftRows = canvasController.Transform.Active && canvasController.Transform.Tool == TransformTool.Geometry
             ? ParameterRows(GeometryEditor).ToHashSet()
@@ -1237,7 +1238,13 @@ public partial class MainWindow
             var wbExpanded = inspectorController.IsToolExpanded(EditorAdjustmentTool.WhiteBalance);
             if (InspectorModificationCache.ShouldRefreshSubEditor(curveExpanded))
             {
+                CurveEditor.SetHistogramBins(Histogram.Bins);
                 CurveEditor.Refresh(settings.EditingCurve, ParameterSpec.All[(int)Parameter.ToneCurve].ToDisplay(settings[Parameter.ToneCurve]), (file, openRevision, hdrEditing), hdrEditing);
+                if (canvasController.CanvasProbes.IsCurveTarget)
+                {
+                    canvasController.CurveTargetChannel = CurveEditor.ActiveChannel;
+                    canvasController.CurveTargetIsParametric = CurveEditor.IsParametricTab;
+                }
                 RefreshCurveTarget();
             }
             SyncScopesWithToneCurveState(curveExpanded);

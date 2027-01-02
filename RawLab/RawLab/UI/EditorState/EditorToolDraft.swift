@@ -157,9 +157,13 @@ public struct EditorToolDraft: Codable, Equatable {
         if next != step {
             if !interacting { undoSteps.append(step); undoSteps = Array(undoSteps.suffix(100)) }
             redoSteps.removeAll()
+            if !interactive && interacting && undoSteps.last == next { undoSteps.removeLast() }
+            step = next
+            interacting = interactive
+        } else if !interactive {
+            if interacting && undoSteps.last == next { undoSteps.removeLast() }
+            interacting = false
         }
-        if !interactive && interacting && undoSteps.last == next { undoSteps.removeLast() }
-        step = next; interacting = interactive
     }
 
     public mutating func undo() {
