@@ -239,6 +239,7 @@ qt_add_library(rawlab_linux_core STATIC
     Viewport/LocalToolsOverlayItem.cpp
     Viewport/ObjectSelectOverlay.h
     Viewport/ObjectSelectOverlay.cpp
+    Viewport/HistogramCurves.h
     Viewport/HistogramItem.h
     Viewport/HistogramItem.cpp
     Viewport/RawViewportItem.h
@@ -444,6 +445,11 @@ target_compile_definitions(style_align_tests PRIVATE
     RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
 )
 add_test(NAME style_align_tests COMMAND style_align_tests)
+
+qt_add_executable(histogram_item_tests tests/ui/histogram_item_tests.cpp)
+target_compile_options(histogram_item_tests PRIVATE -Wall -Wextra)
+target_link_libraries(histogram_item_tests PRIVATE rawlab_linux_core Qt6::Test)
+add_test(NAME histogram_item_tests COMMAND histogram_item_tests)
 
 qt_add_executable(workspace_hotreload_tests tests/workspace_hotreload_tests.cpp)
 target_compile_options(workspace_hotreload_tests PRIVATE -Wall -Wextra)

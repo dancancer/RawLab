@@ -15,9 +15,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -112,19 +115,106 @@ internal fun RgbHistogramOverlay(histogram: RgbHistogram?, before: Boolean, visi
     }
 }
 
+private val HistogramRed = Color(204, 78, 70)
+private val HistogramGreen = Color(84, 166, 92)
+private val HistogramBlue = Color(70, 122, 204)
+private val HistogramRedGreen = Color(206, 182, 84)
+private val HistogramRedBlue = Color(182, 92, 170)
+private val HistogramGreenBlue = Color(84, 174, 186)
+private val HistogramAll = Color(158, 158, 162)
+private const val HistogramLayerAlpha = 0.94f
+
+private class SolidHistogramData(
+    val curves: RgbHistogram.SolidCurves,
+    val rg: List<RgbHistogram.CurvePoint>,
+    val rb: List<RgbHistogram.CurvePoint>,
+    val gb: List<RgbHistogram.CurvePoint>,
+    val rgb: List<RgbHistogram.CurvePoint>,
+)
+
+// 缓存按当前控件尺寸构建的 7 条实心区域路径；仅曲线或尺寸变化时重建，亮度指示线移动时不重算。
+private class SolidHistogramPathCache {
+    private var lastData: SolidHistogramData? = null
+    private var lastSize: Size = Size.Unspecified
+    val red = Path()
+    val green = Path()
+    val blue = Path()
+    val rg = Path()
+    val rb = Path()
+    val gb = Path()
+    val rgb = Path()
+
+    fun ensure(data: SolidHistogramData, size: Size) {
+        if (lastData === data && lastSize == size) return
+        lastData = data
+        lastSize = size
+        val w = size.width
+        val h = size.height
+        buildChannelPath(red, data.curves.red, w, h)
+        buildChannelPath(green, data.curves.green, w, h)
+        buildChannelPath(blue, data.curves.blue, w, h)
+        buildPointsPath(rg, data.rg, w, h)
+        buildPointsPath(rb, data.rb, w, h)
+        buildPointsPath(gb, data.gb, w, h)
+        buildPointsPath(rgb, data.rgb, w, h)
+    }
+}
+
+private fun buildChannelPath(path: Path, heights: DoubleArray, width: Float, height: Float) {
+    path.reset()
+    path.moveTo(0f, height)
+    val xStep = width / 255f
+    for (i in 0..255) {
+        path.lineTo(i * xStep, ((1.0 - heights[i]) * height).toFloat())
+    }
+    path.lineTo(width, height)
+    path.close()
+}
+
+private fun buildPointsPath(path: Path, points: List<RgbHistogram.CurvePoint>, width: Float, height: Float) {
+    path.reset()
+    if (points.isEmpty()) return
+    path.moveTo(0f, height)
+    for (pt in points) {
+        path.lineTo(pt.x * width, (1f - pt.height) * height)
+    }
+    path.lineTo(width, height)
+    path.close()
+}
+
 @Composable
 internal fun RgbHistogramPlot(histogram: RgbHistogram, modifier: Modifier = Modifier, luminanceCursor: Float? = null) {
-    val segments = remember(histogram) { (0..255).map(histogram::segments) }
+    val plotData = remember(histogram) {
+        val curves = histogram.curves()
+        SolidHistogramData(
+            curves = curves,
+            rg = curves.pairMinPoints(curves.red, curves.green),
+            rb = curves.pairMinPoints(curves.red, curves.blue),
+            gb = curves.pairMinPoints(curves.green, curves.blue),
+            rgb = curves.tripleMinPoints(),
+        )
+    }
+    val pathCache = remember { SolidHistogramPathCache() }
+    val layerPaint = remember { Paint().apply { alpha = HistogramLayerAlpha } }
+
     Canvas(modifier.background(Color.Black).testTag("rgb-histogram-plot")) {
-        val binWidth = size.width / 256
-        for (bin in 0..255) for (segment in segments[bin]) {
-            val color = when (segment.channels) {
-                1 -> Color.Red; 2 -> Color.Green; 4 -> Color.Blue
-                3 -> Color.Yellow; 5 -> Color.Magenta; 6 -> Color.Cyan
-                else -> Color(0xffbfbfbf)
+        if (!plotData.curves.isEmpty && size.width > 0f && size.height > 0f) {
+            pathCache.ensure(plotData, size)
+            // 先全部不透明画入离屏图层，再整体以 94% 不透明度叠加到黑底上，避免叠色发暗。
+            drawIntoCanvas { canvas ->
+                canvas.saveLayer(Rect(Offset.Zero, size), layerPaint)
+                try {
+                    drawPath(pathCache.red, HistogramRed)
+                    drawPath(pathCache.green, HistogramGreen)
+                    drawPath(pathCache.blue, HistogramBlue)
+                    drawPath(pathCache.rg, HistogramRedGreen)
+                    drawPath(pathCache.rb, HistogramRedBlue)
+                    drawPath(pathCache.gb, HistogramGreenBlue)
+                    drawPath(pathCache.rgb, HistogramAll)
+                } finally {
+                    canvas.restore()
+                }
             }
-            drawRect(color, Offset(bin * binWidth, size.height * (1 - segment.upper)),
-                Size(binWidth, size.height * (segment.upper - segment.lower)))
         }
         if (luminanceCursor != null && luminanceCursor.isFinite()) {
             val x = luminanceCursor.coerceIn(0f, 1f) * size.width
