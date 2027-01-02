@@ -33,6 +33,7 @@ public sealed class ToneCurvePanel : StackPanel
     private ToneCurveSettings settings = new();
     private ToneCurveTab activeTab = ToneCurveTab.Rgb;
     private double legacyScalar;
+    private (string Language, bool HasCustom)? presetItemsKey;
     private object? source;
     private bool syncing;
     private bool usesExposureStops;
@@ -573,34 +574,30 @@ public sealed class ToneCurvePanel : StackPanel
         if (!usesExposureStops)
         {
             var detected = ToneCurvePointPresets.Detect(settings.Shape(ToneCurveChannel.Rgb), legacyScalar);
-            presetCombo.Items.Clear();
-            ComboBoxItem? selectedItem = null;
-            foreach (var preset in ToneCurvePointPresets.SelectableCases)
-            {
-                var item = new ComboBoxItem
-                {
-                    Content = PointPresetTitle(preset),
-                    Tag = preset,
-                };
-                presetCombo.Items.Add(item);
-                if (detected == preset) selectedItem = item;
-            }
-            if (detected == ToneCurvePointPreset.Custom)
-            {
-                presetCombo.Items.Add(new Separator());
-                var customItem = new ComboBoxItem
-                {
-                    Content = PointPresetTitle(ToneCurvePointPreset.Custom),
-                    Tag = ToneCurvePointPreset.Custom,
-                    IsEnabled = false,
-                };
-                presetCombo.Items.Add(customItem);
-                selectedItem = customItem;
-            }
-            presetCombo.SelectedItem = selectedItem;
+            EnsurePresetItems(includeCustom: detected == ToneCurvePointPreset.Custom);
+            presetCombo.SelectedItem = presetCombo.Items.OfType<ComboBoxItem>()
+                .First(item => item.Tag is ToneCurvePointPreset preset && preset == detected);
             AutomationProperties.SetItemStatus(presetCombo, PointPresetTitle(detected));
         }
         luminosityToggle.IsChecked = settings.ApplyToLuminosity;
+    }
+
+    // 拖动的每一帧和每次渲染完成都会刷新到这里；条目只在换语言或“自定义”出现、消失时重建，打开着的列表才不会被清空。
+    private void EnsurePresetItems(bool includeCustom)
+    {
+        if (presetItemsKey == (Loc.Language, includeCustom)) return;
+        presetItemsKey = (Loc.Language, includeCustom);
+        presetCombo.Items.Clear();
+        foreach (var preset in ToneCurvePointPresets.SelectableCases)
+            presetCombo.Items.Add(new ComboBoxItem { Content = PointPresetTitle(preset), Tag = preset });
+        if (!includeCustom) return;
+        presetCombo.Items.Add(new Separator());
+        presetCombo.Items.Add(new ComboBoxItem
+        {
+            Content = PointPresetTitle(ToneCurvePointPreset.Custom),
+            Tag = ToneCurvePointPreset.Custom,
+            IsEnabled = false,
+        });
     }
 
     private void RefreshParametricReadout()

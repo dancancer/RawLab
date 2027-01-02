@@ -280,6 +280,19 @@ public sealed class ToneCurvePanelWpfTests
                 Assert.False(customComboItem.IsEnabled);
                 Assert.Equal(Loc.Text("自定义"), customComboItem.Content);
 
+                // 曲线继续变化时下拉条目原样保留（打开着的列表不会被清空），换语言后才换成新文字
+                var comboItems = panel.PresetCombo.Items.Cast<object>().ToArray();
+                panel.Refresh(current.Inserting(0.60, 0.75), legacy, "photo-ui", hdr: false);
+                Assert.True(comboItems.SequenceEqual(panel.PresetCombo.Items.Cast<object>(), ReferenceEqualityComparer.Instance));
+                Assert.Same(customComboItem, panel.PresetCombo.SelectedItem);
+                panel.Refresh(current, legacy, "photo-ui", hdr: false);
+                Loc.Initialize("en");
+                panel.RefreshLanguage();
+                Assert.Equal(Loc.Text("自定义"), ((ComboBoxItem)panel.PresetCombo.SelectedItem!).Content);
+                Assert.NotEqual(customComboItem.Content, ((ComboBoxItem)panel.PresetCombo.SelectedItem!).Content);
+                Loc.Initialize("zh-Hans");
+                panel.RefreshLanguage();
+
                 // 键盘选点与上下文菜单快捷键（Key.Apps / Shift+F10）
                 Assert.True(canvas.HandleKeyInput(Key.Right, ModifierKeys.Control));
                 Assert.Equal(0, canvas.SelectedPoint);
