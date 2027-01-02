@@ -691,8 +691,8 @@ struct ToneCurveCanvas: View {
             onResetBands: onResetParametricBands,
             canResetSplits: { !value.parametric.areSplitsDefault },
             onResetSplits: onResetParametricSplits,
-            canResetAll: canResetAll,
-            onResetAll: onResetAll
+            canResetAll: canResetChannel,
+            onResetAll: onResetChannel
         )
     }
 }

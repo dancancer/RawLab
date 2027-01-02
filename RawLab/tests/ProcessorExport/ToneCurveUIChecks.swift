@@ -290,7 +290,8 @@ enum ToneCurveUIChecks {
         var hostedSelSplit: ToneCurveParametricSplit? = .shadow
         var resetBandsCount = 0
         var resetSplitsCount = 0
-        var resetParamAllCount = 0
+        var resetParamChannelCount = 0
+        var resetGlobalAllCount = 0
         let paramHost = UIHostingController(rootView: ToneCurveCanvas(
             value: Binding(get: { hostedCurve }, set: { hostedCurve = $0 }),
             selectedPoint: Binding(get: { hostedSelPt }, set: { hostedSelPt = $0 }),
@@ -301,8 +302,10 @@ enum ToneCurveUIChecks {
             allowsParametricEditing: true,
             selectedSplit: Binding(get: { hostedSelSplit }, set: { hostedSelSplit = $0 }),
             accessibilityStrings: .iosDefault,
+            canResetChannel: { !hostedCurve.parametric.isDefault },
+            onResetChannel: { resetParamChannelCount += 1 },
             canResetAll: { true },
-            onResetAll: { resetParamAllCount += 1 },
+            onResetAll: { resetGlobalAllCount += 1 },
             onResetParametricBands: { resetBandsCount += 1 },
             onResetParametricSplits: { resetSplitsCount += 1 }
         ).frame(width: 260, height: 260).ignoresSafeArea())
@@ -335,8 +338,58 @@ enum ToneCurveUIChecks {
         invokeUIAction(paramActions[0])
         invokeUIAction(paramActions[1])
         invokeUIAction(paramActions[2])
-        check(resetBandsCount == 1 && resetSplitsCount == 1 && resetParamAllCount == 1,
-              "Parametric long-press menu invokes Reset Regions, Reset Splits, and Reset All")
+        check(resetBandsCount == 1 && resetSplitsCount == 1 &&
+              resetParamChannelCount == 1 && resetGlobalAllCount == 0,
+              "Parametric long-press menu 'Reset All' invokes channel reset without triggering global Reset All Curves")
+
+        // 真实 IOSToneCurveControls 验证：白色点曲线、红色曲线、参数曲线同时改过时，参数曲线菜单点“全部重置”只重置参数曲线，点曲线与红色原样保留
+        let expectedWhite = ToneCurveShape(
+            mode: .custom,
+            points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.62), .init(x: 1, y: 1)]
+        )
+        let expectedRed = ToneCurveShape(
+            mode: .custom,
+            points: [.init(x: 0, y: 0.04), .init(x: 0.6, y: 0.72), .init(x: 1, y: 0.96)]
+        )
+        var multiSettings = ToneCurveSettings()
+            .replacing(.rgb, with: expectedWhite)
+            .replacing(.red, with: expectedRed)
+        multiSettings.parametric = ToneCurveParametric(highlights: -15, darks: -24, splitShadow: 0.21)
+        let multiHost = UIHostingController(
+            rootView: IOSToneCurveControls(
+                settings: Binding(get: { multiSettings }, set: { multiSettings = $0 }),
+                legacy: .constant(0),
+                onEditingChanged: { _ in },
+                onCancelled: {},
+                initialTabOverride: .parametric
+            )
+            .frame(width: 375)
+            .ignoresSafeArea()
+        )
+        window.rootViewController = multiHost
+        multiHost.view.frame = CGRect(x: 0, y: 0, width: 375, height: 640)
+        multiHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        let multiParamViews = findParametricInputViews(multiHost.view)
+        check(multiParamViews.count == 1, "IOSToneCurveControls parametric tab mounts ToneCurveParametricInputView")
+        guard let multiMenu = multiParamViews[0].buildContextMenu(at: viewPoint(in: multiParamViews[0], x: 0.4, y: 0.5)),
+              let multiActions = multiMenu.children as? [UIAction], multiActions.count == 3 else {
+            check(false, "IOSToneCurveControls parametric menu exposes 3 UIActions")
+            return
+        }
+        check(!multiActions[2].attributes.contains(.disabled),
+              "Parametric menu 'Reset All' is enabled while parametric curve is modified")
+        invokeUIAction(multiActions[2])
+        check(multiSettings.parametric == ToneCurveParametric() &&
+              multiSettings.shape(.rgb) == expectedWhite &&
+              multiSettings.shape(.red) == expectedRed,
+              "Choosing 'Reset All' from iPhone parametric menu resets ONLY parametric curve and preserves white & red curves")
+
+        // Restore paramHost for the VoiceOver parametric split checks below
+        window.rootViewController = paramHost
+        paramHost.view.frame = CGRect(x: 0, y: 0, width: 260, height: 260)
+        paramHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.04))
 
         // 4. 读屏（VoiceOver）操作验证：点曲线的“下一个控制点 / 上一个控制点 / 添加控制点（最大空当不跳变） / 删除控制点”，
         //    以及参数曲线底边三个分割小三角的独立可调无障碍元素
