@@ -43,6 +43,14 @@ public enum EditorLayoutPolicy {
         return min(fallback, max(44, min(totalHeight * maxRatio, totalHeight - 140)))
     }
 
+    /// 曲线面板高度上限：不超出既有面板高度，同时在 iPhone SE 等矮屏为照片留足至少四成高度。
+    public static func curvePanelHeightBudget(totalHeight: Double, side: Bool, accessibility: Bool) -> Double {
+        if side { return max(220, totalHeight - 50) }
+        let base = parameterPanelHeight(measuredHeight: 10_000, totalHeight: totalHeight, accessibility: accessibility)
+        guard !accessibility else { return base }
+        return min(base, max(180, floor(totalHeight * 0.60 - 58)))
+    }
+
     public static func toolGridColumns(accessibility: Bool) -> Int {
         accessibility ? 3 : 4
     }

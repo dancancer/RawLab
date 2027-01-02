@@ -440,4 +440,195 @@ final class ToneCurveInteractionTests: XCTestCase {
         let staleToken = target.begin(before: .identity, channel: .red, revision: rev, sampledCurve: samples)
         XCTAssertNil(target.accept(graySample, token: staleToken, currentRevision: HSLTargetRevision(source: 3, request: 10)))
     }
+
+    func testCrossPlatformRuleSection8ExactValuesAndLegacyTargetReturnToOrigin() {
+        // 8.1 预设点归一化坐标（8 位精度）与容差边界
+        let medExpected: [(Double, Double)] = [
+            (0.0, 0.0),
+            (0.12549020, 0.08627451),
+            (0.25098039, 0.21960784),
+            (0.50196078, 0.50196078),
+            (0.75294118, 0.76862745),
+            (1.0, 1.0),
+        ]
+        let medPts = ToneCurvePointPreset.mediumContrastShape.points
+        XCTAssertEqual(medPts.count, 6)
+        for (actual, exp) in zip(medPts, medExpected) {
+            XCTAssertEqual(actual.x, exp.0, accuracy: 1e-8)
+            XCTAssertEqual(actual.y, exp.1, accuracy: 1e-8)
+        }
+        let nudgedBeyondTolerance = ToneCurvePointPreset.mediumContrastShape.moving(
+            index: 2,
+            x: medPts[2].x,
+            y: 0.219609
+        )
+        XCTAssertEqual(ToneCurvePointPreset.detect(shape: nudgedBeyondTolerance, legacyPercent: 0), .custom)
+
+        let strongExpected: [(Double, Double)] = [
+            (0.0, 0.0),
+            (0.12549020, 0.06274510),
+            (0.25098039, 0.19607843),
+            (0.50196078, 0.50196078),
+            (0.75294118, 0.79215686),
+            (1.0, 1.0),
+        ]
+        let strongPts = ToneCurvePointPreset.strongContrastShape.points
+        XCTAssertEqual(strongPts.count, 6)
+        for (actual, exp) in zip(strongPts, strongExpected) {
+            XCTAssertEqual(actual.x, exp.0, accuracy: 1e-8)
+            XCTAssertEqual(actual.y, exp.1, accuracy: 1e-8)
+        }
+
+        // 8.2 SDR 旧 S 曲线 5 点换算
+        let sdrCases: [(Double, [Double])] = [
+            (25.0, [0.0, 0.21210709, 0.50947323, 0.78789291, 1.0]),
+            (50.0, [0.0, 0.16294494, 0.52176376, 0.83705506, 1.0]),
+            (-40.0, [0.0, 0.31660426, 0.48334894, 0.68339574, 1.0]),
+            (100.0, [0.0, 0.05000000, 0.55000000, 0.95000000, 1.0]),
+        ]
+        let expectedXs = [0.0, 0.25, 0.5, 0.75, 1.0]
+        for (pct, ys) in sdrCases {
+            let converted = ToneCurveShape.fromLegacySCurve(percent: pct, isHDR: false)
+            XCTAssertEqual(converted.points.count, 5)
+            for i in 0..<5 {
+                XCTAssertEqual(converted.points[i].x, expectedXs[i], accuracy: 1e-12)
+                XCTAssertEqual(converted.points[i].y, ys[i], accuracy: 1e-8)
+            }
+        }
+
+        // 8.3 HDR 旧 S 曲线 5 点换算
+        let hdrCases: [(Double, [Double])] = [
+            (14.0, [0.0, 0.24125000, 0.5, 0.75875000, 1.0]),
+            (-80.0, [0.0, 0.30000000, 0.5, 0.70000000, 1.0]),
+        ]
+        for (pct, ys) in hdrCases {
+            let converted = ToneCurveShape.fromLegacySCurve(percent: pct, isHDR: true)
+            XCTAssertEqual(converted.points.count, 5)
+            for i in 0..<5 {
+                XCTAssertEqual(converted.points[i].x, expectedXs[i], accuracy: 1e-12)
+                XCTAssertEqual(converted.points[i].y, ys[i], accuracy: 1e-8)
+            }
+        }
+
+        // 8.4 中途切慢速精确坐标核对
+        let pointSession = ToneCurveInputSession()
+        var ptCurve = ToneCurveSettings.identity.inserting(x: 0.40, y: 0.40)
+        pointSession.configure(.init(
+            read: { ptCurve }, selected: 1, scope: "sec8-fine", fine: false, enabled: true,
+            isCurrent: { true }, prepare: { true }, begin: { true },
+            select: { _ in }, change: { ptCurve = $0 }, end: {}, cancel: {}
+        ))
+        XCTAssertTrue(pointSession.begin(x: 0.40, y: 0.40, toleranceX: 0.05, toleranceY: 0.05, fine: false))
+        pointSession.move(x: 0.50, y: 0.60, fine: false)
+        XCTAssertEqual(ptCurve.points[1].x, 0.50, accuracy: 1e-12)
+        XCTAssertEqual(ptCurve.points[1].y, 0.60, accuracy: 1e-12)
+        pointSession.setFine(true)
+        XCTAssertEqual(ptCurve.points[1].x, 0.50, accuracy: 1e-12)
+        XCTAssertEqual(ptCurve.points[1].y, 0.60, accuracy: 1e-12)
+        pointSession.move(x: 0.50, y: 0.80, fine: true)
+        XCTAssertEqual(ptCurve.points[1].x, 0.50, accuracy: 1e-12)
+        XCTAssertEqual(ptCurve.points[1].y, 0.65, accuracy: 1e-12)
+        pointSession.move(x: 0.50, y: 0.75, fine: false)
+        XCTAssertEqual(ptCurve.points[1].x, 0.50, accuracy: 1e-12)
+        XCTAssertEqual(ptCurve.points[1].y, 0.60, accuracy: 1e-12)
+        pointSession.end()
+
+        // 8.5 方向键步进精确值核对
+        var stepCurve = ToneCurveSettings.identity.inserting(x: 0.5, y: 0.5)
+        func configStep() {
+            pointSession.configure(.init(
+                read: { stepCurve }, selected: 1, scope: "sec8-step", fine: false, enabled: true,
+                isCurrent: { true }, prepare: { true }, begin: { true },
+                select: { _ in }, change: { stepCurve = $0 }, end: {}, cancel: {}
+            ))
+        }
+        configStep(); pointSession.key(vertical: 1, coarse: false)
+        configStep(); pointSession.key(vertical: 1, coarse: false)
+        configStep(); pointSession.key(vertical: 1, coarse: true)
+        XCTAssertEqual(stepCurve.points[1].y, 0.5470588235294118, accuracy: 1e-12)
+        let exact12Steps = 0.5 + 12.0 / 255.0
+        XCTAssertEqual(Int((exact12Steps * 255.0).rounded()), 140)
+        XCTAssertEqual(Int(((0.5 + 11.0 / 255.0) * 255.0).rounded()), 139)
+
+        // 8.6 & 8.7 参数曲线上下拖与分割点边界精确核对
+        let paramSession = ToneCurveParametricSession()
+        var param = ToneCurveParametric()
+        func configParam() {
+            paramSession.configure(.init(
+                read: { param }, selectedSplit: nil, scope: "sec8-param", fine: false, enabled: true,
+                isCurrent: { true }, prepare: { true }, begin: { true },
+                selectSplit: { _ in }, change: { param = $0 }, end: {}, cancel: {}
+            ))
+        }
+        configParam()
+        XCTAssertTrue(paramSession.begin(x: 0.35, y: 0.40, toleranceX: 0.05, splitHitMaxY: 0.05, fine: false))
+        paramSession.move(x: 0.35, y: 0.475, fine: false)
+        XCTAssertEqual(param.darks, 50.0, accuracy: 1e-9)
+        paramSession.move(x: 0.35, y: 0.535, fine: true)
+        XCTAssertEqual(param.darks, 60.0, accuracy: 1e-9)
+        paramSession.end()
+
+        XCTAssertEqual(ToneCurveParametric().settingSplit(.shadow, to: 0.60).splitShadow, 0.45, accuracy: 1e-12)
+        var narrowMid = ToneCurveParametric()
+        narrowMid.splitMidtone = 0.30
+        XCTAssertEqual(narrowMid.settingSplit(.shadow, to: 0.40).splitShadow, 0.28, accuracy: 1e-12)
+
+        // 8.8 坐标换算
+        let norm186 = 186.0 / 255.0
+        XCTAssertEqual(Int((norm186 * 255.0).rounded()), 186)
+        XCTAssertEqual(-8.0 + 0.25 * 16.0, -4.00, accuracy: 1e-12)
+        XCTAssertEqual(-8.0 + 0.50 * 16.0, 0.00, accuracy: 1e-12)
+        XCTAssertEqual(-8.0 + 0.8125 * 16.0, 5.00, accuracy: 1e-12)
+
+        // 目标工具在旧 S 曲线上命中原 5 节点之一时：一旦拖动换算成 5 点，拖回起点 (delta = 0) 也必须保持 5 点换算态，不能退回旧 legacy 导致变直线。
+        let rev = HSLTargetRevision(source: 7, request: 2)
+        let sdr50 = ToneCurveShape.fromLegacySCurve(percent: 50.0, isHDR: false)
+        let legacySamples = (0...256).map { i -> ToneCurvePoint in
+            let x = Double(i) / 256.0
+            return ToneCurvePoint(x: x, y: ToneCurveShape.evaluateSDRLegacySCurve(at: x, percent: 50.0))
+        }
+        let node1Y = ToneCurveShape.evaluateSDRLegacySCurve(at: 0.25, percent: 50.0)
+        let node1Sample = HSLTargetSample(
+            revision: rev,
+            availability: .nearGray,
+            rgb: [node1Y, node1Y, node1Y],
+            weights: [Double](repeating: 0, count: 8),
+            preview: false
+        )
+
+        var target = CurveTargetInteraction()
+        // (a) 点住未移动即松开：不换算
+        let tapToken = target.begin(
+            before: ToneCurveSettings(),
+            channel: .rgb,
+            revision: rev,
+            sampledCurve: legacySamples,
+            legacyPercent: 50.0
+        )
+        let tapInitial = target.accept(node1Sample, token: tapToken, currentRevision: rev)
+        XCTAssertEqual(tapInitial?.mode, .legacy)
+        XCTAssertFalse(target.activeConvertedLegacy)
+        target.end()
+
+        // (b) 拖动后再拖回起点 delta = 0：保持已换算 5 点状态，绝不退回空 legacy
+        let dragToken = target.begin(
+            before: ToneCurveSettings(),
+            channel: .rgb,
+            revision: rev,
+            sampledCurve: legacySamples,
+            legacyPercent: 50.0
+        )
+        _ = target.accept(node1Sample, token: dragToken, currentRevision: rev)
+        let movedAway = target.move(delta: 20.0)
+        XCTAssertTrue(target.activeConvertedLegacy)
+        XCTAssertEqual(movedAway?.mode, .custom)
+        XCTAssertEqual(movedAway?.points.count, 5)
+
+        let movedBackToStart = target.move(delta: 0.0)
+        XCTAssertTrue(target.activeConvertedLegacy, "Returning to start must keep activeConvertedLegacy latched")
+        XCTAssertEqual(movedBackToStart?.mode, .custom, "Returning to start must stay in custom 5-point mode")
+        XCTAssertEqual(movedBackToStart?.points.count, 5)
+        XCTAssertEqual(movedBackToStart?.points[1].y ?? -1, sdr50.points[1].y, accuracy: 1e-8)
+        target.end()
+    }
 }

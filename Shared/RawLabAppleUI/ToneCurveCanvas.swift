@@ -2,6 +2,13 @@ import RawLabKit
 import RawLabNative
 import SwiftUI
 
+struct ToneCurveAccessibilityStrings {
+    var pointHint: String
+    var nextPointAction: String
+    var previousPointAction: String
+    var resetDefaultAction: String
+}
+
 struct ToneCurveCanvas: View {
     static let plotInset: CGFloat = 14
 
@@ -21,6 +28,7 @@ struct ToneCurveCanvas: View {
     var selectedSplit: Binding<ToneCurveParametricSplit?>? = nil
     var hoverNormalizedX: Binding<Double?>? = nil
     var activeParametricBand: Binding<ToneCurveParametricBand?>? = nil
+    var accessibilityStrings: ToneCurveAccessibilityStrings? = nil
     var canResetChannel: () -> Bool = { false }
     var onResetChannel: (() -> Void)? = nil
     var canResetAll: () -> Bool = { false }
@@ -54,6 +62,7 @@ struct ToneCurveCanvas: View {
         selectedSplit: Binding<ToneCurveParametricSplit?>? = nil,
         hoverNormalizedX: Binding<Double?>? = nil,
         activeParametricBand: Binding<ToneCurveParametricBand?>? = nil,
+        accessibilityStrings: ToneCurveAccessibilityStrings? = nil,
         canResetChannel: @escaping () -> Bool = { false },
         onResetChannel: (() -> Void)? = nil,
         canResetAll: @escaping () -> Bool = { false },
@@ -82,6 +91,7 @@ struct ToneCurveCanvas: View {
         self.selectedSplit = selectedSplit
         self.hoverNormalizedX = hoverNormalizedX
         self.activeParametricBand = activeParametricBand
+        self.accessibilityStrings = accessibilityStrings
         self.canResetChannel = canResetChannel
         self.onResetChannel = onResetChannel
         self.canResetAll = canResetAll
@@ -93,44 +103,6 @@ struct ToneCurveCanvas: View {
         self.prepareEditing = prepareEditing
         self.onEditingChanged = onEditingChanged
         self.onCancelled = onCancelled
-    }
-
-    /// 兼容未改版 iOS 面板的 `Binding<Int>` 接口。
-    init(
-        value: Binding<ToneCurveSettings>,
-        selected: Binding<Int>,
-        scope: String,
-        channel: ToneCurveChannel = .rgb,
-        showSplitMarkers: Bool = false,
-        allowsPointEditing: Bool = true,
-        fine: Bool = false,
-        scopeLoci: [ToneCurveScopeLocus] = [],
-        isCurrent: @escaping () -> Bool = { true },
-        canChange: @escaping () -> Bool = { true },
-        prepareEditing: @escaping () -> Bool = { true },
-        onEditingChanged: @escaping (Bool) -> Void = { _ in },
-        onCancelled: @escaping () -> Void = {}
-    ) {
-        let bridged = Binding<Int?>(
-            get: { selected.wrappedValue >= 0 ? selected.wrappedValue : nil },
-            set: { selected.wrappedValue = $0 ?? 0 }
-        )
-        self.init(
-            value: value,
-            selectedPoint: bridged,
-            scope: scope,
-            channel: channel,
-            showSplitMarkers: showSplitMarkers,
-            allowsPointEditing: allowsPointEditing,
-            allowsParametricEditing: false,
-            fine: fine,
-            scopeLoci: scopeLoci,
-            isCurrent: isCurrent,
-            canChange: canChange,
-            prepareEditing: prepareEditing,
-            onEditingChanged: onEditingChanged,
-            onCancelled: onCancelled
-        )
     }
 
     private var strokeColor: Color {
@@ -227,9 +199,25 @@ struct ToneCurveCanvas: View {
     }
 
     var body: some View {
+        #if canImport(UIKit)
+        if isParametricView && allowsParametricEditing {
+            ZStack {
+                canvasCore
+                parametricSplitAccessibilityOverlay
+            }
+            .accessibilityElement(children: .contain)
+        } else {
+            pointAccessibilityWrapped(canvasCore)
+        }
+        #else
+        canvasCore
+        #endif
+    }
+
+    private var canvasCore: some View {
         let samples = sampledCurvePoints
         let bandEnvelope = isParametricView ? currentActiveBand.map(parametricBandEnvelope(for:)) : nil
-        ZStack {
+        return ZStack {
             if !isParametricView && channel != .rgb {
                 ToneCurveChannelCornerTint(channel: channel, inset: Self.plotInset)
                     .equatable()
@@ -253,14 +241,12 @@ struct ToneCurveCanvas: View {
                     onHoverX: setHoverX
                 )
             } else if isParametricView && allowsParametricEditing {
-                #if !canImport(UIKit)
                 ToneCurveParametricInput(
                     configuration: parametricConfiguration,
                     menuActions: parametricMenuActions,
                     onHoverX: setHoverX,
                     onHoverBand: setActiveBand
                 )
-                #endif
             }
         }
         .background(Color.black.opacity(0.26), in: RoundedRectangle(cornerRadius: 6))
@@ -273,10 +259,18 @@ struct ToneCurveCanvas: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.text(isParametricView ? "参数曲线" : "曲线"))
         .accessibilityValue(accessibilityValueText)
-        .accessibilityHint(isParametricView
-            ? L10n.text("在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。")
-            : L10n.text("点击添加控制点；双击控制点或拖出画布可删除。"))
+        .accessibilityHint(accessibilityHintText)
         .accessibilityIdentifier("curve.canvas")
+    }
+
+    private var accessibilityHintText: String {
+        if isParametricView {
+            return L10n.text("在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。")
+        }
+        if let customHint = accessibilityStrings?.pointHint {
+            return customHint
+        }
+        return L10n.text("点击添加控制点；双击控制点或拖出画布可删除。")
     }
 
     private var accessibilityValueText: String {
@@ -286,9 +280,206 @@ struct ToneCurveCanvas: View {
         if value.mode == .legacy && abs(effectiveLegacyPercent) > 1e-6 {
             return L10n.text("已调整")
         }
-        let count = value.mode == .custom ? value.points.count : 2
-        return L10n.format("多点曲线（%d 个控制点）", count)
+        let pts = value.mode == .custom ? value.points : ToneCurveShape.identity.points
+        let summary = L10n.format("多点曲线（%d 个控制点）", pts.count)
+        #if canImport(UIKit)
+        if let sel = selectedPoint, pts.indices.contains(sel) {
+            let pt = pts[sel]
+            let xText = formatAccessibilityCoord(pt.x)
+            let yText = formatAccessibilityCoord(pt.y)
+            return "\(summary) · \(L10n.text("输入")) \(xText), \(L10n.text("输出")) \(yText)"
+        }
+        #endif
+        return summary
     }
+
+    #if canImport(UIKit)
+    private func formatAccessibilityCoord(_ norm: Double) -> String {
+        if usesExposureStops {
+            let ev = ToneCurveSettings.hdrExposureRange.lowerBound + norm * 16.0
+            let clean = abs(ev) < 0.005 ? 0 : ev
+            let text = String(format: "%.2f EV", locale: L10n.locale, clean)
+            return clean > 0 ? "+" + text : text
+        }
+        return String(Int((norm * 255.0).rounded()))
+    }
+
+    @ViewBuilder
+    private func pointAccessibilityWrapped<Content: View>(_ content: Content) -> some View {
+        let hasActiveLegacy = value.mode == .legacy && abs(effectiveLegacyPercent) > 1e-6
+        let editingPts = value.mode == .custom ? value.points : ToneCurveShape.identity.points
+        let canAdd = enabled && isCurrent() && canChange() &&
+            (hasActiveLegacy ? 5 : editingPts.count) < 33
+        let canDeleteInterior = enabled && isCurrent() && canChange() &&
+            selectedPoint.map { value.mode == .custom && value.isInterior($0) } == true
+        let canResetOne = enabled && onResetChannel != nil && canResetChannel()
+        let canResetEverything = enabled && onResetAll != nil && canResetAll()
+
+        content
+            .modifier(ToneCurveConditionalAXAction(
+                enabled: enabled && !hasActiveLegacy && editingPts.count >= 2 && accessibilityStrings != nil,
+                name: accessibilityStrings?.nextPointAction ?? "",
+                action: { selectAdjacentPoint(step: 1) }
+            ))
+            .modifier(ToneCurveConditionalAXAction(
+                enabled: enabled && !hasActiveLegacy && editingPts.count >= 2 && accessibilityStrings != nil,
+                name: accessibilityStrings?.previousPointAction ?? "",
+                action: { selectAdjacentPoint(step: -1) }
+            ))
+            .modifier(ToneCurveConditionalAXAction(
+                enabled: canAdd,
+                name: L10n.text("添加控制点"),
+                action: insertPointInLargestGap
+            ))
+            .modifier(ToneCurveConditionalAXAction(
+                enabled: canDeleteInterior,
+                name: L10n.text("删除控制点"),
+                action: deleteSelectedPoint
+            ))
+            .modifier(ToneCurveConditionalAXAction(
+                enabled: canResetOne,
+                name: L10n.text("重置这条曲线"),
+                action: { onResetChannel?() }
+            ))
+            .modifier(ToneCurveConditionalAXAction(
+                enabled: canResetEverything,
+                name: L10n.text("重置全部曲线"),
+                action: { onResetAll?() }
+            ))
+    }
+
+    private func selectAdjacentPoint(step: Int) {
+        guard enabled, isCurrent(), !(value.mode == .legacy && abs(effectiveLegacyPercent) > 1e-6) else { return }
+        let pts = value.mode == .custom ? value.points : ToneCurveShape.identity.points
+        guard !pts.isEmpty else { return }
+        if let current = selectedPoint, pts.indices.contains(current) {
+            selectedPoint = (current + step + pts.count) % pts.count
+        } else {
+            selectedPoint = step >= 0 ? 0 : (pts.count - 1)
+        }
+    }
+
+    private func insertPointInLargestGap() {
+        onCancelled()
+        guard enabled, isCurrent(), canChange(), prepareEditing() else { return }
+        let hasActiveLegacy = value.mode == .legacy && abs(effectiveLegacyPercent) > 1e-6
+        let baseShape: ToneCurveShape
+        if value.mode == .custom {
+            baseShape = value.master
+        } else if hasActiveLegacy {
+            baseShape = ToneCurveShape.fromLegacySCurve(percent: effectiveLegacyPercent, isHDR: usesExposureStops)
+        } else {
+            baseShape = .identity
+        }
+        guard baseShape.points.count >= 2, baseShape.points.count < 33,
+              let gapEnd = baseShape.points.indices.dropFirst().max(by: {
+                  baseShape.points[$0].x - baseShape.points[$0 - 1].x <
+                      baseShape.points[$1].x - baseShape.points[$1 - 1].x
+              }) else { return }
+        let midX = (baseShape.points[gapEnd - 1].x + baseShape.points[gapEnd].x) * 0.5
+        let baseSettings = value.replacing(.rgb, with: baseShape)
+        let curveY = baseSettings.sampledPointCurveValue(
+            at: midX,
+            channel: .rgb,
+            legacyPercent: 0,
+            isHDR: usesExposureStops
+        )
+        let updatedShape = baseShape.inserting(x: midX, y: curveY)
+        guard updatedShape != baseShape,
+              let insertedIdx = updatedShape.points.firstIndex(where: { $0.x == midX }) else { return }
+        onEditingChanged(true)
+        if hasActiveLegacy { clearLegacy() }
+        value = value.replacing(.rgb, with: updatedShape)
+        selectedPoint = insertedIdx
+        onEditingChanged(false)
+    }
+
+    private func deleteSelectedPoint() {
+        onCancelled()
+        guard enabled, isCurrent(), canChange(), prepareEditing(),
+              let idx = selectedPoint,
+              value.mode == .custom, value.isInterior(idx) else { return }
+        let updated = value.removing(index: idx)
+        guard updated != value else { return }
+        onEditingChanged(true)
+        value = updated
+        if updated.master.isIdentity || updated.points.isEmpty {
+            selectedPoint = nil
+        } else {
+            selectedPoint = min(idx, updated.points.count - 1)
+        }
+        onEditingChanged(false)
+    }
+
+    private var parametricSplitAccessibilityOverlay: some View {
+        GeometryReader { geo in
+            let inset = Self.plotInset
+            let plotWidth = max(1, geo.size.width - inset * 2)
+            ForEach(ToneCurveParametricSplit.allCases) { split in
+                let splitVal = value.parametric.value(for: split)
+                let pct = Int((splitVal * 100.0).rounded())
+                let centerX = inset + splitVal * plotWidth
+                Color.clear
+                    .frame(width: 44, height: 28)
+                    .position(x: centerX, y: geo.size.height - 14)
+                    .allowsHitTesting(false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(parametricSplitTitle(split))
+                    .accessibilityValue("\(pct)%")
+                    .accessibilityIdentifier("curve.parametric.split.\(split.rawValue)")
+                    .accessibilityAdjustableAction { direction in
+                        switch direction {
+                        case .increment: stepParametricSplit(split, delta: ToneCurveParametricSession.normalSplitKeyStep)
+                        case .decrement: stepParametricSplit(split, delta: -ToneCurveParametricSession.normalSplitKeyStep)
+                        @unknown default: break
+                        }
+                    }
+                    .modifier(ToneCurveConditionalAXAction(
+                        enabled: accessibilityStrings != nil,
+                        name: accessibilityStrings?.resetDefaultAction ?? "",
+                        action: { resetSingleParametricSplit(split) }
+                    ))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func parametricSplitTitle(_ split: ToneCurveParametricSplit) -> String {
+        switch split {
+        case .shadow: return L10n.text("阴影拆分")
+        case .midtone: return L10n.text("中间调拆分")
+        case .highlight: return L10n.text("高光拆分")
+        }
+    }
+
+    private func stepParametricSplit(_ split: ToneCurveParametricSplit, delta: Double) {
+        onCancelled()
+        guard enabled, isCurrent(), canChange(), prepareEditing() else { return }
+        let current = value.parametric
+        let next = current.settingSplit(split, to: current.value(for: split) + delta)
+        setSelectedSplit(split)
+        guard next != current else { return }
+        onEditingChanged(true)
+        var copy = value
+        copy.parametric = next
+        value = copy
+        onEditingChanged(false)
+    }
+
+    private func resetSingleParametricSplit(_ split: ToneCurveParametricSplit) {
+        onCancelled()
+        guard enabled, isCurrent(), canChange(), prepareEditing() else { return }
+        let current = value.parametric
+        let next = current.resettingSplit(split)
+        setSelectedSplit(split)
+        guard next != current else { return }
+        onEditingChanged(true)
+        var copy = value
+        copy.parametric = next
+        value = copy
+        onEditingChanged(false)
+    }
+    #endif
 
     private func drawOverlay(
         in context: inout GraphicsContext,
@@ -505,3 +696,20 @@ struct ToneCurveCanvas: View {
         )
     }
 }
+
+#if canImport(UIKit)
+private struct ToneCurveConditionalAXAction: ViewModifier {
+    let enabled: Bool
+    let name: String
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityAction(named: name, action)
+        } else {
+            content
+        }
+    }
+}
+#endif
