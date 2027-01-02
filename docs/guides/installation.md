@@ -1,17 +1,19 @@
 # Installation
 
-Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/releases/download/v0.20.0/SHA256SUMS.txt) from the [latest release](https://github.com/dancancer/RawLab/releases/latest). See [changelog](../../CHANGELOG.md) and [0.20.0 release notes](../releases/v0.20/v0.20.0.md).
+The current version is `0.20.0`, and `0.20.1` on Windows. See [changelog](../../CHANGELOG.md), [0.20.0 release notes](../releases/v0.20/v0.20.0.md) and [0.20.1 release notes](../releases/v0.20/v0.20.1.md).
 
 ## Packages
 
 | Platform | Package | Requirements |
 | --- | --- | --- |
-| Windows | [0.20.0 Setup](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab.Desktop-stable-Setup.exe), [portable ZIP](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Windows-0.20.0-x64.zip) | Windows 10/11 x64 |
+| Windows | [0.20.1 Setup](https://github.com/dancancer/RawLab/releases/download/v0.20.1/RawLab.Desktop-stable-Setup.exe), [portable ZIP](https://github.com/dancancer/RawLab/releases/download/v0.20.1/RawLab-Windows-0.20.1-x64.zip) | Windows 10/11 x64 |
 | macOS Apple Silicon | [0.20.0 arm64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Mac-0.20.0-arm64.zip) | macOS 14+ (HDR requires macOS 15+) |
 | macOS Intel | [0.20.0 x86_64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Mac-0.20.0-x86_64.zip) | macOS 14+ (HDR requires macOS 15+); no AI denoise |
 | Android | [0.20.0 signed APK](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Android-0.20.0.apk) | Android 8+, ARM64 or x86_64 |
 | iOS | [0.20.0 unsigned IPA](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-iOS-0.20.0-unsigned.ipa) | iOS 18+; user signing/provisioning required |
 | Linux beta | [0.20.0 AppImage](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Linux-0.20.0-x86_64.AppImage) | x86_64, glibc 2.39+: Ubuntu 24.04, Debian 13, Fedora 43 or later; see [what is untested](#linux-beta) |
+
+SHA-256 checksums: [0.20.1 for Windows](https://github.com/dancancer/RawLab/releases/download/v0.20.1/SHA256SUMS.txt), [0.20.0 for the other platforms](https://github.com/dancancer/RawLab/releases/download/v0.20.0/SHA256SUMS.txt).
 
 ## Windows
 

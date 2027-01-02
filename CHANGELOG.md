@@ -5,6 +5,14 @@ release notes include assets, installation requirements and validation limits.
 
 ## [Unreleased]
 
+## [0.20.1]
+
+Windows only. The other platforms stay at 0.20.0.
+
+### Fixed
+
+- **Tone Curve Panel on Windows**: Changes made in the Tone Curve panel (points, the red, green and blue curves, parametric sliders, S-curve slider and reset buttons) did not reach the photo since 0.18.0. They work again, are saved with the photo and can be undone.
+
 ## [0.20.0]
 
 ### Added

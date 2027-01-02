@@ -20,7 +20,7 @@ RawLab 发布的是 **未签名 IPA**（非 App Store 或 TestFlight 构建）�
 
 Sideloadly 为第三方工具，需在软件内登录 Apple Account。密码、验证码和锁屏密码务必由你亲自输入，勿发给 AI agent。
 
-1. **下载**：在 [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) 下载名称含 `iOS` 与 `unsigned.ipa` 的文件，并从 [Sideloadly 官网](https://sideloadly.io/)安装客户端（勿用不明镜像或网页签名）。Windows 需使用官网注明支持的**网页下载版** iTunes 与 iCloud，不可用 Microsoft Store 版。
+1. **下载**：在 [GitHub Releases](https://github.com/dancancer/RawLab/releases/tag/v0.20.0) 下载名称含 `iOS` 与 `unsigned.ipa` 的文件，并从 [Sideloadly 官网](https://sideloadly.io/)安装客户端（勿用不明镜像或网页签名）。Windows 需使用官网注明支持的**网页下载版** iTunes 与 iCloud，不可用 Microsoft Store 版。
 2. **连接**：USB 连接并解锁 iPhone，若提示 **要信任此电脑吗** 请点击信任，并在 Sideloadly 设备栏选中你的 iPhone（勿误选 Apple Silicon Mac 本身）。
 3. **签名安装**：拖入 `.ipa`，填写 Apple ID，保持默认普通安装模式并点击 `Start` 完成双重认证。勿改最低系统版本、注入插件或删除内嵌框架。
 4. **开启开发者模式**：手机打开 **设置 > 隐私与安全性 > 开发者模式**，开启并重启后点击 **启用**（[Apple 说明](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)）。若看不到开关，先尝试安装开发签名应用或用 Xcode 配对设备。
