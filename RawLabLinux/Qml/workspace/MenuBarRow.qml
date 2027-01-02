@@ -266,6 +266,13 @@ Rectangle {
         }
         DarkSeparator {}
         DarkMenuItem {
+            objectName: "autoAdjustMenuItem"
+            text: root.controller.trKey("自动调整")
+            shortcutHint: "Ctrl+U"
+            enabled: root.controller.autoAdjust.canRun
+            onTriggered: root.controller.autoAdjust.trigger()
+        }
+        DarkMenuItem {
             text: root.controller.trKey("重置全部调整")
             shortcutHint: "Ctrl+Shift+R"
             enabled: root.controller.hasPhoto && root.controller.hasModifiedAdjustments && !root.takeoverLocked

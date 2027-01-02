@@ -2,6 +2,7 @@
 
 #include "DetailEffectsTypes.h"
 #include "AiDenoise/AiDenoiseCore.h"
+#include "AutoAdjust/AutoAdjustTypes.h"
 #include "Rfb1Encoder.h"
 #include "../Viewport/LinuxColorMonitor.h"
 #include "../Viewport/LinuxDmabufSurface.h"
@@ -216,6 +217,7 @@ public:
     using RangeSampleCallback = std::function<void(const RangeSampleResult&)>;
     using ClippingCallback = std::function<void(uint64_t photoEpoch, uint64_t paramEpoch, bool isCompare, uint64_t compareToken, bool isNeutral, QImage mask)>;
     using LookPreviewCallback = std::function<void(LookPreviewResult)>;
+    using AutoAdjustCallback = std::function<void(AutoAdjustResult)>;
 
     DevelopWorker(
         FrameCallback onFrame,
@@ -248,6 +250,9 @@ public:
     void setLookPreviewCallback(LookPreviewCallback cb);
     void enqueueLookPreview(LookPreviewJob job);
     void cancelLookPreview(uint64_t newCancelEpoch);
+    void setAutoAdjustCallback(AutoAdjustCallback cb);
+    void enqueueAutoAdjust(AutoAdjustJob job);
+    void cancelAutoAdjust(uint64_t newCancelEpoch);
     bool hasUrgentOrOverlayWork() const noexcept;
     void enqueueExport(ExportJob job);
     bool waitForIdle(int timeoutMs = 5000);
@@ -388,12 +393,14 @@ private:
     void processLocalMaskOverlayJob(const DevelopJob& job);
     void processRangeEyedropperSampleJob(const DevelopJob& job);
     void processLookPreviewJob(const LookPreviewJob& job);
+    void processAutoAdjustJob(const AutoAdjustJob& job);
     void processPrefetchJob(const PrefetchJob& job);
     void processExportJob(const ExportJob& job);
     bool isSuperseded(uint64_t photoEpoch, uint64_t paramEpoch) const noexcept;
     bool isOverlaySuperseded(uint64_t photoEpoch, uint64_t paramEpoch, uint64_t overlayEpoch) const noexcept;
     bool isLocalOverlaySuperseded(uint64_t photoEpoch, uint64_t localOverlayEpoch) const noexcept;
     bool isLookPreviewCancelled(const LookPreviewJob& job) const noexcept;
+    bool isAutoAdjustCancelled(const AutoAdjustJob& job) const noexcept;
 
     FrameCallback onFrame_;
     ErrorCallback onError_;
@@ -405,6 +412,7 @@ private:
     ClippingCallback onClipping_;
     AiFailureCallback onAiFailure_;
     LookPreviewCallback onLookPreview_;
+    AutoAdjustCallback onAutoAdjust_;
 
     std::string lensDbPath_;
     sony2fuji_session* session_ = nullptr;
@@ -451,6 +459,7 @@ private:
     std::optional<DevelopJob> pendingLocalOverlayJob_;
     std::optional<DevelopJob> pendingRangeSampleJob_;
     std::optional<LookPreviewJob> pendingLookPreviewJob_;
+    std::optional<AutoAdjustJob> pendingAutoAdjustJob_;
     std::optional<PrefetchJob> pendingPrefetch_;
     std::queue<ExportJob> exportQueue_;
     bool busy_ = false;
@@ -458,6 +467,7 @@ private:
     std::atomic<bool> shuttingDown_{false};
     std::atomic<bool> exportingActive_{false};
     std::atomic<bool> compareActive_{false};
+    std::atomic<bool> autoAdjustActive_{false};
     std::atomic<bool> lookPreviewActive_{false};
     std::atomic<bool> prefetchActive_{false};
     std::atomic<bool> overlayActive_{false};
@@ -468,12 +478,14 @@ private:
     std::atomic<uint64_t> latestOverlayEpoch_{0u};
     std::atomic<uint64_t> latestLocalOverlayEpoch_{0u};
     std::atomic<uint64_t> latestLookPreviewCancelEpoch_{0u};
+    std::atomic<uint64_t> latestAutoAdjustCancelEpoch_{0u};
     std::atomic<uint64_t> latestRangeSampleId_{0u};
     std::atomic<uint64_t> activePhotoEpoch_{0u};
     std::atomic<uint64_t> activeJobEpoch_{0u};
     std::atomic<uint64_t> activeOverlayEpoch_{0u};
     std::atomic<uint64_t> activeLocalOverlayEpoch_{0u};
     std::atomic<uint64_t> activeLookPreviewCancelEpoch_{0u};
+    std::atomic<uint64_t> activeAutoAdjustCancelEpoch_{0u};
 
     std::atomic<size_t> cachedRasterBytes_{0u};
     std::atomic<size_t> warmStandbyCount_{0u};

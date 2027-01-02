@@ -154,6 +154,7 @@ Popup {
                         items: [
                             { label: "撤销", keys: "Ctrl+Z" },
                             { label: "重做", keys: "Ctrl+Shift+Z / Ctrl+Y" },
+                            { label: "自动调整", keys: "Ctrl+U" },
                             { label: "重置全部调整", keys: "Ctrl+Shift+R" },
                             { label: "裁切与几何", keys: "R" },
                             { label: "笔刷蒙版", keys: "K" },
