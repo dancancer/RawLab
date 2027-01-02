@@ -508,6 +508,19 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((self.write_root / "export.jpg").exists())
         self.assertEqual(list(self.write_root.glob(".rawlab-mcp-*")), [])
 
+    @unittest.skipUnless(os.name == "posix", "process groups")
+    async def test_timeout_while_the_program_is_just_ending_is_still_a_timeout(self):
+        adapter = self.adapter(FAKE_SLEEP="0.2")
+        await adapter.start()
+        adapter.config = ServerConfig(self.cli, (self.read_root,), (self.write_root,), timeout=0.1)
+        # 进程已结束、还没回收时，macOS 的 killpg 就是报这个错。
+        with patch.object(adapter_module.os, "killpg", side_effect=PermissionError(errno.EPERM, "Operation not permitted")):
+            result = await adapter.export_photo(self.recipe_path)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error.code, "processing_error")
+        self.assertFalse((self.write_root / "export.jpg").exists())
+        self.assertEqual(list(self.write_root.glob(".rawlab-mcp-*")), [])
+
     async def test_cancellation_cleans_own_process_and_does_not_publish(self):
         adapter = self.adapter(FAKE_SLEEP="1")
         await adapter.start()

@@ -191,7 +191,8 @@ class CliAdapter:
                         os.killpg(process.pid, signal.SIGTERM)
                     else:
                         process.terminate()
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
+                    # 进程刚结束、还没回收时，macOS 的 killpg 报的是“没有权限”而不是“找不到进程”。
                     pass
                 try:
                     await asyncio.wait_for(process.wait(), 2)
@@ -201,7 +202,7 @@ class CliAdapter:
                             os.killpg(process.pid, signal.SIGKILL)
                         else:
                             process.kill()
-                    except ProcessLookupError:
+                    except (ProcessLookupError, PermissionError):
                         pass
                     await process.wait()
 
