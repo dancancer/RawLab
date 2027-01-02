@@ -37,8 +37,6 @@ ToneCurveCanvasItem::ToneCurveCanvasItem(QQuickItem* parent) : QQuickPaintedItem
     setAcceptHoverEvents(true);
     setActiveFocusOnTab(true);
     setAntialiasing(true);
-    setProperty("configureSessionsCountForTest", 0);
-    setProperty("reentrantConfigureCountForTest", 0);
 }
 
 ToneCurveController* ToneCurveCanvasItem::curveUi() const noexcept {
@@ -190,10 +188,8 @@ void ToneCurveCanvasItem::itemChange(ItemChange change, const ItemChangeData& va
 }
 
 void ToneCurveCanvasItem::configureSessions() {
-    setProperty("configureSessionsCountForTest", property("configureSessionsCountForTest").toInt() + 1);
-    if (selfMutating_) {
-        setProperty("reentrantConfigureCountForTest", property("reentrantConfigureCountForTest").toInt() + 1);
-    }
+    ++configureCount_;
+    if (selfMutating_) ++reentrantConfigureCount_;
     if (!controller_) return;
     if (localMaskMode_) {
         auto* mui = maskCurveUi();

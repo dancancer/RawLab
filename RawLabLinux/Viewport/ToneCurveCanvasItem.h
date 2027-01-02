@@ -49,6 +49,10 @@ public:
 
     Q_INVOKABLE bool cancelActiveDrag();
 
+    // 供测试核对：会话重新配置的次数，以及其中发生在自己的回调执行期间的次数（必须是 0，否则正在执行的回调会被换掉）。
+    int configureCountForTest() const noexcept { return configureCount_; }
+    int reentrantConfigureCountForTest() const noexcept { return reentrantConfigureCount_; }
+
     void paint(QPainter* painter) override;
 
 signals:
@@ -108,6 +112,8 @@ private:
     bool interactiveEnabled_ = true;
     bool draggingState_ = false;
     bool selfMutating_ = false;
+    int configureCount_ = 0;
+    int reentrantConfigureCount_ = 0;
 
     mutable std::array<uint32_t, 768> cachedHistBins_{};
     mutable int cachedHistChannel_ = -1;

@@ -590,16 +590,18 @@ void ToneCurvePanelTests::testCallbackNonReentrancySwitchRoutingAndParametricMen
     dock->setProperty("activeGroup", QStringLiteral("light"));
     QTest::qWait(40);
     auto* canvas = findItem(dock, QStringLiteral("toneCurveCanvas"));
-    QVERIFY(canvas != nullptr && canvas->property("configureSessionsCountForTest").isValid());
+    QVERIFY(canvas != nullptr);
 
     auto dragNoReentrant = [](QQuickItem* c, double x0, double y0, double x1, double y1) {
-        const int before = c->property("configureSessionsCountForTest").toInt();
+        const auto* item = qobject_cast<ToneCurveCanvasItem*>(c);
+        QVERIFY(item != nullptr);
+        const int before = item->configureCountForTest();
         sendMouse(c, QEvent::MouseButtonPress, canvasNormToLocal(c, x0, y0), Qt::LeftButton, Qt::LeftButton);
         sendMouse(c, QEvent::MouseMove, canvasNormToLocal(c, 0.5 * (x0 + x1), 0.5 * (y0 + y1)), Qt::NoButton, Qt::LeftButton);
         sendMouse(c, QEvent::MouseMove, canvasNormToLocal(c, x1, y1), Qt::NoButton, Qt::LeftButton);
         sendMouse(c, QEvent::MouseButtonRelease, canvasNormToLocal(c, x1, y1), Qt::LeftButton, Qt::NoButton);
-        QCOMPARE(c->property("reentrantConfigureCountForTest").toInt(), 0);
-        QCOMPARE(c->property("configureSessionsCountForTest").toInt() - before, 1);
+        QCOMPARE(item->reentrantConfigureCountForTest(), 0);
+        QCOMPARE(item->configureCountForTest() - before, 1);
     };
 
     // 1. 点曲线拖动 + 换红通道标签后首次拖动 + 换参数曲线标签后首次拖动（均无回调重入）
