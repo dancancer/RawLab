@@ -42,18 +42,19 @@ PROCESSOR_SOURCES=("$PROCESSOR_ROOT/Sony2FujiProcessor.swift"
                    "$PROCESSOR_ROOT/Sony2FujiProcessor+Helpers.swift"
                    "$PROCESSOR_ROOT/Sony2FujiProcessor+CaptureSharpening.swift"
                    "$PROCESSOR_ROOT/Sony2FujiProcessor+Lens.swift")
+source "$ROOT/Shared/tests/hdr-native-sources.sh"
 DEFINES=()
 rawlab_ios_make_temp_dir TEMP rawlab-preview-performance
 HARNESS="$TEMP/PreviewPerformanceTests.app"
 rawlab_ios_prepare_sim_app "$HARNESS" com.rawlab.tests.preview-performance preview-performance "$FRAMEWORK"
 rawlab_ios_compile_metadata_bridge "$TEMP/bridge.o"
-rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 types_only
+rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all
 rawlab_ios_sim_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -parse-as-library -O \
     ${DEFINES[@]+"${DEFINES[@]}"} -module-cache-path "$TEMP/module-cache" \
     -import-objc-header "$ROOT/RawLab/RawLab/Support/RawLab-Bridging-Header.h" \
     -Xcc -I"$ROOT/lutools/include" \
     "$ROOT/Shared/RawLabAppleUI/ProcessingMigrationNative.swift" "$ROOT/Shared/RawLabAppleUI/HSLTargetNative.swift" \
-    "${PROCESSOR_SOURCES[@]}" "$ROOT/RawLab/tests/rendering/PreviewPerformanceTests.swift" "$TEMP/bridge.o" \
+    "${HDR_SWIFT_SOURCES[@]}" "${PROCESSOR_SOURCES[@]}" "$ROOT/RawLab/tests/rendering/PreviewPerformanceTests.swift" "$TEMP/bridge.o" \
     -F "$HARNESS/Frameworks" -framework sony2fuji -lc++ \
     -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$HARNESS/preview-performance"
 codesign --force --deep --sign - "$HARNESS" >/dev/null
