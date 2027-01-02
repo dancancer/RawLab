@@ -427,8 +427,12 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
         var gradPixels = [UInt8]()
         for y in 0..<8 {
             for x in 0..<16 {
-                let v = UInt8(min(255, x * 16 + y))
-                gradPixels.append(contentsOf: [v, UInt8(max(0, Int(v) - 10)), UInt8(min(255, Int(v) + 12))])
+                if (7...9).contains(x) && (3...5).contains(y) {
+                    gradPixels.append(contentsOf: [64, 64, 64])
+                } else {
+                    let v = UInt8(min(255, x * 16 + y))
+                    gradPixels.append(contentsOf: [v, UInt8(max(0, Int(v) - 10)), UInt8(min(255, Int(v) + 12))])
+                }
             }
         }
         let gradImage = CGImage(
@@ -546,6 +550,70 @@ private func check(_ value: @autoclosure () throws -> Bool, _ label: String) thr
                   legacyModel.settings.curveSettings.mode == .legacy &&
                   (legacyModel.result!.image.dataProvider!.data! as Data) == origLegacyPixels,
                   "Single Undo after empty-space add on legacy S-curve restores scalar and pixels")
+
+        // 4) 照片上的目标调整：命中旧 S 曲线 5 节点之一后拖开再拖回起点松手，画面与“只做了 5 点换算”完全一致，一步撤销回原样；换照片保持目标工具开启
+        var fivePointOnlySettings = Adjustments()
+        fivePointOnlySettings.toneCurve = 0
+        fivePointOnlySettings.curveSettings = ToneCurveSettings(
+            mode: .custom,
+            points: ToneCurveShape.fromLegacySCurve(percent: 45, isHDR: false).points
+        )
+        let pureFivePointPixels = try legacyModel.ensureEngine()
+            .render(legacyPhoto, settings: fivePointOnlySettings, lut: nil, edge: legacyModel.previewLongEdge)!
+            .image.dataProvider!.data! as Data
+        try check(pureFivePointPixels != origLegacyPixels,
+                  "5-point cubic spline conversion produces distinct inter-node pixels from 4-segment legacy polyline")
+
+        legacyModel.selectAdjustmentTool(.toneCurve)
+        legacyModel.curveTargetEnabled = true
+        legacyModel.curveTargetChannel = .rgb
+        legacyModel.curveTargetParametric = false
+
+        func waitCurveTargetSample() throws {
+            let deadline = Date().addingTimeInterval(30)
+            while legacyModel.curveTargetInteraction.isWaiting && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+            try check(!legacyModel.curveTargetInteraction.isWaiting, "curve target sampling completes")
+        }
+
+        let txBeforeTarget = legacyModel.adjustmentSession!.transactions.count
+        legacyModel.beginCurveTarget(CGPoint(x: 0.5, y: 0.5))
+        try waitCurveTargetSample()
+        legacyModel.endCurveTarget()
+        try rendered(legacyModel)
+        try check(abs(legacyModel.settings.toneCurve - 0.45) < 1e-12 &&
+                  legacyModel.settings.curveSettings.mode == .legacy &&
+                  legacyModel.adjustmentSession!.transactions.count == txBeforeTarget &&
+                  (legacyModel.result!.image.dataProvider!.data! as Data) == origLegacyPixels,
+                  "Stationary curve target click on legacy 5-node does not convert or record history")
+
+        legacyModel.beginCurveTarget(CGPoint(x: 0.5, y: 0.5))
+        try waitCurveTargetSample()
+        legacyModel.moveCurveTarget(12)
+        legacyModel.moveCurveTarget(0)
+        legacyModel.endCurveTarget()
+        try check(legacyModel.saveEdits(), "Curve target drag-and-return-to-zero saves converted 5-point curve")
+        try rendered(legacyModel)
+        try check(abs(legacyModel.settings.toneCurve) < 1e-12 &&
+                  legacyModel.settings.curveSettings.mode == .custom &&
+                  legacyModel.settings.curveSettings.points == fivePointOnlySettings.curveSettings.points &&
+                  legacyModel.adjustmentSession!.transactions.count == txBeforeTarget + 1 &&
+                  (legacyModel.result!.image.dataProvider!.data! as Data) == pureFivePointPixels,
+                  "Curve target drag away and back to zero preserves converted 5-point curve and matches pure 5-point render")
+
+        legacyModel.undoAdjustment()
+        try rendered(legacyModel)
+        try check(abs(legacyModel.settings.toneCurve - 0.45) < 1e-12 &&
+                  legacyModel.settings.curveSettings.mode == .legacy &&
+                  legacyModel.adjustmentSession!.transactions.count == txBeforeTarget &&
+                  (legacyModel.result!.image.dataProvider!.data! as Data) == origLegacyPixels,
+                  "Single Undo after curve target drag-and-return-to-zero restores legacy S-curve scalar and pixels")
+
+        legacyModel.open(photo)
+        try rendered(legacyModel)
+        try check(legacyModel.curveTargetEnabled,
+                  "Switching photos leaves curveTargetEnabled active just like hslTargetEnabled")
     }
 
     static func hslTargetChecks(root: URL, second: URL) throws {
