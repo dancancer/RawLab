@@ -154,6 +154,7 @@ extension PhotoScrollView {
             }
         } else {
             detailBackingLayer.isHidden = true
+            lastDetailOverlayCG.removeValue(forKey: "backingAfter")
             if afterBackingCGImage != nil {
                 detailBackingLayer.contents = nil
                 afterBackingCGImage = nil
@@ -266,6 +267,9 @@ extension PhotoScrollView {
 
         syncTileLayers(&afterTileLayers, in: detailTileContainer, desired: desiredAfter, bounds: bounds)
         syncTileLayers(&beforeTileLayers, in: beforeDetailTileContainer, desired: desiredBefore, bounds: beforeImageView.bounds)
+        if desiredAfter.isEmpty {
+            lastDetailOverlayCG = lastDetailOverlayCG.filter { !$0.key.hasPrefix("tileAfter:") }
+        }
         detailTileContainer.isHidden = afterTileLayers.isEmpty
         beforeDetailTileContainer.isHidden = beforeImageView.isHidden || beforeTileLayers.isEmpty
     }

@@ -59,11 +59,11 @@ extension RawEditorViewModel {
             ? source : CGSize(width: source.height, height: source.width)
     }
 
-    func updatePreviewSize(_ requestedEdge: Int, settings: RawSettings) {
+    func updatePreviewSize(_ requestedEdge: Int, settings: RawSettings, isolatedMaskLayerID: String? = nil) {
         let edge = min(viewportPreviewLimit, requestedEdge)
         guard activeImportRevision == nil, hasImage, edge > 0,
               edge != requestedPreviewLongEdge || (edge != previewLongEdge && previewResizeWorkItem == nil) else { return }
-        currentPreviewSettings = settings
+        currentPreviewSettings = settings; currentPreviewIsolatedMaskLayerID = isolatedMaskLayerID
         requestedPreviewLongEdge = edge
         guard !isBusy else { return }
         previewResizeWorkItem?.cancel()
@@ -79,7 +79,7 @@ extension RawEditorViewModel {
             self.previewLongEdge = self.requestedPreviewLongEdge
             self.onViewportResize?(true)
             defer { self.onViewportResize?(false) }
-            self.updatePreview(settings: self.currentPreviewSettings)
+            self.updatePreview(settings: self.currentPreviewSettings, isolatedMaskLayerID: self.currentPreviewIsolatedMaskLayerID)
         }
         previewResizeWorkItem = commit
         if edge > Int(previewMaxDimension) || settings.denoise.enabled {
@@ -94,11 +94,12 @@ extension RawEditorViewModel {
         settings: RawSettings,
         includeHistogram: Bool = true,
         quality: PreviewQuality = .final,
-        histogramDelay: TimeInterval? = nil
+        histogramDelay: TimeInterval? = nil,
+        isolatedMaskLayerID: String? = nil
     ) {
         guard !isBusy else { return }
-        currentPreviewSettings = settings
-        clearStaleClosedLookPreviewsIfNeeded(for: settings)
+        currentPreviewSettings = settings; currentPreviewIsolatedMaskLayerID = isolatedMaskLayerID
+        if isolatedMaskLayerID == nil { clearStaleClosedLookPreviewsIfNeeded(for: settings) }
         if !settings.denoise.enabled, previewResizeWorkItem != nil {
             previewResizeWorkItem?.cancel()
             previewResizeWorkItem = nil
@@ -113,7 +114,8 @@ extension RawEditorViewModel {
         let comparisonChanged = comparisonReferenceKey != referenceKey
         let shouldRenderComparison = comparisonChanged && (quality != .interactive || comparisonReferenceKey != nil)
         let request = PreviewRequest(settings: settings, quality: quality,
-                                     includeHistogram: includeHistogram, longEdge: maxDimension)
+                                     includeHistogram: includeHistogram, longEdge: maxDimension,
+                                     isolatedMaskLayerID: isolatedMaskLayerID)
         if request == lastPreviewRequest, !previewRendering, !previewFailed, !comparisonChanged { return }
         // 正在算的那一帧也算数，算完就是现在要的画面；取消重来会让它一直出不来。
         if lastPreviewRequest?.covers(request) == true, !previewFailed, !comparisonChanged { return }
@@ -156,7 +158,9 @@ extension RawEditorViewModel {
         cancelHistogramWorkItem()
 
         let finalHistogramDelay = histogramDelay ?? ((includeHistogram && quality == .final) ? self.histogramDelay : 0)
-        if !sdrMissingLook, !sdrMissingInputProfile, let cached = completedPreview(for: cacheKey) {
+        // 只看一层时不读写完成帧缓存，避免隔离帧污染后续预览或缩略图。
+        let allowPreviewCache = isolatedMaskLayerID == nil && !sdrMissingLook && !sdrMissingInputProfile
+        if allowPreviewCache, let cached = completedPreview(for: cacheKey) {
             applyCachedPreview(cached, request: request, renderID: renderID)
             if let input = cached.histogramInput {
                 scheduleHistogramUpdate(for: input, renderID: renderID, sourceRevision: sourceRevision,
@@ -228,7 +232,7 @@ extension RawEditorViewModel {
                             if settings.geometrySettings.isIdentity {
                                 self.sourceNativeSize = self.nativeImageSize
                             }
-                            self.cacheCompletedPreview(for: cacheKey)
+                            if isolatedMaskLayerID == nil { self.cacheCompletedPreview(for: cacheKey) }
                         }
                     } catch {
                         self.resultDelivery {
@@ -291,7 +295,7 @@ extension RawEditorViewModel {
                                 self.rawWhiteBalance = surfaceResult.rawWhiteBalance
                                 self.rawSourceSupportsDetail = surfaceResult.supportsRawDetail; if quality != .interactive { self.captureSharpeningReport = surfaceResult.captureSharpeningReport }
                                 if self.sourceOrientation == nil { self.sourceOrientation = surfaceResult.orientation }
-                                if !sdrMissingLook, !sdrMissingInputProfile {
+                                if allowPreviewCache {
                                     self.cacheCompletedPreview(for: cacheKey, histogramInput: nil)
                                 }
                             }
@@ -327,7 +331,7 @@ extension RawEditorViewModel {
                             self.rawWhiteBalance = result.rawWhiteBalance
                             self.rawSourceSupportsDetail = result.supportsRawDetail; if quality != .interactive { self.captureSharpeningReport = result.captureSharpeningReport }
                             if self.sourceOrientation == nil { self.sourceOrientation = result.orientation }
-                            if !sdrMissingLook, !sdrMissingInputProfile {
+                            if allowPreviewCache {
                                 self.cacheCompletedPreview(for: cacheKey, histogramInput: (includeHistogram && inlineHistogram == nil) ? result.buffer : nil)
                             }
                         }
@@ -443,7 +447,7 @@ extension RawEditorViewModel {
                                                   lens: referenceSettings.lensSettings, key: referenceKey)
                     }
                     if quality != .interactive || surfaceResult.lensInfo != nil { self.lensInfo = surfaceResult.lensInfo }
-                    if !sdrMissingLook {
+                    if isolatedMaskLayerID == nil, !sdrMissingLook {
                         self.cacheCompletedPreview(for: cacheKey, histogramInput: nil)
                     }
                 }
@@ -470,7 +474,7 @@ extension RawEditorViewModel {
                                               lens: referenceSettings.lensSettings, key: referenceKey)
                 }
                 if quality != .interactive || outputBuffer.lensInfo != nil { self.lensInfo = outputBuffer.lensInfo }
-                if !sdrMissingLook {
+                if isolatedMaskLayerID == nil, !sdrMissingLook {
                     self.cacheCompletedPreview(for: cacheKey, histogramInput: includeHistogram ? outputBuffer : nil)
                 }
             }
@@ -639,11 +643,11 @@ extension RawEditorViewModel {
                                hdrCamera: settings.isHDREditing ? settings.hdr?.neutralGeometrySettings.cameraDevelopmentSettings : nil)
     }
 
-    func retryPreview(settings: RawSettings) {
+    func retryPreview(settings: RawSettings, isolatedMaskLayerID: String? = nil) {
         guard !isBusy, !previewRendering, !previewResizePending else { return }
         sdrDegradedLookNoticeKey = nil
         lastPreviewRequest = nil
-        updatePreview(settings: settings)
+        updatePreview(settings: settings, isolatedMaskLayerID: isolatedMaskLayerID)
     }
 
     func recordImportedComparison(settings: RawSettings) {
@@ -673,15 +677,17 @@ extension RawEditorViewModel {
         delay: TimeInterval,
         includeHistogram: Bool,
         quality: PreviewQuality = .final,
-        histogramDelay: TimeInterval? = nil
+        histogramDelay: TimeInterval? = nil,
+        isolatedMaskLayerID: String? = nil
     ) {
         guard !isBusy else { return }
         if delay <= 0 {
-            updatePreview(settings: settings, includeHistogram: includeHistogram, quality: quality, histogramDelay: histogramDelay)
+            updatePreview(settings: settings, includeHistogram: includeHistogram, quality: quality,
+                          histogramDelay: histogramDelay, isolatedMaskLayerID: isolatedMaskLayerID)
             return
         }
-        currentPreviewSettings = settings
-        clearStaleClosedLookPreviewsIfNeeded(for: settings)
+        currentPreviewSettings = settings; currentPreviewIsolatedMaskLayerID = isolatedMaskLayerID
+        if isolatedMaskLayerID == nil { clearStaleClosedLookPreviewsIfNeeded(for: settings) }
         bumpLookPreviewCancelEpoch()
         clearDetailState(releaseRaster: false, keepRequest: true)
         previewWorkItem?.cancel()
@@ -695,7 +701,8 @@ extension RawEditorViewModel {
                 settings: settings,
                 includeHistogram: includeHistogram,
                 quality: quality,
-                histogramDelay: histogramDelay
+                histogramDelay: histogramDelay,
+                isolatedMaskLayerID: isolatedMaskLayerID
             )
         }
         previewWorkItem = workItem
@@ -717,7 +724,7 @@ extension RawEditorViewModel {
         clearDetailState(releaseRaster: false, keepRequest: true)
         cancelHistogramWorkItem()
         setLatestRenderID(UUID())
-        lastPreviewRequest = nil
+        lastPreviewRequest = nil; currentPreviewIsolatedMaskLayerID = nil
         previewRendering = false
         previewFailed = false
         comparisonReferenceKey = nil

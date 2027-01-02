@@ -29,6 +29,9 @@ public partial class MainWindow
             RefreshLocalTools();
         };
         MaskEditor.ResetAllRequested += () => RequestReset(new(EditorResetKind.LocalMasks));
+        MaskEditor.DuplicateLayerRequested += (index, invert) => _ = DuplicateMaskLayer(index, invert);
+        MaskEditor.ToggleIsolateLayerRequested += ToggleIsolateMaskLayer;
+        MaskEditor.ExitIsolationRequested += () => ExitMaskLayerIsolation(reschedule: true);
         MaskEditor.SelectionChanged += (_, _) => RefreshLocalTools();
         MaskEditor.BrushToolChanged += RefreshLocalTools;
         MaskEditor.RangeEyedropperRequested += mode =>
@@ -235,7 +238,12 @@ public partial class MainWindow
             documentController.Interacting = false;
         }
 
+        var previous = documentController.Settings.LocalMasks;
         documentController.Settings.LocalMasks = nextStack;
+        if (nextStack.Layers.Count < previous.Layers.Count ||
+            nextStack.Layers.Sum(l => l.Components.Count) < previous.Layers.Sum(l => l.Components.Count))
+            subjectMask?.ClearStackFullNotice();
+        SyncMaskLayerIsolation(allowReschedule: false);
         InvalidateMaskOverlayCache();
         // 先换编辑版本再刷新：RefreshControls 请求的蒙版区域只认当时的版本，照片不重新渲染时也没有第二次请求。
         MarkEdited();
@@ -274,7 +282,9 @@ public partial class MainWindow
         var settings = documentController.Settings;
         var hdrEditing = settings.IsHDREditing;
         var toolMode = inspectorController.ToolMode;
+        SyncMaskLayerIsolation(allowReschedule: true);
         SyncSubjectMask();
+        MaskEditor.SetLayerActionState(ActiveIsolatedMaskLayerId, CanDuplicateMaskLayer, DuplicateMaskLayerDisabledReason);
 
         var locked = IsAgentTakeoverLocked;
         LocalMaskToolButton.IsEnabled = file != null && !exporting && !hdrEditing && !locked;
@@ -337,6 +347,7 @@ public partial class MainWindow
         {
             MaskEditor.IsEnabled = file != null && !exporting && !IsAgentTakeoverLocked;
             MaskEditor.SetOverlayChecked(showMaskOverlay);
+            MaskEditor.SetLayerActionState(ActiveIsolatedMaskLayerId, CanDuplicateMaskLayer, DuplicateMaskLayerDisabledReason);
             MaskEditor.Refresh(settings.LocalMasks, (file, openRev, hdrEditing), hdrEditing);
         }
 

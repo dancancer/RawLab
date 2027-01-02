@@ -15,6 +15,7 @@ public sealed class SubjectMaskStateTests
         internal SubjectMaskPhoto? Photo = new("a.dng", 1, new LensSettings(), X3fMode.Normal);
         internal bool CanSelect = true, CanWrite = true, Fits = true, HasRoom = true;
         internal readonly List<LocalMaskRasterParams> Added = [];
+        internal readonly List<SubjectMaskTarget> AddedTargets = [];
         internal sealed record Detection(SubjectMaskLevel Limit, CancellationToken Token, TaskCompletionSource<SubjectMaskDetection> Result);
         internal sealed record Download(SubjectMaskLevel Level, CancellationToken Token, Action<AIModelInstallPhase> Report, TaskCompletionSource Done);
         internal readonly List<Detection> Detections = [];
@@ -33,9 +34,13 @@ public sealed class SubjectMaskStateTests
             (_, limit, token) => Add(Detections, new(limit, token, new())).Result.Task,
             (level, token, report) => Add(Downloads, new(level, token, report, new())).Done.Task,
             level => level == SubjectMaskLevel.Fine ? 90_400_000UL : 40_000_000UL,
-            raster =>
+            (raster, target) =>
             {
-                if (Fits) Added.Add(raster);
+                if (Fits)
+                {
+                    Added.Add(raster);
+                    AddedTargets.Add(target);
+                }
                 return Fits;
             },
             () => (Pause = new()).Task,
@@ -377,5 +382,28 @@ public sealed class SubjectMaskStateTests
         var long55 = new LocalMaskRasterParams(3, 2, Found.Data, new string('s', 55), 12);
         Assert.Equal(new LocalMaskRasterParams(3, 2, Found.Data, new string('s', 55) + ";lens=off", 12), SubjectMaskLensMark.AddTo(long55, ";lens=off"));
         Assert.Same(long55, SubjectMaskLensMark.AddTo(long55, ";lens=ed07aff9"));
+    }
+
+    [Fact]
+    public void SelectBackgroundReusesSubjectDetectionAndRemembersTargetAcrossDownload()
+    {
+        var editor = new Editor();
+        editor.State.Select(SubjectMaskTarget.Background);
+        Assert.Equal((SubjectMaskPhase.Detecting, false), (editor.State.Phase, editor.State.CanSelect));
+        Assert.Equal(SubjectMaskLevel.Fine, editor.Detections[0].Limit);
+        editor.Finish(SubjectMaskOutcome.ModelMissing);
+        Assert.Equal(SubjectMaskPhase.NeedsModel, editor.State.Phase);
+
+        editor.State.Download();
+        editor.Downloads[0].Done.SetResult();
+        editor.Finish(SubjectMaskOutcome.Ok);
+
+        Assert.Equal(new LocalMaskRasterParams(3, 2, Found.Data, "apple-vision/subject/1;lens=off", rect: ImageMaskBrushTests.Part), Assert.Single(editor.Added));
+        Assert.Equal([SubjectMaskTarget.Background], editor.AddedTargets);
+
+        editor.State.NotifyStackFull();
+        Assert.Equal(SubjectMaskNotice.StackFull, editor.State.Notice);
+        editor.State.ClearStackFullNotice();
+        Assert.Equal(SubjectMaskNotice.None, editor.State.Notice);
     }
 }

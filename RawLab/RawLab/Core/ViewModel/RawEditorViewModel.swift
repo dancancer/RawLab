@@ -437,9 +437,11 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
         let quality: PreviewQuality
         let includeHistogram: Bool
         let longEdge: Int
+        var isolatedMaskLayerID: String? = nil
 
         /// 这一帧能否直接用作 `other` 的结果：只动了不起作用的蒙版，画质和尺寸也不低于要求。
         func covers(_ other: PreviewRequest) -> Bool {
+            isolatedMaskLayerID == other.isolatedMaskLayerID &&
             settings.localMaskSettings != other.settings.localMaskSettings && settings.rendersSamePixels(as: other.settings)
                 && (quality == .final || other.quality == quality) && (includeHistogram || !other.includeHistogram)
                 && longEdge >= other.longEdge
@@ -541,7 +543,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
             processingMigrationReceipt = nil
             pendingResetMigrationClear = nil
             hslSourceRevision &+= 1
-            acceptedPreviewRequest = nil
+            acceptedPreviewRequest = nil; currentPreviewIsolatedMaskLayerID = nil
             viewportEngine.sourceDidChange()
             canvasState.previewSurface = nil
             canvasState.basePreviewSurface = nil
@@ -701,6 +703,7 @@ final class RawEditorViewModel: EditorResetSourceCapabilities {
     var previewLongEdge = 1280
     var requestedPreviewLongEdge = 1280
     var previewResizeWorkItem: DispatchWorkItem?
+    @ObservationIgnored var currentPreviewIsolatedMaskLayerID: String?
     var currentPreviewSettings = RawSettings.default {
         didSet {
             if oldValue != currentPreviewSettings { cancelProcessingMigration() }

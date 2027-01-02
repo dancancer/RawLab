@@ -665,7 +665,7 @@ struct ContentView: View {
         .onDisappear {
             cancelSliderInteraction()
             _ = viewModel.saveCurrentSettings(settings)
-            coordinator.photoViewing.endTemporaryViewing()
+            coordinator.photoViewing.endTemporaryViewing(); coordinator.exitMaskLayerIsolation(reschedule: false)
             cancelPhotoImport()
             InspectionSamplerCache.shared.clear()
             InspectionOverlayRenderer.shared.clear()

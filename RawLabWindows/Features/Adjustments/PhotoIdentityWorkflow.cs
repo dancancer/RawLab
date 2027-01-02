@@ -86,6 +86,7 @@ public partial class MainWindow
 
         CancelPendingCloudOpen();
         CancelAutoAdjust();
+        ExitMaskLayerIsolation(reschedule: false);
         var generation = Interlocked.Increment(ref cloudOpenGeneration);
         var cts = new CancellationTokenSource();
         cloudOpenCts = cts;
@@ -176,6 +177,7 @@ public partial class MainWindow
     private PhotoContentChangedDecision? ConfirmContentChangedOnOpen(string input)
     {
         CancelAutoAdjust();
+        ExitMaskLayerIsolation(reschedule: false);
         if (documentController.ConfirmContentChangedDecision != null)
         {
             contentChangedPromptActive = true;

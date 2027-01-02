@@ -544,6 +544,115 @@ struct IOSObjectSelectControlsTests {
                   "tapping pan tip button (\(btnRect)) hits overlay button instead of falling through")
         }
 
-        print("PASS: iOS Select Object panel controls, >=44pt targets, fixed 2-line hint height, metered prompt, Settings card, and 2-finger pan tip")
+        // 5. Three detection buttons, isolation banner, and trailing more-menu button (zh-Hans, de, narrow 320pt, landscape 336pt, XXXL, AX3, VoiceOver).
+        runMaskLayerControlChecks(window: window)
+
+        print("PASS: iOS Select Object & Mask Layer controls, >=44pt targets, wrapping, German/XXXL, VoiceOver, and 2-finger pan tip")
+    }
+
+    @MainActor
+    private static func runMaskLayerControlChecks(window: UIWindow) {
+        let subjInput = IOSSubjectMaskInput(selecting: false, available: true, failure: nil, select: {}, selectBackground: {}, cancel: {})
+        let objInput = IOSObjectSelectInput(supported: true, available: true, notice: nil, select: {})
+
+        // (a) Chinese iPhone portrait 393pt: all 3 buttons fit in 1 row, >=44x44pt, no overlap, inside width.
+        var zhFrames: [String: CGRect] = [:]
+        let zhButtonsHost = UIHostingController(
+            rootView: IOSMaskDetectionButtons(subjectMask: subjInput, objectSelect: objInput, onLayout: { zhFrames = $0 })
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .frame(width: 393)
+        )
+        window.rootViewController = zhButtonsHost
+        zhButtonsHost.view.frame = CGRect(x: 0, y: 0, width: 393, height: 180)
+        zhButtonsHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        for k in ["subject", "background", "object"] {
+            let r = zhFrames[k] ?? .zero
+            check(r.width.rounded() >= 44 && r.height.rounded() >= 44 && r.maxX <= 394,
+                  "zh-Hans portrait detection button '\(k)' >=44x44 and inside 393pt (\(r))")
+        }
+        check(abs((zhFrames["subject"]?.minY ?? 0) - (zhFrames["object"]?.minY ?? 99)) < 2,
+              "zh-Hans 393pt fits all 3 detection buttons on a single row (\(zhFrames))")
+
+        // (b) German narrow 320pt + XXXL + AX3: wraps cleanly to multiple rows, never overflows container width.
+        UserDefaults.standard.set("de", forKey: L10n.preferenceKey)
+        defer { UserDefaults.standard.removeObject(forKey: L10n.preferenceKey) }
+        for (width, dt, label) in [(CGFloat(320), DynamicTypeSize.large, "de-320-large"),
+                                   (CGFloat(336), DynamicTypeSize.xxxLarge, "de-336-xxxl"),
+                                   (CGFloat(320), DynamicTypeSize.accessibility3, "de-320-ax3")] {
+            var frames: [String: CGRect] = [:]
+            let host = UIHostingController(
+                rootView: IOSMaskDetectionButtons(subjectMask: subjInput, objectSelect: objInput, onLayout: { frames = $0 })
+                    .environment(\.locale, Locale(identifier: "de"))
+                    .environment(\.dynamicTypeSize, dt)
+                    .frame(width: width)
+            )
+            window.rootViewController = host
+            host.view.frame = CGRect(x: 0, y: 0, width: width, height: 320)
+            host.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            for k in ["subject", "background", "object"] {
+                let r = frames[k] ?? .zero
+                check(r.width.rounded() >= 44 && r.height.rounded() >= 44 && r.maxX <= width + 1,
+                      "\(label) button '\(k)' >=44pt and within \(width)pt (\(r))")
+            }
+            check((frames["object"]?.minY ?? 0) > (frames["subject"]?.minY ?? 0) + 10,
+                  "\(label) wraps detection buttons onto multiple rows instead of truncating")
+        }
+
+        // (c) Isolation banner in zh-Hans (landscape side panel 320pt) and de (narrow 320pt + XXXL) + VoiceOver labels.
+        UserDefaults.standard.removeObject(forKey: L10n.preferenceKey)
+        var bannerFrames: [String: CGRect] = [:]
+        var showAllTapped = false
+        let bannerHost = UIHostingController(
+            rootView: IOSMaskLayerIsolationBanner(layerName: "主体", showAll: { showAllTapped = true }, onLayout: { bannerFrames = $0 })
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .frame(width: 320)
+        )
+        window.rootViewController = bannerHost
+        bannerHost.view.frame = CGRect(x: 0, y: 0, width: 320, height: 120)
+        bannerHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        let showAllRect = bannerFrames["showAll"] ?? .zero
+        let bannerRect = bannerFrames["banner"] ?? .zero
+        check(showAllRect.width.rounded() >= 44 && showAllRect.height.rounded() >= 44
+              && bannerRect.height <= 90 && showAllRect.maxX <= 321,
+              "landscape/narrow isolation banner stays compact and Show All is >=44x44pt (\(bannerRect), \(showAllRect))")
+        guard let bannerTextNode = button("localMask.isolate.text", in: bannerHost.view),
+              let showAllNode = button("localMask.isolate.showAll", in: bannerHost.view) else {
+            check(false, "VoiceOver finds isolation banner text and Show All button")
+            return
+        }
+        check((bannerTextNode.accessibilityLabel ?? "").contains("主体"),
+              "VoiceOver reads isolated layer name in banner (\(String(describing: bannerTextNode.accessibilityLabel)))")
+        check(showAllNode.accessibilityActivate() && showAllTapped, "Show All button activates via accessibility")
+
+        // (d) Header action row trailing "⋯" menu has VoiceOver label "更多图层操作".
+        let sampleLayer = LocalMaskLayer(id: "m1", name: "主体", components: [.init(id: "c1", payload: .linear(.init()))])
+        let headerHost = UIHostingController(
+            rootView: IOSMaskLayerHeaderActionRow(
+                layer: sampleLayer,
+                index: 0,
+                layerCount: 2,
+                actions: .disabled,
+                onInvert: {},
+                onRename: {},
+                onMoveUp: {},
+                onMoveDown: {},
+                onDelete: {}
+            )
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .frame(width: 375)
+        )
+        window.rootViewController = headerHost
+        headerHost.view.frame = CGRect(x: 0, y: 0, width: 375, height: 120)
+        headerHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        guard let moreNode = button("localMask.layer.more", in: headerHost.view) else {
+            check(false, "VoiceOver finds trailing More layer actions menu button")
+            return
+        }
+        check(moreNode.accessibilityLabel == L10n.text("更多图层操作"),
+              "VoiceOver label for More menu is '更多图层操作' (got \(String(describing: moreNode.accessibilityLabel)))")
     }
 }

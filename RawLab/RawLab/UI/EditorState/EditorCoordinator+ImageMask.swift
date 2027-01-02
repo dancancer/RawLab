@@ -58,11 +58,17 @@ extension EditorCoordinator {
             && !objectSelect.fingerDown && objectSelect.drag == nil
     }
 
+    enum SubjectMaskTarget: Equatable, Sendable {
+        case subject
+        case background
+    }
+
     /// 写入识别出的图像蒙版（C7：先清理临时工具态并选中新图层，最后更新 `workingSettings`，避免闪现旧图层区域）。
     func writeDetectedMask(
         _ raster: LocalMaskRaster,
         mark: SubjectMaskLensMark,
         name: String,
+        inverted: Bool = false,
         beforeWrite: () -> Void = {}
     ) -> Bool {
         var next = workingSettings
@@ -72,7 +78,15 @@ extension EditorCoordinator {
             return false
         }
         let component = LocalMaskComponent(id: "comp-\(UUID().uuidString.prefix(12))", payload: .raster(marked))
-        let layer = LocalMaskLayer(id: "mask-\(UUID().uuidString.prefix(12))", name: name, components: [component])
+        let layer = LocalMaskLayer(
+            id: "mask-\(UUID().uuidString.prefix(12))",
+            name: name,
+            enabled: true,
+            inverted: inverted,
+            amount: 100.0,
+            components: [component],
+            adjustments: LocalMaskAdjustments()
+        )
         next.localMaskSettings.layers.append(layer)
         beforeWrite()
         selectedMaskLayerID = layer.id
@@ -84,6 +98,14 @@ extension EditorCoordinator {
     }
 
     func selectSubject() {
+        startSubjectMaskDetection(target: .subject)
+    }
+
+    func selectBackground() {
+        startSubjectMaskDetection(target: .background)
+    }
+
+    private func startSubjectMaskDetection(target: SubjectMaskTarget) {
         guard canSelectSubject, let backend else { return }
         let request = SubjectMaskRequest()
         let snapshot = workingSettings
@@ -96,7 +118,7 @@ extension EditorCoordinator {
             } catch {
                 result = .failure(error)
             }
-            await self?.finishSubjectMask(request, result: result, detectedWith: snapshot, source: source)
+            await self?.finishSubjectMask(request, result: result, detectedWith: snapshot, source: source, target: target)
         }
     }
 
@@ -110,7 +132,8 @@ extension EditorCoordinator {
     }
 
     private func finishSubjectMask(_ request: SubjectMaskRequest, result: Result<LocalMaskRaster, Error>,
-                                   detectedWith snapshot: RawSettings, source: UUID) async {
+                                   detectedWith snapshot: RawSettings, source: UUID,
+                                   target: SubjectMaskTarget) async {
         // 取消、离开工具、提交草稿都会先清掉当前请求；照片换了但界面还没跟上时，靠照片版本认出来。
         func isCurrent() -> Bool {
             guard case .running(let current) = toolState.subjectMaskState, current === request else { return false }
@@ -137,11 +160,105 @@ extension EditorCoordinator {
             toolState.subjectMaskState = .failed(error as? SubjectMaskFailure ?? .failed)
             return
         }
-        let written = writeDetectedMask(raster, mark: mark, name: L10n.text("主体")) {
+        let name = target == .background ? L10n.text("背景") : L10n.text("主体")
+        let written = writeDetectedMask(raster, mark: mark, name: name, inverted: target == .background) {
             toolState.subjectMaskState = .idle
         }
         if !written {
             toolState.subjectMaskState = .failed(.stackFull)
+        }
+    }
+
+    // MARK: - 复制图层与只看这一层
+
+    var canDuplicateMaskLayer: Bool {
+        localMaskToolActive && !objectSelect.state.isOpen && backend?.hasImage == true
+            && workingSettings.localMaskSettings.layers.count < LocalMaskLimits.maxLayers
+    }
+
+    @discardableResult
+    func duplicateMaskLayer(id: String, invert: Bool) -> LocalMaskLayer? {
+        guard canDuplicateMaskLayer, !isAdjustingSlider, toolState.maskCanvasSession == nil else { return nil }
+        let outcome = workingSettings.localMaskSettings.duplicatingLayer(
+            id: id,
+            invert: invert,
+            copySuffix: L10n.text("副本"),
+            fallbackName: { L10n.format("蒙版 %d", $0 + 1) }
+        )
+        switch outcome {
+        case .success(let duplicated):
+            // 先收尾上一次交互，保证复制图层始终单独占一步撤销。
+            workspaceDraft?.finishInteraction()
+            if case .failed(.stackFull) = toolState.subjectMaskState { toolState.subjectMaskState = .idle }
+            selectedMaskLayerID = duplicated.layer.id
+            selectedMaskComponentID = duplicated.layer.components.first?.id
+            maskRangeEyedropperActive = false
+            maskRangeSampleNotice = nil
+            var next = workingSettings
+            next.localMaskSettings = duplicated.stack
+            workingSettings = next
+            return duplicated.layer
+        case .failure(.stackBudgetExceeded):
+            if !isSelectingSubject { toolState.subjectMaskState = .failed(.stackFull) }
+            return nil
+        case .failure(.layerNotFound), .failure(.layerLimitReached):
+            return nil
+        }
+    }
+
+    var isolatedMaskLayerID: String? {
+        toolState.isolatedMaskLayerID
+    }
+
+    /// 只有在局部蒙版工具内、非 HDR、未开选择物体且该图层存在时，“只看这一层”才生效。
+    var activeIsolatedMaskLayerID: String? {
+        guard let id = toolState.isolatedMaskLayerID,
+              localMasksSelected,
+              isEditorDraftActive,
+              !workingSettings.isHDREditing,
+              !objectSelect.state.isOpen,
+              workingSettings.localMaskSettings.layers.contains(where: { $0.id == id }) else {
+            return nil
+        }
+        return id
+    }
+
+    var isolatedMaskLayer: LocalMaskLayer? {
+        guard let id = activeIsolatedMaskLayerID else { return nil }
+        return workingSettings.localMaskSettings.layers.first { $0.id == id }
+    }
+
+    func toggleIsolateMaskLayer(id: String) {
+        guard localMaskToolActive, !objectSelect.state.isOpen, !isAdjustingSlider,
+              toolState.maskCanvasSession == nil else { return }
+        if toolState.isolatedMaskLayerID == id {
+            exitMaskLayerIsolation(reschedule: true)
+            return
+        }
+        guard workingSettings.localMaskSettings.layers.contains(where: { $0.id == id }) else { return }
+        toolState.isolatedMaskLayerID = id
+        backend?.clearMaskIsolationPreviewCaches()
+        previewEditorDraft()
+    }
+
+    func exitMaskLayerIsolation(reschedule: Bool = true) {
+        guard toolState.isolatedMaskLayerID != nil else { return }
+        toolState.isolatedMaskLayerID = nil
+        backend?.clearMaskIsolationPreviewCaches()
+        if reschedule {
+            previewEditorDraft()
+        }
+    }
+
+    func reconcileIsolatedMaskLayer(reschedule: Bool = true) {
+        guard let id = toolState.isolatedMaskLayerID else { return }
+        let stillValid = localMasksSelected
+            && isEditorDraftActive
+            && !workingSettings.isHDREditing
+            && !objectSelect.state.isOpen
+            && workingSettings.localMaskSettings.layers.contains(where: { $0.id == id })
+        if !stillValid {
+            exitMaskLayerIsolation(reschedule: reschedule)
         }
     }
 

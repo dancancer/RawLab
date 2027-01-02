@@ -2,6 +2,8 @@ namespace RawLab.Windows;
 
 internal enum SubjectMaskPhase { Idle, Detecting, NeedsModel, Downloading, Installing }
 
+internal enum SubjectMaskTarget { Subject, Background }
+
 /// <summary>按钮下方的说明，留到下一次操作。</summary>
 internal enum SubjectMaskNotice
 {
@@ -30,7 +32,7 @@ internal sealed record SubjectMaskHost(
     Func<SubjectMaskLevel, CancellationToken, Action<AIModelInstallPhase>, Task> Download,
     Func<SubjectMaskLevel, ulong> DownloadBytes,
     /// <summary>加成新图层并选中；蒙版数据超过上限时返回 false，什么都不改。</summary>
-    Func<LocalMaskRasterParams, bool> AddLayer,
+    Func<LocalMaskRasterParams, SubjectMaskTarget, bool> AddLayer,
     Func<Task> Pause,
     Action<string> Log,
     Action Changed,
@@ -46,6 +48,7 @@ internal sealed class SubjectMaskState(SubjectMaskHost host)
     private string? noticeMark;
     private SubjectMaskPhoto? shownPhoto;
     private bool misaligned, onlyObjects, unsupported, lowered;
+    private SubjectMaskTarget target = SubjectMaskTarget.Subject;
     private ulong requiredBytes;
     private int detecting;
 
@@ -63,11 +66,23 @@ internal sealed class SubjectMaskState(SubjectMaskHost host)
         unsupported ? SubjectMaskNotice.Unsupported :
         notice == SubjectMaskNotice.None && misaligned && Phase == SubjectMaskPhase.Idle ? SubjectMaskNotice.Outdated : notice;
 
-    internal void Select()
+    internal void Select(SubjectMaskTarget nextTarget = SubjectMaskTarget.Subject)
     {
         if (!CanSelect || host.Photo() is not { } photo) return;
         if (host.HasRoom?.Invoke() == false) { End(SubjectMaskPhase.Idle, SubjectMaskNotice.StackFull); return; }
+        target = nextTarget;
         Detect(photo, SubjectMaskLevel.Fine);
+    }
+
+    internal void NotifyStackFull()
+    {
+        if (Phase == SubjectMaskPhase.Idle) End(SubjectMaskPhase.Idle, SubjectMaskNotice.StackFull);
+    }
+
+    internal void ClearStackFullNotice()
+    {
+        if (Phase == SubjectMaskPhase.Idle && notice == SubjectMaskNotice.StackFull)
+            End(SubjectMaskPhase.Idle, SubjectMaskNotice.None);
     }
 
     internal void Download()
@@ -193,7 +208,7 @@ internal sealed class SubjectMaskState(SubjectMaskHost host)
         }
         request = null;
         Phase = SubjectMaskPhase.Idle;
-        var added = host.AddLayer(SubjectMaskLensMark.AddTo(raster, MarkOf(photo)));
+        var added = host.AddLayer(SubjectMaskLensMark.AddTo(raster, MarkOf(photo)), target);
         End(SubjectMaskPhase.Idle, added ? SubjectMaskNotice.None : SubjectMaskNotice.StackFull);
     }
 

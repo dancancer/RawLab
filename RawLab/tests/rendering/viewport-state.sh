@@ -16,7 +16,8 @@ rawlab_ios_sim_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -O \
     -import-objc-header "$ROOT/RawLab/RawLab/Support/RawLab-Bridging-Header.h" -Xcc -I"$ROOT/lutools/include" \
     "${SOURCES[@]}" "$ROOT/RawLab/tests/rendering/ViewportStateTests.swift" \
     "$ROOT/RawLab/tests/rendering/IOSLookPreviewChecks.swift" \
-    "$ROOT/RawLab/tests/rendering/IOSAutoAdjustChecks.swift" "$OUT/bridge.o" \
+    "$ROOT/RawLab/tests/rendering/IOSAutoAdjustChecks.swift" \
+    "$ROOT/RawLab/tests/rendering/IOSMaskLayerRenderChecks.swift" "$OUT/bridge.o" \
     -F "$HARNESS/Frameworks" -framework sony2fuji -lc++ \
     -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$HARNESS/viewport-state"
 codesign --force --deep --sign - "$HARNESS" >/dev/null

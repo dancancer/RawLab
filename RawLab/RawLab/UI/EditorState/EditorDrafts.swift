@@ -118,6 +118,7 @@ extension ContentView {
     var effectivePreviewSettings: RawSettings { coordinator.effectivePreviewSettings }
     var editorDraftSnapshot: EditorDraftSnapshot { coordinator.editorDraftSnapshot }
     var draftPreviewSettings: RawSettings { coordinator.draftPreviewSettings }
+    var canvasPreviewSettings: RawSettings { coordinator.canvasPreviewSettings }
 
     func previewSettings(for draft: EditorDraftSnapshot) -> RawSettings {
         coordinator.previewSettings(for: draft)

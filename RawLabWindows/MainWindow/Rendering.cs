@@ -12,7 +12,7 @@ public partial class MainWindow
     private PreviewRenderCoordinator.Host PreviewHost => previewHost ??= new(
         GetFile: () => documentController.File,
         GetLut: () => agentController is { IsAssistantPreviewActive: true } ? ResolveActiveAssistantPreviewLut() : documentController.Lut,
-        GetSettings: () => ResolveActiveAssistantPreviewSettings() ?? documentController.Settings,
+        GetSettings: ResolveCanvasPreviewSettings,
         GetOpenRevision: () => documentController.OpenRevision,
         GetEditRevision: () => documentController.EditRevision,
         IsReady: () => documentController.Ready,
@@ -118,12 +118,14 @@ public partial class MainWindow
         AcceptWbProbeResult: AcceptWbProbe,
         MarkEdited: MarkEdited,
         PrepareAdjustmentCommand: PrepareAdjustmentCommand,
-        GetBaselineCaptureSharpening: () => documentController.OpenBaselineCaptureSharpening);
+        GetBaselineCaptureSharpening: () => documentController.OpenBaselineCaptureSharpening,
+        GetIsolatedMaskLayerId: () => ActiveIsolatedMaskLayerId);
 
     internal void OpenFile(string path, BitmapSource? placeholder = null)
     {
         if (documentController.Exporting || documentController.Closing || IsAgentTakeoverLocked) return;
         CancelAutoAdjust();
+        ExitMaskLayerIsolation(reschedule: false);
         try
         {
             path = workspaceController.Collection.CanonicalPath(Path.GetFullPath(path));
@@ -163,6 +165,7 @@ public partial class MainWindow
             ClearExternalReloadOnSourceChange();
             ClearSingleExportSizeEstimateCache();
             CancelAutoAdjust();
+            ExitMaskLayerIsolation(reschedule: false);
             ResetAITask();
             CancelProcessingMigration();
             CancelCanvasProbeInputs();

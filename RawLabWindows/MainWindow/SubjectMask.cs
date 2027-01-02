@@ -147,11 +147,14 @@ public partial class MainWindow
             if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(() => report(step));
         });
 
-    private bool AddSubjectLayer(LocalMaskRasterParams raster)
+    private bool AddSubjectLayer(LocalMaskRasterParams raster, SubjectMaskTarget target)
     {
+        // 先落盘未保存改动，确保新图层单独占一步撤销。
+        if (!SaveEdits()) return false;
         // 不在蒙版工具里时面板没有跟着刷新，手上可能还是旧的图层。
         RefreshLocalSubEditors(EditorToolMode.LocalMasks);
-        return MaskEditor.AddImageLayer(Loc.Text("主体"), raster);
+        var background = target == SubjectMaskTarget.Background;
+        return MaskEditor.AddImageLayer(Loc.Text(background ? "背景" : "主体"), raster, inverted: background);
     }
 
     private SettingsWindow.SubjectModelActions SubjectModelSettings => new(
