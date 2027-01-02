@@ -92,9 +92,24 @@ public sealed partial class MaskPanel : StackPanel
     private readonly ParameterRow dehazeRow = new();
     private readonly ParameterRow sharpenRow = new();
     private readonly ParameterRow denoiseRow = new();
-    private readonly Button curveModeButton = new() { Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 4, 8, 4) };
-    private readonly Button curveResetButton = new() { Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 4, 0, 4) };
-    private readonly ToneCurveCanvas curveCanvas = new() { Margin = new Thickness(0, 2, 0, 8) };
+    private readonly TextBlock curveTitleLabel = new() { Margin = new Thickness(0, 8, 0, 2) };
+    private readonly ToneCurveCanvas curveCanvas = new() { Margin = new Thickness(0, 2, 0, 2) };
+    private readonly ToneCurveCoordinateBar curveCoordinateBar = new() { Margin = new Thickness(0, 2, 0, 8) };
+    private int? maskCurveSelectedPoint;
+    private double? maskCurveHoverX;
+    private object? maskCurveScope;
+
+    internal ToneCurveCanvas CurveCanvasForTests => curveCanvas;
+    internal ToneCurveCoordinateBar CurveCoordinateBarForTests => curveCoordinateBar;
+    internal bool IsCurveDragging => curveCanvas.IsDragging;
+    internal void SetHistogramBins(uint[]? bins) => curveCanvas.SetHistogramBins(bins);
+    internal bool HandleWindowDragModifierKey(KeyEventArgs e, bool isDown) =>
+        curveCanvas.IsDragging && curveCanvas.HandleDragModifierKey(e, isDown);
+    public void CancelInputs()
+    {
+        curveCanvas.CancelGesture();
+        curveCoordinateBar.CancelInput();
+    }
 
     private static readonly NumericRange PercentRange = new(0, 100, 1, 5, 1, FixedDecimals: 0);
     private static readonly NumericRange SignedBipolarUnitRange = new(-1, 1, 0.01, 0.05, 0.01, FixedDecimals: 2);
@@ -391,28 +406,44 @@ public sealed partial class MaskPanel : StackPanel
         sharpenRow.Changed += (val, interactive) => UpdateAdjustments(a => a with { Sharpening = val }, commit: !interactive);
         denoiseRow.Changed += (val, interactive) => UpdateAdjustments(a => a with { Denoise = val }, commit: !interactive);
 
-        curveModeButton.Click += (_, _) =>
+        curveCanvas.PrepareEditing = () => curveCoordinateBar.Commit();
+        curveCanvas.CanResetChannel = () => CurrentLayer is { } l && !l.Adjustments.ToneCurve.IsIdentity;
+        curveCanvas.OnResetChannel = ResetCurrentMaskLayerCurve;
+        curveCanvas.SelectedPointChanged += idx =>
         {
-            var layer = CurrentLayer;
-            if (layer == null) return;
-            var nextShape = layer.Adjustments.ToneCurve.Mode == ToneCurveMode.Legacy
-                ? ToneCurveShape.Identity
-                : new ToneCurveShape();
-            UpdateAdjustments(a => a with { ToneCurve = nextShape }, commit: true);
+            maskCurveSelectedPoint = idx;
+            if (CurrentLayer is { } l)
+                RefreshMaskCurveCoordinateBar(l);
         };
-        curveResetButton.Click += (_, _) =>
+        curveCanvas.HoverXChanged += hx =>
         {
-            var layer = CurrentLayer;
-            if (layer == null) return;
-            var nextShape = layer.Adjustments.ToneCurve.Mode == ToneCurveMode.Custom
-                ? ToneCurveShape.Identity
-                : new ToneCurveShape();
-            UpdateAdjustments(a => a with { ToneCurve = nextShape }, commit: true);
+            maskCurveHoverX = hx;
+            curveCoordinateBar.RefreshHoverOnly(hx, curveCanvas.SampledPoints);
         };
         curveCanvas.Changed += (nextCurveSettings, interactive) =>
-        {
-            UpdateAdjustments(a => a with { ToneCurve = new ToneCurveShape(nextCurveSettings.Mode, nextCurveSettings.Points) }, commit: !interactive);
-        };
+            ApplyMaskLayerCurveShape(nextCurveSettings.Master, interactive);
+        curveCoordinateBar.ShapeChanged += ApplyMaskLayerCurveShape;
+    }
+
+    private void ApplyMaskLayerCurveShape(ToneCurveShape incoming, bool interactive)
+    {
+        var normalized = !interactive &&
+                         (incoming.Mode == ToneCurveMode.Legacy ||
+                          (incoming.Points.Count == 2 && incoming.IsIdentity))
+            ? new ToneCurveShape()
+            : incoming;
+        if (!interactive && normalized.IsIdentity)
+            maskCurveSelectedPoint = null;
+        UpdateAdjustments(a => a with { ToneCurve = normalized }, commit: !interactive);
+    }
+
+    private void ResetCurrentMaskLayerCurve()
+    {
+        curveCanvas.CancelGesture();
+        if (isHdr || !curveCoordinateBar.Commit() || CurrentLayer is not { } layer || layer.Adjustments.ToneCurve.IsIdentity)
+            return;
+        maskCurveSelectedPoint = null;
+        UpdateAdjustments(a => a with { ToneCurve = new ToneCurveShape() }, commit: true);
     }
 
     private void BuildDetailSections()
@@ -486,12 +517,9 @@ public sealed partial class MaskPanel : StackPanel
         layerDetailHost.Children.Add(dehazeRow);
         layerDetailHost.Children.Add(sharpenRow);
         layerDetailHost.Children.Add(denoiseRow);
-
-        var curveBar = new WrapPanel { Margin = new Thickness(0, 4, 0, 2) };
-        curveBar.Children.Add(curveModeButton);
-        curveBar.Children.Add(curveResetButton);
-        layerDetailHost.Children.Add(curveBar);
+        layerDetailHost.Children.Add(curveTitleLabel);
         layerDetailHost.Children.Add(curveCanvas);
+        layerDetailHost.Children.Add(curveCoordinateBar);
     }
 
     private void ApplyLocalization()
@@ -509,7 +537,6 @@ public sealed partial class MaskPanel : StackPanel
         brushAutoMaskCheck.Content = Loc.Text("自动蒙版");
         lumEyedropperButton.Content = Loc.Text("吸管取样");
         colorEyedropperButton.Content = Loc.Text("吸管取样");
-        curveResetButton.Content = Loc.Text("重置");
         LocalizeImageMask();
         LocalizeSubject();
         LocalizeLayerActions();

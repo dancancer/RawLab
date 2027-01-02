@@ -346,6 +346,7 @@ public partial class MainWindow
         if (InspectorModificationCache.ShouldRefreshSubEditor(toolMode == EditorToolMode.LocalMasks))
         {
             MaskEditor.IsEnabled = file != null && !exporting && !IsAgentTakeoverLocked;
+            MaskEditor.SetHistogramBins(Histogram.Bins);
             MaskEditor.SetOverlayChecked(showMaskOverlay);
             MaskEditor.SetLayerActionState(ActiveIsolatedMaskLayerId, CanDuplicateMaskLayer, DuplicateMaskLayerDisabledReason);
             MaskEditor.Refresh(settings.LocalMasks, (file, openRev, hdrEditing), hdrEditing);
