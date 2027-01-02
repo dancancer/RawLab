@@ -16,6 +16,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 APP_ID = "io.raw_lab.RawLab"
+DEFAULT_MAX_GLIBC = "2.35"
+DEFAULT_MAX_GLIBCXX = "3.4.30"
+DEFAULT_MAX_CXXABI = "1.3.13"
+CI_TRIAL_MAX_GLIBC = "2.39"
+CI_TRIAL_MAX_GLIBCXX = "3.4.32"
+CI_TRIAL_MAX_CXXABI = "1.3.15"
+CI_TRIAL_NOTICE = "WARNING: --ci-trial-host-abi: 只用于检查，不能发布 (CI trial build only; do not distribute)"
 
 # Libraries every desktop provides and that must match its drivers, C library or display server.
 # Subset of https://github.com/AppImage/pkg2appimage/blob/master/excludelist that we can reach.
@@ -79,6 +86,23 @@ CORE_LICENSES = {
     "lutools/third_party/nikon_he/LICENSE.LGPL-2.1": "nikon-he/LICENSE.LGPL-2.1",
     "lutools/third_party/nlohmann/LICENSE.MIT": "nlohmann-JSON-MIT.txt",
 }
+# 系统自带包版本偏旧时从上游官方源码按固定版本与 SHA-256 编译的运行库。
+BUILT_DEPS = {
+    "lensfun": {
+        "version": "0.3.4",
+        "url": "https://github.com/lensfun/lensfun/archive/refs/tags/v0.3.4.tar.gz",
+        "sha256": "dafb39c08ef24a0e2abd00d05d7341b1bf1f0c38bfcd5a4c69cf5f0ecb6db112",
+        "match": re.compile(r"^lib/liblensfun\.so\."),
+        "required_texts": ("lgpl-3.0.txt", "gpl-3.0.txt", "cc-by-sa-3.0.txt", "README.md"),
+    },
+    "libgphoto2": {
+        "version": "2.5.31",
+        "url": "https://github.com/gphoto/libgphoto2/releases/download/v2.5.31/libgphoto2-2.5.31.tar.xz",
+        "sha256": "8fc7bf40f979459509b87dd4ff1aae9b6c1c2b4724d37db576081eec15406ace",
+        "match": re.compile(r"^lib/libgphoto2(?:_port)?(?:\.so\.|/)"),
+        "required_texts": ("COPYING", "COPYING.LIB", "AUTHORS", "README.md"),
+    },
+}
 # The Qt source archives that collect_qt_notices.py reads.
 QT_MODULES = ("qtbase", "qtdeclarative", "qtsvg", "qtwayland")
 
@@ -91,6 +115,11 @@ AI_LICENSES = {"LICENSE": "ONNX-Runtime-LICENSE", "ThirdPartyNotices.txt": "ONNX
 TELEMETRY_HOST = b"events.data.microsoft.com"
 # RawLab itself and the AI runtime. main() copies their texts.
 OWN_FILES = ("bin/rawlab", "bin/sony2fuji", "lib/libsony2fuji.so", "lib/libonnxruntime.so.1", f"lib/{AI_PLUGIN}")
+VERSIONED_SYMBOL_RE = re.compile(r"\(?(GLIBC|GLIBCXX|CXXABI)_(\d+(?:\.\d+)+)\)?\s+(\S+)\s*$")
+
+
+def parse_version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
 
 
 def run(*args: str | Path, **kw) -> str:
@@ -130,9 +159,10 @@ def ldconfig_paths() -> dict[str, Path]:
     return found
 
 
-def copy_libraries(usr: Path, qt: Path, core: Path) -> None:
+def copy_libraries(usr: Path, qt: Path, core: Path, built_deps: Path | None = None) -> None:
     system = ldconfig_paths()
-    folders = [core, qt / "lib", *(Path(d) for d in os.environ.get("LD_LIBRARY_PATH", "").split(":") if d)]
+    extra = [built_deps / "lib"] if built_deps else []
+    folders = [core, qt / "lib", *extra, *(Path(d) for d in os.environ.get("LD_LIBRARY_PATH", "").split(":") if d)]
     missing = set()
     pending = [*RUNTIME_LIBS, *(name for p in usr.rglob("*") if is_elf(p) for name in dynamic(p)[0])]
     while pending:
@@ -174,8 +204,40 @@ def add_qt_licenses(qt: Path, out: Path) -> set[str]:
                       for library in (qt / "lib").glob(f"libicu*.so.{text.name.split('-')[1]}")}
 
 
+def add_built_licenses(built_deps: Path | None, files: dict[Path, str], out: Path) -> set[Path]:
+    """复制自编上游库的许可证文本并写出 BUILT-SOURCES.txt，返回已覆盖的源文件路径集合。"""
+    if not built_deps or not files:
+        return set()
+    grouped: dict[str, list[Path]] = {}
+    for source, rel in files.items():
+        for comp, spec in BUILT_DEPS.items():
+            if spec["match"].search(rel):
+                grouped.setdefault(comp, []).append(source)
+                break
+    if not grouped:
+        return set()
+    lines = ["Libraries built from pinned upstream source archives. Packaging changes only their RUNPATH.", ""]
+    covered: set[Path] = set()
+    for comp in sorted(grouped):
+        spec = BUILT_DEPS[comp]
+        doc_dir = built_deps / "share/doc" / comp
+        missing_texts = [t for t in spec["required_texts"] if not (doc_dir / t).is_file()]
+        if missing_texts:
+            sys.exit(f"missing licence texts for built {comp} in {doc_dir}: {', '.join(missing_texts)}")
+        for text_name in spec["required_texts"]:
+            install(doc_dir / text_name, out / "built" / comp / text_name)
+        owned = sorted(grouped[comp], key=lambda p: files[p])
+        covered.update(owned)
+        lines += [f"{comp} {spec['version']}", f"  {spec['url']}", f"  SHA-256 {spec['sha256']}",
+                  *(f"  {files[p]}" for p in owned)]
+    (out / "BUILT-SOURCES.txt").write_text("\n".join(lines) + "\n")
+    return covered
+
+
 def add_ubuntu_licenses(files: dict[Path, str], out: Path) -> set[Path]:
     """Copy the texts of the installed packages that own these files; return the files with a known licence."""
+    if not files:
+        return set()
     # Older packages list /lib/... although /lib now points to /usr/lib.
     paths = {str(path).removeprefix(prefix): path for path in files for prefix in ("", "/usr")}
     found = subprocess.run(["dpkg", "-S", *paths], text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
@@ -202,7 +264,7 @@ def add_ubuntu_licenses(files: dict[Path, str], out: Path) -> set[Path]:
     return known
 
 
-def collect_licenses(usr: Path, qt: Path, core: Path) -> None:
+def collect_licenses(usr: Path, qt: Path, core: Path, built_deps: Path | None = None) -> None:
     """Fill share/doc/rawlab/licenses, and stop when a bundled program or library has no known licence."""
     out = usr / "share/doc/rawlab/licenses"
     shutil.copytree(core / "licenses", out / "core")
@@ -212,14 +274,23 @@ def collect_licenses(usr: Path, qt: Path, core: Path) -> None:
         install(ROOT / text, out / "core" / name)
 
     qt = qt.resolve()
-    qt_files, system_files = {}, {}
+    built_root = built_deps.resolve() if built_deps else None
+    qt_files, built_files, system_files = {}, {}, {}
     for path in sorted(p for p in usr.rglob("*") if is_elf(p)):
         name, source = str(path.relative_to(usr)), ORIGINS[path].resolve()
-        if name not in OWN_FILES:
-            (qt_files if source.is_relative_to(qt) else system_files)[source] = name
+        if name in OWN_FILES:
+            continue
+        if source.is_relative_to(qt):
+            qt_files[source] = name
+        elif built_root and source.is_relative_to(built_root):
+            built_files[source] = name
+        else:
+            system_files[source] = name
     covered = add_qt_licenses(qt, out)
+    built_owned = add_built_licenses(built_root, built_files, out)
     owned = add_ubuntu_licenses(system_files, out)
     unknown = [f"  {name} from {source}" for source, name in qt_files.items() if source.name not in covered]
+    unknown += [f"  {name} from {source}" for source, name in built_files.items() if source not in built_owned]
     unknown += [f"  {name} from {source}" for source, name in system_files.items() if source not in owned]
     if unknown:
         sys.exit("the licence of these files is not known; system libraries must come from installed packages:\n"
@@ -237,7 +308,56 @@ def install_appdir_metadata(appdir: Path, packaging: Path) -> None:
     install(packaging / f"{APP_ID}.png", usr / f"share/icons/hicolor/256x256/apps/{APP_ID}.png")
 
 
-def verify(appdir: Path) -> None:
+def check_symbol_versions(
+    appdir: Path,
+    max_glibc: str = DEFAULT_MAX_GLIBC,
+    max_glibcxx: str = DEFAULT_MAX_GLIBCXX,
+    max_cxxabi: str = DEFAULT_MAX_CXXABI,
+) -> tuple[list[str], str, str, str]:
+    """检查全部 ELF 所需符号版本上限，返回超限报错行及观察到的最高 GLIBC、GLIBCXX、CXXABI。"""
+    usr = appdir / "usr"
+    caps = {
+        "GLIBC": (max_glibc, parse_version(max_glibc)),
+        "GLIBCXX": (max_glibcxx, parse_version(max_glibcxx)),
+        "CXXABI": (max_cxxabi, parse_version(max_cxxabi)),
+    }
+    seen: dict[str, set[str]] = {"GLIBC": set(), "GLIBCXX": set(), "CXXABI": set()}
+    errors: list[str] = []
+    for path in sorted(usr.rglob("*")):
+        if not is_elf(path):
+            continue
+        rel = path.relative_to(appdir)
+        over: dict[str, dict[str, str]] = {"GLIBC": {}, "GLIBCXX": {}, "CXXABI": {}}
+        for line in run("objdump", "-T", path).splitlines():
+            match = VERSIONED_SYMBOL_RE.search(line)
+            if not match:
+                continue
+            family, ver, sym = match.groups()
+            parsed = parse_version(ver)
+            seen[family].add(ver)
+            if parsed > caps[family][1]:
+                bucket = over[family]
+                if sym not in bucket or parse_version(bucket[sym]) < parsed:
+                    bucket[sym] = ver
+        for family in ("GLIBC", "GLIBCXX", "CXXABI"):
+            bucket = over[family]
+            if bucket:
+                hi = max(bucket.values(), key=parse_version)
+                details = ", ".join(f"{s}@{family}_{v}" for s, v in sorted(bucket.items()))
+                errors.append(f"{rel}: requires {family}_{hi} > {family}_{caps[family][0]} ({details})")
+    tops = tuple(
+        f"{family}_{max(seen[family], key=parse_version)}" if seen[family] else "none"
+        for family in ("GLIBC", "GLIBCXX", "CXXABI")
+    )
+    return errors, tops[0], tops[1], tops[2]
+
+
+def verify(
+    appdir: Path,
+    max_glibc: str = DEFAULT_MAX_GLIBC,
+    max_glibcxx: str = DEFAULT_MAX_GLIBCXX,
+    max_cxxabi: str = DEFAULT_MAX_CXXABI,
+) -> None:
     usr = appdir / "usr"
     errors = []
     # AppImage 顶层入口与图标规范：正好一个 .desktop、可执行 AppRun、真实 PNG .DirIcon 且与 Icon= 一致。
@@ -325,23 +445,32 @@ def verify(appdir: Path) -> None:
     recipes = list((usr / "RawLabMac/Resources/MasterRecipes").glob("*.cube"))
     if bad or len(recipes) < 14:
         errors.append(f"look files are missing or changed ({bad}, {len(recipes)} recipes); run scripts/assets/prepare.py")
+    abi_errors, top_glibc, top_glibcxx, top_cxxabi = check_symbol_versions(
+        appdir, max_glibc=max_glibc, max_glibcxx=max_glibcxx, max_cxxabi=max_cxxabi
+    )
+    errors += abi_errors
     if errors:
         sys.exit("\n".join(errors))
-    versions = {v for p in usr.rglob("*") if is_elf(p)
-                for v in re.findall(r"GLIBC_(2\.\d+)", run("objdump", "-T", p))}
-    print(f"AppDir ok, needs glibc {max(versions, key=lambda v: int(v.split('.')[1]))}")
+    print(f"AppDir ok, needs glibc {top_glibc}, libstdc++ {top_glibcxx}, cxxabi {top_cxxabi}")
 
 
 def main() -> None:
+    default_built = os.environ.get("RAWLAB_BUILT_DEPS_PREFIX") or ""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, required=True, help="built rawlab binary")
     parser.add_argument("--core", type=Path, required=True, help="directory with libsony2fuji.so")
     parser.add_argument("--qt", type=Path, required=True, help="Qt prefix")
     parser.add_argument("--gphoto", type=Path, help="directory with libgphoto2.so.6 and its driver folders")
+    parser.add_argument("--built-deps", type=Path, default=Path(default_built) if default_built else None,
+                        help="prefix of libraries built from pinned upstream sources")
     parser.add_argument("--ai-runtime", type=Path, help="folder from fetch-ai-runtime.sh, for a core with AI denoise")
     parser.add_argument("--appdir", type=Path, required=True)
     parser.add_argument("--patchelf", default="patchelf", help="patchelf command line")
+    parser.add_argument("--ci-trial-host-abi", action="store_true",
+                        help="allow Ubuntu 24.04 CI host symbol versions for trial packaging only (do not release)")
     args = parser.parse_args()
+    if args.ci_trial_host_abi:
+        print(CI_TRIAL_NOTICE, file=sys.stderr, flush=True)
 
     usr = args.appdir / "usr"
     install(args.app, usr / "bin/rawlab")
@@ -397,12 +526,16 @@ def main() -> None:
 
     install_appdir_metadata(args.appdir, ROOT / "RawLabLinux/Packaging")
 
-    copy_libraries(usr, args.qt, args.core)
-    collect_licenses(usr, args.qt, args.core)
+    copy_libraries(usr, args.qt, args.core, args.built_deps)
+    collect_licenses(usr, args.qt, args.core, args.built_deps)
     subprocess.run(["strip", "--strip-unneeded", usr / "bin/rawlab", usr / "bin/sony2fuji",
                     usr / "lib/libsony2fuji.so"], check=True)
     set_runpaths(usr, shlex.split(args.patchelf))
-    verify(args.appdir)
+    if args.ci_trial_host_abi:
+        verify(args.appdir, max_glibc=CI_TRIAL_MAX_GLIBC, max_glibcxx=CI_TRIAL_MAX_GLIBCXX,
+               max_cxxabi=CI_TRIAL_MAX_CXXABI)
+    else:
+        verify(args.appdir)
 
 
 if __name__ == "__main__":

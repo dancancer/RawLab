@@ -251,6 +251,66 @@ class CollectSourcesTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()), self.stops_with("RawLab.AppImage is not named"):
             collect_sources.main()
 
+    def test_ubuntu_2204_packages_and_pinned_built_sources_pass(self) -> None:
+        # 验证 Ubuntu 22.04 软件包名（如 gcc-12、pcre3）以及自编上游库 BUILT-SOURCES.txt 的识别与源码归档收集。
+        jammy_sources = """Files from Ubuntu packages.
+
+libgomp1 12.3.0-1ubuntu1~22.04
+  https://launchpad.net/ubuntu/+source/gcc-12/12.3.0-1ubuntu1~22.04
+  lib/libgomp.so.1
+libpcre3 2:8.39-13ubuntu0.22.04.1
+  https://launchpad.net/ubuntu/+source/pcre3/2:8.39-13ubuntu0.22.04.1
+  lib/libpcre.so.3
+"""
+        lens_pin = collect_sources.BUILT_DEPS["lensfun"]
+        gp_pin = collect_sources.BUILT_DEPS["libgphoto2"]
+        built_manifest = f"""Libraries built from pinned upstream source archives.
+
+lensfun {lens_pin["version"]}
+  {lens_pin["url"]}
+  SHA-256 {lens_pin["sha256"]}
+  lib/liblensfun.so.1
+libgphoto2 {gp_pin["version"]}
+  {gp_pin["url"]}
+  SHA-256 {gp_pin["sha256"]}
+  lib/libgphoto2.so.6
+  lib/libgphoto2/ptp2.so
+"""
+        (self.doc / "licenses/SOURCES.txt").write_text(jammy_sources, encoding="utf-8")
+        (self.doc / "licenses/BUILT-SOURCES.txt").write_text(built_manifest, encoding="utf-8")
+        for comp in ("lensfun", "libgphoto2"):
+            d = self.doc / "licenses/built" / comp
+            d.mkdir(parents=True)
+            (d / "README.md").write_text("lic", encoding="utf-8")
+        collect_sources.check_known(self.doc)
+
+        with mock.patch.object(collect_sources, "fetch",
+                               side_effect=lambda url, sha, caches, name="": Path(name or url.rsplit("/", 1)[1])):
+            parts = collect_sources.add_built(self.doc, self.caches)
+        self.assertEqual([(p.folder, p.title, [f.name for f in p.files]) for p in parts], [
+            ("built/lensfun", "lensfun 0.3.4", ["lensfun-0.3.4.tar.gz"]),
+            ("built/libgphoto2", "libgphoto2 2.5.31", ["libgphoto2-2.5.31.tar.xz"]),
+        ])
+
+    def test_unpinned_or_incomplete_built_sources_stop(self) -> None:
+        # BUILT-SOURCES.txt 与 licenses/built 目录不成对、版本篡改或出现未知自编库时必须报错停下。
+        (self.doc / "licenses/BUILT-SOURCES.txt").write_text("header\n\n", encoding="utf-8")
+        with self.stops_with("BUILT-SOURCES.txt and licenses/built must appear together"):
+            collect_sources.check_known(self.doc)
+
+        (self.doc / "licenses/built/libgphoto2").mkdir(parents=True)
+        gp_pin = collect_sources.BUILT_DEPS["libgphoto2"]
+        tampered = f"""Libraries built from pinned upstream source archives.
+
+libgphoto2 2.5.27
+  {gp_pin["url"]}
+  SHA-256 {gp_pin["sha256"]}
+  lib/libgphoto2.so.6
+"""
+        (self.doc / "licenses/BUILT-SOURCES.txt").write_text(tampered, encoding="utf-8")
+        with self.stops_with("built library libgphoto2 2.5.27 does not match pinned 2.5.31"):
+            collect_sources.check_known(self.doc)
+
 
 if __name__ == "__main__":
     unittest.main()

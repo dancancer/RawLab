@@ -25,7 +25,7 @@ import urllib.request
 from pathlib import Path
 from typing import NamedTuple
 
-from make_appdir import AI_LICENSES, AI_PLUGIN, LICENSES, QT_MODULES, ROOT
+from make_appdir import AI_LICENSES, AI_PLUGIN, BUILT_DEPS, LICENSES, QT_MODULES, ROOT
 
 LAUNCHPAD = "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles"
 COPYLEFT = re.compile(r"GPL|MPL|CDDL|EPL|EUPL")
@@ -37,6 +37,7 @@ UBUNTU = {
     "e2fsprogs": "MIT",
     # The GCC runtime exception covers programs combined with libgomp. We also pass on the library file itself, and for
     # that the exception says nothing, so plain GPLv3 applies.
+    "gcc-12": "GPL-3.0-or-later WITH GCC-exception-3.1",
     "gcc-14": "GPL-3.0-or-later WITH GCC-exception-3.1",
     "glib2.0": "LGPL-2.1-or-later",
     "icu": "Unicode-DFS-2016",
@@ -55,6 +56,7 @@ UBUNTU = {
     "libzstd": "BSD-3-Clause",  # Offered under GPL-2.0 as well; we take the BSD licence.
     "openssl": "Apache-2.0",
     "pcre2": "BSD-3-Clause",
+    "pcre3": "BSD-3-Clause",
     "wayland": "MIT",
     "xcb-util": "MIT",
     "xcb-util-cursor": "MIT",
@@ -66,6 +68,11 @@ UBUNTU = {
 }
 # These packages also build GPL or LGPL files. The licence above holds only for this one.
 UBUNTU_ONLY = {"e2fsprogs": "lib/libcom_err.so.2", "lcms2": "lib/liblcms2.so.2", "xz-utils": "lib/liblzma.so.5"}
+# 在 Ubuntu 22.04 打包环境中按固定源码归档编译的上游库及其许可证。
+BUILT_LICENCES = {
+    "lensfun": "LGPL-3.0-only",
+    "libgphoto2": "LGPL-2.1-or-later, some camera drivers GPL-2.0-or-later or GPL-3.0-or-later",
+}
 # Entry of licenses/core in the AppImage -> licence.
 CORE = {
     "LibRaw-COPYRIGHT": "LGPL-2.1-only", "LibRaw-LICENSE.LGPL": "LGPL-2.1-only", "LibRaw-LICENSE.CDDL": "LGPL-2.1-only",
@@ -173,17 +180,54 @@ def parse_sources(text: str) -> dict[tuple[str, str], list[str]]:
     return found
 
 
+def parse_built_sources(text: str) -> dict[str, tuple[str, str, str, list[str]]]:
+    """licenses/BUILT-SOURCES.txt -> name -> (version, url, sha256, used_files)."""
+    found: dict[str, tuple[str, str, str, list[str]]] = {}
+    current: str | None = None
+    for line in text.split("\n\n", 1)[1].splitlines():
+        if match := re.fullmatch(r"(\S+) (\S+)", line):
+            current = match[1]
+            found[current] = (match[2], "", "", [])
+        elif current and line.startswith("  https://") and not found[current][1]:
+            ver, _, sha, used = found[current]
+            found[current] = (ver, line.strip(), sha, used)
+        elif current and (match := re.fullmatch(r"  SHA-256 ([0-9a-f]{64})", line)) and not found[current][2]:
+            ver, url, _, used = found[current]
+            found[current] = (ver, url, match[1], used)
+        elif current and line.startswith("  ") and found[current][1] and found[current][2]:
+            found[current][3].append(line.strip())
+        else:
+            sys.exit(f"BUILT-SOURCES.txt has a line that does not fit: {line!r}")
+    if not found or not all(url and sha and used for _, url, sha, used in found.values()):
+        sys.exit("BUILT-SOURCES.txt is incomplete")
+    return found
+
+
 def check_known(doc: Path) -> None:
     """Every licence text in the AppImage stands for a part. Stop at the first ones that nobody has looked at."""
     known = {Path(name).name for name in LICENSES} | set(AI_LICENSES.values()) | {"licenses"}
     unknown = [entry.name for entry in doc.iterdir() if entry.name not in known]
+    allowed_lic = r"SOURCES\.txt|BUILT-SOURCES\.txt|ubuntu|built|common-licenses|core|qt-.+|appimage-runtime-.+"
     unknown += [f"licenses/{entry.name}" for entry in (doc / "licenses").iterdir()
-                if not re.fullmatch(r"SOURCES\.txt|ubuntu|common-licenses|core|qt-.+|appimage-runtime-.+", entry.name)]
+                if not re.fullmatch(allowed_lic, entry.name)]
     unknown += [f"licenses/core/{entry.name}" for entry in (doc / "licenses/core").iterdir() if entry.name not in CORE]
     packages = parse_sources((doc / "licenses/SOURCES.txt").read_text())
     unknown += [f"Ubuntu source package {source}" for source, _ in packages if source not in UBUNTU]
     unknown += [f"{name} from the Ubuntu source package {source}" for (source, _), used in packages.items()
                 for name in used if name != UBUNTU_ONLY.get(source, name)]
+    built_txt = doc / "licenses/BUILT-SOURCES.txt"
+    built_dir = doc / "licenses/built"
+    if built_txt.exists() or built_dir.exists():
+        if not (built_txt.is_file() and built_dir.is_dir()):
+            sys.exit("BUILT-SOURCES.txt and licenses/built must appear together")
+        built = parse_built_sources(built_txt.read_text(encoding="utf-8"))
+        unknown += [f"built library {name}" for name in built
+                    if name not in BUILT_LICENCES or name not in BUILT_DEPS]
+        unknown += [f"licenses/built/{entry.name}" for entry in built_dir.iterdir() if entry.name not in built]
+        for name, (ver, url, sha, _) in built.items():
+            pin = BUILT_DEPS.get(name)
+            if pin and (ver != pin["version"] or url != pin["url"] or sha != pin["sha256"]):
+                unknown.append(f"built library {name} {ver} does not match pinned {pin['version']}")
     # A crate that names no licence has "None" or nothing in the brackets.
     crates = re.findall(r"^(\S+ \d+\.\S+) \((.*)\)$",
                         (doc / "licenses/core/X3F-Dependencies.txt").read_text(encoding="utf-8"), re.MULTILINE)
@@ -213,6 +257,21 @@ def add_ubuntu(doc: Path, caches: list[Path]) -> list[Component]:
             sys.exit(f"{dsc.name} has no complete SHA-256 list")
         files = [fetch(f"{LAUNCHPAD}/{source}/{version}/{name}", sha256, caches) for sha256, name in pins]
         components.append(Component(f"ubuntu/{source}", f"{source} {version}", UBUNTU[source], used, [dsc, *files]))
+    return components
+
+
+def add_built(doc: Path, caches: list[Path]) -> list[Component]:
+    built_txt = doc / "licenses/BUILT-SOURCES.txt"
+    if not built_txt.is_file():
+        return []
+    components = []
+    for name, (version, url, sha256, used) in sorted(parse_built_sources(built_txt.read_text(encoding="utf-8")).items()):
+        licence = BUILT_LICENCES[name]
+        if not COPYLEFT.search(licence):
+            continue
+        archive_name = f"{name}-{version}.tar.gz" if url.endswith(".tar.gz") else url.rsplit("/", 1)[1]
+        components.append(Component(f"built/{name}", f"{name} {version}", licence, used,
+                                    [fetch(url, sha256, caches, archive_name)]))
     return components
 
 
@@ -313,9 +372,11 @@ https://github.com/dancancer/RawLab/releases/tag/v{version}. It also contains:
 4. Start `squashfs-root/AppRun`.
 
 Folders below `ubuntu/` are Ubuntu source packages: `dpkg-source -x <name>.dsc` unpacks one with Ubuntu's patches, and
-`dpkg-buildpackage -b` builds it. The Qt libraries are the official binaries. RawLab changes only the library search
-path (RUNPATH) of the Ubuntu and Qt files. LibRaw, libheif and libde265 are built into RawLab's core, so a change needs
-a new build of the core. `scripts/docker` in the launcher's source builds the launcher.
+`dpkg-buildpackage -b` builds it. Folders below `built/` are unmodified upstream source archives built with CMake or
+`./configure` in the Ubuntu 22.04 packaging environment (`RawLabLinux/Packaging/build-ubuntu22-appimage.sh`). The Qt
+libraries are the official binaries. RawLab changes only the library search path (RUNPATH) of these files. LibRaw,
+libheif and libde265 are built into RawLab's core, so a change needs a new build of the core. `scripts/docker` in the
+launcher's source builds the launcher.
 
 ## Contents
 """]
@@ -354,7 +415,7 @@ def main() -> None:
         doc = Path(work, "squashfs-root/usr/share/doc/rawlab")
         check_known(doc)
         caches = cache_folders()
-        components = [part for add in (add_ubuntu, add_qt, add_core, add_ai_runtime, add_launcher)
+        components = [part for add in (add_ubuntu, add_built, add_qt, add_core, add_ai_runtime, add_launcher)
                       for part in add(doc, caches)]
 
     files: dict[str, Path | bytes] = {f"{part.folder}/{path.name}": path for part in components for path in part.files}

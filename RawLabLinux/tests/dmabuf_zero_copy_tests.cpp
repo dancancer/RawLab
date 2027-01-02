@@ -5,6 +5,7 @@
 #include "Bridge/Store/PhotoIdentityController.h"
 #include "Viewport/LinuxDmabufSurface.h"
 #include "Viewport/RawViewportItem.h"
+#include "../../Shared/tests/linux_software_egl_dmabuf_probe.h"
 #include "sony2fuji_c.h"
 
 #include <QCoreApplication>
@@ -141,18 +142,27 @@ void DmabufZeroCopyTests::testCapsAndPoolFdReuse() {
         return;
     }
 
+    const bool expectDmabuf = rawlab::test::softwareEglExpectsDmabuf("dmabuf_zero_copy_tests::caps");
     sony2fuji_gpu_surface_caps_v1 autoCaps{};
     autoCaps.version = SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION;
     autoCaps.struct_size = sizeof(autoCaps);
     QCOMPARE(sony2fuji_gpu_query_surface_caps(SONY2FUJI_GPU_AUTO, &autoCaps), SONY2FUJI_STATUS_OK);
     const uint32_t dmabufBit = 1u << static_cast<uint32_t>(SONY2FUJI_GPU_SURFACE_LINUX_DMABUF);
-    QVERIFY((autoCaps.supported_surface_kinds & dmabufBit) != 0u);
+    if (expectDmabuf) {
+        QVERIFY((autoCaps.supported_surface_kinds & dmabufBit) != 0u);
+    } else {
+        QCOMPARE(autoCaps.supported_surface_kinds & dmabufBit, 0u);
+    }
 
     sony2fuji_gpu_surface_caps_v1 forceCaps{};
     forceCaps.version = SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION;
     forceCaps.struct_size = sizeof(forceCaps);
     QCOMPARE(sony2fuji_gpu_query_surface_caps(SONY2FUJI_GPU_FORCE, &forceCaps), SONY2FUJI_STATUS_OK);
-    QVERIFY((forceCaps.supported_surface_kinds & dmabufBit) != 0u);
+    if (expectDmabuf) {
+        QVERIFY((forceCaps.supported_surface_kinds & dmabufBit) != 0u);
+    } else {
+        QCOMPARE(forceCaps.supported_surface_kinds & dmabufBit, 0u);
+    }
 
     sony2fuji_gpu_surface_caps_v1 offCaps{};
     offCaps.version = SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION;
@@ -321,6 +331,7 @@ void DmabufZeroCopyTests::testWorkerZeroCopyPixelParityStatsAndFallbacks() {
         return lastFrame;
     };
 
+    const bool expectDmabuf = rawlab::test::softwareEglExpectsDmabuf("dmabuf_zero_copy_tests::worker");
     // 1. Host buffer baseline (GLES Auto, DMA-BUF disabled)
     const auto hostFrame = runRender(1u, SONY2FUJI_GPU_AUTO, false, false);
     QVERIFY(hostFrame && !hostFrame->image.isNull());
@@ -328,12 +339,21 @@ void DmabufZeroCopyTests::testWorkerZeroCopyPixelParityStatsAndFallbacks() {
     QCOMPARE(hostFrame->backend, static_cast<int>(SONY2FUJI_BACKEND_GLES));
     QVERIFY(hostFrame->hasHistogram && hostFrame->hasClippingMask);
 
-    // 2. Zero-copy DMA-BUF render (GLES Auto, DMA-BUF forced on worker)
+    // 2. Zero-copy DMA-BUF render (or clean host-buffer fallback when software EGL lacks DMA-BUF import)
     const auto zcFrame = runRender(2u, SONY2FUJI_GPU_AUTO, true, false);
     QVERIFY(zcFrame != nullptr);
-    QVERIFY(zcFrame->dmabuf && zcFrame->dmabuf->isValid());
-    QVERIFY(zcFrame->image.isNull());  // True zero CPU QImage copy on worker!
-    QVERIFY(worker.zeroCopyFrameCount() >= 1u);
+    QImage readback;
+    if (expectDmabuf) {
+        QVERIFY(zcFrame->dmabuf && zcFrame->dmabuf->isValid());
+        QVERIFY(zcFrame->image.isNull());  // True zero CPU QImage copy on worker!
+        QVERIFY(worker.zeroCopyFrameCount() >= 1u);
+        readback = zcFrame->resolveCpuImage();
+    } else {
+        QVERIFY(zcFrame->dmabuf == nullptr);
+        QVERIFY(!zcFrame->image.isNull());
+        QCOMPARE(worker.zeroCopyFrameCount(), static_cast<uint64_t>(0u));
+        readback = zcFrame->image;
+    }
     QCOMPARE(zcFrame->backend, static_cast<int>(SONY2FUJI_BACKEND_GLES));
     QCOMPARE(zcFrame->frameWidth(), hostFrame->frameWidth());
     QCOMPARE(zcFrame->frameHeight(), hostFrame->frameHeight());
@@ -343,7 +363,6 @@ void DmabufZeroCopyTests::testWorkerZeroCopyPixelParityStatsAndFallbacks() {
     QCOMPARE(zcFrame->highlightClipPixels, hostFrame->highlightClipPixels);
     QCOMPARE(maxImageChannelDiff(zcFrame->clippingMaskImage, hostFrame->clippingMaskImage), 0);
 
-    const QImage readback = zcFrame->resolveCpuImage();
     QVERIFY(!readback.isNull());
     QCOMPARE(maxImageChannelDiff(readback, hostFrame->image), 0);
 
@@ -475,24 +494,38 @@ void DmabufZeroCopyTests::testTiledDmabufLoupeRecoveryAndScopes() {
     ctrl.setComparingBefore(false);
     QTRY_VERIFY_WITH_TIMEOUT(!ctrl.busy(), 10000);
 
+    const bool expectDmabuf = rawlab::test::softwareEglExpectsDmabuf("dmabuf_zero_copy_tests::loupe");
     // 2b. Runtime dmabufImportFailed recovery switches worker off DMA-BUF and recovers a host-buffer frame
     ctrl.worker().setForceDmabufForTest(true);
     const quint64 preZcEpoch = ctrl.currentParamEpoch() + 1u;
     ctrl.setExposureEv(0.25, false);
     QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() >= preZcEpoch, 10000);
-    QVERIFY(ctrl.latestFrame() && ctrl.latestFrame()->dmabuf && ctrl.latestFrame()->image.isNull());
+    if (expectDmabuf) {
+        QVERIFY(ctrl.latestFrame() && ctrl.latestFrame()->dmabuf && ctrl.latestFrame()->image.isNull());
+    } else {
+        QVERIFY(ctrl.latestFrame() && ctrl.latestFrame()->dmabuf == nullptr && !ctrl.latestFrame()->image.isNull());
+    }
     ctrl.worker().setForceDmabufForTest(false);
     const quint64 beforeRecoverEpoch = ctrl.currentParamEpoch();
     emit viewport.dmabufImportFailed();
-    QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > beforeRecoverEpoch, 10000);
+    if (expectDmabuf) {
+        QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() > beforeRecoverEpoch, 10000);
+    } else {
+        QCoreApplication::processEvents();
+        QCOMPARE(ctrl.settledEpoch(), beforeRecoverEpoch);
+    }
     QVERIFY(ctrl.latestFrame() && !ctrl.latestFrame()->image.isNull());
 
-    // 2c. estimateJpegSize and Agent get_scopes succeed on DMA-BUF frames (without GUI-thread readback)
+    // 2c. estimateJpegSize and Agent get_scopes succeed on DMA-BUF (or fallback) frames
     ctrl.worker().setForceDmabufForTest(true);
     const quint64 zcScopeEpoch = ctrl.currentParamEpoch() + 1u;
     ctrl.setExposureEv(0.35, false);
     QTRY_VERIFY_WITH_TIMEOUT(ctrl.settledEpoch() >= zcScopeEpoch, 10000);
-    QVERIFY(ctrl.latestFrame() && ctrl.latestFrame()->dmabuf && ctrl.latestFrame()->image.isNull());
+    if (expectDmabuf) {
+        QVERIFY(ctrl.latestFrame() && ctrl.latestFrame()->dmabuf && ctrl.latestFrame()->image.isNull());
+    } else {
+        QVERIFY(ctrl.latestFrame() && ctrl.latestFrame()->dmabuf == nullptr && !ctrl.latestFrame()->image.isNull());
+    }
     const QVariantMap est = ctrl.estimateJpegSize(90, 0, 1024);
     QVERIFY(est.value(QStringLiteral("valid")).toBool());
     QVERIFY(est.value(QStringLiteral("estimatedBytes")).toULongLong() > 0ull);
@@ -570,7 +603,13 @@ void DmabufZeroCopyTests::testLiveXvfbEglZeroCopyImportParityAndFdLeaks() {
     auto* viewport = win->property("viewport").value<rawlab::RawViewportItem*>();
     QVERIFY(ctrl != nullptr && viewport != nullptr);
 
-    QTRY_VERIFY_WITH_TIMEOUT(viewport->isDmabufImportCapable(), 10000);
+    const bool expectDmabuf = rawlab::test::softwareEglExpectsDmabuf("dmabuf_zero_copy_tests::liveXvfb");
+    if (expectDmabuf) {
+        QTRY_VERIFY_WITH_TIMEOUT(viewport->isDmabufImportCapable(), 10000);
+    } else {
+        QTest::qWait(200);
+        QVERIFY(!viewport->isDmabufImportCapable());
+    }
     ctrl->openFile(fixtureDngPath());
     QTRY_VERIFY_WITH_TIMEOUT(ctrl->settledEpoch() > 0u, 10000);
 
@@ -625,7 +664,7 @@ void DmabufZeroCopyTests::testLiveXvfbEglZeroCopyImportParityAndFdLeaks() {
     win->update();
     QTest::qWait(100);
 
-    if (!dmabufDisabled) {
+    if (!dmabufDisabled && expectDmabuf) {
         QVERIFY2(viewport->zeroCopyUploadCount() >= 10u,
                  qPrintable(QStringLiteral("Expected >=10 zero-copy uploads, got %1").arg(viewport->zeroCopyUploadCount())));
     } else {
