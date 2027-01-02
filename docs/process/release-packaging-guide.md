@@ -42,6 +42,7 @@
 > - **RawLab Analog（A6 开源静态引擎与洁净资产）**：RawLab Analog 引擎静态编入四端 `lutools` 核心库；四端正式产物必须且仅能打包 `Shared/AnalogAssets/` 下的洁净资产 `film_pack_v4.rfilm` 与 `diffusion_catalog.roptics`（由 `scripts/ci/test_a6_license_audit.py` 校验），**严禁**出现旧版 `film_pack_v3.rfilm` 或任何独立动态库（`librawlab_analog.*`、`rawlab_analog.dll`、`librawlab_analog.so`）。
 > - **严禁上传**：`RawLab.Desktop-stable-Portable.zip`、`RELEASES-stable`、`releases.stable.json`、`assets.stable.json` 严禁上传。仅更新部分平台的热修复发布须按 [desktop-release.md](desktop-release.md#acceptance-and-publication) 完整保留并校验 `appcast-arm64.xml`、`appcast-x86_64.xml` 与 `windows-stable.json`。
 > - **没有 Linux 包的修复版**：从 `main` 切出的 `0.18.x` 按该 Tag 自带的手册与脚本发布 13 个文件。
+> - **只更新一部分平台的修复版**（例如只有 Windows 的 `0.20.1`）：只上传有改动的平台的包、源码归档、三个更新描述文件、`BUILD-PROVENANCE.json` 与 `SHA256SUMS.txt`，没改动的平台的更新描述文件从上一版逐字节带过来。`README.md`、`docs/README*.md` 与安装说明里，其余平台改指上一个完整版本，下次全平台发布时全部改回。
 
 ---
 
