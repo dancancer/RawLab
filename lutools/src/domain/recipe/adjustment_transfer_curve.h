@@ -118,8 +118,7 @@ inline bool isTransferCurveBlockActive(const Json& values) noexcept {
 inline bool isModifiedSdrCurveTransferField(const std::string& fid, const Json& cur) noexcept {
     if (fid == "light.curve") {
         if (!cur.is_object()) return false;
-        return !isNeutralTransferCurveObj(cur) ||
-               std::abs(cur.value("refine_saturation", 100.0) - 100.0) > 1e-12;
+        return !isNeutralTransferCurveObj(cur);
     }
     if (fid == "light.curve.parametric") {
         return !isNeutralTransferParametricObj(cur);
@@ -141,10 +140,7 @@ inline void stripCurveAlgorithmMetadata(Json& values) {
 // 规范化捕获出的曲线字段：整块处于默认时去掉新字段，用到保持色相曲线时保证两个字段算法一致
 inline void normalizeCapturedCurveFields(Json& selected, ToneCurveAlgorithm srcAlgo) {
     if (!touchesAnyToneCurveField(selected)) return;
-    const bool hasRefineSatMod =
-        selected.contains("light.curve") && selected.at("light.curve").is_object() &&
-        std::abs(selected.at("light.curve").value("refine_saturation", 100.0) - 100.0) > 1e-12;
-    if (!isTransferCurveBlockActive(selected) && !hasRefineSatMod) {
+    if (!isTransferCurveBlockActive(selected)) {
         stripCurveAlgorithmMetadata(selected);
         return;
     }

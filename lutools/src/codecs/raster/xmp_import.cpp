@@ -2003,7 +2003,7 @@ XmpOutcome runImportPipeline(
         }
     }
     const bool hasParam = curve_detail::parseXmpParametricCurve(hasNonZeroNumber, values);
-    curve_detail::applyHuePreservingXmpMetadata(
+    const bool appliedHuePreserving = curve_detail::applyHuePreservingXmpMetadata(
         useHuePreserving, hasCompositeCurve, hasParam, scalarMap, parseDoubleStrict, addSkipped, values);
 
     if (hasNonZeroNumber("PostCropVignetteAmount", num)) {
@@ -2161,7 +2161,7 @@ XmpOutcome runImportPipeline(
             continue;
         }
         if (kMetadataOnlyKeys.count(entry.key) > 0) continue;
-        if (useHuePreserving && entry.key == "CurveRefineSaturation") continue;
+        if (appliedHuePreserving && entry.key == "CurveRefineSaturation") continue;
         if (kCameraProfileKeys.count(entry.key) > 0) {
             addSkipped(entry.key, "unsupported_adobe_camera_profile", "Adobe CameraProfile metadata is not mapped");
             continue;

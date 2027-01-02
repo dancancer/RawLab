@@ -1401,6 +1401,22 @@ void testV5IncrementalWbConflictAndEndToEndRender() {
 void testHuePreservingCurveSwitchAndRefineSaturation() {
     TempDirGuard guard("rawlab-xmp-hue-preserving");
     const std::string dataDir = (guard.dir / "appdata").u8string();
+    auto prepareViaCAbi = [](const Json& payloadDoc, const Json& targetDoc) -> Json {
+        const std::string pStr = payloadDoc.dump();
+        const std::string tStr = targetDoc.dump();
+        sony2fuji_blob outBlob{};
+        sony2fuji_blob errBlob{};
+        const sony2fuji_status st = sony2fuji_transfer_prepare_json(pStr.c_str(), tStr.c_str(), &outBlob, &errBlob);
+        std::string errMsg;
+        if (errBlob.data && errBlob.size_bytes > 0) {
+            errMsg.assign(static_cast<const char*>(errBlob.data), errBlob.size_bytes);
+        }
+        sony2fuji_release_blob(&errBlob);
+        require(st == SONY2FUJI_STATUS_OK, "sony2fuji_transfer_prepare_json failed: " + errMsg);
+        const std::string outStr(static_cast<const char*>(outBlob.data), outBlob.size_bytes);
+        sony2fuji_release_blob(&outBlob);
+        return Json::parse(outStr);
+    };
 
     const std::string dipXmp = wrapXmp(
         "    crs:Name=\"DipCurve\" crs:CurveRefineSaturation=\"45\"\n"
@@ -1484,6 +1500,120 @@ void testHuePreservingCurveSwitchAndRefineSaturation() {
         const Json dCurve = Json::parse(dOut.value.reportJson).at("preset_payload").at("values").at("light.curve");
         check(!dCurve.contains("refine_saturation"),
               "CurveRefineSaturation=100 omits refine_saturation");
+
+        // 点曲线有改动、同时显式带全零参数曲线时，两处都打上 hue_preserving 且可保存预设
+        const std::string curvePlusZeroParamXmp = wrapXmp(
+            "    crs:Name=\"PointPlusZeroParam\" crs:CurveRefineSaturation=\"60\"\n"
+            "    crs:ParametricShadows=\"0\" crs:ParametricDarks=\"0\"\n"
+            "    crs:ParametricLights=\"0\" crs:ParametricHighlights=\"0\"\n"
+            "    crs:ParametricShadowSplit=\"25\" crs:ParametricMidtoneSplit=\"50\" crs:ParametricHighlightSplit=\"75\">\n"
+            "   <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>128, 165</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012>\n");
+        const XmpOutcome czOut = inspectXmpBytes(curvePlusZeroParamXmp.data(), curvePlusZeroParamXmp.size(), "cz.xmp");
+        require(czOut.ok, "point curve + zero parametric XMP inspect ok");
+        const Json czVals = Json::parse(czOut.value.reportJson).at("preset_payload").at("values");
+        check(czVals.at("light.curve").at("algorithm") == "hue_preserving" &&
+              czVals.at("light.curve.parametric").at("algorithm") == "hue_preserving",
+              "active point curve + explicit zero parametric stamps hue_preserving on both");
+        const GuiStoreResult czSaved = savePresetFromRequestJson(Json{
+            {"data_dir", dataDir},
+            {"name", "Point Plus Zero Param"},
+            {"values", czVals},
+            {"is_raw", true},
+            {"processing_version", 5},
+            {"overwrite", true},
+        }.dump());
+        check(czSaved.ok, "active point curve + explicit zero parametric saves cleanly: " + czSaved.message);
+    }
+
+    // 3. R1：只调了曝光（曲线全是默认值：参数全 0、分割点 25/50/75、两点直线，含残留 CurveRefineSaturation）时，
+    // 开关打开与关闭输出必须逐字节相同；贴到老曲线或新曲线照片上都不改变目标照片的曲线算法
+    for (const char* refineAttr : {"100", "50"}) {
+        const std::string expOnlyXmp = wrapXmp(
+            std::string("    crs:Name=\"ExposureOnly\" crs:Exposure2012=\"+0.65\" crs:CurveRefineSaturation=\"") + refineAttr + "\"\n"
+            "    crs:ParametricShadows=\"0\" crs:ParametricDarks=\"0\"\n"
+            "    crs:ParametricLights=\"0\" crs:ParametricHighlights=\"0\"\n"
+            "    crs:ParametricShadowSplit=\"25\" crs:ParametricMidtoneSplit=\"50\" crs:ParametricHighlightSplit=\"75\">\n"
+            "   <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012>\n"
+            "   <crs:ToneCurvePV2012Red><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012Red>\n"
+            "   <crs:ToneCurvePV2012Green><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012Green>\n"
+            "   <crs:ToneCurvePV2012Blue><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012Blue>\n");
+
+        const XmpOutcome offOut = inspectXmpBytes(expOnlyXmp.data(), expOnlyXmp.size(), "exponly.xmp");
+        require(offOut.ok, "switch-off exposure-only XMP inspect ok");
+
+        XmpOutcome onOut;
+        {
+            ScopedNewToneCurveAlgorithmForTesting hpScope(ToneCurveAlgorithm::HuePreserving);
+            onOut = inspectXmpBytes(expOnlyXmp.data(), expOnlyXmp.size(), "exponly.xmp");
+        }
+        require(onOut.ok, "switch-on exposure-only XMP inspect ok");
+        check(onOut.value.reportJson == offOut.value.reportJson,
+              std::string("exposure-only XMP reportJson must be byte-identical to switch-off (CurveRefineSaturation=") + refineAttr + ")");
+
+        const Json onReport = Json::parse(onOut.value.reportJson);
+        const Json& onPayload = onReport.at("preset_payload");
+        const Json& onVals = onPayload.at("values");
+        check(!onVals.contains("light.curve"), "default-curve XMP must not synthesize light.curve");
+        check(onVals.contains("light.curve.parametric"), "default-curve XMP retains explicit zero parametric reset");
+        check(!onVals.at("light.curve.parametric").contains("algorithm"),
+              "default-curve XMP parametric reset omits algorithm");
+
+        // 贴到有老曲线的照片：保留老曲线和 per_channel 算法，仅把参数曲线归零并应用曝光
+        const Json pcTarget = {
+            {"kind", "sdr_raw"},
+            {"platform", "macos"},
+            {"processing_version", 5},
+            {"values", {
+                {"light.curve", {{"mode", "custom"}, {"points", {{0.0, 0.0}, {0.5, 0.64}, {1.0, 1.0}}}}},
+                {"light.curve.apply_to_luminosity", true},
+                {"light.curve.parametric", {
+                    {"highlights", -25.0}, {"lights", 10.0}, {"darks", 0.0}, {"shadows", 0.0},
+                    {"split_shadow", 0.25}, {"split_midtone", 0.50}, {"split_highlight", 0.75},
+                }},
+            }},
+        };
+        const Json pcApplied = prepareViaCAbi(onPayload, pcTarget);
+        check(pcApplied.at("status") == "applied", "exposure-only XMP applies to per_channel photo");
+        check(pcApplied.at("notices").empty(), "exposure-only XMP on per_channel photo emits no curve replacement notice");
+        check(isNear(pcApplied.at("state").at("light.exposure").get<double>(), 0.65), "per_channel photo gets exposure");
+        check(pcApplied.at("state").at("light.curve").at("mode") == "custom" &&
+              !pcApplied.at("state").at("light.curve").contains("algorithm"),
+              "per_channel photo keeps old point curve and algorithm");
+        check(pcApplied.at("state").at("light.curve.apply_to_luminosity") == true,
+              "per_channel photo keeps apply_to_luminosity=true");
+        check(isNear(pcApplied.at("state").at("light.curve.parametric").at("highlights").get<double>(), 0.0) &&
+              !pcApplied.at("state").at("light.curve.parametric").contains("algorithm"),
+              "per_channel photo parametric reset stays per_channel");
+
+        // 贴到有新曲线的照片：保留新曲线、优化饱和度和 hue_preserving 算法，仅把参数曲线归零并应用曝光
+        const Json hpTarget = {
+            {"kind", "sdr_raw"},
+            {"platform", "macos"},
+            {"processing_version", 5},
+            {"values", {
+                {"light.curve", {
+                    {"mode", "custom"},
+                    {"points", {{0.0, 0.0}, {0.35, 0.78}, {0.65, 0.24}, {1.0, 1.0}}},
+                    {"algorithm", "hue_preserving"},
+                    {"refine_saturation", 45.0},
+                }},
+                {"light.curve.parametric", {
+                    {"highlights", 30.0}, {"lights", 0.0}, {"darks", -15.0}, {"shadows", 0.0},
+                    {"split_shadow", 0.25}, {"split_midtone", 0.50}, {"split_highlight", 0.75},
+                    {"algorithm", "hue_preserving"},
+                }},
+            }},
+        };
+        const Json hpApplied = prepareViaCAbi(onPayload, hpTarget);
+        check(hpApplied.at("status") == "applied", "exposure-only XMP applies to hue_preserving photo");
+        check(hpApplied.at("notices").empty(), "exposure-only XMP on hue_preserving photo emits no curve replacement notice");
+        check(isNear(hpApplied.at("state").at("light.exposure").get<double>(), 0.65), "hue_preserving photo gets exposure");
+        check(hpApplied.at("state").at("light.curve").at("algorithm") == "hue_preserving" &&
+              isNear(hpApplied.at("state").at("light.curve").at("refine_saturation").get<double>(), 45.0),
+              "hue_preserving photo keeps hue_preserving point curve and refine_saturation");
+        check(isNear(hpApplied.at("state").at("light.curve.parametric").at("highlights").get<double>(), 0.0) &&
+              hpApplied.at("state").at("light.curve.parametric").at("algorithm") == "hue_preserving",
+              "hue_preserving photo parametric reset keeps hue_preserving algorithm");
     }
 }
 
