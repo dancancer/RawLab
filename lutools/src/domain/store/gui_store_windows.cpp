@@ -1,5 +1,6 @@
 #include "domain/store/gui_store_internal.h"
 #include "domain/store/gui_store_capture_sharpening.h"
+#include "domain/store/gui_store_tone_curve.h"
 
 #include "domain/recipe/local_masks_recipe.h"
 #include "sony2fuji/processing_version.h"
@@ -229,7 +230,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         if (touched("highlights")) vals[5] = -adj.highlightsPct / 100.0;
         if (touched("shadows")) vals[6] = adj.shadowsPct / 100.0;
         if (touched("s_curve") ||
-            (adj.toneCurveConfig.has_value() && adj.toneCurveConfig->value("mode", "") == "custom")) {
+            (adj.toneCurveConfig.has_value() && toneCurveClearsLegacySCurve(*adj.toneCurveConfig))) {
             vals[7] = adj.sCurvePct / 100.0;
         }
         if (touched("saturation")) vals[8] = 1.0 + adj.saturationPct / 100.0;
@@ -519,6 +520,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         finalRecipeId = masterVal.get<std::string>();
     }
     enforceFinalStoreRecipeOverlay(finalRecord.at("Settings"), finalRecipeId, touchedRecipeOrOverlay, true);
+    enforceMergedStoreToneCurveInvariants(finalRecord.at("Settings"), true);
     outFinalResultInfo = {
         {"filmID", lookVal.is_string() ? lookVal.get<std::string>() : std::string("")},
         {"masterRecipeID", masterVal},

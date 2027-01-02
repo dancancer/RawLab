@@ -189,6 +189,7 @@
 "专业示波器" = "Scopes";
 "东京雨夜 · 电青炽橘" = "Noche lluviosa en Tokio · cian eléctrico y naranja intenso";
 "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Neón nocturno lluvioso en Tokio, contraste sólido, tonos cian eléctrico fríos y luces rojo anaranjado intensas";
+"两边曲线的算法不同，已整块换成来源的曲线。" = "Las dos curvas se calculan de forma diferente, por lo que se reemplazó toda la curva.";
 "中对比度" = "Contraste medio";
 "中性" = "Neutro";
 "中性显影" = "Revelado neutro";

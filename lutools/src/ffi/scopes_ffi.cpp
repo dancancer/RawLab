@@ -27,29 +27,53 @@ bool buildToneCurveSet(
     if (!cfg) {
         return true;
     }
-    if (cfg->version != SONY2FUJI_TONE_CURVE_SET_V2_CONFIG_VERSION ||
-        cfg->struct_size != sizeof(*cfg) ||
-        (cfg->apply_to_luminosity != 0 && cfg->apply_to_luminosity != 1) ||
-        cfg->reserved != 0) {
-        return false;
-    }
     std::array<sony2fuji::ToneCurveConfig, 4> coreCurves{};
+    sony2fuji::ToneCurveParametricConfig paramCfg;
+    sony2fuji::ToneCurveAlgorithm algorithm = sony2fuji::ToneCurveAlgorithm::PerChannel;
+    bool applyToLuminosity = false;
+    float sCurve = 0.0f;
+
+    if (cfg->version == SONY2FUJI_TONE_CURVE_SET_V3_CONFIG_VERSION) {
+        sony2fuji::ffi_detail::CoreToneCurveSetV3 coreV3;
+        if (!sony2fuji::ffi_detail::toCoreToneCurveSetV3(
+                *reinterpret_cast<const sony2fuji_tone_curve_set_v3_config*>(cfg), coreV3)) {
+            return false;
+        }
+        coreCurves = coreV3.curves;
+        paramCfg = coreV3.parametric;
+        algorithm = coreV3.algorithm;
+        applyToLuminosity = coreV3.applyToLuminosity;
+        sCurve = coreV3.sCurve;
+    } else {
+        if (cfg->version != SONY2FUJI_TONE_CURVE_SET_V2_CONFIG_VERSION ||
+            cfg->struct_size != sizeof(*cfg) ||
+            (cfg->apply_to_luminosity != 0 && cfg->apply_to_luminosity != 1) ||
+            cfg->reserved != 0) {
+            return false;
+        }
+        for (size_t i = 0; i < 4; ++i) {
+            if (!sony2fuji::ffi_detail::toCoreToneCurveConfig(cfg->curves[i], coreCurves[i])) {
+                return false;
+            }
+        }
+        if (!sony2fuji::ffi_detail::toCoreParametricCurveConfig(cfg->parametric, paramCfg)) {
+            return false;
+        }
+        applyToLuminosity = cfg->apply_to_luminosity != 0;
+    }
+
     for (size_t i = 0; i < 4; ++i) {
-        if (!sony2fuji::ffi_detail::toCoreToneCurveConfig(cfg->curves[i], coreCurves[i]) ||
-            !sony2fuji::validToneCurve(coreCurves[i], sony2fuji::ToneCurveEndpoints::Free)) {
+        if (!sony2fuji::validToneCurve(coreCurves[i], sony2fuji::ToneCurveEndpoints::Free, algorithm)) {
             return false;
         }
     }
-    sony2fuji::ToneCurveParametricConfig paramCfg;
-    if (!sony2fuji::ffi_detail::toCoreParametricCurveConfig(cfg->parametric, paramCfg)) {
-        return false;
-    }
-
-    outSet.applyToLuminosity = cfg->apply_to_luminosity != 0;
-    outSet.parametric = sony2fuji::ToneCurveParametric(paramCfg);
-    outSet.active = outSet.parametric.active();
+    outSet.algorithm = algorithm;
+    outSet.applyToLuminosity = applyToLuminosity;
+    outSet.sCurve = sCurve;
+    outSet.parametric = sony2fuji::ToneCurveParametric(paramCfg, algorithm);
+    outSet.active = outSet.parametric.active() || std::abs(outSet.sCurve) > 1e-6f;
     for (size_t i = 0; i < 4; ++i) {
-        outSet.curves[i] = sony2fuji::ToneCurve(coreCurves[i], sony2fuji::ToneCurveEndpoints::Free);
+        outSet.curves[i] = sony2fuji::ToneCurve(coreCurves[i], sony2fuji::ToneCurveEndpoints::Free, algorithm);
         outSet.active = outSet.active || outSet.curves[i].active();
     }
     return true;

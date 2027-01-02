@@ -11,6 +11,7 @@
 #include "domain/color/photo_selective_color.h"
 #include "base/processing_cancellation.h"
 #include "base/simd_float.h"
+#include "domain/tone/photo_tone_curve_hue_preserving.h"
 #include "domain/tone/photo_tone_curve_math.h"
 #include "domain/tone/photo_tone_math.h"
 
@@ -196,11 +197,13 @@ PreparedPostLook::PreparedPostLook(
     unbounded(usesSceneGamutCompression(params.processingVersion)),
     useCurve(params.toneCurve != 0.0f),
     curveApplyToLuminosity(params.curveApplyToLuminosity),
+    huePreservingCurve(params.curveAlgorithm == ToneCurveAlgorithm::HuePreserving),
     targetGamut(targetGamutFromExportColorSpace(params.exportColorSpace)),
     contrast(clampFloat(params.contrast, 0.0f, 2.0f)),
     saturation(clampFloat(params.saturation, 0.0f, 2.0f)),
     highlights(clampFloat(params.highlights, -1.0f, 1.0f)),
     shadows(clampFloat(params.shadows, -1.0f, 1.0f)),
+    curveRefineSaturation(params.curveRefineSaturation),
     curve(buildToneCurve(params.toneCurve)),
     bw(params.bw),
     toneControls(toneCtrls),
@@ -213,7 +216,7 @@ PreparedPostLook::PreparedPostLook(
         params.customCurve.active() || params.toneCurve != 0.0f ||
         std::any_of(channels.begin(), channels.end(), [](const auto& c) { return c.active(); })))
         ? (contrast - 1.0f) : 0.0f),
-    paramLut(ToneCurveParametric(params.parametricCurve)),
+    paramLut(ToneCurveParametric(params.parametricCurve, params.curveAlgorithm)),
     customLut(params.customCurve),
     channelLuts{{ToneCurveLut(channels[0]), ToneCurveLut(channels[1]), ToneCurveLut(channels[2])}},
     hsl(hslOpts),
@@ -241,7 +244,7 @@ PreparedPostLook::PreparedPostLook(
     if (gradingActive) {
         gradingParams = colorGradingParameters(cgOpts);
     }
-    if (masterActive && curveApplyToLuminosity) {
+    if (!huePreservingCurve && masterActive && curveApplyToLuminosity) {
         y0Linear = GammaConverter::removeSRGBGamma(evalMaster(0.0f));
     }
 }
@@ -261,9 +264,11 @@ void PreparedPostLook::applyPreContrastChunk(RGB* block, size_t count) const noe
     if (toneActive) {
         const auto& srgbLut = simd::SrgbTransferLut::instance();
         const bool doHs = highlights != 0.0f || shadows != 0.0f;
-        const bool doLumCurve = masterActive && curveApplyToLuminosity, doRgbCurve = masterActive && !curveApplyToLuminosity;
+        const bool doHpCurves = huePreservingCurve && (masterActive || channelsActive);
+        const bool doLumCurve = !huePreservingCurve && masterActive && curveApplyToLuminosity, doRgbCurve = !huePreservingCurve && masterActive && !curveApplyToLuminosity;
+        const bool doLegacyCh = !huePreservingCurve && channelsActive;
         const bool doContrastV3 = basicV3 && !basicV5 && contrastLut.active, doContrastV5 = basicV5 && contrastV5Lut.active;
-        if (doHs || doLumCurve || doRgbCurve || channelsActive || doContrastV3 || doContrastV5) {
+        if (doHs || doLumCurve || doRgbCurve || doLegacyCh || doContrastV3 || doContrastV5 || doHpCurves) {
             for (size_t i = 0; i < count; ++i) {
                 RGB pixel = block[i];
                 if (doHs) pixel = detail::hsApplyHighlightsShadows(pixel, highlights, shadows);
@@ -274,13 +279,14 @@ void PreparedPostLook::applyPreContrastChunk(RGB* block, size_t count) const noe
                 } else if (doRgbCurve) {
                     pixel.r = evalMaster(pixel.r); pixel.g = evalMaster(pixel.g); pixel.b = evalMaster(pixel.b);
                 }
-                if (channelsActive) {
+                if (doLegacyCh) {
                     if (channelLuts[0].active) pixel.r = channelLuts[0].apply(pixel.r);
                     if (channelLuts[1].active) pixel.g = channelLuts[1].apply(pixel.g);
                     if (channelLuts[2].active) pixel.b = channelLuts[2].apply(pixel.b);
                 }
                 if (doContrastV5) pixel = contrastV5Lut.applyColor(pixel, srgbLut, targetGamut);
                 else if (doContrastV3) { pixel.r = contrastLut.apply(pixel.r); pixel.g = contrastLut.apply(pixel.g); pixel.b = contrastLut.apply(pixel.b); }
+                if (doHpCurves) pixel = applyHuePreservingToneCurvesPixel(pixel, paramLut, customLut, curveRefineSaturation, channelLuts, srgbLut, targetGamut, !unbounded);
                 block[i] = pixel;
             }
         }

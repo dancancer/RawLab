@@ -300,6 +300,8 @@ RenderStatus Pipeline::processPreviewRoi(
     local.channelCurves = state_->channelCurves;
     local.curveApplyToLuminosity = state_->curveApplyToLuminosity;
     local.parametricCurve = state_->parametricCurve;
+    local.curveAlgorithm = state_->curveAlgorithm;
+    local.curveRefineSaturation = state_->curveRefineSaturation;
     local.aiDenoiseBlend = state_->aiDenoiseBlend;
     local.outputSharpening = state_->outputSharpening;
     local.basicV3 = basicV3;

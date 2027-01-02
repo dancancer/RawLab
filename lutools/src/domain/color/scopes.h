@@ -14,6 +14,8 @@ inline constexpr uint32_t kScopesMaxDimension = 512u;
 struct ScopeToneCurveSet {
     bool active = false;
     bool applyToLuminosity = false;
+    ToneCurveAlgorithm algorithm = ToneCurveAlgorithm::PerChannel;
+    float sCurve = 0.0f;
     ToneCurveParametric parametric;
     std::array<ToneCurve, 4> curves{};
 

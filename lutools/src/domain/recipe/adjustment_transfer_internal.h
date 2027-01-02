@@ -5,6 +5,7 @@
 #include "domain/effects/photo_local_masks.h"
 #include "domain/effects/photo_spot_heal.h"
 #include "domain/recipe/adjustment_field_spec.generated.h"
+#include "domain/recipe/adjustment_transfer_curve.h"
 #include "domain/recipe/edit_recipe_params.h"
 #include "domain/store/edit_store_sqlite.h"
 
@@ -364,7 +365,7 @@ inline std::optional<double> masterRecipeTintDelta(const std::string& recipeId, 
     return std::nullopt;
 }
 
-inline Json scaleCurveShape(const Json& shapeObj, double strength) {
+inline Json scaleCurveShape(const Json& shapeObj, double strength, bool allowDecreasingY = false) {
     const std::string mode = shapeObj.value("mode", "legacy");
     if (mode != "custom" || strength == 1.0) return shapeObj;
     if (strength == 0.0) {
@@ -407,7 +408,7 @@ inline Json scaleCurveShape(const Json& shapeObj, double strength) {
         if (i == 0) rawY = y * strength;
         else if (i == last) rawY = 1.0 + (y - 1.0) * strength;
         else rawY = x + (y - x) * strength;
-        const double cy = std::min(1.0, std::max(prevY, rawY));
+        const double cy = allowDecreasingY ? clamp01(rawY) : std::min(1.0, std::max(prevY, rawY));
         out[i].second = cy;
         prevY = cy;
     }

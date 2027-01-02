@@ -2,6 +2,7 @@
 #include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/local_masks_recipe.h"
 #include "domain/recipe/master_recipe_overlay.h"
+#include "domain/recipe/tone_curve_recipe.h"
 
 #include "nlohmann/json.hpp"
 
@@ -203,38 +204,7 @@ void readBwMixer(const Json& bw, BwMixerOptions& out) {
 
 void readToneCurve(const Json& curve, ToneCurveConfig& config, ToneCurveEndpoints endpoints,
                    const std::string& path = "edits.tone.curve") {
-    fields(curve, path, {"mode", "points"});
-    const auto mode = text(required(curve, "mode", path), path + ".mode");
-    if (mode == "legacy") config.mode = ToneCurveMode::Legacy;
-    else if (mode == "custom") config.mode = ToneCurveMode::Custom;
-    else throw std::invalid_argument(path + ".mode is unsupported");
-    const auto& points = required(curve, "points", path);
-    if (!points.is_array() || points.size() > kToneCurveMaxPoints)
-        throw std::invalid_argument(path + ".points must be an array of at most 33 points");
-    config.count = static_cast<uint32_t>(points.size());
-    for (size_t i = 0; i < points.size(); ++i) {
-        const auto& point = points[i];
-        if (!point.is_array() || point.size() != 2 || !point[0].is_number() || !point[1].is_number())
-            throw std::invalid_argument(path + ".points must contain [x,y] pairs");
-        config.points[i] = {point[0].get<double>(), point[1].get<double>()};
-    }
-    if (!validToneCurve(config, endpoints))
-        throw std::invalid_argument(path + ".points are invalid for the selected mode");
-}
-
-void readParametricCurve(const Json& param, ToneCurveParametricConfig& out) {
-    const std::string path = "edits.tone.curve.parametric";
-    fields(param, path, {"highlights", "lights", "darks", "shadows", "split_shadow", "split_midtone", "split_highlight"});
-    out.highlights = number(param, "highlights", 0.0f, -100.0, 100.0, path);
-    out.lights = number(param, "lights", 0.0f, -100.0, 100.0, path);
-    out.darks = number(param, "darks", 0.0f, -100.0, 100.0, path);
-    out.shadows = number(param, "shadows", 0.0f, -100.0, 100.0, path);
-    out.splitShadow = number(param, "split_shadow", 0.25f, 0.05, 0.45, path);
-    out.splitMidtone = number(param, "split_midtone", 0.50f, 0.25, 0.75, path);
-    out.splitHighlight = number(param, "split_highlight", 0.75f, 0.55, 0.95, path);
-    if (!out.valid()) {
-        throw std::invalid_argument(path + " split points must be strictly increasing with minimum gap 0.02");
-    }
+    recipe_detail::readToneCurveConfigJson(curve, config, endpoints, ToneCurveAlgorithm::PerChannel, path);
 }
 
 void readGeometry(const Json& geometry, CanonicalEditState& parsed, bool allowPerspective) {
@@ -307,7 +277,9 @@ void readColorGrading(const Json& grading, CanonicalEditState& parsed, bool allo
     }
 }
 
-void readCommonEdits(const Json& edits, CanonicalEditState& parsed, bool allowV12, bool allowV14, ToneCurveEndpoints curveEndpoints, bool sessionMode) {
+void readCommonEdits(const Json& edits, CanonicalEditState& parsed, bool allowV12, bool allowV14,
+                     ToneCurveEndpoints curveEndpoints, bool sessionMode,
+                     bool allowV30 = false, bool sessionWithoutExplicitSchema = false) {
     if (edits.contains("color_grading")) {
         readColorGrading(edits.at("color_grading"), parsed, allowV12);
     }
@@ -325,28 +297,8 @@ void readCommonEdits(const Json& edits, CanonicalEditState& parsed, bool allowV1
         parsed.toneControls.blackPoint = number(tone, "black_point", 0, -1, 1, "edits.tone");
         parsed.toneControls.whitePoint = number(tone, "white_point", 0, -1, 1, "edits.tone");
         if (tone.contains("curve")) {
-            const auto& root = tone.at("curve");
-            if (!root.is_object()) throw std::invalid_argument("edits.tone.curve must be an object");
-            auto master = root;
-            if (root.contains("channels")) {
-                const auto& channels = root.at("channels");
-                fields(channels, "edits.tone.curve.channels", {"red", "green", "blue"});
-                const char* names[]{"red", "green", "blue"};
-                for (size_t i = 0; i < 3; ++i)
-                    if (channels.contains(names[i])) readToneCurve(channels.at(names[i]), parsed.channelCurves[i], curveEndpoints);
-                master.erase("channels");
-            }
-            if (allowV12 && root.contains("apply_to_luminosity")) {
-                parsed.curveApplyToLuminosity = boolean(root, "apply_to_luminosity", "edits.tone.curve") != 0;
-                master.erase("apply_to_luminosity");
-            }
-            if (allowV12 && root.contains("parametric")) {
-                readParametricCurve(root.at("parametric"), parsed.parametricCurve);
-                master.erase("parametric");
-            }
-            readToneCurve(master, parsed.toneCurve, curveEndpoints);
-            if (parsed.toneCurve.mode == ToneCurveMode::Custom && parsed.sCurve != 0)
-                throw std::invalid_argument("edits.tone.curve conflicts with nonzero edits.tone.s_curve");
+            recipe_detail::readToneCurveSectionJson(
+                tone.at("curve"), parsed, allowV12, allowV30, curveEndpoints, sessionWithoutExplicitSchema);
         }
     }
     if (edits.contains("color")) {
@@ -1347,9 +1299,11 @@ CanonicalEditState parseSdrState(
         }
 
         if (version >= 4 || sessionMode) {
+            const bool sessionNoSchema = sessionMode && !root.contains("schema_version");
+            const bool allowV30 = version >= kHuePreservingCurveSchemaVersion || sessionNoSchema;
             readCommonEdits(edits, parsed, allowV12, allowV14,
                 version >= 18 ? ToneCurveEndpoints::Free : allowV12 ? ToneCurveEndpoints::FreeY : ToneCurveEndpoints::Pinned,
-                sessionMode);
+                sessionMode, allowV30, sessionNoSchema);
         }
 
         readSdrExposure(edits, version, version >= kPreviewDisplaySchemaVersion || !root.contains("schema_version"),
@@ -1798,7 +1752,8 @@ bool parseCanonicalEditState(
             if (hdrVer != 0) {
                 isHdrFamily = true;
             } else if (version != 17 && version != 18 && version != 20 && version != 21 && version != 22 &&
-                       version != 23 && version != 24 && version != 25 && version != 26 && version != 27 && version != 28 && version != 29 &&
+                       version != 23 && version != 24 && version != 25 && version != 26 && version != 27 &&
+                       version != 28 && version != 29 && version != 30 &&
                        (version < 1 || version > 7)) {
                 throw std::invalid_argument("Unsupported schema_version: " + std::to_string(version));
             }

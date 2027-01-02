@@ -927,6 +927,7 @@
     <string name="transfer_notice_ignored_raw_denoise">"Reducción de ruido RAW heredada (FBDD) ignorada"</string>
     <string name="transfer_notice_ignored_relative_wb">"Balance de blancos relativo (no RAW) ignorado"</string>
     <string name="transfer_notice_processing_version">"La versión de procesamiento difiere de la fuente; se conserva la versión de procesamiento de la foto actual"</string>
+    <string name="transfer_notice_replaced_curve_algorithm">"Las dos curvas se calculan de forma diferente, por lo que se reemplazó toda la curva."</string>
     <string name="transfer_paste">"Pegar ajustes"</string>
     <string name="transfer_preflight">"Comprobar fotos"</string>
     <string name="transfer_preparing">"Comprobando fotos…"</string>

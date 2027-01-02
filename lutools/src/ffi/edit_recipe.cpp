@@ -2,6 +2,7 @@
 #include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/edit_recipe_params.h"
 #include "domain/recipe/local_masks_recipe.h"
+#include "domain/recipe/tone_curve_recipe.h"
 #include "domain/tone/photo_tone_curve.h"
 #include "nlohmann/json.hpp"
 #include <algorithm>
@@ -12,37 +13,13 @@ namespace sony2fuji {
 namespace {
 
 using Json = nlohmann::json;
-
-ToneCurveParametricConfig toCoreParametricCurve(const sony2fuji_tone_curve_parametric_config& src) {
-    ToneCurveParametricConfig out;
-    out.highlights = src.highlights;
-    out.lights = src.lights;
-    out.darks = src.darks;
-    out.shadows = src.shadows;
-    out.splitShadow = src.split_shadow;
-    out.splitMidtone = src.split_midtone;
-    out.splitHighlight = src.split_highlight;
-    return out;
-}
-
-sony2fuji_tone_curve_parametric_config toAbiParametricCurve(const ToneCurveParametricConfig& src) {
-    sony2fuji_tone_curve_parametric_config out{};
-    out.version = SONY2FUJI_TONE_CURVE_PARAMETRIC_CONFIG_VERSION;
-    out.struct_size = sizeof(out);
-    out.highlights = src.highlights;
-    out.lights = src.lights;
-    out.darks = src.darks;
-    out.shadows = src.shadows;
-    out.split_shadow = src.splitShadow;
-    out.split_midtone = src.splitMidtone;
-    out.split_highlight = src.splitHighlight;
-    out.reserved = 0;
-    return out;
-}
+using recipe_detail::toAbiParametricCurve;
+using recipe_detail::toAbiToneCurve;
+using recipe_detail::toCoreParametricCurve;
+using recipe_detail::toCoreToneCurve;
 
 bool isDefaultParametricCurve(const sony2fuji_tone_curve_parametric_config& p) {
-    return p.highlights == 0.0f && p.lights == 0.0f && p.darks == 0.0f && p.shadows == 0.0f &&
-           p.split_shadow == 0.25f && p.split_midtone == 0.50f && p.split_highlight == 0.75f;
+    return recipe_detail::isDefaultAbiParametricCurve(p);
 }
 
 bool validAbiParametricCurve(const sony2fuji_tone_curve_parametric_config& p) {
@@ -52,32 +29,14 @@ bool validAbiParametricCurve(const sony2fuji_tone_curve_parametric_config& p) {
            toCoreParametricCurve(p).valid();
 }
 
-sony2fuji_tone_curve_config toAbiToneCurve(const ToneCurveConfig& src) {
-    sony2fuji_tone_curve_config out{};
-    out.version = SONY2FUJI_TONE_CURVE_CONFIG_VERSION;
-    out.struct_size = sizeof(out);
-    out.mode = src.mode == ToneCurveMode::Custom ? SONY2FUJI_CURVE_CUSTOM : SONY2FUJI_CURVE_LEGACY;
-    out.count = src.count;
-    for (uint32_t i = 0; i < std::min(src.count, kToneCurveMaxPoints); ++i) {
-        out.points[i] = {src.points[i].x, src.points[i].y};
-    }
-    return out;
-}
-
-ToneCurveConfig toCoreToneCurve(const sony2fuji_tone_curve_config& src) {
-    ToneCurveConfig out;
-    out.mode = src.mode == SONY2FUJI_CURVE_CUSTOM ? ToneCurveMode::Custom : ToneCurveMode::Legacy;
-    out.count = src.count;
-    for (uint32_t i = 0; i < std::min(src.count, kToneCurveMaxPoints); ++i) {
-        out.points[i] = {src.points[i].x, src.points[i].y};
-    }
-    return out;
-}
-
-bool validAbiToneCurve(const sony2fuji_tone_curve_config& config, ToneCurveEndpoints endpoints) {
+bool validAbiToneCurve(
+    const sony2fuji_tone_curve_config& config,
+    ToneCurveEndpoints endpoints,
+    ToneCurveAlgorithm algorithm = ToneCurveAlgorithm::PerChannel
+) {
     if (config.version != SONY2FUJI_TONE_CURVE_CONFIG_VERSION || config.struct_size != sizeof(config)) return false;
     if (config.mode != SONY2FUJI_CURVE_LEGACY && config.mode != SONY2FUJI_CURVE_CUSTOM) return false;
-    return validToneCurve(toCoreToneCurve(config), endpoints);
+    return validToneCurve(toCoreToneCurve(config), endpoints, algorithm);
 }
 
 ToneCurveEndpoints recipeCurveEndpoints(const EditRecipe& recipe) {
@@ -86,7 +45,7 @@ ToneCurveEndpoints recipeCurveEndpoints(const EditRecipe& recipe) {
         if (schema >= 19) return ToneCurveEndpoints::Free;
         return schema >= 16 ? ToneCurveEndpoints::FreeY : ToneCurveEndpoints::Pinned;
     }
-    if (schema >= 18) return ToneCurveEndpoints::Free;
+    if (recipe.curveAlgorithm == EditToneCurveAlgorithm::HuePreserving || schema >= 18) return ToneCurveEndpoints::Free;
     return schema >= 17 ? ToneCurveEndpoints::FreeY : ToneCurveEndpoints::Pinned;
 }
 
@@ -101,7 +60,7 @@ bool hasChannelCurves(const EditRecipe& recipe) {
         [](const auto& value) { return value.mode == SONY2FUJI_CURVE_CUSTOM; });
 }
 
-Json writeToneCurves(const EditRecipe& recipe, bool allowV12) {
+Json writeToneCurves(const EditRecipe& recipe, bool allowV12, bool emitV30CurveFields = false) {
     auto curve = writeToneCurve(recipe.toneCurve);
     if (hasChannelCurves(recipe)) {
         curve["channels"] = {{"red", writeToneCurve(recipe.channelCurves[0])},
@@ -122,6 +81,12 @@ Json writeToneCurves(const EditRecipe& recipe, bool allowV12) {
                 {"split_midtone", p.split_midtone},
                 {"split_highlight", p.split_highlight}
             };
+        }
+    }
+    if (emitV30CurveFields) {
+        curve["algorithm"] = "hue_preserving";
+        if (recipe.curveRefineSaturation != 100.0f) {
+            curve["refine_saturation"] = recipe.curveRefineSaturation;
         }
     }
     return curve;
@@ -654,6 +619,7 @@ Json writeEffects(const sony2fuji_photo_effects_config& fx) {
 
 std::string serializeHDR(const EditRecipe& recipe) {
     if (!recipe.hdr) throw std::invalid_argument("HDR recipe requires HDR settings");
+    recipe_detail::validateAbiToneCurveAlgorithmFields(recipe, true);
     const auto& h = *recipe.hdr;
     const auto& g = recipe.geometry;
     const bool allowV12 = recipe.schemaVersion >= 16;
@@ -787,6 +753,8 @@ CanonicalSdrRecipe toCoreSdrRecipe(const EditRecipe& recipe) {
     for (size_t i = 0; i < 3; ++i) core.channelCurves[i] = toCoreToneCurve(recipe.channelCurves[i]);
     core.curveApplyToLuminosity = recipe.curveApplyToLuminosity;
     core.parametricCurve = toCoreParametricCurve(recipe.parametricCurve);
+    core.curveAlgorithm = recipe_detail::toCoreCurveAlgorithm(recipe.curveAlgorithm);
+    core.curveRefineSaturation = recipe.curveRefineSaturation;
     core.toneControls = {recipe.toneControls.black_point, recipe.toneControls.white_point, recipe.toneControls.vibrance};
     core.atmosphere = {recipe.atmosphere.clarity, recipe.atmosphere.dehaze, recipe.texture};
     core.calibration = {
@@ -915,10 +883,7 @@ EditRecipe fromCoreEditState(const CanonicalEditState& core) {
     parsed.highlights = core.highlights;
     parsed.shadows = core.shadows;
     parsed.sCurve = core.sCurve;
-    parsed.toneCurve = toAbiToneCurve(core.toneCurve);
-    for (size_t i = 0; i < 3; ++i) parsed.channelCurves[i] = toAbiToneCurve(core.channelCurves[i]);
-    parsed.curveApplyToLuminosity = core.curveApplyToLuminosity;
-    parsed.parametricCurve = toAbiParametricCurve(core.parametricCurve);
+    recipe_detail::assignAbiRecipeToneCurves(core, parsed);
     parsed.toneControls = {SONY2FUJI_TONE_CONTROLS_CONFIG_VERSION, sizeof(sony2fuji_tone_controls_config),
         core.toneControls.blackPoint, core.toneControls.whitePoint, core.toneControls.vibrance};
     parsed.atmosphere = {SONY2FUJI_ATMOSPHERE_CONFIG_VERSION, sizeof(sony2fuji_atmosphere_config),
@@ -1078,11 +1043,13 @@ bool parseEditRecipe(const std::string& document, EditRecipe& recipe, std::strin
 std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (hdrSchemaProcessingVersion(recipe.schemaVersion)) return serializeHDR(recipe);
     if (recipe.hdr) throw std::invalid_argument("HDR settings require an HDR recipe schema");
+    recipe_detail::validateAbiToneCurveAlgorithmFields(recipe, false);
+    const ToneCurveAlgorithm coreAlgo = recipe_detail::toCoreCurveAlgorithm(recipe.curveAlgorithm);
     const bool allowV12 = recipe.schemaVersion >= 17;
     const auto endpoints = recipeCurveEndpoints(recipe);
-    if (!validAbiToneCurve(recipe.toneCurve, endpoints) ||
+    if (!validAbiToneCurve(recipe.toneCurve, endpoints, coreAlgo) ||
         !std::all_of(recipe.channelCurves.begin(), recipe.channelCurves.end(),
-            [endpoints](const auto& c) { return validAbiToneCurve(c, endpoints); }))
+            [endpoints, coreAlgo](const auto& c) { return validAbiToneCurve(c, endpoints, coreAlgo); }))
         throw std::invalid_argument("Invalid tone curve configuration");
     if (!validAbiParametricCurve(recipe.parametricCurve))
         throw std::invalid_argument("Invalid parametric curve configuration");
@@ -1096,7 +1063,8 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     if (recipe.schemaVersion != 17 && recipe.schemaVersion != 18 &&
         recipe.schemaVersion != 20 && recipe.schemaVersion != 21 && recipe.schemaVersion != 22 &&
         recipe.schemaVersion != 23 && recipe.schemaVersion != 24 && recipe.schemaVersion != 25 &&
-        recipe.schemaVersion != 26 && recipe.schemaVersion != 27 && recipe.schemaVersion != 28 && recipe.schemaVersion != 29 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
+        recipe.schemaVersion != 26 && recipe.schemaVersion != 27 && recipe.schemaVersion != 28 &&
+        recipe.schemaVersion != 29 && recipe.schemaVersion != 30 && (recipe.schemaVersion < 1 || recipe.schemaVersion > 7))
         throw std::invalid_argument("Unsupported schema_version");
     const auto v14Check = toCoreSdrRecipe(recipe);
     if (!v14Check.calibration.valid() || !v14Check.pointColor.valid() ||
@@ -1142,11 +1110,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             throw std::invalid_argument("edits.input_profile requires a raw input");
         if (recipe.x3fMode == SONY2FUJI_X3F_NORMAL)
             throw std::invalid_argument("edits.input_profile is not supported with normal-v1 x3f_mode");
-        auto isHex64 = [](const std::string& v) {
-            return v.size() == 64 && std::all_of(v.begin(), v.end(), [](char c) {
-                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-            });
-        };
+        auto isHex64 = recipe_detail::isLowerHex64;
         if (recipe.inputProfile.source == EditInputProfileSource::DcpFile) {
             if (recipe.inputProfile.path.empty() || !isHex64(recipe.inputProfile.sha256))
                 throw std::invalid_argument("edits.input_profile dcp_file requires path and lowercase SHA-256");
@@ -1169,13 +1133,14 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
     const bool requiresV29 = recipe.exposureMode == SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY;
     if (requiresV29 && recipe.schemaVersion < kPreviewDisplaySchemaVersion)
         throw std::invalid_argument("edits.exposure.mode preview_display requires schema_version 29");
-    const uint32_t emittedSchema = requiresV29 ? kPreviewDisplaySchemaVersion : requiresV28 ? kRasterMaskSchemaVersion : csDecision.requiresV27 ? 27u : (requiresV26 ? 26u : (requiresV25 ? 25u : (requiresV24 ? 24u : (csDecision.emitSimpleRawDetailOff ? 23u : activeV16
+    const bool requiresV30 = recipe_detail::recipeRequiresV30(recipe);
+    const uint32_t emittedSchema = requiresV30 ? kHuePreservingCurveSchemaVersion : requiresV29 ? kPreviewDisplaySchemaVersion : requiresV28 ? kRasterMaskSchemaVersion : csDecision.requiresV27 ? 27u : (requiresV26 ? 26u : (requiresV25 ? 25u : (requiresV24 ? 24u : (csDecision.emitSimpleRawDetailOff ? 23u : activeV16
         ? 22u
         : (activeAnalog
             ? 21u
             : (activeV14
                 ? 20u
-                : ((recipe.schemaVersion >= 20 && recipe.schemaVersion <= 29)
+                : ((recipe.schemaVersion >= 20 && recipe.schemaVersion <= 30)
                     ? (anyFreeEndpointX(recipe) ? 18u : 17u)
                     : recipe.schemaVersion)))))));
     if (recipe.x3fMode != SONY2FUJI_X3F_LEGACY && recipe.x3fMode != SONY2FUJI_X3F_NORMAL)
@@ -1314,7 +1279,7 @@ std::string serializeEditRecipe(const EditRecipe& recipe) {
             {"s_curve", recipe.sCurve}
         };
         if (emittedSchema >= 5) {
-            edits["tone"]["curve"] = writeToneCurves(recipe, allowV12);
+            edits["tone"]["curve"] = writeToneCurves(recipe, allowV12, requiresV30);
         }
         if (controls.black_point != 0) edits["tone"]["black_point"] = controls.black_point;
         if (controls.white_point != 0) edits["tone"]["white_point"] = controls.white_point;

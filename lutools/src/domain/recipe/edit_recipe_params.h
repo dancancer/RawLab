@@ -168,6 +168,8 @@ struct CanonicalSdrRecipe {
     std::array<ToneCurveConfig, 3> channelCurves{};
     bool curveApplyToLuminosity = false;
     ToneCurveParametricConfig parametricCurve{};
+    ToneCurveAlgorithm curveAlgorithm = ToneCurveAlgorithm::PerChannel;
+    float curveRefineSaturation = 100.0f;
     ToneControlsOptions toneControls{};
     AtmosphereOptions atmosphere{};
     ColorGradingOptions colorGrading{};
@@ -243,6 +245,8 @@ struct CanonicalEditState {
     std::array<ToneCurveConfig, 3> channelCurves{};
     bool curveApplyToLuminosity = false;
     ToneCurveParametricConfig parametricCurve{};
+    ToneCurveAlgorithm curveAlgorithm = ToneCurveAlgorithm::PerChannel;
+    float curveRefineSaturation = 100.0f;
     ToneControlsOptions toneControls{};
     AtmosphereOptions atmosphere{};
     ColorGradingOptions colorGrading{};

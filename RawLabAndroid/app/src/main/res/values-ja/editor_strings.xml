@@ -927,6 +927,7 @@
     <string name="transfer_notice_ignored_raw_denoise">"旧RAWノイズリダクション（FBDD）を無視しました"</string>
     <string name="transfer_notice_ignored_relative_wb">"非RAWの相対ホワイトバランスを無視しました"</string>
     <string name="transfer_notice_processing_version">"処理バージョンがソースと異なるため、現在の写真の処理バージョンを維持しました"</string>
+    <string name="transfer_notice_replaced_curve_algorithm">"両方のカーブの計算方法が異なるため、カーブ全体を置き換えました。"</string>
     <string name="transfer_paste">"調整を貼り付け"</string>
     <string name="transfer_preflight">"対象を確認"</string>
     <string name="transfer_preparing">"対象を確認中…"</string>

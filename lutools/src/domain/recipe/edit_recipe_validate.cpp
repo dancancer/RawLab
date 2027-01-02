@@ -76,8 +76,19 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
     if (!validWaveletDenoiseOptions(validatedWavelet)) {
         return false;
     }
-    const auto freeCurveEndpoints = schemaVersion >= 18 ? ToneCurveEndpoints::Free
+    const auto freeCurveEndpoints = (curveAlgorithm == ToneCurveAlgorithm::HuePreserving || schemaVersion >= 18)
+        ? ToneCurveEndpoints::Free
         : schemaVersion >= 17 ? ToneCurveEndpoints::FreeY : ToneCurveEndpoints::Pinned;
+    if ((curveAlgorithm != ToneCurveAlgorithm::PerChannel && curveAlgorithm != ToneCurveAlgorithm::HuePreserving) ||
+        !std::isfinite(curveRefineSaturation) || curveRefineSaturation < 0.0f || curveRefineSaturation > 100.0f) {
+        return false;
+    }
+    if (curveAlgorithm == ToneCurveAlgorithm::PerChannel && curveRefineSaturation != 100.0f) {
+        return false;
+    }
+    if (curveAlgorithm == ToneCurveAlgorithm::HuePreserving && (sCurve != 0.0f || curveApplyToLuminosity)) {
+        return false;
+    }
     if (!effects.valid() || !hsl.valid() || !toneControls.valid() ||
         !atmosphere.valid() || !colorGrading.valid() || !parametricCurve.valid() ||
         !calibration.valid() || !pointColor.valid() || !selectiveColor.valid() ||
@@ -86,19 +97,21 @@ bool CanonicalEditState::validateSdr(ValidatedSdrEditState& out) const {
         outputSharpening < OutputSharpening::Off || outputSharpening > OutputSharpening::High) {
         return false;
     }
-    if (!validToneCurve(toneCurve, freeCurveEndpoints) ||
+    if (!validToneCurve(toneCurve, freeCurveEndpoints, curveAlgorithm) ||
         !std::all_of(channelCurves.begin(), channelCurves.end(),
-            [freeCurveEndpoints](const auto& c) { return validToneCurve(c, freeCurveEndpoints); })) {
+            [freeCurveEndpoints, alg = curveAlgorithm](const auto& c) {
+                return validToneCurve(c, freeCurveEndpoints, alg);
+            })) {
         return false;
     }
-    ToneCurve validatedMasterCurve(toneCurve, freeCurveEndpoints);
+    ToneCurve validatedMasterCurve(toneCurve, freeCurveEndpoints, curveAlgorithm);
     if (validatedMasterCurve.custom() && sCurve != 0.0f) {
         return false;
     }
     std::array<ToneCurve, 3> validatedChannelCurves = {
-        ToneCurve(channelCurves[0], freeCurveEndpoints),
-        ToneCurve(channelCurves[1], freeCurveEndpoints),
-        ToneCurve(channelCurves[2], freeCurveEndpoints)
+        ToneCurve(channelCurves[0], freeCurveEndpoints, curveAlgorithm),
+        ToneCurve(channelCurves[1], freeCurveEndpoints, curveAlgorithm),
+        ToneCurve(channelCurves[2], freeCurveEndpoints, curveAlgorithm)
     };
     GeometryOptions validatedGeometry = geometry;
     if (!validatedGeometry.valid() || !validProfileId(lensProfileId)) {
@@ -173,6 +186,9 @@ bool CanonicalEditState::validateHdr(std::string* error) const {
     if (!toneControls.valid() || !hsl.valid() || !colorGrading.valid() ||
         !parametricCurve.valid() || !effects.valid() || !geometry.valid()) {
         return fail("Invalid HDR tone, color, effects or geometry settings");
+    }
+    if (isHdr && (curveAlgorithm != ToneCurveAlgorithm::PerChannel || curveRefineSaturation != 100.0f)) {
+        return fail("HDR CanonicalEditState does not support hue_preserving tone curves");
     }
     const auto endpoints = hdrStateCurveEndpoints(hdr.processingVersion);
     if (!validToneCurve(toneCurve, endpoints)) {

@@ -371,6 +371,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/base/simd_float.h` | `lutools/src/base/simd_float.h` | Layer 1 (`base`) | SIMD strip partition & row-convolution facade |
 | `lutools/src/base/simd_ops.h` | `lutools/src/base/simd_ops.h` | Layer 1 (`base`) | Sink 4: Highway SDR SIMD primitive interface (implemented by backends/cpu_hwy/simd_hwy.cpp) |
 | `lutools/src/base/simulated_vram.h` | `lutools/src/base/simulated_vram.h` | Layer 1 (`base`) | Sink 1: SONY2FUJI_SIMULATED_VRAM_BYTES env/test override |
+| `lutools/src/base/tone_curve_switch.h` | `lutools/src/base/tone_curve_switch.h` | Layer 1 (`base`) | Single-source default new tone curve algorithm switch & test scope |
 | `lutools/src/cli/agent_commands.cpp` | `lutools/src/cli/agent_commands.cpp` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/agent_commands.h` | `lutools/src/cli/agent_commands.h` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/agent_commands_ai.cpp` | `lutools/src/cli/agent_commands_ai.cpp` | Layer 8 (`cli`) | `--ai-denoise` preparation, progress, error mapping, and capture sharpening report helpers |
@@ -427,6 +428,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/codecs/raster/tiff_metadata.h` | `lutools/src/codecs/raster/tiff_metadata.h` | Layer 3 (`codecs`) | TIFF/EXIF metadata parser |
 | `lutools/src/codecs/raster/tiff_raster_decoder.h` | `lutools/src/codecs/raster/tiff_raster_decoder.h` | Layer 3 (`codecs`) | TIFF raster decoder helper |
 | `lutools/src/codecs/raster/xmp_import.cpp` | `lutools/src/codecs/raster/xmp_import.cpp` | Layer 3 (`codecs`) | XMP sidecar parser |
+| `lutools/src/codecs/raster/xmp_import_curve.h` | `lutools/src/codecs/raster/xmp_import_curve.h` | Layer 3 (`codecs`) | XMP tone curve & CurveRefineSaturation parser helpers |
 | `lutools/src/codecs/raster/xmp_import.h` | `lutools/src/codecs/raster/xmp_import.h` | Layer 3 (`codecs`) | XMP sidecar parser |
 | `lutools/src/codecs/raw/capture_sharpening.cpp` | `lutools/src/codecs/raw/capture_sharpening.cpp` | Layer 3 (`codecs`) | v4 capture sharpening DSP operator |
 | `lutools/src/codecs/raw/capture_sharpening.h` | `lutools/src/codecs/raw/capture_sharpening.h` | Layer 3 (`codecs`) | v4 capture sharpening DSP operator |
@@ -502,6 +504,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/color/photo_selective_color.h` | `lutools/src/domain/color/photo_selective_color.h` | Layer 4 (`domain`) | Selective color domain operator |
 | `lutools/src/domain/color/scopes.cpp` | `lutools/src/domain/color/scopes.cpp` | Layer 4 (`domain`) | RGB/Luma waveform & vectorscope computation |
 | `lutools/src/domain/color/scopes.h` | `lutools/src/domain/color/scopes.h` | Layer 4 (`domain`) | RGB/Luma waveform & vectorscope computation |
+| `lutools/src/domain/color/scopes_tone_curve.h` | `lutools/src/domain/color/scopes_tone_curve.h` | Layer 4 (`domain`) | Scope tone curve evaluation & non-monotone inversion helpers |
 | `lutools/src/domain/effects/chroma_denoise.h` | `lutools/src/domain/effects/chroma_denoise.h` | Layer 4 (`domain`) | Chroma denoise options & diagnostics contract |
 | `lutools/src/domain/effects/denoise_tiling.h` | `lutools/src/domain/effects/denoise_tiling.h` | Layer 4 (`domain`) | Denoise tile geometry helper |
 | `lutools/src/domain/effects/eaw_denoise_impl.h` | `lutools/src/domain/effects/eaw_denoise_impl.h` | Layer 4 (`domain`) | Edge-avoiding wavelet CPU implementation |
@@ -572,6 +575,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/recipe/adjustment_transfer.cpp` | `lutools/src/domain/recipe/adjustment_transfer.cpp` | Layer 4 (`domain`) | Canonical edit transfer & snapshot diff |
 | `lutools/src/domain/recipe/adjustment_transfer.h` | `lutools/src/domain/recipe/adjustment_transfer.h` | Layer 4 (`domain`) | Canonical edit transfer & snapshot diff |
 | `lutools/src/domain/recipe/adjustment_transfer_apply.cpp` | `lutools/src/domain/recipe/adjustment_transfer_apply.cpp` | Layer 4 (`domain`) | M2b split: prepareTransferJson & recipe application |
+| `lutools/src/domain/recipe/adjustment_transfer_curve.h` | `lutools/src/domain/recipe/adjustment_transfer_curve.h` | Layer 4 (`domain`) | Tone curve algorithm matching, normalization & whole-block replacement helpers for transfer |
 | `lutools/src/domain/recipe/adjustment_transfer_internal.h` | `lutools/src/domain/recipe/adjustment_transfer_internal.h` | Layer 4 (`domain`) | M2b split: adjustment transfer internal helpers |
 | `lutools/src/domain/recipe/adjustment_transfer_payload.cpp` | `lutools/src/domain/recipe/adjustment_transfer_payload.cpp` | Layer 4 (`domain`) | M2b split: recipeToTransferPayload serialization |
 | `lutools/src/domain/recipe/agent_policy.generated.h` | `lutools/src/domain/recipe/agent_policy.generated.h` | Layer 4 (`domain`) | Generated agent policy constraints (scripts/specs/generate_agent_policy.py) |
@@ -602,6 +606,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/recipe/processing_migration.h` | `lutools/src/domain/recipe/processing_migration.h` | Layer 4 (`domain`) | Processing version migration rules |
 | `lutools/src/domain/recipe/render_params.cpp` | `lutools/src/domain/recipe/render_params.cpp` | Layer 4 (`domain`) | RenderParams domain defaults & helpers |
 | `lutools/src/domain/recipe/render_params.h` | `lutools/src/domain/recipe/render_params.h` | Layer 4 (`domain`) | RenderParams domain struct |
+| `lutools/src/domain/recipe/tone_curve_recipe.h` | `lutools/src/domain/recipe/tone_curve_recipe.h` | Layer 4 (`domain`) | Tone curve algorithm/saturation recipe JSON, validation, and RFB1 TLV helpers |
 | `lutools/src/domain/store/ai_model_package.cpp` | `lutools/src/domain/store/ai_model_package.cpp` | Layer 4 (`domain`) | DualDn model package metadata store |
 | `lutools/src/domain/store/ai_model_package.h` | `lutools/src/domain/store/ai_model_package.h` | Layer 4 (`domain`) | DualDn model package metadata store |
 | `lutools/src/domain/store/batch_journal.cpp` | `lutools/src/domain/store/batch_journal.cpp` | Layer 4 (`domain`) | Resumable batch export journal |
@@ -634,8 +639,10 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/store/gui_store_macos.cpp` | `lutools/src/domain/store/gui_store_macos.cpp` | Layer 4 (`domain`) | GUI store macOS path/identity integration |
 | `lutools/src/domain/store/gui_store_capture_sharpening.cpp` | `lutools/src/domain/store/gui_store_capture_sharpening.cpp` | Layer 4 (`domain`) | GUI store capture sharpening validation & canonicalization |
 | `lutools/src/domain/store/gui_store_capture_sharpening.h` | `lutools/src/domain/store/gui_store_capture_sharpening.h` | Layer 4 (`domain`) | GUI store capture sharpening validation & canonicalization |
+| `lutools/src/domain/store/gui_store_tone_curve.h` | `lutools/src/domain/store/gui_store_tone_curve.h` | Layer 4 (`domain`) | GUI store tone curve algorithm validation and new-curve resolution |
 | `lutools/src/domain/store/gui_store_validation.cpp` | `lutools/src/domain/store/gui_store_validation.cpp` | Layer 4 (`domain`) | GUI store schema validation |
 | `lutools/src/domain/store/gui_store_windows.cpp` | `lutools/src/domain/store/gui_store_windows.cpp` | Layer 4 (`domain`) | GUI store Windows path integration |
+| `lutools/src/domain/tone/parametric_tables.h` | `lutools/src/domain/tone/parametric_tables.h` | Layer 4 (`domain`) | 16 smoothed 65-point single-band reference tables for hue-preserving parametric tone curves |
 | `lutools/src/domain/tone/photo_auto_adjust.cpp` | `lutools/src/domain/tone/photo_auto_adjust.cpp` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, contrast, tone endpoints, vibrance) |
 | `lutools/src/domain/tone/photo_auto_adjust.h` | `lutools/src/domain/tone/photo_auto_adjust.h` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, contrast, tone endpoints, vibrance) |
 | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |
@@ -646,6 +653,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/tone/photo_tone_controls.h` | `lutools/src/domain/tone/photo_tone_controls.h` | Layer 4 (`domain`) | Exposure/contrast/highlights/shadows/whites/blacks |
 | `lutools/src/domain/tone/photo_tone_curve.cpp` | `lutools/src/domain/tone/photo_tone_curve.cpp` | Layer 4 (`domain`) | Parametric & spline tone curve evaluator |
 | `lutools/src/domain/tone/photo_tone_curve.h` | `lutools/src/domain/tone/photo_tone_curve.h` | Layer 4 (`domain`) | Parametric & spline tone curve evaluator |
+| `lutools/src/domain/tone/photo_tone_curve_hue_preserving.h` | `lutools/src/domain/tone/photo_tone_curve_hue_preserving.h` | Layer 4 (`domain`) | ProPhoto working-space hue-preserving & saturation-refined tone curve operator |
 | `lutools/src/domain/tone/photo_tone_curve_math.h` | `lutools/src/domain/tone/photo_tone_curve_math.h` | Layer 4 (`domain`) | Sink 4: dual-target tone curve math (shared with photo_tone_curve_shader.h) |
 | `lutools/src/domain/tone/photo_tone_math.h` | `lutools/src/domain/tone/photo_tone_math.h` | Layer 4 (`domain`) | Sink 4: dual-target tone curve math (shared with photo_tone_shader.h) |
 | `lutools/src/ffi/auto_adjust_session.cpp` | `lutools/src/ffi/auto_adjust_session.cpp` | Layer 7 (`ffi`) | Session entry for `sony2fuji/auto_adjust.h` (C++ only, no C ABI symbol) |

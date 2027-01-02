@@ -4,6 +4,7 @@
 
 #include "domain/recipe/master_recipe_overlay.h"
 #include "domain/store/edit_store_sqlite.h"
+#include "domain/tone/photo_tone_curve.h"
 #include "nlohmann/json.hpp"
 #include "platform/file_lock.h"
 #include "sony2fuji/raw_processor.h"
@@ -117,13 +118,22 @@ struct ParsedAdjustments {
     bool hasWhiteBalanceMode = false;
     bool hasTemp = false;
     bool hasTint = false;
+    bool needsInLockToneCurveResolution = false;
+};
+
+struct ExistingStoreCurveContext {
+    bool deferOmittedAlgorithm = false;
+    bool existingCurveWasDefault = true;
+    ToneCurveAlgorithm existingAlgorithm = ToneCurveAlgorithm::PerChannel;
+    std::vector<std::string>* outNotes = nullptr;
 };
 
 ParsedAdjustments parseAndValidateAdjustments(
     const Json& adjustments,
     bool isRaster,
     const std::string& filmId,
-    const std::optional<std::string>& masterRecipeId);
+    const std::optional<std::string>& masterRecipeId,
+    const ExistingStoreCurveContext& curveCtx = {});
 
 store::EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
     const store::EditStoreSqlite::EditSyncBridgeContext& ctx,

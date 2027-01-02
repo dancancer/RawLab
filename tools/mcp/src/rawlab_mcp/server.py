@@ -10,6 +10,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from .adapter import AdapterError, CliAdapter, Envelope, failure, load_agent_spec_v25, load_takeover_agent_spec_v25
 from .config import ServerConfig
 from .gui_sync import NEW_PHOTO_PROCESSING_VERSION
+from .tone_curve_spec import (
+    MAX_RECIPE_SCHEMA_VERSION,
+    TONE_CURVE_ALGORITHMS,
+    TONE_CURVE_BY_ALGORITHM,
+    TONE_CURVE_PRESET_DOC_SUFFIX,
+    TONE_CURVE_SYNC_DOC_SUFFIX,
+    TONE_CURVE_V30_OPTIONAL_KEYS,
+)
 
 
 _AGENT_SPEC_V25 = load_agent_spec_v25()
@@ -133,11 +141,15 @@ class SavePresetArguments(Arguments):
             "effects.halation.{amount,threshold,radius,hue}, effects.bloom.{amount,threshold,radius}, "
             "detail.sharpening.{luminance_v2,radius,detail,masking}, and "
             "geometry.lens.{defringe_purple_amount,defringe_purple_hue,defringe_green_amount,defringe_green_hue}."
+            + TONE_CURVE_PRESET_DOC_SUFFIX
         ),
         json_schema_extra={
             "x_v014_transfer_fields": list(_V014_TRANSFER_FIELDS),
             "x_v25_capabilities": _V25_CAPABILITIES,
             "x_v25_transfer_fields": list(_V25_TRANSFERABLE_FIELDS),
+            "x_v30_tone_curve_optional_keys": list(TONE_CURVE_V30_OPTIONAL_KEYS),
+            "x_v30_tone_curve_algorithms": list(TONE_CURVE_ALGORITHMS),
+            "x_v30_tone_curve_by_algorithm": TONE_CURVE_BY_ALGORITHM,
         },
     )
     is_raw: bool | None = Field(default=None, description="Whether source adjustments came from a RAW image (defaults to false for HDR presets, true for SDR)")
@@ -170,11 +182,15 @@ class SyncPhotoEditArguments(Arguments):
             "processing_version is 1..5 (macOS and Windows desktop stores); when omitted, an existing edit keeps its version and "
             "a photo without one starts like a new photo in the editors (version 5, plus light color noise reduction on RAW except X3F); raw_detail ('on'|'off', default 'on') "
             "applies to RAW photos at processing_version >= 4 only and is reset to 'on' when the version moves below 4."
+            + TONE_CURVE_SYNC_DOC_SUFFIX
         ),
         json_schema_extra={
             "x_v014_adjustment_keys": list(_V014_ADJUSTMENT_KEYS),
             "x_v016_adjustment_keys": list(_V016_ADJUSTMENT_KEYS),
             "x_v25_capabilities": _V25_CAPABILITIES,
+            "x_v30_tone_curve_optional_keys": list(TONE_CURVE_V30_OPTIONAL_KEYS),
+            "x_v30_tone_curve_algorithms": list(TONE_CURVE_ALGORITHMS),
+            "x_v30_tone_curve_by_algorithm": TONE_CURVE_BY_ALGORITHM,
         },
     )
     film_id: str = Field(default="", description="Optional film LUT identifier (empty, builtin:<name>, or managed UUID)")
@@ -232,7 +248,7 @@ class CreateEditSnapshotArguments(Arguments):
     rendition: Literal["sdr", "hdr"] = Field(description="Snapshot rendition: 'sdr' or 'hdr'")
     name: str = Field(min_length=1, description="User-visible snapshot name (trimmed and normalized to NFC)")
     payload: dict[str, Any] = Field(min_length=1, description="Canonical V2, Apple PhotoEditState, or Windows SavedEdit payload object")
-    schema_version: int = Field(default=23, ge=1, le=29, description="Edit/Transfer schema version (1..29)")
+    schema_version: int = Field(default=23, ge=1, le=MAX_RECIPE_SCHEMA_VERSION, description=f"Edit/Transfer schema version (1..{MAX_RECIPE_SCHEMA_VERSION})")
     snapshot_id: str | None = Field(default=None, description="Optional lowercase UUIDv4 snapshot_id")
     platform: _SNAPSHOT_PLATFORMS | None = Field(default=None, description="Optional target store platform override")
 
@@ -273,7 +289,7 @@ class ImportXmpPresetArguments(Arguments):
 
 READ_ONLY_TOOL_SPECS = {
     "capabilities": (Arguments, "capabilities", "Read negotiated capabilities of the configured RawLab CLI."),
-    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v29, including capture_sharpening, camera input_profile, 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
+    "validate_recipe": (RecipeArguments, "validate_recipe", "Validate a recipe (up to SDR v30, including hue_preserving tone curve algorithm/refine_saturation, capture_sharpening, camera input_profile, 16-bit TIFF output, wide-gamut export color_space, raw_detail, local_masks/spot_heal, and Analog fields) and return its normalized CLI representation."),
     "image_info": (InfoArguments, "info", "Read image metadata (including RAW focus_point coordinates and availability status) without rendering or modifying the image."),
     "render_preview": (PreviewArguments, "preview", "Render a recipe preview into a new file without overwriting an existing output."),
     "export_photo": (RecipeArguments, "export", "Export a recipe into its output path without overwriting an existing output."),

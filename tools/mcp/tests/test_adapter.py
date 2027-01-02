@@ -1754,6 +1754,78 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         deleted = await enabled.delete_edit_snapshot(snapshot_id=sid)
         self.assertTrue(deleted.ok and deleted.result["deleted"])
 
+    async def test_v30_tone_curve_recipe_and_gui_sync_forwarding(self):
+        from rawlab_mcp.gui_sync import transfer_field_specs
+        from rawlab_mcp.server import CreateEditSnapshotArguments, SavePresetArguments, SyncPhotoEditArguments
+
+        specs = transfer_field_specs()
+        self.assertIn("algorithm", specs["light.curve"]["optional_keys"])
+        self.assertIn("refine_saturation", specs["light.curve"]["optional_keys"])
+        self.assertIn("algorithm", specs["light.curve.parametric"]["optional_keys"])
+        self.assertEqual(
+            specs["light.curve"]["sub_fields"]["algorithm"]["allowed_values"],
+            ["per_channel", "hue_preserving"],
+        )
+
+        preset_schema = SavePresetArguments.model_json_schema()
+        self.assertEqual(
+            preset_schema["properties"]["values"]["x_v30_tone_curve_optional_keys"],
+            ["algorithm", "refine_saturation"],
+        )
+        by_algo = preset_schema["properties"]["values"]["x_v30_tone_curve_by_algorithm"]
+        self.assertEqual(by_algo["per_channel"]["interpolation"], "pchip")
+        self.assertTrue(by_algo["per_channel"]["monotone"])
+        self.assertEqual(by_algo["hue_preserving"]["interpolation"], "natural_cubic_spline")
+        self.assertTrue(by_algo["hue_preserving"]["allows_decreasing"])
+        self.assertFalse(by_algo["hue_preserving"]["apply_to_luminosity"])
+        self.assertTrue(by_algo["hue_preserving"]["refine_saturation"])
+
+        sync_schema = SyncPhotoEditArguments.model_json_schema()
+        self.assertEqual(
+            sync_schema["properties"]["adjustments"]["x_v30_tone_curve_algorithms"],
+            ["per_channel", "hue_preserving"],
+        )
+        self.assertEqual(
+            sync_schema["properties"]["adjustments"]["x_v30_tone_curve_by_algorithm"]["hue_preserving"]["interpolation"],
+            "natural_cubic_spline",
+        )
+        sync_desc = sync_schema["properties"]["adjustments"]["description"]
+        self.assertIn("natural cubic spline", sync_desc)
+        self.assertIn("s_curve", sync_desc)
+        snap_args = CreateEditSnapshotArguments.model_validate({
+            "photo_key": str(self.input_path),
+            "rendition": "sdr",
+            "name": "V30 Snap",
+            "payload": {"settings": {"settingsVersion": 2}},
+            "schema_version": 30,
+        })
+        self.assertEqual(snap_args.schema_version, 30)
+
+        v30_recipe = self.recipe_dir / "edit-v30.json"
+        v30_doc = {
+            "schema_version": 30,
+            "processing": {"family": "rawlab", "version": 5, "quality": "standard"},
+            "input": {"path": self.input_path.name, "type": "raw"},
+            "edits": {
+                "exposure": {"mode": "preview_display"},
+                "tone": {
+                    "curve": {
+                        "mode": "custom",
+                        "algorithm": "hue_preserving",
+                        "refine_saturation": 65,
+                        "points": [[0.0, 0.0], [0.35, 0.72], [0.65, 0.31], [1.0, 1.0]],
+                    }
+                },
+            },
+            "output": {"path": "../../write/v30.png", "format": "png"},
+        }
+        v30_recipe.write_text(json.dumps(v30_doc), encoding="utf-8")
+        adapter = self.adapter(FAKE_VERSIONS="1,2,3,4,5,29,30")
+        await adapter.start()
+        validated = await adapter.validate_recipe(str(v30_recipe))
+        self.assertTrue(validated.ok, str(validated.error))
+        self.assertEqual(validated.result["schema_version"], 30)
+
 
 if __name__ == "__main__":
     unittest.main()

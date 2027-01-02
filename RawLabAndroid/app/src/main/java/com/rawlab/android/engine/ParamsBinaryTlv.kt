@@ -94,6 +94,8 @@ internal object TlvTag {
     const val TONE_BLACK_POINT = 0x020D
     const val TONE_WHITE_POINT = 0x020E
     const val COLOR_VIBRANCE = 0x020F
+    const val CURVE_ALGORITHM = 0x0210
+    const val CURVE_REFINE_SATURATION = 0x0211
     const val WB_MODE = 0x0300
     const val WB_TEMP_KELVIN = 0x0301
     const val WB_TINT = 0x0302

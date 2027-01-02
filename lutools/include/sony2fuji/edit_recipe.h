@@ -104,6 +104,11 @@ enum class EditGrainFormatPreset : uint32_t {
     Film120 = 2
 };
 
+enum class EditToneCurveAlgorithm : uint32_t {
+    PerChannel = 0,
+    HuePreserving = 1
+};
+
 // v22 (reserves v21 for rawlab-analog): normalized uncropped oriented source coords ([0, 1]^2 canvas).
 enum class EditMaskBooleanOp : uint32_t {
     Add = 0,
@@ -361,6 +366,8 @@ struct EditRecipe {
         sizeof(sony2fuji_tone_curve_parametric_config),
         0, 0, 0, 0, 0.25f, 0.50f, 0.75f, 0
     };
+    EditToneCurveAlgorithm curveAlgorithm = EditToneCurveAlgorithm::PerChannel;
+    float curveRefineSaturation = 100.0f;
     sony2fuji_tone_controls_config toneControls{SONY2FUJI_TONE_CONTROLS_CONFIG_VERSION,
         sizeof(sony2fuji_tone_controls_config), 0, 0, 0};
     sony2fuji_atmosphere_config atmosphere{SONY2FUJI_ATMOSPHERE_CONFIG_VERSION,

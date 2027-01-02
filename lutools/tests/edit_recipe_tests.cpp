@@ -607,8 +607,8 @@ void v20SdrContractsAndStubs() {
 
 void v22LocalMasksAndSpotHealContracts() {
     {
-        const std::string doc30 = R"({
-            "schema_version": 30,
+        const std::string doc31 = R"({
+            "schema_version": 31,
             "processing": {"family": "rawlab", "version": 3, "quality": "standard"},
             "input": {"path": "photo.ARW", "type": "raw"},
             "edits": {"exposure": {"mode": "preview", "ev": 0}},
@@ -617,10 +617,10 @@ void v22LocalMasksAndSpotHealContracts() {
         sony2fuji::EditRecipe r;
         r.exposureEv = 1.25f;
         std::string err;
-        check(!sony2fuji::parseEditRecipe(doc30, r, err) &&
-              err.find("Unsupported schema_version: 30") != std::string::npos &&
+        check(!sony2fuji::parseEditRecipe(doc31, r, err) &&
+              err.find("Unsupported schema_version: 31") != std::string::npos &&
               r.exposureEv == 1.25f,
-              "unsupported schema_version 30 is rejected without mutating destination");
+              "unsupported schema_version 31 is rejected without mutating destination");
 
         const std::string doc21WithMasks = R"({
             "schema_version": 21,

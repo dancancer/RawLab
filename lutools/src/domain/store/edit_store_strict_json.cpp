@@ -1,4 +1,5 @@
 #include "domain/store/edit_store_internal.h"
+#include "domain/store/gui_store_tone_curve.h"
 #include "domain/recipe/master_recipe_overlay.h"
 
 #include "domain/recipe/adjustment_field_spec.generated.h"
@@ -1076,42 +1077,8 @@ void validateTransferValues(
             validateOpticalDiffusionObject(val, "looks.optical_diffusion");
         } else if (key == "looks.film_emulsion") {
             validateFilmEmulsionObject(val, "looks.film_emulsion");
-        } else if (key == "light.curve") {
-            if (!val.is_object() || !val.contains("mode") || !val.contains("points")) {
-                throw StoreError(2, "invalid_argument", "light.curve must include mode and points");
-            }
-            for (const auto& kv : val.items()) {
-                if (kv.key() != "mode" && kv.key() != "points" && kv.key() != "channels") {
-                    throw StoreError(2, "invalid_argument", "light.curve contains unexpected key: " + kv.key());
-                }
-            }
-            const Json masterCurve = validateToneCurveShape(
-                Json{{"mode", val.at("mode")}, {"points", val.at("points")}},
-                "light.curve");
-            if (isHdr && hdrProcessingVersion.has_value()) {
-                requireHdrCurveEndpoints(masterCurve, "light.curve", *hdrProcessingVersion);
-            }
-            if (val.contains("channels")) {
-                if (isHdr && hdrProcessingVersion.has_value() && *hdrProcessingVersion < 8) {
-                    throw StoreError(2, "invalid_argument",
-                        "light.curve.channels is not supported in hdr_processing_version=" + std::to_string(*hdrProcessingVersion));
-                }
-                const Json& ch = val.at("channels");
-                if (!ch.is_object()) {
-                    throw StoreError(2, "invalid_argument", "light.curve.channels must be an object");
-                }
-                for (const auto& cItem : ch.items()) {
-                    if (cItem.key() != "red" && cItem.key() != "green" && cItem.key() != "blue") {
-                        throw StoreError(2, "invalid_argument", "light.curve.channels keys must be a subset of red, green, blue");
-                    }
-                    const Json chCurve = validateToneCurveShape(cItem.value(), "light.curve.channels." + cItem.key());
-                    if (isHdr && hdrProcessingVersion.has_value()) {
-                        requireHdrCurveEndpoints(chCurve, "light.curve.channels." + cItem.key(), *hdrProcessingVersion);
-                    }
-                }
-            }
-        } else if (key == "light.curve.parametric") {
-            (void)validateParametricCurve(val, "light.curve.parametric");
+        } else if (key == "light.curve" || key == "light.curve.parametric") {
+            // 曲线结构、算法与跨字段约束在循环后统一校验
         } else if (key == "color.point_color") {
             if (!val.is_object() || val.size() != 1 || !val.contains("swatches") || !val.at("swatches").is_array()) {
                 throw StoreError(2, "invalid_argument", "color.point_color must contain only swatches array");
@@ -1284,6 +1251,8 @@ void validateTransferValues(
             validateScalarAgainstProto(key, val, spec);
         }
     }
+
+    gui_store::validateTransferToneCurveFields(values, isHdr, hdrProcessingVersion);
 
     if (recipeContext != nullptr && !recipeContext->is_null()) {
         if (values.contains("looks.strength") &&

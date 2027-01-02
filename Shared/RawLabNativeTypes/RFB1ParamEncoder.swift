@@ -87,6 +87,8 @@ internal enum RFB1Tag: UInt16 {
     case toneBlackPoint = 0x020D
     case toneWhitePoint = 0x020E
     case colorVibrance = 0x020F
+    case curveAlgorithm = 0x0210
+    case curveRefineSaturation = 0x0211
     case wbMode = 0x0300
     case wbTempKelvin = 0x0301
     case wbTint = 0x0302

@@ -655,7 +655,7 @@ class EditRecipeSchema(unittest.TestCase):
             jsonschema.Draft202012Validator(json.loads(SCHEMA_PATH.read_text())).validate(normalized)
 
         # 普通照片配方省略 edits.exposure 或仅省略 mode 时，校验与归一化结果与显式 sensor/0 EV 一致。
-        for ver in (4, 5, 17, 24, 29):
+        for ver in (4, 5, 17, 24, 29, 30):
             with self.subTest(raster_omitted_exposure_version=ver):
                 omitted = {
                     "schema_version": ver,
@@ -1387,6 +1387,92 @@ class EditRecipeSchema(unittest.TestCase):
         kept = self.normalize(saved)
         self.assertEqual(kept["edits"]["exposure"]["mode"], "preview")
         self.assertLess(kept["schema_version"], 29)
+
+    def test_v30_hue_preserving_tone_curve_schema_and_round_trip(self):
+        doc = copy.deepcopy(self.base())
+        doc["schema_version"] = 30
+        doc["processing"] = {"family": "rawlab", "version": 5, "quality": "standard"}
+        doc["edits"]["exposure"] = {"mode": "preview_display", "ev": 0.0}
+        doc["edits"]["tone"] = {
+            "s_curve": 0,
+            "curve": {
+                "mode": "custom",
+                "algorithm": "hue_preserving",
+                "refine_saturation": 40,
+                "points": [[0.0, 0.0], [0.35, 0.74], [0.65, 0.28], [1.0, 1.0]],
+                "channels": {
+                    "red": {"mode": "custom", "points": [[0.0, 0.0], [0.4, 0.7], [0.75, 0.3], [1.0, 1.0]]},
+                },
+                "parametric": {
+                    "highlights": -20, "lights": 25, "darks": -15, "shadows": 10,
+                    "split_shadow": 0.25, "split_midtone": 0.5, "split_highlight": 0.75,
+                },
+            },
+        }
+        normalized = self.normalize(doc)
+        self.assertEqual(normalized["schema_version"], 30)
+        self.assertEqual(normalized["edits"]["tone"]["curve"]["algorithm"], "hue_preserving")
+        self.assertEqual(normalized["edits"]["tone"]["curve"]["refine_saturation"], 40)
+        self.assertEqual(self.normalize(normalized), normalized)
+
+        validator = None
+        if jsonschema is not None:
+            schema = json.loads((ROOT / "docs/edit-json-v30.schema.json").read_text(encoding="utf-8"))
+            jsonschema.Draft202012Validator.check_schema(schema)
+            validator = jsonschema.Draft202012Validator(schema)
+            validator.validate(doc)
+            validator.validate(normalized)
+
+        # refine_saturation == 100 省略写出；整块回到默认或 per_channel 时不升到 30 且不写出两个新字段
+        default_rs = copy.deepcopy(doc)
+        default_rs["edits"]["tone"]["curve"]["refine_saturation"] = 100
+        norm_rs100 = self.normalize(default_rs)
+        self.assertEqual(norm_rs100["schema_version"], 30)
+        self.assertNotIn("refine_saturation", norm_rs100["edits"]["tone"]["curve"])
+        if validator is not None:
+            validator.validate(norm_rs100)
+
+        reset_curve = copy.deepcopy(doc)
+        reset_curve["edits"]["tone"]["curve"] = {
+            "mode": "legacy",
+            "points": [],
+            "algorithm": "hue_preserving",
+            "refine_saturation": 100,
+        }
+        norm_reset = self.normalize(reset_curve)
+        self.assertLess(norm_reset["schema_version"], 30)
+        self.assertEqual(norm_reset["edits"]["tone"]["curve"], {"mode": "legacy", "points": []})
+
+        older = copy.deepcopy(doc)
+        older["schema_version"] = 29
+        self.reject(older, "schema_version 30")
+
+        bad_pc_rs = copy.deepcopy(doc)
+        bad_pc_rs["edits"]["tone"]["curve"]["algorithm"] = "per_channel"
+        bad_pc_rs["edits"]["tone"]["curve"]["points"] = [[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]]
+        bad_pc_rs["edits"]["tone"]["curve"]["channels"]["red"]["points"] = [[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]]
+        self.reject(bad_pc_rs, "refine_saturation")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(bad_pc_rs))
+
+        bad_lum = copy.deepcopy(doc)
+        bad_lum["edits"]["tone"]["curve"]["apply_to_luminosity"] = True
+        self.reject(bad_lum, "apply_to_luminosity")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(bad_lum))
+
+        bad_scurve = copy.deepcopy(doc)
+        bad_scurve["edits"]["tone"]["curve"] = {
+            "mode": "legacy",
+            "points": [],
+            "algorithm": "hue_preserving",
+            "parametric": {"highlights": 0, "lights": 25, "darks": 0, "shadows": 0,
+                           "split_shadow": 0.25, "split_midtone": 0.5, "split_highlight": 0.75},
+        }
+        bad_scurve["edits"]["tone"]["s_curve"] = 0.25
+        self.reject(bad_scurve, "s_curve")
+        if validator is not None:
+            self.assertFalse(validator.is_valid(bad_scurve))
 
     def test_v27_capture_sharpening_schema_and_round_trip(self):
         doc = copy.deepcopy(self.base())

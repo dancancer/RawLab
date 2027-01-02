@@ -1,4 +1,5 @@
 #include "domain/color/scopes.h"
+#include "domain/color/scopes_tone_curve.h"
 
 #include "base/parallel_pixels.h"
 
@@ -236,30 +237,19 @@ inline double quantileFromSortedOrNth(std::vector<float>& vals, double q) {
 }
 
 double ScopeToneCurveSet::evaluateChannel(size_t channel, double x) const noexcept {
-    double v = std::clamp(x, 0.0, 1.0);
-    if (!active) return v;
-    if (channel == 0) {
-        if (parametric.active()) {
-            v = parametric.evaluate(v);
-        }
-        if (curves[0].active()) {
-            v = curves[0].evaluate(v);
-        }
-        return std::clamp(v, 0.0, 1.0);
-    }
-    if (channel < curves.size() && curves[channel].active()) {
-        return std::clamp(curves[channel].evaluate(v), 0.0, 1.0);
-    }
-    return v;
+    return scopes_detail::evaluateScopeChannel(*this, channel, x);
 }
 
 double ScopeToneCurveSet::invertChannel(size_t channel, double y) const noexcept {
     const double yc = std::clamp(y, 0.0, 1.0);
     if (!active) return yc;
     const bool isChActive = channel == 0
-        ? (parametric.active() || curves[0].active())
+        ? (parametric.active() || curves[0].active() || std::abs(sCurve) > 1e-6f)
         : (channel < curves.size() && curves[channel].active());
     if (!isChActive) return yc;
+    if (algorithm == ToneCurveAlgorithm::HuePreserving) {
+        return scopes_detail::invertNonMonotoneScopeChannel(*this, channel, yc);
+    }
 
     const double yMin = evaluateChannel(channel, 0.0);
     const double yMax = evaluateChannel(channel, 1.0);

@@ -1431,6 +1431,14 @@
     "ja": "東京の雨夜ネオン。引き締まった高コントラストと冷たいエレクトリックシアン、熾烈なオレンジレッドの光",
     "zh-Hans": "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光"
   },
+  "两边曲线的算法不同，已整块换成来源的曲线。": {
+    "de": "Die beiden Kurven werden unterschiedlich berechnet, daher wurde die gesamte Kurve ersetzt.",
+    "en": "The two curves are calculated differently, so the whole curve was replaced.",
+    "es": "Las dos curvas se calculan de forma diferente, por lo que se reemplazó toda la curva.",
+    "fr": "Les deux courbes sont calculées différemment ; toute la courbe a donc été remplacée.",
+    "ja": "両方のカーブの計算方法が異なるため、カーブ全体を置き換えました。",
+    "zh-Hans": "两边曲线的算法不同，已整块换成来源的曲线。"
+  },
   "中对比度": {
     "de": "Mittlerer Kontrast",
     "en": "Medium Contrast",

@@ -2,6 +2,7 @@
 #include "domain/recipe/master_recipe_overlay.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
 #include "domain/recipe/local_masks_recipe.h"
+#include "domain/recipe/tone_curve_recipe.h"
 
 #include <algorithm>
 #include <array>
@@ -140,7 +141,7 @@ bool isLowerHex64(const std::string& value) noexcept {
 bool isValidSdrSchemaVersion(uint32_t v) noexcept {
     return (v >= 1u && v <= 5u) || v == 7u || v == 17u || v == 18u ||
            v == 20u || v == 21u || v == 22u || v == 23u || v == 24u || v == 25u || v == 26u || v == 27u || v == 28u ||
-           v == kPreviewDisplaySchemaVersion;
+           v == kPreviewDisplaySchemaVersion || v == kHuePreservingCurveSchemaVersion;
 }
 
 inline constexpr uint32_t kLocalMasksBlobVersion = 1u;
@@ -724,7 +725,7 @@ std::vector<uint8_t> FrameBuilder::build() const {
 std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     FrameBuilder fb(FrameOp::FullSnapshot, state.isHdr ? FrameMode::Hdr : FrameMode::Sdr);
 
-    fb.addU32(Tag::SchemaVersion, hasRasterMask(state.localMasks) ? std::max<uint32_t>(kRasterMaskSchemaVersion, state.schemaVersion) : state.schemaVersion);
+    fb.addU32(Tag::SchemaVersion, state.isHdr ? state.schemaVersion : recipe_detail::emittedSdrTlvSchemaVersion(state));
     if (!state.isHdr) {
         fb.addU32(Tag::ProcessingVersion, static_cast<uint32_t>(state.processingVersion));
         fb.addU32(Tag::X3fMode, static_cast<uint32_t>(state.x3fMode));
@@ -785,12 +786,7 @@ std::vector<uint8_t> encodeFullSnapshot(const CanonicalEditState& state) {
     fb.addF32(Tag::Highlights, state.highlights);
     fb.addF32(Tag::Shadows, state.shadows);
     fb.addF32(Tag::SCurve, state.sCurve);
-    fb.addToneCurve(Tag::ToneCurveMaster, state.toneCurve);
-    fb.addToneCurve(Tag::ToneCurveRed, state.channelCurves[0]);
-    fb.addToneCurve(Tag::ToneCurveGreen, state.channelCurves[1]);
-    fb.addToneCurve(Tag::ToneCurveBlue, state.channelCurves[2]);
-    fb.addBool(Tag::CurveApplyToLuminosity, state.curveApplyToLuminosity);
-    fb.addParametricCurve(state.parametricCurve);
+    recipe_detail::appendToneCurvesTlv(fb, state);
     fb.addF32(Tag::ToneBlackPoint, state.toneControls.blackPoint);
     fb.addF32(Tag::ToneWhitePoint, state.toneControls.whitePoint);
     fb.addF32(Tag::ColorVibrance, state.toneControls.vibrance);
@@ -1019,6 +1015,7 @@ bool decodeEditStateBinaryFrame(
     bool sawSchemaVersion = false, sawHdrProcessingVersion = false, sawHdrInputType = false, sawExposureMode = false;
     bool sawHslIndividual = false, sawHslAll = false, sawCamDevFalse = false, sawCamDevField = false;
     bool sawRawDetail = false, sawCsFlags = false, sawHdrRawDetail = false, sawHdrCsFlags = false;
+    bool sawCurveAlgorithm = false, sawCurveRefineSaturation = false;
     size_t offset = kFrameHeaderBytes;
     for (uint32_t recIdx = 0; recIdx < recordCount; ++recIdx) {
         if (byteSize - offset < kRecordHeaderBytes) return fail("Truncated RFB1 record header");
@@ -1094,6 +1091,8 @@ bool decodeEditStateBinaryFrame(
                 (tag >= 0x0102u && tag <= 0x010Cu) ||
                 t == Tag::ExposureMode ||
                 t == Tag::Brightness ||
+                t == Tag::CurveAlgorithm ||
+                t == Tag::CurveRefineSaturation ||
                 (tag >= 0x0300u && tag <= 0x0302u) ||
                 (tag >= 0x0330u && tag <= 0x033Bu) ||
                 (tag >= 0x0408u && tag <= 0x0416u) ||
@@ -1319,59 +1318,16 @@ bool decodeEditStateBinaryFrame(
         case Tag::ToneCurveMaster:
         case Tag::ToneCurveRed:
         case Tag::ToneCurveGreen:
-        case Tag::ToneCurveBlue: {
-            if (!expectType(ValueType::Blob, false) || valueLen < 8u) {
-                return fail("Invalid TAG_TONE_CURVE header");
+        case Tag::ToneCurveBlue:
+        case Tag::CurveApplyToLuminosity:
+        case Tag::ParametricCurve:
+        case Tag::CurveAlgorithm:
+        case Tag::CurveRefineSaturation: {
+            const char* curveErr = nullptr;
+            if (!recipe_detail::decodeToneCurveTlvTag(t, valueType, isNull, payload, valueLen,
+                    sawCurveAlgorithm, sawCurveRefineSaturation, candidate, curveErr)) {
+                return fail(curveErr);
             }
-            const uint32_t modeRaw = readU32LE(payload);
-            const uint32_t count = readU32LE(payload + 4);
-            if (modeRaw > 1u || count > kToneCurveMaxPoints) {
-                return fail("Invalid TAG_TONE_CURVE mode or count");
-            }
-            if (modeRaw == 0u && count != 0u) {
-                return fail("Legacy tone curve must have 0 points");
-            }
-            if (modeRaw == 1u && count < 2u) {
-                return fail("Custom tone curve must have at least 2 points");
-            }
-            if (static_cast<size_t>(valueLen) != 8u + static_cast<size_t>(count) * 16u) {
-                return fail("TAG_TONE_CURVE payload length mismatch");
-            }
-            ToneCurveConfig cfg{};
-            cfg.mode = static_cast<ToneCurveMode>(modeRaw);
-            cfg.count = count;
-            for (uint32_t i = 0; i < count; ++i) {
-                const double px = readF64LE(payload + 8u + static_cast<size_t>(i) * 16u);
-                const double py = readF64LE(payload + 8u + static_cast<size_t>(i) * 16u + 8u);
-                if (!std::isfinite(px) || !std::isfinite(py)) {
-                    return fail("Nonfinite tone curve control point");
-                }
-                cfg.points[i] = {normalizeSignedZero(px), normalizeSignedZero(py)};
-            }
-            if (t == Tag::ToneCurveMaster) candidate.toneCurve = cfg;
-            else if (t == Tag::ToneCurveRed) candidate.channelCurves[0] = cfg;
-            else if (t == Tag::ToneCurveGreen) candidate.channelCurves[1] = cfg;
-            else candidate.channelCurves[2] = cfg;
-            break;
-        }
-        case Tag::CurveApplyToLuminosity: {
-            if (!readBoolVal(candidate.curveApplyToLuminosity)) return fail("Invalid TAG_CURVE_APPLY_TO_LUMINOSITY");
-            break;
-        }
-        case Tag::ParametricCurve: {
-            if (!expectType(ValueType::Blob, false) || valueLen != 28u) {
-                return fail("Invalid TAG_PARAMETRIC_CURVE");
-            }
-            ToneCurveParametricConfig p{};
-            p.highlights = normalizeSignedZero(readF32LE(payload + 0));
-            p.lights = normalizeSignedZero(readF32LE(payload + 4));
-            p.darks = normalizeSignedZero(readF32LE(payload + 8));
-            p.shadows = normalizeSignedZero(readF32LE(payload + 12));
-            p.splitShadow = normalizeSignedZero(readF32LE(payload + 16));
-            p.splitMidtone = normalizeSignedZero(readF32LE(payload + 20));
-            p.splitHighlight = normalizeSignedZero(readF32LE(payload + 24));
-            if (!p.valid()) return fail("Out-of-range TAG_PARAMETRIC_CURVE");
-            candidate.parametricCurve = p;
             break;
         }
         case Tag::ToneBlackPoint: {
@@ -2128,6 +2084,22 @@ bool decodeEditStateBinaryFrame(
         if (candidate.rasterInput && !sawExposureMode &&
             (op == FrameOp::FullSnapshot || !hasCommittedState)) {
             candidate.exposureMode = RawExposureMode::Sensor;
+        }
+        if (sawCurveRefineSaturation && candidate.curveAlgorithm != ToneCurveAlgorithm::HuePreserving) {
+            return fail("TAG_CURVE_REFINE_SATURATION requires hue_preserving curve algorithm");
+        }
+        if (recipe_detail::isDefaultSdrToneCurveBlock(candidate) &&
+            candidate.curveAlgorithm == ToneCurveAlgorithm::HuePreserving &&
+            candidate.sCurve == 0.0f && !candidate.curveApplyToLuminosity) {
+            candidate.curveAlgorithm = ToneCurveAlgorithm::PerChannel;
+            candidate.curveRefineSaturation = 100.0f;
+        }
+        if (sawSchemaVersion && candidate.schemaVersion < kHuePreservingCurveSchemaVersion &&
+            recipe_detail::usesHuePreservingCurve(candidate)) {
+            return fail("Hue-preserving tone curves require schema_version 30");
+        }
+        if (!sawSchemaVersion && recipe_detail::usesHuePreservingCurve(candidate)) {
+            candidate.schemaVersion = std::max<uint32_t>(candidate.schemaVersion, kHuePreservingCurveSchemaVersion);
         }
         if (sawSchemaVersion && candidate.schemaVersion < kRasterMaskSchemaVersion && hasRasterMask(candidate.localMasks))
             return fail("Raster local masks require schema_version 28");

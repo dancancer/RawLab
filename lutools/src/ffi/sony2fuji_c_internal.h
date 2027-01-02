@@ -117,6 +117,49 @@ inline bool toCoreParametricCurveConfig(
     return out.valid();
 }
 
+struct CoreToneCurveSetV3 {
+    std::array<sony2fuji::ToneCurveConfig, 4> curves{};
+    sony2fuji::ToneCurveParametricConfig parametric{};
+    sony2fuji::ToneCurveAlgorithm algorithm = sony2fuji::ToneCurveAlgorithm::PerChannel;
+    bool applyToLuminosity = false;
+    float sCurve = 0.0f;
+};
+
+inline bool toCoreToneCurveSetV3(
+    const sony2fuji_tone_curve_set_v3_config& src,
+    CoreToneCurveSetV3& out
+) noexcept {
+    if (src.base.version != SONY2FUJI_TONE_CURVE_SET_V3_CONFIG_VERSION ||
+        src.base.struct_size < sizeof(sony2fuji_tone_curve_set_v3_config) ||
+        (src.base.apply_to_luminosity != 0 && src.base.apply_to_luminosity != 1) ||
+        src.base.reserved != 0) {
+        return false;
+    }
+    if (src.algorithm != SONY2FUJI_CURVE_ALGORITHM_PER_CHANNEL &&
+        src.algorithm != SONY2FUJI_CURVE_ALGORITHM_HUE_PRESERVING) {
+        return false;
+    }
+    if (!std::isfinite(src.s_curve) || src.s_curve < -1.0f || src.s_curve > 1.0f) {
+        return false;
+    }
+    out.algorithm = static_cast<sony2fuji::ToneCurveAlgorithm>(src.algorithm);
+    out.applyToLuminosity = src.base.apply_to_luminosity != 0;
+    out.sCurve = src.s_curve;
+    if (out.algorithm == sony2fuji::ToneCurveAlgorithm::HuePreserving &&
+        (out.applyToLuminosity || out.sCurve != 0.0f)) {
+        return false;
+    }
+    for (size_t i = 0; i < 4; ++i) {
+        if (!toCoreToneCurveConfig(src.base.curves[i], out.curves[i])) {
+            return false;
+        }
+    }
+    if (out.sCurve != 0.0f && out.curves[0].mode != sony2fuji::ToneCurveMode::Legacy) {
+        return false;
+    }
+    return toCoreParametricCurveConfig(src.base.parametric, out.parametric);
+}
+
 inline bool overlapsBytes(const void* a, uint64_t aSize, const void* b, uint64_t bSize) noexcept {
     if (!a || !b || !aSize || !bSize) return false;
     const auto ap = reinterpret_cast<uintptr_t>(a);

@@ -39,6 +39,7 @@ enum class TransferNotice {
     IgnoredTargetDenoise,
     IgnoredRelativeWhiteBalance,
     RetainedTargetProcessingVersion,
+    ReplacedTargetCurveAlgorithm,
 };
 
 std::string noticeFixtureId(TransferNotice notice);

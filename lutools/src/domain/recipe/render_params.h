@@ -60,6 +60,8 @@ enum class RawExposureMode : int32_t {
 
 // 配方从这个版本起接受 exposure.mode: "preview_display"。
 inline constexpr uint32_t kPreviewDisplaySchemaVersion = 29;
+// 配方从这个版本起接受 edits.tone.curve.algorithm: "hue_preserving" 与 refine_saturation。
+inline constexpr uint32_t kHuePreservingCurveSchemaVersion = 30;
 
 inline bool matchesEmbeddedPreview(RawExposureMode mode) noexcept {
     return mode == RawExposureMode::Preview || mode == RawExposureMode::PreviewDisplay;
@@ -195,6 +197,8 @@ struct RenderParams {
     std::array<ToneCurve, 3> channelCurves{};
     bool curveApplyToLuminosity = false;
     ToneCurveParametricConfig parametricCurve{};
+    ToneCurveAlgorithm curveAlgorithm = ToneCurveAlgorithm::PerChannel;
+    float curveRefineSaturation = 100.0f;
     float aiDenoiseBlend = 1.0f;
     OutputSharpening outputSharpening = OutputSharpening::Off;
     bool basicV3 = false;
@@ -323,6 +327,12 @@ struct RenderParams {
                customCurve.gpuSupported() && !(customCurve.custom() && toneCurve != 0.0f) &&
                channelCurves[0].gpuSupported() && channelCurves[1].gpuSupported() && channelCurves[2].gpuSupported() &&
                parametricCurve.valid() &&
+               (curveAlgorithm == ToneCurveAlgorithm::PerChannel || curveAlgorithm == ToneCurveAlgorithm::HuePreserving) &&
+               std::isfinite(curveRefineSaturation) && curveRefineSaturation >= 0.0f && curveRefineSaturation <= 100.0f &&
+               !(curveAlgorithm == ToneCurveAlgorithm::HuePreserving &&
+                 (toneCurve != 0.0f || curveApplyToLuminosity ||
+                  customCurve.active() || parametricCurve.active() ||
+                  channelCurves[0].active() || channelCurves[1].active() || channelCurves[2].active())) &&
                std::isfinite(aiDenoiseBlend) && aiDenoiseBlend >= 0.0f && aiDenoiseBlend <= 1.0f &&
                outputSharpening >= OutputSharpening::Off && outputSharpening <= OutputSharpening::High &&
                chromaDenoise >= 0 && chromaDenoise <= 2 &&

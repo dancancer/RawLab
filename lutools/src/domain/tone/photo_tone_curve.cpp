@@ -1,4 +1,5 @@
 #include "domain/tone/photo_tone_curve.h"
+#include "domain/tone/parametric_tables.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -58,22 +59,32 @@ bool ToneCurveParametricConfig::active() const noexcept {
     return highlights != 0.0f || lights != 0.0f || darks != 0.0f || shadows != 0.0f;
 }
 
-bool validToneCurve(const ToneCurveConfig& config, ToneCurveEndpoints endpoints) {
+bool validToneCurve(
+    const ToneCurveConfig& config,
+    ToneCurveEndpoints endpoints,
+    ToneCurveAlgorithm algorithm
+) {
     if (config.mode == ToneCurveMode::Legacy) return config.count == 0;
     if (config.mode != ToneCurveMode::Custom || config.count < 2 || config.count > kToneCurveMaxPoints) return false;
+    const bool allowDecreasingY = (algorithm == ToneCurveAlgorithm::HuePreserving);
     for (uint32_t i = 0; i < config.count; ++i) {
         const auto p = config.points[i];
         if (!std::isfinite(p.x) || !std::isfinite(p.y) || p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) return false;
-        if (i && (p.x <= config.points[i - 1].x || p.y < config.points[i - 1].y)) return false;
+        if (i && (p.x <= config.points[i - 1].x || (!allowDecreasingY && p.y < config.points[i - 1].y))) return false;
     }
+    if (algorithm == ToneCurveAlgorithm::HuePreserving) return true;
     const auto first = config.points[0], last = config.points[config.count - 1];
     if (endpoints == ToneCurveEndpoints::Free) return true;
     if (first.x != 0 || last.x != 1) return false;
     return endpoints == ToneCurveEndpoints::FreeY || (first.y == 0 && last.y == 1);
 }
 
-ToneCurve::ToneCurve(const ToneCurveConfig& config, ToneCurveEndpoints endpoints) {
-    if (!validToneCurve(config, endpoints)) throw std::invalid_argument("invalid tone curve");
+ToneCurve::ToneCurve(
+    const ToneCurveConfig& config,
+    ToneCurveEndpoints endpoints,
+    ToneCurveAlgorithm algorithm
+) : algorithm_(algorithm) {
+    if (!validToneCurve(config, endpoints, algorithm)) throw std::invalid_argument("invalid tone curve");
     custom_ = config.mode == ToneCurveMode::Custom;
     if (!custom_) return;
     count_ = config.count - 1;
@@ -86,6 +97,41 @@ ToneCurve::ToneCurve(const ToneCurveConfig& config, ToneCurveEndpoints endpoints
     }
     active_ |= config.points[count_].x != config.points[count_].y;
     if (!active_) return;
+    if (algorithm_ == ToneCurveAlgorithm::HuePreserving) {
+        // 自然边界 C2 三次样条：两端二阶导数为 0，中间用追赶法求解严格对角占优三对角方程组
+        double m[33]{};
+        if (count_ > 1) {
+            double cPrime[33]{};
+            double dPrime[33]{};
+            for (uint32_t i = 1; i < count_; ++i) {
+                const double a = h[i - 1];
+                const double b = 2.0 * (h[i - 1] + h[i]);
+                const double c = h[i];
+                const double rhs = 6.0 * (dy[i] / h[i] - dy[i - 1] / h[i - 1]);
+                const double denom = (i == 1) ? b : (b - a * cPrime[i - 1]);
+                cPrime[i] = c / denom;
+                dPrime[i] = (i == 1) ? (rhs / denom) : ((rhs - a * dPrime[i - 1]) / denom);
+            }
+            m[count_ - 1] = dPrime[count_ - 1];
+            for (uint32_t k = count_ - 1; k > 1; --k) {
+                const uint32_t i = k - 1;
+                m[i] = dPrime[i] - cPrime[i] * m[i + 1];
+            }
+        }
+        for (uint32_t i = 0; i < count_; ++i) {
+            auto& s = segments_[i];
+            const double h2Over6 = (h[i] * h[i]) / 6.0;
+            const double t0 = dy[i] - h2Over6 * (2.0 * m[i] + m[i + 1]);
+            const double t1 = dy[i] + h2Over6 * (m[i] + 2.0 * m[i + 1]);
+            s = {config.points[i].x, config.points[i + 1].x, config.points[i].y, config.points[i + 1].y, t0, t1};
+            const float gpuWidth = static_cast<float>(s.x1) - static_cast<float>(s.x0);
+            const double maxSlope = std::max({3.0 * std::abs(dy[i]), std::abs(t0), std::abs(t1)}) / h[i];
+            if (gpuWidth < std::numeric_limits<float>::min() || maxSlope > 16.0) {
+                gpuSupported_ = false;
+            }
+        }
+        return;
+    }
     for (uint32_t i = 0; i < count_; ++i) {
         auto& s = segments_[i];
         s = {config.points[i].x, config.points[i + 1].x, config.points[i].y, config.points[i + 1].y, dy[i], dy[i]};
@@ -111,6 +157,9 @@ double ToneCurve::evaluate(double value) const {
     const double t = (value - s.x0) / (s.x1 - s.x0), u = 1 - t;
     const double result = (1 + 2 * t) * u * u * s.y0 + t * u * u * s.tangent0
         + t * t * (3 - 2 * t) * s.y1 - t * t * u * s.tangent1;
+    if (algorithm_ == ToneCurveAlgorithm::HuePreserving) {
+        return std::clamp(result, 0.0, 1.0);
+    }
     return std::clamp(result, s.y0, s.y1);
 }
 
@@ -124,9 +173,205 @@ double smoothstepBump(double x, double left, double center, double right) noexce
     return t * t * (3.0 - 2.0 * t);
 }
 
+// 保色相参数曲线：sRGB -> 线性光 -> 三点分式线性变换归一化坐标 t -> 16 张 65 点单档光滑表（两步过渡）-> 预烤 4097 点 1D LUT
+double srgbToLinear01(double u) noexcept {
+    if (u <= 0.0) return 0.0;
+    if (u >= 1.0) return 1.0;
+    return (u <= 0.04045) ? (u / 12.92) : std::pow((u + 0.055) / 1.055, 2.4);
 }
 
-ToneCurveParametric::ToneCurveParametric(const ToneCurveParametricConfig& config) {
+double linearToSrgb01(double x) noexcept {
+    if (x <= 0.0) return 0.0;
+    if (x >= 1.0) return 1.0;
+    return (x <= 0.0031308) ? (12.92 * x) : (1.055 * std::pow(x, 1.0 / 2.4) - 0.055);
+}
+
+double mobius3Pt(double x, double x0, double y0, double x1, double y1, double x2, double y2) noexcept {
+    if (x <= x0) return y0;
+    if (x >= x2) return y2;
+    const double k = ((x1 - x2) / (x1 - x0)) * ((y1 - y0) / (y1 - y2));
+    const double r = k * (x - x0) / (x - x2);
+    const double denom = 1.0 - r;
+    if (std::abs(denom) <= 1e-15) return 0.5 * (y0 + y2);
+    return (y0 - r * y2) / denom;
+}
+
+double lookup65(const std::array<float, kParametricTablePoints>& tab, double t) noexcept {
+    if (t <= 0.0) return 0.0;
+    if (t >= 1.0) return 1.0;
+    const double pos = t * static_cast<double>(kParametricTableSegments);
+    size_t idx = static_cast<size_t>(pos);
+    if (idx >= kParametricTableSegments) idx = kParametricTableSegments - 1;
+    const double lo = static_cast<double>(tab[idx]);
+    const double hi = static_cast<double>(tab[idx + 1]);
+    return lo + (hi - lo) * (pos - static_cast<double>(idx));
+}
+
+double invert65(const std::array<float, kParametricTablePoints>& tab, double y) noexcept {
+    if (y <= 0.0) return 0.0;
+    if (y >= 1.0) return 1.0;
+    size_t lo = 0, hi = kParametricTableSegments - 1;
+    while (lo < hi) {
+        const size_t mid = (lo + hi + 1) >> 1;
+        if (static_cast<double>(tab[mid]) <= y) lo = mid;
+        else hi = mid - 1;
+    }
+    const double tLo = static_cast<double>(tab[lo]);
+    const double span = static_cast<double>(tab[lo + 1]) - tLo;
+    const double frac = (span <= 1e-12) ? 0.0 : ((y - tLo) / span);
+    return (static_cast<double>(lo) + frac) / static_cast<double>(kParametricTableSegments);
+}
+
+double w1Smooth(double r) noexcept {
+    return r * (0.8 + 0.2 * r);
+}
+
+double w2Smooth(double rem) noexcept {
+    return rem * (1.5 - 0.5 * rem);
+}
+
+double evalEndpointSegment(
+    double t,
+    double v,
+    const std::array<float, kParametricTablePoints>& tabTwo100,
+    const std::array<float, kParametricTablePoints>& tabTwo50,
+    const std::array<float, kParametricTablePoints>& tabOne50,
+    const std::array<float, kParametricTablePoints>& tabOne100,
+    bool twoStageOnPositive
+) noexcept {
+    if (v == 0.0 || t <= 0.0 || t >= 1.0) return t;
+    const double ve = twoStageOnPositive ? -v : v;
+    if (ve >= 0.0) {
+        const double d50 = lookup65(tabOne50, t) - t;
+        const double d100 = lookup65(tabOne100, t) - t;
+        return std::clamp(t + 4.0 * ve * (1.0 - ve) * d50 + ve * (2.0 * ve - 1.0) * d100, 0.0, 1.0);
+    }
+    const double r = std::min(1.0, -ve * 2.0);
+    const double t1 = std::clamp(t + w1Smooth(r) * (lookup65(tabTwo50, t) - t), 0.0, 1.0);
+    if (ve >= -0.5) return t1;
+    const double alpha = w2Smooth((-ve - 0.5) * 2.0);
+    const double s2 = lookup65(tabTwo100, invert65(tabTwo50, t1));
+    return std::clamp(t1 + alpha * (s2 - t1), 0.0, 1.0);
+}
+
+double evalMidtonePair(double t, double vd, double vl) noexcept {
+    if ((vd == 0.0 && vl == 0.0) || t <= 0.0 || t >= 1.0) return t;
+    double duD1 = 0.0;
+    if (vd >= 0.0) {
+        const double d50 = lookup65(kParametricDarksP050, t) - t;
+        const double d100 = lookup65(kParametricDarksP100, t) - t;
+        duD1 = 4.0 * vd * (1.0 - vd) * d50 + vd * (2.0 * vd - 1.0) * d100;
+    } else {
+        duD1 = w1Smooth(std::min(1.0, -vd * 2.0)) * (lookup65(kParametricDarksM050, t) - t);
+    }
+
+    double duL1 = 0.0;
+    if (vl <= 0.0) {
+        const double a = -vl;
+        const double l50 = lookup65(kParametricLightsM050, t) - t;
+        const double l100 = lookup65(kParametricLightsM100, t) - t;
+        duL1 = 4.0 * a * (1.0 - a) * l50 + a * (2.0 * a - 1.0) * l100;
+    } else {
+        duL1 = w1Smooth(std::min(1.0, vl * 2.0)) * (lookup65(kParametricLightsP050, t) - t);
+    }
+
+    const double t1 = std::clamp(t + duD1 + duL1, 0.0, 1.0);
+    const double remD = std::max(0.0, (-vd - 0.5) * 2.0);
+    const double remL = std::max(0.0, (vl - 0.5) * 2.0);
+    if (remD == 0.0 && remL == 0.0) return t1;
+
+    double du2 = 0.0;
+    if (remD > 0.0) {
+        const double s2D = lookup65(kParametricDarksM100, invert65(kParametricDarksM050, t1));
+        du2 += w2Smooth(remD) * (s2D - t1);
+    }
+    if (remL > 0.0) {
+        const double s2L = lookup65(kParametricLightsP100, invert65(kParametricLightsP050, t1));
+        du2 += w2Smooth(remL) * (s2L - t1);
+    }
+    return std::clamp(t1 + du2, 0.0, 1.0);
+}
+
+struct PreparedParametricSplits {
+    double ls0 = 0.0;
+    double ls1 = 0.0;
+    double ls2 = 0.0;
+    double sh = 0.0;
+    double dk = 0.0;
+    double lt = 0.0;
+    double hi = 0.0;
+};
+
+PreparedParametricSplits prepareParametricParams(const ToneCurveParametricConfig& config) noexcept {
+    constexpr double kEps = 1e-4;
+    const double c0 = std::clamp(static_cast<double>(config.splitShadow), kEps, 1.0 - 3.0 * kEps);
+    const double c1 = std::clamp(static_cast<double>(config.splitMidtone), c0 + kEps, 1.0 - 2.0 * kEps);
+    const double c2 = std::clamp(static_cast<double>(config.splitHighlight), c1 + kEps, 1.0 - kEps);
+    return {
+        srgbToLinear01(c0),
+        srgbToLinear01(c1),
+        srgbToLinear01(c2),
+        std::clamp(static_cast<double>(config.shadows), -100.0, 100.0) / 100.0,
+        std::clamp(static_cast<double>(config.darks), -100.0, 100.0) / 100.0,
+        std::clamp(static_cast<double>(config.lights), -100.0, 100.0) / 100.0,
+        std::clamp(static_cast<double>(config.highlights), -100.0, 100.0) / 100.0
+    };
+}
+
+double evalPreparedParametricPoint(double x, const PreparedParametricSplits& p) noexcept {
+    if (x <= 0.0) return 0.0;
+    if (x >= 1.0) return 1.0;
+    if (p.sh == 0.0 && p.dk == 0.0 && p.lt == 0.0 && p.hi == 0.0) return x;
+
+    double lin = srgbToLinear01(x);
+    if (p.sh != 0.0 && lin < p.ls1) {
+        const double t = mobius3Pt(lin, 0.0, 0.0, p.ls0, 0.5, p.ls1, 1.0);
+        const double tp = evalEndpointSegment(
+            t, p.sh,
+            kParametricShadowsM100, kParametricShadowsM050,
+            kParametricShadowsP050, kParametricShadowsP100, false);
+        lin = mobius3Pt(tp, 0.0, 0.0, 0.5, p.ls0, 1.0, p.ls1);
+    } else if (p.hi != 0.0 && lin > p.ls1) {
+        const double t = mobius3Pt(lin, p.ls1, 0.0, p.ls2, 0.5, 1.0, 1.0);
+        const double tp = evalEndpointSegment(
+            t, p.hi,
+            kParametricHighlightsP100, kParametricHighlightsP050,
+            kParametricHighlightsM050, kParametricHighlightsM100, true);
+        lin = mobius3Pt(tp, 0.0, p.ls1, 0.5, p.ls2, 1.0, 1.0);
+    }
+    if (p.dk != 0.0 || p.lt != 0.0) {
+        const double t = mobius3Pt(lin, 0.0, 0.0, p.ls1, 0.5, 1.0, 1.0);
+        const double tp = evalMidtonePair(t, p.dk, p.lt);
+        lin = mobius3Pt(tp, 0.0, 0.0, 0.5, p.ls1, 1.0, 1.0);
+    }
+    return linearToSrgb01(std::clamp(lin, 0.0, 1.0));
+}
+
+std::shared_ptr<const ToneCurveParametric::Table> buildHuePreservingParametricTable(
+    const ToneCurveParametricConfig& config
+) {
+    const PreparedParametricSplits prep = prepareParametricParams(config);
+    auto table = std::make_shared<ToneCurveParametric::Table>();
+    for (int i = 0; i <= kToneCurveLutSize; ++i) {
+        const double x = static_cast<double>(i) / static_cast<double>(kToneCurveLutSize);
+        (*table)[static_cast<size_t>(i)] = static_cast<float>(evalPreparedParametricPoint(x, prep));
+    }
+    (*table)[0] = 0.0f;
+    (*table)[static_cast<size_t>(kToneCurveLutSize)] = 1.0f;
+    return table;
+}
+
+}
+
+double evaluateHuePreservingParametric(double x, const ToneCurveParametricConfig& config) noexcept {
+    if (!std::isfinite(x)) return x;
+    return evalPreparedParametricPoint(x, prepareParametricParams(config));
+}
+
+ToneCurveParametric::ToneCurveParametric(
+    const ToneCurveParametricConfig& config,
+    ToneCurveAlgorithm algorithm
+) : algorithm_(algorithm) {
     if (!config.valid()) throw std::invalid_argument("invalid parametric tone curve");
     splits_ = {
         static_cast<double>(config.splitShadow),
@@ -136,6 +381,10 @@ ToneCurveParametric::ToneCurveParametric(const ToneCurveParametricConfig& config
     if (!config.active()) return;
 
     active_ = true;
+    if (algorithm_ == ToneCurveAlgorithm::HuePreserving) {
+        huePreservingTable_ = buildHuePreservingParametricTable(config);
+        return;
+    }
     const double s0 = splits_[0];
     const double s1 = splits_[1];
     const double s2 = splits_[2];
@@ -197,6 +446,17 @@ ToneCurveParametric::ToneCurveParametric(const ToneCurveParametricConfig& config
 
 double ToneCurveParametric::evaluate(double value) const noexcept {
     if (!active_) return value;
+    if (algorithm_ == ToneCurveAlgorithm::HuePreserving && huePreservingTable_) {
+        if (!std::isfinite(value)) return value;
+        if (value <= 0.0) return 0.0;
+        if (value >= 1.0) return 1.0;
+        const double scaled = value * static_cast<double>(kToneCurveLutSize);
+        const int idx = std::clamp(static_cast<int>(scaled), 0, kToneCurveLutSize - 1);
+        const double frac = scaled - static_cast<double>(idx);
+        const double lo = static_cast<double>((*huePreservingTable_)[static_cast<size_t>(idx)]);
+        const double hi = static_cast<double>((*huePreservingTable_)[static_cast<size_t>(idx + 1)]);
+        return lo + (hi - lo) * frac;
+    }
     const double x = std::clamp(value, 0.0, 1.0);
     const double s0 = splits_[0];
     const double s1 = splits_[1];
@@ -252,6 +512,10 @@ ToneCurveLut::ToneCurveLut(const ToneCurve& curve) {
 ToneCurveParametricLut::ToneCurveParametricLut(const ToneCurveParametric& parametric) {
     if (!parametric.active()) return;
     active = true;
+    if (const auto* prebaked = parametric.prebakedTable()) {
+        table = *prebaked;
+        return;
+    }
     for (int i = 0; i <= kTableSize; ++i) {
         const double x = static_cast<double>(i) / static_cast<double>(kTableSize);
         table[static_cast<size_t>(i)] = static_cast<float>(parametric.evaluate(x));

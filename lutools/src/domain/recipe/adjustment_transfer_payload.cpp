@@ -207,33 +207,6 @@ constexpr const char* kHslNames[SONY2FUJI_HSL_CHANNELS] = {
     "red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"
 };
 
-Json buildRecipeCurveJson(const EditRecipe& recipe) {
-    Json out = transfer::detail::curveShapeToTransferJson(recipe.toneCurve);
-    const bool hasChannels = std::any_of(recipe.channelCurves.begin(), recipe.channelCurves.end(),
-        [](const auto& c) { return c.mode == SONY2FUJI_CURVE_CUSTOM; });
-    if (hasChannels) {
-        out["channels"] = {
-            {"red", transfer::detail::curveShapeToTransferJson(recipe.channelCurves[0])},
-            {"green", transfer::detail::curveShapeToTransferJson(recipe.channelCurves[1])},
-            {"blue", transfer::detail::curveShapeToTransferJson(recipe.channelCurves[2])},
-        };
-    }
-    return out;
-}
-
-Json buildRecipeParametricJson(const EditRecipe& recipe) {
-    const auto& p = recipe.parametricCurve;
-    return {
-        {"highlights", p.highlights},
-        {"lights", p.lights},
-        {"darks", p.darks},
-        {"shadows", p.shadows},
-        {"split_shadow", p.split_shadow},
-        {"split_midtone", p.split_midtone},
-        {"split_highlight", p.split_highlight},
-    };
-}
-
 // 离开应用输出转移参数时，只保留照片文件名，去掉本机目录、用户名和盘符。
 std::string exportSourceFileName(const std::string& identifier) {
     size_t end = identifier.size();
@@ -272,7 +245,7 @@ Json buildHdrRecipeTransferPayload(const EditRecipe& recipe) {
         {"tone.black_point", static_cast<double>(recipe.toneControls.black_point) * 100.0},
         {"tone.white_point", static_cast<double>(recipe.toneControls.white_point) * 100.0},
         {"light.s_curve", recipe.sCurve},
-        {"light.curve", buildRecipeCurveJson(recipe)},
+        {"light.curve", transfer::detail::buildRecipeToneCurveTransferJson(recipe)},
         {"color.vibrance", static_cast<double>(recipe.toneControls.vibrance) * 100.0},
         {"hdr.peak_limit_ev", h.peakLimitEV},
         {"hdr.sdr_exposure_ev", h.sdrExposureEV},
@@ -291,7 +264,7 @@ Json buildHdrRecipeTransferPayload(const EditRecipe& recipe) {
         {"effects.dehaze", static_cast<double>(h.dehaze) * 100.0},
         {"detail.denoise.post_rgb", h.denoise},
         {"light.curve.apply_to_luminosity", recipe.curveApplyToLuminosity},
-        {"light.curve.parametric", buildRecipeParametricJson(recipe)},
+        {"light.curve.parametric", transfer::detail::buildRecipeParametricTransferJson(recipe)},
         {"color.grading.blending", recipe.colorGradingV2.blending},
         {"color.grading.balance", recipe.colorGradingV2.balance},
     };
@@ -380,7 +353,7 @@ Json buildSdrTransferValuesJson(const EditRecipe& recipe, bool isRaw) {
         {"light.highlights", recipe.highlights},
         {"light.shadows", recipe.shadows},
         {"light.s_curve", recipe.toneCurve.mode == SONY2FUJI_CURVE_CUSTOM ? 0.0 : static_cast<double>(recipe.sCurve)},
-        {"light.curve", buildRecipeCurveJson(recipe)},
+        {"light.curve", transfer::detail::buildRecipeToneCurveTransferJson(recipe)},
         {"tone.black_point", static_cast<double>(recipe.toneControls.black_point) * 100.0},
         {"tone.white_point", static_cast<double>(recipe.toneControls.white_point) * 100.0},
         {"color.vibrance", static_cast<double>(recipe.toneControls.vibrance) * 100.0},
@@ -461,7 +434,7 @@ Json buildSdrTransferValuesJson(const EditRecipe& recipe, bool isRaw) {
 void appendSdrV17TransferValues(Json& values, const EditRecipe& recipe) {
     if (recipe.schemaVersion < 17) return;
     values["light.curve.apply_to_luminosity"] = recipe.curveApplyToLuminosity;
-    values["light.curve.parametric"] = buildRecipeParametricJson(recipe);
+    values["light.curve.parametric"] = transfer::detail::buildRecipeParametricTransferJson(recipe);
     values["color.grading.global"] = transfer::detail::gradingWheelToTransferJson(
         recipe.colorGradingV2.global_hue, recipe.colorGradingV2.global_saturation,
         recipe.colorGradingV2.global_luminance, true);
@@ -713,7 +686,10 @@ Json captureTransferJson(const Json& requestDoc) {
                 cur.is_string() && neutral.at(fid).is_string() &&
                 (cur.get<std::string>() == "preview" || cur.get<std::string>() == "preview_display") &&
                 (neutral.at(fid).get<std::string>() == "preview" || neutral.at(fid).get<std::string>() == "preview_display");
-            if (!samePreviewBaseline && !detail::jsonNumbersEqual(cur, neutral.at(fid))) {
+            const bool modified = (!isHdr && (fid == "light.curve" || fid == "light.curve.parametric"))
+                ? detail::isModifiedSdrCurveTransferField(fid, cur)
+                : (!samePreviewBaseline && !detail::jsonNumbersEqual(cur, neutral.at(fid)));
+            if (modified) {
                 selected[fid] = cur;
             }
         }
@@ -729,6 +705,11 @@ Json captureTransferJson(const Json& requestDoc) {
         }
     } else {
         throw TransferError(TransferErrorReason::InvalidPayload, "Unknown scope: " + scope);
+    }
+
+    if (!isHdr && !detail::hasConflictingTransferCurveAlgorithms(values)) {
+        detail::normalizeCapturedCurveFields(
+            selected, detail::effectiveTransferCurveAlgorithm(values));
     }
 
     TransferPayload out;

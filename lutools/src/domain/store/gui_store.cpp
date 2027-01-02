@@ -1,4 +1,5 @@
 #include "domain/store/gui_store_internal.h"
+#include "domain/store/gui_store_tone_curve.h"
 
 #include "codecs/raw/x3f_processor.h"
 #include "domain/effects/wavelet_denoise.h"
@@ -266,6 +267,31 @@ void resolveRelocatedPhotoBeforeBridgeSync(
     (void)store.resolveEditJson(identity.path, store::dumpCompactJson(curIdObj), /*allowCloudDownload=*/true);
 }
 
+GuiStoreFileIdentity readSyncPhotoIdentity(
+    const std::string& photoPathStr,
+    GuiStorePlatform target,
+    const GuiStoreOptions& options) {
+    if (options.readIdentity) {
+        return options.readIdentity(photoPathStr, target);
+    }
+    GuiStoreFileIdentity identity;
+    if (target == GuiStorePlatform::MacOS || target == GuiStorePlatform::Linux) {
+        const MacFileIdentity macId = platform::readMacFileIdentity(platform::pathFromUtf8(photoPathStr));
+        identity.path = macId.path;
+        identity.size = macId.size;
+        identity.macModified = macId.modified;
+        identity.macFileNumber = macId.fileNumber;
+    } else {
+        const WindowsFileIdentity winId = platform::readWindowsFileIdentity(platform::pathFromUtf8(photoPathStr));
+        identity.path = winId.path;
+        identity.size = winId.length;
+        identity.winModifiedTicks = winId.modified;
+        identity.winCreatedTicks = winId.created;
+        identity.winFileId = winId.fileId;
+    }
+    return identity;
+}
+
 }  // namespace
 
 GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, const GuiStoreOptions& options) {
@@ -322,29 +348,13 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
         const bool lacksMaskData = store::lacksRasterData(adjustments.value("local_masks", Json()));
         Json checkable = adjustments;
         if (lacksMaskData) checkable.erase("local_masks");
-        ParsedAdjustments parsedAdj = parseAndValidateAdjustments(checkable, isRaster, filmId, masterRecipeId);
+        ParsedAdjustments parsedAdj = parseAndValidateAdjustments(
+            checkable, isRaster, filmId, masterRecipeId, ExistingStoreCurveContext{/*deferOmittedAlgorithm=*/true});
         parsedAdj.fromOriginal = fromOriginal;
 
         const std::string dataDirStr = req.at("data_dir").get<std::string>();
         const std::string photoPathStr = req.at("photo_path").get<std::string>();
-
-        GuiStoreFileIdentity identity;
-        if (options.readIdentity) {
-            identity = options.readIdentity(photoPathStr, *target);
-        } else if (*target == GuiStorePlatform::MacOS || *target == GuiStorePlatform::Linux) {
-            const MacFileIdentity macId = platform::readMacFileIdentity(platform::pathFromUtf8(photoPathStr));
-            identity.path = macId.path;
-            identity.size = macId.size;
-            identity.macModified = macId.modified;
-            identity.macFileNumber = macId.fileNumber;
-        } else {
-            const WindowsFileIdentity winId = platform::readWindowsFileIdentity(platform::pathFromUtf8(photoPathStr));
-            identity.path = winId.path;
-            identity.size = winId.length;
-            identity.winModifiedTicks = winId.modified;
-            identity.winCreatedTicks = winId.created;
-            identity.winFileId = winId.fileId;
-        }
+        const GuiStoreFileIdentity identity = readSyncPhotoIdentity(photoPathStr, *target, options);
 
         const std::filesystem::path dataDir = platform::pathFromUtf8(dataDirStr);
         const std::filesystem::path editsFile = platform::resolveControlledSubpath(dataDir, "Edits", "edits.json");
@@ -363,10 +373,26 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
 
         bool hadExisting = false;
         Json resultMeta;
+        std::vector<std::string> syncNotes;
         store->syncEditWithJsonBridge(isWindows, identity.path, [&](const EditStoreSqlite::EditSyncBridgeContext& ctx) {
-            if (adjustments.contains("local_masks") &&
-                store::fillRasterMaskData(adjustments.at("local_masks"), ctx.existingRecordJson.value_or(""))) {
-                parsedAdj = parseAndValidateAdjustments(adjustments, isRaster, filmId, masterRecipeId);
+            syncNotes.clear();
+            const bool filledMasks = adjustments.contains("local_masks") &&
+                store::fillRasterMaskData(adjustments.at("local_masks"), ctx.existingRecordJson.value_or(""));
+            if (filledMasks || parsedAdj.needsInLockToneCurveResolution) {
+                ToneCurveAlgorithm existingCurveAlgo = ToneCurveAlgorithm::PerChannel;
+                const bool existingCurveWasDefault = fromOriginal ||
+                    inspectExistingStoreToneCurve(ctx.existingRecordJson, isWindows, existingCurveAlgo);
+                parsedAdj = parseAndValidateAdjustments(
+                    adjustments,
+                    isRaster,
+                    filmId,
+                    masterRecipeId,
+                    ExistingStoreCurveContext{
+                        /*deferOmittedAlgorithm=*/false,
+                        existingCurveWasDefault,
+                        existingCurveAlgo,
+                        &syncNotes,
+                    });
                 parsedAdj.fromOriginal = fromOriginal;
             }
             ParsedAdjustments applied = parsedAdj;
@@ -401,6 +427,9 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
             {"source_timestamp_ms", prov.sourceTimestampMs},
             {"auto_snapshot_id", autoSnapshotId.empty() ? Json(nullptr) : Json(autoSnapshotId)},
         };
+        if (!syncNotes.empty()) {
+            result["notes"] = syncNotes;
+        }
         return GuiStoreResult{true, GuiStoreStatus::Ok, "ok", "", dumpCompactJson(result)};
     } catch (const StoreError& err) {
         return makeError(err);

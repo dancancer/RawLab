@@ -1801,7 +1801,9 @@
         ],
         "hdr_only": false,
         "optional_keys": [
-          "channels"
+          "channels",
+          "algorithm",
+          "refine_saturation"
         ],
         "sub_fields": {
           "mode": {
@@ -1833,6 +1835,22 @@
               "green",
               "blue"
             ]
+          },
+          "algorithm": {
+            "value_type": "string",
+            "optional": true,
+            "allowed_values": [
+              "per_channel",
+              "hue_preserving"
+            ],
+            "default": "per_channel"
+          },
+          "refine_saturation": {
+            "value_type": "number",
+            "optional": true,
+            "min": 0.0,
+            "max": 100.0,
+            "default": 100.0
           }
         }
       },
@@ -2172,6 +2190,9 @@
           "split_highlight"
         ],
         "hdr_only": false,
+        "optional_keys": [
+          "algorithm"
+        ],
         "sub_fields": {
           "highlights": {
             "value_type": "number",
@@ -2215,7 +2236,16 @@
             "max": 0.95,
             "default": 0.75
           },
-          "split_min_gap": 0.02
+          "split_min_gap": 0.02,
+          "algorithm": {
+            "value_type": "string",
+            "optional": true,
+            "allowed_values": [
+              "per_channel",
+              "hue_preserving"
+            ],
+            "default": "per_channel"
+          }
         }
       },
       "model": {

@@ -556,7 +556,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             state_->atmosphere.active() || state_->chromaDenoise != 0 ||
             (state_->hasCommittedEditState && state_->committedEditState.sharpening > 0.0f &&
              state_->sharpenV2.luminanceV2);
-        masterCurveGpuSupported = state_->toneCurve.gpuSupported();
+        masterCurveGpuSupported = !state_->activeHuePreservingCurves() && state_->toneCurve.gpuSupported();
         channelCurvesGpuSupported = std::all_of(state_->channelCurves.begin(), state_->channelCurves.end(),
             [](const auto& curve) { return curve.gpuSupported(); });
         localMasksCurveGpuSupported = state_->localMasks.gpuSupported();
@@ -598,7 +598,7 @@ RenderStatus Pipeline::supportsFastFullResGpu(
             spatialActive = hasPreLookLinearStages || parsed.defringe.active() ||
                 parsed.atmosphere.active() || parsed.chromaDenoise != 0 ||
                 (parsed.sharpening > 0.0f && parsed.sharpenV2.luminanceV2);
-            masterCurveGpuSupported = validated.masterCurve.gpuSupported();
+            masterCurveGpuSupported = !hasActiveHuePreservingCurves(parsed.curveAlgorithm, validated.masterCurve, validated.channelCurves, parsed.parametricCurve) && validated.masterCurve.gpuSupported();
             channelCurvesGpuSupported =
                 validated.channelCurves[0].gpuSupported() &&
                 validated.channelCurves[1].gpuSupported() &&

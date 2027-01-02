@@ -175,6 +175,18 @@ public:
         double* y,
         uint32_t count
     );
+    static RenderStatus sampleToneCurveV3(
+        const std::array<ToneCurveConfig, 4>& curves,
+        const ToneCurveParametricConfig& parametric,
+        ToneCurveAlgorithm algorithm,
+        bool applyToLuminosity,
+        float sCurve,
+        uint32_t channel,
+        bool includeParametric,
+        const double* x,
+        double* y,
+        uint32_t count
+    );
 
     RenderStatus applyParams(const char* recipeJson);
     RenderStatus applyParams(const CanonicalSdrRecipe& recipe);

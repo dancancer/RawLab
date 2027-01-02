@@ -1,5 +1,6 @@
 #include "domain/store/gui_store_internal.h"
 #include "domain/store/gui_store_capture_sharpening.h"
+#include "domain/store/gui_store_tone_curve.h"
 
 #include "domain/recipe/local_masks_recipe.h"
 #include "sony2fuji/processing_version.h"
@@ -246,7 +247,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         explicitKeys.insert("atmosphere");
     }
     if (explicitKeys.count("toneCurveConfig") && settings.contains("toneCurveConfig") &&
-        settings.at("toneCurveConfig").value("mode", "") == "custom") {
+        toneCurveClearsLegacySCurve(settings.at("toneCurveConfig"))) {
         explicitKeys.insert("toneCurve");
     }
     if (adj.masterRecipeId.has_value()) {
@@ -536,6 +537,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildMacBridgeUpdate(
         finalRecipeId = outFinalState.at("masterRecipeID").get<std::string>();
     }
     enforceFinalStoreRecipeOverlay(outFinalState.at("settings"), finalRecipeId, touchedRecipeOrOverlay, false);
+    enforceMergedStoreToneCurveInvariants(outFinalState.at("settings"), false);
     finalRecord["state"] = outFinalState;
 
     EditStoreSqlite::EditSyncBridgeUpdate update;
