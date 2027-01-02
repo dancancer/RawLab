@@ -383,8 +383,11 @@ public partial class MainWindow
 
         var isReference = previewController.IsReferenceViewActive;
         var shown = displays.ShownForHistogram;
-        Histogram.Bins = shown?.Histogram is { Length: 768 } bins ? bins : null;
+        var activeBins = shown?.Histogram is { Length: 768 } bins ? bins : null;
+        Histogram.Bins = activeBins;
         Histogram.InvalidateVisual();
+        CurveEditor.SetHistogramBins(activeBins);
+        MaskEditor.SetHistogramBins(activeBins);
         HistogramSource.Text = isReference
             ? Loc.Text("当前")
             : Loc.Text(previewController.View.HoldingBefore ? "调整前" : "调整后");

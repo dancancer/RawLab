@@ -126,6 +126,7 @@
 "一键云端上传" = "Envoyer vers le cloud";
 "三分网格" = "Grille des tiers";
 "三线性" = "Trilinéaire";
+"上一个控制点" = "Point de contrôle précédent";
 "上一张" = "Photo précédente";
 "上下拖动调整，方向键微调，Esc 取消" = "Faites glisser vers le haut ou le bas pour régler, utilisez les flèches pour affiner et Échap pour annuler";
 "上传成功，请复制诊断码发送给开发者。" = "Envoi réussi. Copiez le code de diagnostic et transmettez-le au développeur.";
@@ -135,6 +136,7 @@
 "上次导入未完成" = "La dernière importation n’est pas terminée";
 "上次预览" = "Dernier aperçu";
 "上移图层" = "Monter le calque";
+"下一个控制点" = "Point de contrôle suivant";
 "下一张" = "Photo suivante";
 "下移图层" = "Descendre le calque";
 "下载失败（HTTP %@），请稍后重试。" = "Échec du téléchargement (HTTP %@). Veuillez réessayer plus tard.";
@@ -166,6 +168,7 @@
 "中断发生在写入照片图库时，请核对后选择，避免重复生成。" = "Une interruption s’est produite lors de l’écriture dans Photos. Vérifiez avant de continuer pour éviter les doublons.";
 "中点" = "Point médian";
 "中间调" = "Tons moyens";
+"中间调拆分" = "Séparation des tons moyens";
 "临时选择" = "Sélection provisoire";
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "Pour compter les appareils actifs, l’application enregistre sur cet appareil un identifiant d’installation généré aléatoirement. Il ne contient aucune information personnelle et est supprimé lorsque vous désactivez l’analyse.";
 "主体" = "Sujet";
@@ -1443,6 +1446,7 @@
 "转换 XMP 文件时发生错误。" = "Une erreur est survenue lors de la conversion du fichier XMP.";
 "轻度" = "Doux";
 "轻微" = "Léger";
+"轻点或拖动曲线添加并调整控制点；双击或拖出画布删除控制点；长按打开重置菜单。" = "Touchez ou faites glisser la courbe pour ajouter et régler un point ; touchez deux fois ou glissez hors du cadre pour supprimer ; maintenez appuyé pour les options de réinitialisation.";
 "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。" = "Touchez ou glissez sur les défauts à corriger ; déplacez l’anneau vert pour la source manuelle.";
 "输入" = "Entrée";
 "输入 Wi-Fi 名称与密码" = "Saisir le nom et le mot de passe Wi-Fi";
@@ -1593,6 +1597,7 @@
 "防振铃" = "Anti-halo";
 "阴天" = "Nuageux";
 "阴影" = "Ombres";
+"阴影拆分" = "Séparation des ombres";
 "阴影色调" = "Teinte des ombres";
 "阿里云隐私政策" = "Politique de confidentialité d’Aliyun";
 "降噪" = "Réduction du bruit";
@@ -1650,6 +1655,7 @@
 "高" = "Élevé";
 "高光" = "Hautes lumières";
 "高光保护" = "Protection des hautes lumières";
+"高光拆分" = "Séparation des hautes lumières";
 "高光色相恢复" = "Récupération de teinte des hautes lumières";
 "高光辉光增强" = "Accentuation lueur hautes lumières";
 "高度" = "Hauteur";

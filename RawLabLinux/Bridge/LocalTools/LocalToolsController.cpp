@@ -2,6 +2,8 @@
 #include "../DevelopController.h"
 #include "../ObjectMask/ObjectMaskController.h"
 #include "../SubjectMask/SubjectMaskController.h"
+#include "../Ui/LocalMaskCurveController.h"
+#include "../Ui/ParameterInputGuard.h"
 
 #include <algorithm>
 #include <cmath>
@@ -9,7 +11,7 @@
 namespace rawlab {
 
 LocalToolsController::LocalToolsController(DevelopController* owner)
-    : QObject(owner), owner_(owner) {}
+    : QObject(owner), owner_(owner), maskCurve_(std::make_unique<LocalMaskCurveController>(owner, this)) {}
 
 const LocalMaskStackState& LocalToolsController::maskStack() const noexcept {
     return owner_->state_.params.localMasks;
@@ -175,6 +177,8 @@ void LocalToolsController::setRangeEyedropperActive(bool active) {
 }
 
 void LocalToolsController::setSelectedLayerIndex(int index) {
+    if (maskCurve_) maskCurve_->cancelActiveDrag();
+    ParameterInputGuard::commitPendingInputs();
     cancelObjectSelect();
     const int clamped = (index >= 0 && index < layerCount()) ? index : -1;
     if (clamped == selectedLayerIndex_) return;

@@ -195,7 +195,18 @@ public partial class MainWindow : Window
     {
         foreach (var navigation in new UIElement[] { Groups, Tools, OpenPhoto, AdjustToggleButton, MainMenu })
             navigation.AddHandler(PreviewMouseDownEvent, new MouseButtonEventHandler(ParameterNavigationPressed), true);
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.System && e.SystemKey is Key.F or Key.F4) CancelParameterInputs(); };
+        PreviewKeyDown += (_, e) =>
+        {
+            if (CurveEditor.HandleWindowDragModifierKey(e, isDown: true) ||
+                MaskEditor.HandleWindowDragModifierKey(e, isDown: true))
+                return;
+            if (e.Key == Key.System && e.SystemKey is Key.F or Key.F4) CancelParameterInputs();
+        };
+        PreviewKeyUp += (_, e) =>
+        {
+            _ = CurveEditor.HandleWindowDragModifierKey(e, isDown: false) ||
+                MaskEditor.HandleWindowDragModifierKey(e, isDown: false);
+        };
 
         InitializeWorkspace();
         thumbnailRefresh.Tick += (_, _) => { thumbnailRefresh.Stop(); RefreshVisibleThumbnails(); };
@@ -230,6 +241,7 @@ public partial class MainWindow : Window
                 BwMixerEditor.CancelInputs();
                 CalibrationEditor.CancelInputs();
                 CurveEditor.CancelInputs();
+                MaskEditor.CancelInputs();
             }
         };
         MainMenu.AddHandler(MenuItem.SubmenuOpenedEvent, new RoutedEventHandler((_, _) => CancelViewingInput()));
@@ -293,6 +305,19 @@ public partial class MainWindow : Window
 
     private void WireToneAndEffectSubEditors()
     {
+        CurveEditor.Changed += (curve, legacyPercent, dragging) =>
+        {
+            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.ToneCurve);
+            documentController.Settings.Set(
+                Parameter.ToneCurve,
+                ParameterSpec.All[(int)Parameter.ToneCurve].ToCanonical(legacyPercent));
+            documentController.Settings.EditingCurve = curve;
+            documentController.Interacting = dragging;
+            RefreshControls();
+            MarkEdited();
+            Schedule();
+        };
         DenoiseEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;

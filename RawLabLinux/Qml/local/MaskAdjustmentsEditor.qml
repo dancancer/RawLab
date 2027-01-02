@@ -98,188 +98,122 @@ ColumnLayout {
 
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
-        // Local Tone Curve (C ABI sampled polyline)
-        RowLayout {
+        // Local Tone Curve (与主曲线共用的 1:1 正方形白色点曲线与 0–255 输入/输出框)
+        ColumnLayout {
+            id: localCurveSection
+            objectName: "localToneCurveSection"
             Layout.fillWidth: true
-            spacing: 6
+            Layout.maximumWidth: 340
+            spacing: 8
 
-            Text {
+            readonly property var mc: root.lt ? root.lt.maskCurve : null
+            readonly property bool curveInteractive: root.controller && root.controller.hasPhoto &&
+                                                     root.layerIdx >= 0 &&
+                                                     !(root.controller.agent && root.controller.agent.takeoverLocked)
+
+            ToneCurveContextMenu {
+                id: localCurveMenu
+                objectName: "localToneCurveContextMenu"
+                controller: root.controller
+                curveTarget: localCurveSection.mc
+                showResetAll: false
+            }
+
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.preferredWidth: 0
-                text: root.controller.trKey("局部曲线")
-                color: Theme.foreground
-                font.pixelSize: Theme.bodySize
-                font.weight: Font.Medium
-                elide: Text.ElideRight
+                spacing: 6
+
+                Text {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 0
+                    text: root.controller.trKey("局部曲线")
+                    color: Theme.foreground
+                    font.pixelSize: Theme.bodySize
+                    font.weight: Font.Medium
+                    elide: Text.ElideRight
+                }
+
+                Rectangle {
+                    objectName: "localCurveModifiedDot"
+                    visible: localCurveSection.mc !== null && localCurveSection.mc.activeTabModified
+                    width: 5
+                    height: 5
+                    radius: 2.5
+                    color: Theme.accent
+                }
+
+                AbstractButton {
+                    id: localResetBtn
+                    objectName: "localCurveResetButton"
+                    implicitWidth: 26
+                    implicitHeight: 24
+                    enabled: localCurveSection.curveInteractive &&
+                             localCurveSection.mc !== null &&
+                             localCurveSection.mc.activeTabModified
+                    hoverEnabled: true
+                    activeFocusOnTab: true
+                    onClicked: if (localCurveSection.mc) localCurveSection.mc.resetActiveTab()
+
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: root.controller.trKey("重置这条曲线")
+
+                    Accessible.role: Accessible.Button
+                    Accessible.name: root.controller.trKey("重置这条曲线")
+
+                    background: Rectangle {
+                        radius: 12
+                        color: localResetBtn.enabled && localResetBtn.down
+                               ? Theme.pressedSurface
+                               : (localResetBtn.enabled && localResetBtn.hovered ? Theme.hoverSurface : "transparent")
+                        border.width: localResetBtn.activeFocus ? 1 : 0
+                        border.color: "#a6f2ce48"
+                    }
+
+                    contentItem: Item {
+                        EditorIcon {
+                            anchors.centerIn: parent
+                            width: 13
+                            height: 13
+                            kind: "Reset"
+                            color: localResetBtn.enabled ? Theme.foreground : "#73848490"
+                        }
+                    }
+                }
             }
 
-            FlatButton {
-                visible: root.adj.toneCurveCustom === true
-                compact: true
-                implicitHeight: 22
-                leftPadding: 7; rightPadding: 7
-                text: root.controller.trKey("重置")
-                onClicked: root.lt.resetLocalToneCurve(root.layerIdx)
-            }
-
-            DarkSwitch {
-                objectName: "localCurveSwitch"
-                checkedState: root.adj.toneCurveCustom === true
-                onToggled: root.lt.setLocalToneCurveCustom(root.layerIdx, checked)
-            }
-        }
-
-        Rectangle {
-            id: localCurveBox
-            visible: root.adj.toneCurveCustom === true
-            Layout.fillWidth: true
-            Layout.preferredHeight: 152
-            radius: 4
-            color: "#181a1f"
-            border.width: 1
-            border.color: "#383b44"
-            clip: true
-
-            Canvas {
+            ToneCurveCanvasItem {
                 id: localCurveCanvas
                 objectName: "localToneCurveCanvas"
-                anchors.fill: parent
-                anchors.margins: 8
-                readonly property real pad: 6
-                property var curvePoints: root.adj.toneCurvePoints || []
-                onCurvePointsChanged: requestPaint()
-                onWidthChanged: requestPaint()
-                onHeightChanged: requestPaint()
+                Layout.fillWidth: true
+                Layout.maximumWidth: 340
+                Layout.preferredHeight: width
+                controller: root.controller
+                localMaskMode: true
+                interactiveEnabled: localCurveSection.curveInteractive
 
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    const p = pad
-                    const pw = Math.max(1, width - 2 * p)
-                    const ph = Math.max(1, height - 2 * p)
-                    ctx.strokeStyle = "#2d3038"
-                    ctx.lineWidth = 1
-                    for (let i = 1; i <= 3; ++i) {
-                        const gx = p + pw * i / 4
-                        const gy = p + ph * i / 4
-                        ctx.beginPath(); ctx.moveTo(gx, p); ctx.lineTo(gx, p + ph); ctx.stroke()
-                        ctx.beginPath(); ctx.moveTo(p, gy); ctx.lineTo(p + pw, gy); ctx.stroke()
-                    }
-                    ctx.strokeStyle = "#454854"
-                    ctx.beginPath(); ctx.moveTo(p, p + ph); ctx.lineTo(p + pw, p); ctx.stroke()
+                HoverHandler { id: localCanvasHover }
 
-                    if (!root.lt || root.layerIdx < 0) return
-                    const poly = root.lt.sampleLocalToneCurvePolyline(root.layerIdx, 129)
-                    if (poly && poly.length >= 2) {
-                        ctx.strokeStyle = "#f2ce48"
-                        ctx.lineWidth = 2
-                        ctx.beginPath()
-                        for (let i = 0; i < poly.length; ++i) {
-                            const px = p + poly[i].x * pw
-                            const py = p + (1.0 - poly[i].y) * ph
-                            if (i === 0) ctx.moveTo(px, py)
-                            else ctx.lineTo(px, py)
-                        }
-                        ctx.stroke()
-                    }
-                    const pts = curvePoints || []
-                    for (let i = 0; i < pts.length; ++i) {
-                        const px = p + pts[i].x * pw
-                        const py = p + (1.0 - pts[i].y) * ph
-                        ctx.fillStyle = "#181a1f"
-                        ctx.strokeStyle = "#f2ce48"
-                        ctx.lineWidth = 1.8
-                        ctx.beginPath()
-                        ctx.arc(px, py, 4.5, 0, Math.PI * 2)
-                        ctx.fill()
-                        ctx.stroke()
-                    }
+                ToolTip.visible: localCanvasHover.hovered && !localCurveCanvas.dragging && !localCurveMenu.opened &&
+                                 localCurveSection.mc !== null && localCurveSection.mc.canvasTooltipText.length > 0
+                ToolTip.delay: 550
+                ToolTip.text: localCurveSection.mc ? localCurveSection.mc.canvasTooltipText : ""
+
+                Accessible.role: Accessible.Graphic
+                Accessible.name: localCurveSection.mc ? localCurveSection.mc.canvasAccessibleName : ""
+                Accessible.description: localCurveSection.mc ? localCurveSection.mc.canvasAccessibleDescription : ""
+
+                onPointContextMenuRequested: function(px, py, interiorIdx) {
+                    localCurveMenu.openPointMenu(localCurveCanvas, px, py, interiorIdx)
                 }
             }
 
-            MouseArea {
-                objectName: "localToneCurveMouseArea"
-                anchors.fill: localCurveCanvas
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                property int dragIndex: -1
-                property bool dragMutated: false
-
-                function toNormX(mx) {
-                    const pw = Math.max(1, width - 2 * localCurveCanvas.pad)
-                    return Math.max(0.0, Math.min(1.0, (mx - localCurveCanvas.pad) / pw))
-                }
-                function toNormY(my) {
-                    const ph = Math.max(1, height - 2 * localCurveCanvas.pad)
-                    return Math.max(0.0, Math.min(1.0, 1.0 - (my - localCurveCanvas.pad) / ph))
-                }
-                function hitPoint(mx, my) {
-                    const pts = localCurveCanvas.curvePoints || []
-                    const p = localCurveCanvas.pad
-                    const pw = Math.max(1, width - 2 * p)
-                    const ph = Math.max(1, height - 2 * p)
-                    let bestIdx = -1
-                    let bestDistSq = 144
-                    for (let i = 0; i < pts.length; ++i) {
-                        const dx = mx - (p + pts[i].x * pw)
-                        const dy = my - (p + (1.0 - pts[i].y) * ph)
-                        const d2 = dx * dx + dy * dy
-                        if (d2 <= bestDistSq) {
-                            bestDistSq = d2
-                            bestIdx = i
-                        }
-                    }
-                    return bestIdx
-                }
-
-                onPressed: function(mouse) {
-                    if (!root.lt || root.layerIdx < 0 || width <= 1 || height <= 1) return
-                    const hit = hitPoint(mouse.x, mouse.y)
-                    if (mouse.button === Qt.RightButton) {
-                        dragIndex = -1
-                        dragMutated = false
-                        if (hit >= 0) root.lt.removeLocalToneCurvePoint(root.layerIdx, hit)
-                        return
-                    }
-                    const nx = toNormX(mouse.x)
-                    const ny = toNormY(mouse.y)
-                    if (hit >= 0) {
-                        dragIndex = hit
-                        dragMutated = false
-                    } else {
-                        dragIndex = root.lt.insertLocalToneCurvePoint(root.layerIdx, nx, ny, true)
-                        dragMutated = (dragIndex >= 0)
-                    }
-                }
-                onPositionChanged: function(mouse) {
-                    if (dragIndex < 0 || !pressed || !root.lt || root.layerIdx < 0) return
-                    dragMutated = true
-                    root.lt.moveLocalToneCurvePoint(root.layerIdx, dragIndex, toNormX(mouse.x), toNormY(mouse.y), true)
-                }
-                onReleased: function(mouse) {
-                    if (dragIndex >= 0 && dragMutated && root.lt && root.layerIdx >= 0) {
-                        root.lt.moveLocalToneCurvePoint(root.layerIdx, dragIndex, toNormX(mouse.x), toNormY(mouse.y), false)
-                    }
-                    dragIndex = -1
-                    dragMutated = false
-                }
-                onCanceled: {
-                    if (dragIndex >= 0 && dragMutated && root.lt && root.layerIdx >= 0) {
-                        const pts = localCurveCanvas.curvePoints || []
-                        if (dragIndex < pts.length) {
-                            root.lt.moveLocalToneCurvePoint(root.layerIdx, dragIndex, pts[dragIndex].x, pts[dragIndex].y, false)
-                        }
-                    }
-                    dragIndex = -1
-                    dragMutated = false
-                }
-                onDoubleClicked: function(mouse) {
-                    dragIndex = -1
-                    dragMutated = false
-                    const hit = hitPoint(mouse.x, mouse.y)
-                    if (hit >= 0 && root.lt && root.layerIdx >= 0) {
-                        root.lt.removeLocalToneCurvePoint(root.layerIdx, hit)
-                    }
-                }
+            ToneCurveCoordinateBar {
+                objectName: "localToneCurveCoordinateBar"
+                Layout.fillWidth: true
+                controller: root.controller
+                curveTarget: localCurveSection.mc
+                fieldPrefix: "localCurve"
             }
         }
 

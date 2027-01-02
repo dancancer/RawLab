@@ -550,6 +550,10 @@
       "formats": [],
       "source": "三线性"
     },
+    "上一个控制点": {
+      "formats": [],
+      "source": "上一个控制点"
+    },
     "上一张": {
       "formats": [],
       "source": "上一张"
@@ -585,6 +589,10 @@
     "上移图层": {
       "formats": [],
       "source": "上移图层"
+    },
+    "下一个控制点": {
+      "formats": [],
+      "source": "下一个控制点"
     },
     "下一张": {
       "formats": [],
@@ -711,6 +719,10 @@
     "中间调": {
       "formats": [],
       "source": "中间调"
+    },
+    "中间调拆分": {
+      "formats": [],
+      "source": "中间调拆分"
     },
     "临时选择": {
       "formats": [],
@@ -6006,6 +6018,10 @@
       "formats": [],
       "source": "轻微"
     },
+    "轻点或拖动曲线添加并调整控制点；双击或拖出画布删除控制点；长按打开重置菜单。": {
+      "formats": [],
+      "source": "轻点或拖动曲线添加并调整控制点；双击或拖出画布删除控制点；长按打开重置菜单。"
+    },
     "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。": {
       "formats": [],
       "source": "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。"
@@ -6625,6 +6641,10 @@
       "formats": [],
       "source": "阴影"
     },
+    "阴影拆分": {
+      "formats": [],
+      "source": "阴影拆分"
+    },
     "阴影色调": {
       "formats": [],
       "source": "阴影色调"
@@ -6852,6 +6872,10 @@
     "高光": {
       "formats": [],
       "source": "高光"
+    },
+    "高光拆分": {
+      "formats": [],
+      "source": "高光拆分"
     },
     "高光保护": {
       "formats": [],
@@ -7228,6 +7252,14 @@
       "ja": "Wi-Fiパスワード",
       "zh-Hans": "Wi-Fi 密码"
     },
+    "上一个控制点": {
+      "de": "Vorheriger Kontrollpunkt",
+      "en": "Previous Control Point",
+      "es": "Punto de control anterior",
+      "fr": "Point de contrôle précédent",
+      "ja": "前のコントロールポイント",
+      "zh-Hans": "上一个控制点"
+    },
     "上次同步结果与历史": {
       "de": "Ergebnisse und Verlauf der letzten Synchronisierung",
       "en": "Last sync results and history",
@@ -7243,6 +7275,14 @@
       "fr": "Dernier aperçu",
       "ja": "前回のプレビュー",
       "zh-Hans": "上次预览"
+    },
+    "下一个控制点": {
+      "de": "Nächster Kontrollpunkt",
+      "en": "Next Control Point",
+      "es": "Siguiente punto de control",
+      "fr": "Point de contrôle suivant",
+      "ja": "次のコントロールポイント",
+      "zh-Hans": "下一个控制点"
     },
     "中断发生在写入照片图库时，请核对后选择，避免重复生成。": {
       "de": "Beim Schreiben in Fotos ist eine Unterbrechung aufgetreten. Prüfen Sie das Ergebnis, bevor Sie fortfahren, um doppelte Exporte zu vermeiden.",
@@ -8683,6 +8723,14 @@
       "fr": "Les réglages enregistrés sont à nouveau disponibles. Réessayez d’enregistrer.",
       "ja": "調整記録が再び利用できるようになりました。保存をもう一度お試しください。",
       "zh-Hans": "调整记录已恢复，请重试保存。"
+    },
+    "轻点或拖动曲线添加并调整控制点；双击或拖出画布删除控制点；长按打开重置菜单。": {
+      "de": "Auf die Kurve tippen oder ziehen, um Punkte hinzuzufügen und anzupassen; Doppeltippen oder Herausziehen löscht einen Punkt; lange drücken für Zurücksetzen-Optionen.",
+      "en": "Tap or drag the curve to add and adjust a point; double-tap or drag outside to delete; long-press for reset options.",
+      "es": "Toca o arrastra la curva para añadir y ajustar un punto; toca dos veces o arrastra fuera para eliminar; mantén pulsado para ver opciones de restablecimiento.",
+      "fr": "Touchez ou faites glisser la courbe pour ajouter et régler un point ; touchez deux fois ou glissez hors du cadre pour supprimer ; maintenez appuyé pour les options de réinitialisation.",
+      "ja": "カーブをタップまたはドラッグしてポイントを追加・調整、ダブルタップまたは枠外へのドラッグで削除、長押しでリセットメニューを開きます。",
+      "zh-Hans": "轻点或拖动曲线添加并调整控制点；双击或拖出画布删除控制点；长按打开重置菜单。"
     },
     "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。": {
       "de": "Auf Makel tippen oder streichen; den grünen Ring ziehen für eine manuelle Quelle.",

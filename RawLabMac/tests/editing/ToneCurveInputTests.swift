@@ -245,20 +245,47 @@ import SwiftUI
             fatalError("Point-curve ToneCurveCanvas must mount ToneCurveInputView only")
         }
 
+        let expectedWhitePoints: [ToneCurvePoint] = [.init(x: 0, y: 0), .init(x: 0.5, y: 0.6), .init(x: 1, y: 1)]
+        let expectedRedShape = ToneCurveShape(
+            mode: .custom,
+            points: [.init(x: 0, y: 0.05), .init(x: 0.55, y: 0.68), .init(x: 1, y: 0.95)]
+        )
+        hostedCurve = ToneCurveSettings(
+            mode: .custom,
+            points: expectedWhitePoints,
+            channels: ToneCurveChannels(red: expectedRedShape),
+            parametric: ToneCurveParametric(shadows: 20, splitShadow: 0.20)
+        )
         var resetBandsCalled = 0
-        let parametricHost = NSHostingView(rootView: ToneCurveCanvas(
-            value: Binding(get: { hostedCurve }, set: { hostedCurve = $0 }),
-            selectedPoint: Binding(get: { hostedSelected }, set: { hostedSelected = $0 }),
-            scope: "hosted.rgb",
-            channel: .rgb,
-            showSplitMarkers: true,
-            allowsPointEditing: false,
-            allowsParametricEditing: true,
-            canResetAll: { true },
-            onResetAll: {},
-            onResetParametricBands: { resetBandsCalled += 1 },
-            onResetParametricSplits: {}
-        ).frame(width: 240, height: 240))
+        var resetAllCurvesCalled = 0
+        func makeParametricHost() -> NSHostingView<some View> {
+            NSHostingView(rootView: ToneCurveCanvas(
+                value: Binding(get: { hostedCurve }, set: { hostedCurve = $0 }),
+                selectedPoint: Binding(get: { hostedSelected }, set: { hostedSelected = $0 }),
+                scope: "hosted.rgb",
+                channel: .rgb,
+                showSplitMarkers: true,
+                allowsPointEditing: false,
+                allowsParametricEditing: true,
+                canResetChannel: { !hostedCurve.parametric.isDefault },
+                onResetChannel: { hostedCurve.parametric = ToneCurveParametric() },
+                canResetAll: {
+                    !hostedCurve.master.isIdentity || !hostedCurve.channels.isDefault || !hostedCurve.parametric.isDefault
+                },
+                onResetAll: {
+                    resetAllCurvesCalled += 1
+                    hostedCurve = ToneCurveSettings()
+                },
+                onResetParametricBands: {
+                    resetBandsCalled += 1
+                    hostedCurve.parametric = hostedCurve.parametric.resettingBands()
+                },
+                onResetParametricSplits: {
+                    hostedCurve.parametric = hostedCurve.parametric.resettingSplits()
+                }
+            ).frame(width: 240, height: 240))
+        }
+        let parametricHost = makeParametricHost()
         parametricHost.frame = NSRect(x: 0, y: 0, width: 240, height: 240)
         window.contentView = parametricHost
         parametricHost.layoutSubtreeIfNeeded()
@@ -289,9 +316,32 @@ import SwiftUI
         guard let paramMenu = pView.menu(for: pDown), paramMenu.items.count == 3 else {
             fatalError("Parametric curve context menu must expose 3 reset items")
         }
-        _ = paramMenu.items[0].target?.perform(paramMenu.items[0].action)
-        guard resetBandsCalled == 1 else {
-            fatalError("Parametric context menu Reset regions must invoke callback")
+        guard paramMenu.items[0].isEnabled && paramMenu.items[1].isEnabled && paramMenu.items[2].isEnabled else {
+            fatalError("All 3 parametric reset items must be enabled when bands and splits are modified")
+        }
+        // 先验“全部重置”（第 3 项）：点曲线、红色与参数曲线同时改过时，只重置参数曲线（四段 + 分割点），点曲线与红色原样保留
+        _ = paramMenu.items[2].target?.perform(paramMenu.items[2].action)
+        guard resetAllCurvesCalled == 0 &&
+              hostedCurve.parametric == ToneCurveParametric() &&
+              hostedCurve.points == expectedWhitePoints &&
+              hostedCurve.shape(.red) == expectedRedShape else {
+            fatalError("Parametric context menu 'Reset All' must reset ONLY parametric curve while preserving white & red curves")
+        }
+        // 再改一次暗部并测“重置四段”
+        hostedCurve.parametric = ToneCurveParametric(darks: -30, splitShadow: 0.22)
+        let refreshedHost = makeParametricHost()
+        refreshedHost.frame = NSRect(x: 0, y: 0, width: 240, height: 240)
+        window.contentView = refreshedHost
+        refreshedHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let refreshedPView = findParametricInputViews(refreshedHost)[0]
+        guard let paramMenu2 = refreshedPView.menu(for: pDown), paramMenu2.items.count == 3 else {
+            fatalError("Refreshed parametric context menu must expose 3 reset items")
+        }
+        _ = paramMenu2.items[0].target?.perform(paramMenu2.items[0].action)
+        guard resetBandsCalled == 1 && hostedCurve.parametric.isIdentity &&
+              abs(hostedCurve.parametric.splitShadow - 0.22) < 1e-12 else {
+            fatalError("Parametric context menu Reset regions must reset bands while preserving splits")
         }
 
         print("PASS: 1/255 & 10/255 nudges, mid-drag Option/Shift speed switch, context menus, and parametric canvas interaction")

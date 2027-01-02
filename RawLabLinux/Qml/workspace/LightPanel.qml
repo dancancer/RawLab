@@ -15,8 +15,9 @@ ColumnLayout {
                                           Math.abs(root.controller.shadows) > 0.0005 ||
                                           Math.abs(root.controller.whitePoint) > 0.0005 ||
                                           Math.abs(root.controller.blackPoint) > 0.0005
-    readonly property bool curveSectionModified: Math.abs(root.controller.sCurve) > 0.0005 ||
-                                                 root.controller.toneCurveModified
+    readonly property bool curveSectionModified: root.controller.curveUi
+                                                 ? root.controller.curveUi.anyCurveModified
+                                                 : (Math.abs(root.controller.sCurve) > 0.0005 || root.controller.toneCurveModified)
 
     // 1. 曝光（曝光、对比度）
     CollapsibleSection {
@@ -141,43 +142,14 @@ ColumnLayout {
         }
     }
 
-    // 3. 曲线（色调曲线滑杆 + 多点/参数曲线）
+    // 3. 曲线（对齐 Mac 单行图标 + 常驻正方形曲线图）
     CollapsibleSection {
         Layout.fillWidth: true
         headerObjectName: "lightCurveSectionHeader"
         title: root.controller.trKey("曲线")
         modified: root.curveSectionModified
         expanded: true
-        contentSpacing: 10
-
-        headerTrailing: FlatButton {
-            objectName: "resetToneCurveButton"
-            visible: root.controller.toneCurveModified
-            enabled: root.controller.hasPhoto
-            compact: true
-            implicitHeight: 22
-            leftPadding: 7
-            rightPadding: 7
-            text: root.controller.trKey("重置")
-            onClicked: root.controller.resetToneCurveAll()
-        }
-
-        ParameterRow {
-            objectName: "sCurveSliderRow"
-            Layout.fillWidth: true
-            enabled: root.controller.hasPhoto && root.controller.lookKind !== "recipe" && !root.controller.toneCurveMasterCustom
-            label: root.controller.trKey("色调曲线")
-            value: root.controller.sCurve * 100.0
-            from: -100.0
-            to: 100.0
-            stepSize: 1.0
-            defaultValue: 0.0
-            decimals: 1
-            unit: "%"
-            onValueEdited: function(newValue, interactive) {
-                root.controller.setSCurve(newValue / 100.0, interactive)
-            }
-        }
+        contentSpacing: 8
 
         ToneCurveCard {
             Layout.fillWidth: true

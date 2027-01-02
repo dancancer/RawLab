@@ -53,37 +53,6 @@ public struct ToneCurveInputConfiguration {
         self.end = end
         self.cancel = cancel
     }
-
-    /// 兼容未迁移的整数选中索引调用方（如 iOS 现行面板）。
-    public init(
-        read: @escaping () -> ToneCurveSettings,
-        selected: Int,
-        scope: String,
-        fine: Bool,
-        enabled: Bool,
-        isCurrent: @escaping () -> Bool,
-        prepare: @escaping () -> Bool,
-        begin: @escaping () -> Bool,
-        select: @escaping (Int) -> Void,
-        change: @escaping (ToneCurveSettings) -> Void,
-        end: @escaping () -> Void,
-        cancel: @escaping () -> Void
-    ) {
-        self.init(
-            read: read,
-            selected: selected >= 0 ? selected : nil,
-            scope: scope,
-            fine: fine,
-            enabled: enabled,
-            isCurrent: isCurrent,
-            prepare: prepare,
-            begin: begin,
-            select: { select($0 ?? 0) },
-            change: change,
-            end: end,
-            cancel: cancel
-        )
-    }
 }
 
 public final class ToneCurveInputSession {
@@ -649,6 +618,7 @@ public struct CurveTargetInteraction {
         let parametricEvaluator: ((Double) -> Double)?
         let pointCurveEvaluator: ((ToneCurveShape, Double) -> Double)?
         var delta = 0.0
+        var movedFromOrigin = false
         var released = false
         var drag: CurveTargetDrag?
     }
@@ -667,7 +637,11 @@ public struct CurveTargetInteraction {
     public mutating func accumulateReleased(delta: Double) {
         guard delta.isFinite, pending?.released == true, pending?.drag == nil,
               let amount = pending?.delta, (amount + delta).isFinite else { return }
-        pending?.delta = amount + delta
+        let combined = amount + delta
+        pending?.delta = combined
+        if abs(delta) > 1e-12 || abs(combined) > 1e-12 {
+            pending?.movedFromOrigin = true
+        }
     }
 
     @discardableResult
@@ -704,8 +678,11 @@ public struct CurveTargetInteraction {
     public mutating func move(delta: Double) -> ToneCurveSettings? {
         guard delta.isFinite, pending?.released == false else { return nil }
         pending?.delta = delta
+        if abs(delta) > 1e-12 {
+            pending?.movedFromOrigin = true
+        }
         if let drag = pending?.drag {
-            if drag.clearsLegacy(delta: delta) {
+            if drag.clearsLegacy(delta: delta) || (drag.convertedFromLegacy && pending?.movedFromOrigin == true) {
                 activeConvertedLegacy = true
             }
             return drag.value(delta: delta, keepConvertedLegacy: activeConvertedLegacy)
@@ -737,7 +714,10 @@ public struct CurveTargetInteraction {
         ) else {
             pending = nil; activeConvertedLegacy = false; return nil
         }
-        if drag.clearsLegacy(delta: active.delta) {
+        if abs(active.delta) > 1e-12 {
+            active.movedFromOrigin = true
+        }
+        if drag.clearsLegacy(delta: active.delta) || (drag.convertedFromLegacy && active.movedFromOrigin) {
             activeConvertedLegacy = true
         }
         active.drag = drag

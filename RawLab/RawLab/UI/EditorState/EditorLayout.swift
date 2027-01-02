@@ -91,16 +91,24 @@ extension ContentView {
         )
     }
 
+    private func panelMaxHeightBudget(size: CGSize, side: Bool, accessibility: Bool) -> CGFloat {
+        CGFloat(EditorLayoutPolicy.curvePanelHeightBudget(totalHeight: size.height, side: side, accessibility: accessibility))
+    }
+
+    private func resolvedParameterPanelHeight(size: CGSize, accessibility: Bool) -> Double {
+        let base = EditorLayoutPolicy.parameterPanelHeight(
+            measuredHeight: parameterContentHeight, totalHeight: size.height, accessibility: accessibility
+        )
+        guard currentWorkspaceTool == .standard(.adjustment(.toneCurve)) else { return base }
+        return min(base, EditorLayoutPolicy.curvePanelHeightBudget(totalHeight: size.height, side: false, accessibility: accessibility))
+    }
+
     func editorWorkspace(size: CGSize, accessibility: Bool) -> some View {
         let side = EditorLayoutPolicy.usesSidePanel(width: size.width, height: size.height, accessibility: accessibility)
         let layout = side ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         let panelWidth = EditorLayoutPolicy.sidePanelWidth(totalWidth: size.width)
         let isTool = toolWorkspaceOpen || viewModel.quickPresetsVisible
-        let parameterHeight = EditorLayoutPolicy.parameterPanelHeight(
-            measuredHeight: parameterContentHeight,
-            totalHeight: size.height,
-            accessibility: accessibility
-        )
+        let parameterHeight = resolvedParameterPanelHeight(size: size, accessibility: accessibility)
         return layout {
             previewSection
                 .overlay(alignment: .bottom) {
@@ -206,9 +214,12 @@ extension ContentView {
                             sideWidth: panelWidth,
                             side: side
                         )
+                        let maxBudget = panelMaxHeightBudget(size: size, side: side, accessibility: accessibility)
                         ScrollView(.vertical) {
                             adjustmentPanel
                                 .environment(\.editorUsesSidePanel, side)
+                                .environment(\.editorPanelAvailableWidth, side ? panelWidth : size.width)
+                                .environment(\.editorPanelMaxHeight, maxBudget)
                                 .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { parameterContentHeight = $0 }
                         }
                         .id("\(currentWorkspaceTool.stableID).\(coordinator.geometryPerspective).\(coordinator.geometryRotation).\(viewModel.quickPresetsVisible)")

@@ -46,6 +46,7 @@ struct AdjustmentControl: View {
     let compactNumber: Bool
     let compactDecimals: Int?
     let roundDisplayToStep: Bool
+    let reservesUnitSpace: Bool
     let onEditingChanged: (Bool) -> Void
     @State private var showingWheel = false
     @State private var wheelOriginal = 0.0
@@ -66,6 +67,7 @@ struct AdjustmentControl: View {
          reciprocal: Bool = false, displayScale: Double = 1, identifier: String,
          directionColors: [Color] = [], directionHint: String = "",
          compactNumber: Bool = false, compactDecimals: Int? = 2, roundDisplayToStep: Bool = false,
+         reservesUnitSpace: Bool = true,
          onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
         self.title = title; _value = value; self.range = range; self.step = step
         self.defaultValue = defaultValue; self.unit = unit; self.formatter = formatter
@@ -73,6 +75,7 @@ struct AdjustmentControl: View {
         self.directionColors = directionColors; self.directionHint = directionHint
         self.compactNumber = compactNumber; self.compactDecimals = compactDecimals
         self.roundDisplayToStep = roundDisplayToStep
+        self.reservesUnitSpace = reservesUnitSpace
         self.onEditingChanged = onEditingChanged
     }
 
@@ -149,7 +152,7 @@ struct AdjustmentControl: View {
     private var valueAndUnit: some View {
         HStack(spacing: 4) {
             valueButton
-            if !inline || !unit.isEmpty { Text(unit.isEmpty ? " " : unit).font(.caption).foregroundStyle(.secondary)
+            if (!inline && reservesUnitSpace) || !unit.isEmpty { Text(unit.isEmpty ? " " : unit).font(.caption).foregroundStyle(.secondary)
                 .fixedSize().frame(width: unitWidth, alignment: .leading).accessibilityHidden(true).accessibilityIdentifier("\(identifier).unit") }
         }
         .fixedSize(horizontal: true, vertical: false)
