@@ -149,7 +149,7 @@ struct AdjustmentControl: View {
     private var valueAndUnit: some View {
         HStack(spacing: 4) {
             valueButton
-            if !inline || !unit.isEmpty { Text(unit.isEmpty ? " " : unit).font(.caption).foregroundStyle(.secondary)
+            if (!inline && !compactNumber) || !unit.isEmpty { Text(unit.isEmpty ? " " : unit).font(.caption).foregroundStyle(.secondary)
                 .fixedSize().frame(width: unitWidth, alignment: .leading).accessibilityHidden(true).accessibilityIdentifier("\(identifier).unit") }
         }
         .fixedSize(horizontal: true, vertical: false)

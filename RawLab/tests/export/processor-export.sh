@@ -13,10 +13,23 @@ else
 fi
 HARNESS="$OUT/ProcessorExportTests.app"
 rawlab_ios_prepare_sim_app "$HARNESS" com.rawlab.tests.processor-export processor-export "$APP"
+cp -R "$ROOT/RawLab/RawLab/Resources/"*.lproj "$HARNESS/"
 TEST_SOURCES=("$ROOT/RawLab/tests/ProcessorExport/"*.swift)
 if [[ -n "${RAWLAB_PROCESSOR_TEST_SOURCE:-}" ]]; then TEST_SOURCES=("$RAWLAB_PROCESSOR_TEST_SOURCE"); fi
 rawlab_ios_compile_metadata_bridge "$OUT/bridge.o"
 rawlab_ios_processor_export_sources SOURCES full
+SOURCES+=(
+    "$ROOT/Shared/RawLabAppleUI/RGBHistogramView.swift"
+    "$ROOT/Shared/RawLabAppleUI/ToneCurveCanvas.swift"
+    "$ROOT/Shared/RawLabAppleUI/ToneCurveEditor.swift"
+    "$ROOT/Shared/RawLabAppleUI/ToneCurveUIKitInput.swift"
+    "$ROOT/RawLab/RawLab/UI/Adjustments/AdjustmentScale.swift"
+    "$ROOT/RawLab/RawLab/UI/Adjustments/NativeValueWheel.swift"
+    "$ROOT/RawLab/RawLab/UI/Adjustments/AdjustmentRuler.swift"
+    "$ROOT/RawLab/RawLab/UI/Adjustments/AdjustmentControl.swift"
+    "$ROOT/RawLab/RawLab/UI/Panels/ToneCurveControls.swift"
+    "$ROOT/RawLab/RawLab/UI/Panels/ToneCurveSupportViews.swift"
+)
 rawlabnative_flags link "$OUT/swiftpm" iphonesimulator 0 all
 rawlab_ios_sim_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -O \
     -module-cache-path "$OUT/module-cache" \
