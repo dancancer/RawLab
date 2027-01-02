@@ -328,28 +328,33 @@ CameraCorrection::CameraCorrection(std::shared_ptr<const LensCorrectionDatabase>
     if (!report_.appliedDistortion && bothMosaicTca) {
         report_.cropScale = 1.0f;
     }
-    const bool invalidManualProfile = !options.profileID.empty() && report_.profile.id.empty();
-    const bool hardFailure = invalidManualProfile ||
-        report_.state == LensCorrectionState::UnsupportedInput ||
-        report_.state == LensCorrectionState::EmbeddedGeometry;
-    const bool tcaCovered = !hardFailure && options.tca && channels == 3 &&
-        (mosaicRedTcaApplied_ || lensAppliedTca_) && (mosaicBlueTcaApplied_ || lensAppliedTca_);
-    report_.appliedTCA = tcaCovered;
     if (fileGain_) {
         // 半尺寸解码的一个像素是全尺寸的 2x2。
         step_ = width == fileGain_->width() ? 1.f : 2.f;
         white_ = *std::min_element(wbUsed.begin(), wbUsed.end());
-        if (options.vignetting && !hardFailure) {
-            // 用户要的暗角校正已由文件完成，自动匹配时镜头库里有没有这支镜头都算成功。
+        if (options.vignetting) {
+            // 用户要的暗角校正已由文件完成，镜头库里有没有这支镜头都算成功。
             report_.appliedVignetting = true;
+            if (!options.distortion && !options.tca) {
+                report_.state = LensCorrectionState::Matched;
+            }
         }
     }
-    if (!hardFailure && ((fileGain_ && options.vignetting) || tcaCovered)) {
-        const bool distortionOk = !options.distortion || report_.appliedDistortion;
-        const bool tcaOk = !options.tca || report_.appliedTCA;
-        const bool vignettingOk = !options.vignetting || report_.appliedVignetting;
-        if (distortionOk && tcaOk && vignettingOk) {
-            report_.state = LensCorrectionState::Matched;
+    if (mosaicRedTcaApplied_ || mosaicBlueTcaApplied_) {
+        const bool invalidManualProfile = !options.profileID.empty() && report_.profile.id.empty();
+        const bool hardFailure = invalidManualProfile ||
+            report_.state == LensCorrectionState::UnsupportedInput ||
+            report_.state == LensCorrectionState::EmbeddedGeometry;
+        const bool tcaCovered = !hardFailure && options.tca && channels == 3 &&
+            (mosaicRedTcaApplied_ || lensAppliedTca_) && (mosaicBlueTcaApplied_ || lensAppliedTca_);
+        report_.appliedTCA = tcaCovered;
+        if (tcaCovered) {
+            const bool distortionOk = !options.distortion || report_.appliedDistortion;
+            const bool tcaOk = !options.tca || report_.appliedTCA;
+            const bool vignettingOk = !options.vignetting || report_.appliedVignetting;
+            if (distortionOk && tcaOk && vignettingOk) {
+                report_.state = LensCorrectionState::Matched;
+            }
         }
     }
 }
