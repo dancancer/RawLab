@@ -153,11 +153,28 @@ class MaskLayerActionsAndIsolationTest {
                         false,
                     )
                 }
-                harness.awaitState(model) { it.draftReady }
             }
+            awaitRenderIdle(requireDraftReady = true)
             previewWorks.clear()
             detailWorks.clear()
             harness.previewCache.accepted.clear()
+        }
+
+        fun awaitRenderIdle(requireDraftReady: Boolean = true) {
+            if (requireDraftReady) {
+                harness.awaitState(model) { it.draftReady }
+            } else {
+                harness.awaitState(model) { it.canBeginDraft }
+            }
+            val idle = CountDownLatch(1)
+            harness.onMain { model.session.actions.performAfterPendingRender { idle.countDown() } }
+            assertTrue("render queue did not become idle", idle.await(10, TimeUnit.SECONDS))
+            harness.drainMain()
+        }
+
+        fun clearPreviewWorksWhenIdle(requireDraftReady: Boolean = true) {
+            awaitRenderIdle(requireDraftReady)
+            previewWorks.clear()
         }
 
         fun await(what: String, condition: () -> Boolean) {
@@ -267,17 +284,18 @@ class MaskLayerActionsAndIsolationTest {
         assertEquals(beforeDup.undoSteps.size + 1, scene.draft.undoSteps.size)
 
         scene.harness.onMain { scene.model.undoDraft() }
+        scene.harness.awaitState(scene.model) { it.draftReady }
         assertEquals(listOf("l1", "l2"), scene.layers.map { it.id })
         assertEquals("l1", scene.draft.activeMaskLayerId)
 
         scene.harness.onMain { scene.model.redoDraft() }
+        scene.clearPreviewWorksWhenIdle()
         assertEquals(3, scene.layers.size)
         assertEquals(dup.id, scene.draft.activeMaskLayerId)
 
         // 复制并反转：画面不变，不触发无意义重渲染。
-        scene.previewWorks.clear()
         assertTrue(scene.harness.onMain { scene.model.duplicateMaskLayer("l1", invert = true) })
-        scene.harness.drainMain()
+        scene.awaitRenderIdle()
         assertEquals(4, scene.layers.size)
         val inv = scene.layers[1]
         assertTrue(inv.inverted)
@@ -324,7 +342,7 @@ class MaskLayerActionsAndIsolationTest {
         assertTrue("solo preview must never enter photo preview cache", scene.harness.previewCache.accepted.isEmpty())
 
         // 只看停用图层时，拖动它的滑块必须触发画布重渲染！
-        scene.previewWorks.clear()
+        scene.clearPreviewWorksWhenIdle()
         scene.harness.onMain {
             val d = scene.model.state.value.draft!!
             val updated = d.value.localMasks.layers.map {
@@ -332,15 +350,15 @@ class MaskLayerActionsAndIsolationTest {
             }
             scene.model.updateWorkspaceDraft(d.update(d.value.copy(localMasks = LocalMaskStackSettings(updated))), false)
         }
-        scene.harness.awaitState(scene.model) { it.draftReady }
+        scene.awaitRenderIdle()
         assertEquals("editing disabled isolated layer must rerender canvas", 1, scene.previewWorks.size)
         assertEquals(-2.0f, scene.previewWorks.single().edits.localMasks.layers.single().adjustments.exposureEv, 0f)
         assertFalse("persisted layer enabled flag remains false", scene.layers.last().enabled)
 
         // 直接切到另一层 l1。
-        scene.previewWorks.clear()
+        scene.clearPreviewWorksWhenIdle()
         scene.harness.onMain { scene.model.toggleIsolateMaskLayer("l1") }
-        scene.harness.awaitState(scene.model) { it.draftReady }
+        scene.awaitRenderIdle()
         assertEquals("l1", scene.state.activeIsolatedMaskLayerId)
         assertEquals(listOf(l1), scene.previewWorks.single().edits.localMasks.layers)
 
@@ -418,13 +436,12 @@ class MaskLayerActionsAndIsolationTest {
 
         // 1) 删除当前隔离层。
         scene.harness.onMain { scene.model.toggleIsolateMaskLayer("l1") }
-        scene.harness.awaitState(scene.model) { it.draftReady }
-        scene.previewWorks.clear()
+        scene.clearPreviewWorksWhenIdle()
         scene.harness.onMain {
             val d = scene.model.state.value.draft!!
             scene.model.updateWorkspaceDraft(d.update(d.value.copy(localMasks = LocalMaskStackSettings(listOf(l2)))), false)
         }
-        scene.harness.awaitState(scene.model) { it.draftReady }
+        scene.awaitRenderIdle()
         assertNull("deleting isolated layer exits solo", scene.state.activeIsolatedMaskLayerId)
         assertEquals(listOf(l2), scene.previewWorks.last().edits.localMasks.layers)
 
@@ -458,14 +475,13 @@ class MaskLayerActionsAndIsolationTest {
         }
         scene.harness.awaitState(scene.model) { it.draftReady }
         scene.harness.onMain { scene.model.toggleIsolateMaskLayer("l1") }
-        scene.harness.awaitState(scene.model) { it.draftReady }
-        scene.previewWorks.clear()
+        scene.clearPreviewWorksWhenIdle()
         scene.harness.onMain { scene.model.onBackground() }
         assertNull("onBackground exits solo", scene.state.activeIsolatedMaskLayerId)
-        assertTrue("onBackground schedules full-stack restore render", scene.previewWorks.isNotEmpty())
+        scene.await("onBackground schedules full-stack restore render") { scene.previewWorks.isNotEmpty() }
         assertNull(scene.previewWorks.last().isolatedMaskLayerId)
         scene.harness.onMain { scene.model.setEditorActive(true) }
-        scene.harness.awaitState(scene.model) { it.draftReady }
+        scene.awaitRenderIdle()
 
         // 5) 工具里点“应用”（applyDraft）退出 solo 并提交完整图层栈。
         scene.harness.onMain { scene.model.toggleIsolateMaskLayer("l1") }
@@ -480,10 +496,9 @@ class MaskLayerActionsAndIsolationTest {
         // 6) 工具里无改动时点“应用”和“取消”（discardDraft）均退出 solo 且重绘完整画面！
         scene.openMaskTool()
         scene.harness.onMain { scene.model.toggleIsolateMaskLayer("l1") }
-        scene.harness.awaitState(scene.model) { it.draftReady }
-        scene.previewWorks.clear()
+        scene.clearPreviewWorksWhenIdle()
         scene.harness.onMain { scene.model.discardDraft() }
-        scene.harness.awaitState(scene.model) { it.canBeginDraft }
+        scene.awaitRenderIdle(requireDraftReady = false)
         assertNull("discardDraft exits solo", scene.state.isolatedMaskLayerId)
         assertEquals("discardDraft from solo must rerender full committed edits", 1, scene.previewWorks.size)
         assertEquals(2, scene.previewWorks.single().edits.localMasks.layers.size)
