@@ -281,6 +281,12 @@ void RAWProcessor::Impl::invalidateState() {
     exifAperture_ = 0.0f;
     lastDualDemosaic_ = {};
     lastDualRun_ = {};
+    lastXTransDemosaic_ = {};
+    lastXTransRun_ = {};
+    lastMosaicTcaApplied_ = false;
+    cachedXTransCa_ = {};
+    cachedXTransCaGreenScale_ = 1.0f;
+    cachedXTransCaReady_ = false;
     dualNoise_.clear();
     previewExposureEV_ = 0;
     baselineExposureEV_ = 0;
@@ -469,7 +475,7 @@ ErrorCode RAWProcessor::Impl::estimatePreviewExposure(const RAWProcessOptions& o
     if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
         (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
         return ErrorCode::InvalidFormat;
-    if (!validBayerDemosaic(options.bayerDemosaic)) return ErrorCode::InvalidFormat;
+    if (!validBayerDemosaic(options.bayerDemosaic) || !validXTransDemosaic(options.xTransDemosaic)) return ErrorCode::InvalidFormat;
     if (options.x3fMode != X3fMode::Legacy && options.x3fMode != X3fMode::Normal) return ErrorCode::InvalidFormat;
     const bool x3fSignature = options.x3fMode == X3fMode::Normal && hasX3fSignature(filepath_);
     if (options.x3fMode == X3fMode::Normal && !x3fSignature &&
@@ -490,6 +496,7 @@ ErrorCode RAWProcessor::Impl::estimatePreviewExposure(const RAWProcessOptions& o
     dcrawRequest.rawNoiseReduction = options.rawNoiseReduction;
     const ErrorCode runResult = runDcrawProcess(options, dcrawRequest, width, height, channels, green);
     if (runResult != ErrorCode::Success) return runResult;
+    reportXTransDemosaic(options);
 
     struct ImageGuard {
         LibRaw* raw;
@@ -570,7 +577,7 @@ CameraCorrection RAWProcessor::Impl::cameraCorrection(
     if (gainMap && !(width == gainMap->width() && height == gainMap->height()) &&
         !(width == (gainMap->width() + 1) / 2 && height == (gainMap->height() + 1) / 2)) gainMap.reset();
     return CameraCorrection(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_), options.lensCorrection,
-        width, height, channels, std::move(gainMap), wbUsed);
+        width, height, channels, std::move(gainMap), wbUsed, lastMosaicTcaApplied_);
 }
 
 float RAWProcessor::Impl::measureBaselineEV(
@@ -731,6 +738,7 @@ bool RAWProcessor::supportsDualDemosaicSource() const { return pImpl_->supportsD
 LensCorrectionReport RAWProcessor::getLensCorrectionReport() const { return pImpl_->getLensCorrectionReport(); }
 RAWCaptureSharpeningReport RAWProcessor::getCaptureSharpeningReport() const { return pImpl_->getCaptureSharpeningReport(); }
 RAWDualDemosaicReport RAWProcessor::getDualDemosaicReport() const { return pImpl_->getDualDemosaicReport(); }
+RAWXTransDemosaicReport RAWProcessor::getXTransDemosaicReport() const { return pImpl_->getXTransDemosaicReport(); }
 RAWInputProfileReport RAWProcessor::getInputProfileReport() const { return pImpl_->getInputProfileReport(); }
 bool RAWProcessor::getCameraColorMatrix(float matrix[3][3]) const { return pImpl_->getCameraColorMatrix(matrix); }
 bool RAWProcessor::getLastRgbCam(float matrix[3][3]) const { return pImpl_->getLastRgbCam(matrix); }

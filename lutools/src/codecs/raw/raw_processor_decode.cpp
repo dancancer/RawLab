@@ -96,7 +96,7 @@ ErrorCode RAWProcessor::Impl::validateProcessOptions(const RAWProcessOptions& op
     if (options.rawNoiseReduction < 0 || options.rawNoiseReduction > 2 ||
         (options.rawNoiseReduction > 0 && !supportsNoiseReduction()))
         return ErrorCode::InvalidFormat;
-    if (!validBayerDemosaic(options.bayerDemosaic)) return ErrorCode::InvalidFormat;
+    if (!validBayerDemosaic(options.bayerDemosaic) || !validXTransDemosaic(options.xTransDemosaic)) return ErrorCode::InvalidFormat;
     if (options.outputBitsPerSample != 8 && options.outputBitsPerSample != 16)
         return ErrorCode::InvalidFormat;
     if (!std::isfinite(options.exposure) || !std::isfinite(options.brightness) ||
@@ -191,15 +191,10 @@ ErrorCode RAWProcessor::Impl::admitDemosaicMemory(
     const int baseH = fullIHeight_ > 0 ? fullIHeight_ : rawProcessor_->imgdata.sizes.iheight;
     if (baseW > 0 && baseH > 0) {
         const bool halfBuffer = effectiveHalfSize && !fullResSingleDemosaic;
-        const uint64_t decW = halfBuffer
-            ? (static_cast<uint64_t>(baseW) + 1u) / 2u
-            : static_cast<uint64_t>(baseW);
-        const uint64_t decH = halfBuffer
-            ? (static_cast<uint64_t>(baseH) + 1u) / 2u
-            : static_cast<uint64_t>(baseH);
-        const uint64_t demosaicBpp = (dualDemosaicApplies(options.bayerDemosaic) && !effectiveHalfSize && !fullResSingleDemosaic) ? 24ull : 16ull;
+        const uint64_t decW = halfBuffer ? (static_cast<uint64_t>(baseW) + 1u) / 2u : static_cast<uint64_t>(baseW);
+        const uint64_t decH = halfBuffer ? (static_cast<uint64_t>(baseH) + 1u) / 2u : static_cast<uint64_t>(baseH);
         try {
-            admitSdrMemory(sdrFrameBytes(decW, decH, demosaicBpp));
+            admitSdrMemory(estimateDemosaicAdmissionBytes(options, decW, decH, effectiveHalfSize, fullResSingleDemosaic));
         } catch (const hdr::Error&) {
             return ErrorCode::OutOfMemory;
         }
@@ -362,10 +357,7 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
     const int outW = (flip & 4) ? height : width;
     const int outH = (flip & 4) ? width : height;
     try {
-        admitSdrMemory(sdrFrameBytes(
-            static_cast<uint64_t>(outW),
-            static_cast<uint64_t>(outH),
-            sizeof(RGB)));
+        admitSdrMemory(sdrFrameBytes(static_cast<uint64_t>(outW), static_cast<uint64_t>(outH), sizeof(RGB)));
     } catch (const hdr::Error&) {
         return ErrorCode::OutOfMemory;
     }
@@ -381,9 +373,7 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
     std::atomic<uint64_t> outOfProPhotoTotal{0};
     parallelRowRanges(output.height, output.width, [&](int firstRow, int lastRow) {
         std::vector<float> coordinates;
-        if (correction.hasGeometry()) {
-            coordinates.resize(static_cast<size_t>(output.width) * 6);
-        }
+        if (correction.hasGeometry()) coordinates.resize(static_cast<size_t>(output.width) * 6);
         uint64_t localOutOfProPhoto = 0;
         for (int y = firstRow; y < lastRow; ++y) {
             if (correction.hasGeometry()) {
@@ -419,9 +409,7 @@ ErrorCode RAWProcessor::Impl::renderProcessedOutput(
                 output.at(x, y) = pixel;
             }
         }
-        if (localOutOfProPhoto > 0) {
-            outOfProPhotoTotal.fetch_add(localOutOfProPhoto, std::memory_order_relaxed);
-        }
+        if (localOutOfProPhoto > 0) outOfProPhotoTotal.fetch_add(localOutOfProPhoto, std::memory_order_relaxed);
     });
     lastInputProfile_.outOfProPhotoPixels = outOfProPhotoTotal.load(std::memory_order_relaxed);
     if (!unpackNotice_.empty()) lastError_ = unpackNotice_;
@@ -436,6 +424,9 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     lastCaptureSharpening_.requested = sharpenRequested;
     lastDualDemosaic_ = {};
     lastDualDemosaic_.requested = options.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG;
+    lastXTransDemosaic_ = {};
+    lastXTransDemosaic_.requested = options.xTransDemosaic == XTransDemosaicMethod::AlignedFreqLslc;
+    lastMosaicTcaApplied_ = false;
     lastInputProfile_ = {};
     lastInputProfile_.requested = options.inputProfile != nullptr;
 
@@ -519,6 +510,7 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
         ~ImageGuard() { raw->free_image(); }
     } imageGuard{rawProcessor_.get()};
     reportDualDemosaic();
+    reportXTransDemosaic(options);
     const int flip = rawProcessor_->imgdata.sizes.flip;
     // 非方形像素会在 LibRaw 末尾被拉伸，图像与原始样本不再一一对应，按范围外处理。
     const bool geometryMatchesSensor = channels == 3 &&
@@ -710,16 +702,23 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
     params.bright = 1;
     params.exp_correc = 0;
     lastDualRun_ = {};
+    lastXTransRun_ = {};
     const bool dual = !request.halfSize && !request.fastAhdDemosaic && dualDemosaicApplies(options.bayerDemosaic);
     const bool originalMosaic = !(request.replacement && std::clamp(request.replacement->blend, 0.0f, 1.0f) > 0.0f);
     const DualNoiseKey dualKey = dualNoiseKey();
     DualDemosaicRun dualRun;
     if (dual && originalMosaic) useCachedDualNoise(dualKey, dualRun);
+    XTransDemosaicRun xTransRun;
+    bool enableXTrans = false;
+    // 在 BayerOverrideScope 覆盖 raw_image 之前从原始未改采样估计并缓存径向色差，确保白平衡/AI/裁切绝不影响曲线。
+    prepareXTransDemosaicRun(options, params.half_size != 0, request.fastAhdDemosaic, xTransRun, enableXTrans);
     BayerOverrideScope overrideScope(*rawProcessor_, bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_, request.replacement);
     DualDemosaicScope dualScope(*rawProcessor_, dual ? &dualRun : nullptr);
+    XTransDemosaicScope xTransScope(*rawProcessor_, enableXTrans ? &xTransRun : nullptr);
     recordDemosaicExecution();
     const int processed = rawProcessor_->dcraw_process();
     lastDualRun_ = dualRun;
+    lastXTransRun_ = xTransRun;
     if (processed == LIBRAW_SUCCESS && dualRun.estimated && originalMosaic) rememberDualNoise(dualKey, dualRun.params);
     if (processed != LIBRAW_SUCCESS) {
         // Fatal LibRaw processing errors may recycle unpacked data internally.

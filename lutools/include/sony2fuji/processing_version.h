@@ -77,12 +77,23 @@ inline bool usesSceneGamutCompression(ProcessingVersion version) {
     return usesFrontEndV4(version);
 }
 
-// 只作用于普通三色 Bayer；非 Bayer 输入由 RAWProcessor 固定走 LibRaw 原路径。
+// 只作用于普通三色 Bayer；非 Bayer 输入由 RAWProcessor 走各传感器路径。
 // v4+ 是 AAHD 与 VNG 按噪声逐像素混合（双去马赛克），不是单独的 AAHD。
 inline BayerDemosaicMethod bayerDemosaicFor(ProcessingVersion version) {
     if (version == ProcessingVersion::Legacy) return BayerDemosaicMethod::Legacy;
     if (usesFrontEndV4(version)) return BayerDemosaicMethod::DualAAHDVNG;
     return BayerDemosaicMethod::VNG;
+}
+
+// 只作用于三色 6x6 X-Trans；v1–v4 保持 LibRaw 原版 Markesteijn 三遍，v5 启用盲估色差预对齐 + FD-LSLC。
+inline XTransDemosaicMethod xTransDemosaicFor(int64_t version) {
+    return version == static_cast<int64_t>(ProcessingVersion::BasicV5)
+        ? XTransDemosaicMethod::AlignedFreqLslc
+        : XTransDemosaicMethod::Markesteijn;
+}
+
+inline XTransDemosaicMethod xTransDemosaicFor(ProcessingVersion version) {
+    return xTransDemosaicFor(static_cast<int64_t>(version));
 }
 
 float displayV5RelativeWbKelvinFromSlider(double sliderU) noexcept;

@@ -24,6 +24,20 @@ enum class BayerDemosaicMethod {
     DualAAHDVNG
 };
 
+enum class XTransDemosaicMethod {
+    Markesteijn = 0,
+    // 处理版本 5：从原始马赛克盲估并单遍对齐红蓝径向横向色差，再执行 8 方向局部最小二乘亮度-双色差解调与导向残差精修。
+    AlignedFreqLslc = 1
+};
+
+enum class XTransFallbackReason : int32_t {
+    None = 0,
+    UnrecognizedPattern = 1,
+    ImageTooSmall = 2,
+    OutOfMemory = 3,
+    InternalError = 4
+};
+
 enum class X3fMode { Legacy = 0, Normal = 1 };
 
 enum class RawCfaKind : int32_t {
@@ -222,7 +236,8 @@ struct RAWProcessOptions {
     int outputBitsPerSample;    // 8/16 display precision; linear working data stays float
     bool halfSize;              // LibRaw half-resolution demosaic for interactive previews
     int rawNoiseReduction;      // FBDD: 0 off, 1 light, 2 full; requires Bayer RAW
-    BayerDemosaicMethod bayerDemosaic; // 非 Bayer 保留 LibRaw 原有插值路径
+    BayerDemosaicMethod bayerDemosaic; // 非 Bayer 保留各自插值路径
+    XTransDemosaicMethod xTransDemosaic = XTransDemosaicMethod::Markesteijn; // 三色 6x6 X-Trans 插值方法
     bool matchEmbeddedPreviewExposure; // Optional JPEG-based approximation, not the default
     bool matchPreviewAfterDisplay = false; // 匹配时把 neutralDisplay 的压暗算进去
     bool applyBaselineExposure; // Scene default + DNG BaselineExposure; ignored by preview match
@@ -262,6 +277,7 @@ struct RAWProcessOptions {
         , halfSize(false)
         , rawNoiseReduction(0)
         , bayerDemosaic(BayerDemosaicMethod::Legacy)
+        , xTransDemosaic(XTransDemosaicMethod::Markesteijn)
         , matchEmbeddedPreviewExposure(false)
         , applyBaselineExposure(true)
     {}
@@ -298,6 +314,29 @@ struct RAWDualDemosaicReport {
     double meanWeight = 0;      // 平均 AAHD 权重
     double aahdShare = 0;       // 权重为 1 的像素比例
     double vngShare = 0;        // 权重为 0 的像素比例
+};
+
+// 最近一次 process() 的 v5 富士 X-Trans 盲估对齐去马赛克结果，供测试与内部诊断。
+struct RAWXTransDemosaicReport {
+    bool requested = false;
+    bool applied = false;
+    bool reusedCaEstimate = false;
+    bool redCaApplied = false;
+    bool blueCaApplied = false;
+    float redA1 = 0.0f;
+    float redA3 = 0.0f;
+    float blueA1 = 0.0f;
+    float blueA3 = 0.0f;
+    float redSplitDiff071 = 0.0f;
+    float redSplitDiff100 = 0.0f;
+    float blueSplitDiff071 = 0.0f;
+    float blueSplitDiff100 = 0.0f;
+    bool redRejectedBySplit = false;
+    bool blueRejectedBySplit = false;
+    int redInliers = 0;
+    int blueInliers = 0;
+    float noiseSigmaG = 0.0f;
+    XTransFallbackReason fallbackReason = XTransFallbackReason::None;
 };
 
 // 最近一次 process() 的 WP4 DCP 输入校准报告，供测试与诊断。
@@ -415,6 +454,7 @@ public:
     LensCorrectionReport getLensCorrectionReport() const;
     RAWCaptureSharpeningReport getCaptureSharpeningReport() const;
     RAWDualDemosaicReport getDualDemosaicReport() const;
+    RAWXTransDemosaicReport getXTransDemosaicReport() const;
     RAWInputProfileReport getInputProfileReport() const;
 
     /**

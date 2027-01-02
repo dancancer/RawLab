@@ -459,6 +459,14 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/codecs/raw/white_balance.h` | `lutools/src/codecs/raw/white_balance.h` | Layer 3 (`codecs`) | Kelvin/tint <-> RGB gain math |
 | `lutools/src/codecs/raw/x3f_processor.cpp` | `lutools/src/codecs/raw/x3f_processor.cpp` | Layer 3 (`codecs`) | Sigma X3F decoder bridge (CPU-only) |
 | `lutools/src/codecs/raw/x3f_processor.h` | `lutools/src/codecs/raw/x3f_processor.h` | Layer 3 (`codecs`) | Sigma X3F decoder bridge (CPU-only) |
+| `lutools/src/codecs/raw/xtrans/raw_processor_xtrans.cpp` | `lutools/src/codecs/raw/xtrans/raw_processor_xtrans.cpp` | Layer 3 (`codecs`) | RAWProcessor::Impl & LibRaw callback integration for v5 X-Trans demosaic |
+| `lutools/src/codecs/raw/xtrans/xtrans_ca_estimate.cpp` | `lutools/src/codecs/raw/xtrans/xtrans_ca_estimate.cpp` | Layer 3 (`codecs`) | Blind radial CA estimator with split-half cross-validation on raw X-Trans mosaic |
+| `lutools/src/codecs/raw/xtrans/xtrans_demosaic.h` | `lutools/src/codecs/raw/xtrans/xtrans_demosaic.h` | Layer 3 (`codecs`) | Internal v5 X-Trans CA-aligned demosaic contract |
+| `lutools/src/codecs/raw/xtrans/xtrans_demosaic_strip.cpp` | `lutools/src/codecs/raw/xtrans/xtrans_demosaic_strip.cpp` | Layer 3 (`codecs`) | 128-row banded low-memory X-Trans CA alignment & guided residual demosaic |
+| `lutools/src/codecs/raw/xtrans/xtrans_green_only.cpp` | `lutools/src/codecs/raw/xtrans/xtrans_green_only.cpp` | Layer 3 (`codecs`) | 6x6 X-Trans pattern recognizer & pure-Green directional WLS tables |
+| `lutools/src/codecs/raw/xtrans/xtrans_green_only.h` | `lutools/src/codecs/raw/xtrans/xtrans_green_only.h` | Layer 3 (`codecs`) | Pure-Green directional WLS kernel tables |
+| `lutools/src/codecs/raw/xtrans/xtrans_lslc_hwy.cpp` | `lutools/src/codecs/raw/xtrans/xtrans_lslc_hwy.cpp` | Layer 3 (`codecs`) | Highway SIMD row kernels for X-Trans pure-Green & Stage-1 LSLC demodulation |
+| `lutools/src/codecs/raw/xtrans/xtrans_lslc_hwy.h` | `lutools/src/codecs/raw/xtrans/xtrans_lslc_hwy.h` | Layer 3 (`codecs`) | Precomputed 8-direction + isotropic LSLC demodulation tables & SIMD entry points |
 | `lutools/src/domain/color/camera_input_profile.cpp` | `lutools/src/domain/color/camera_input_profile.cpp` | Layer 4 (`domain`) | Camera input color profile loader |
 | `lutools/src/domain/color/color_converter.cpp` | `lutools/src/domain/color/color_converter.cpp` | Layer 4 (`domain`) | Color space matrix & TRC converter (Sink 4 uses domain/color/photo_log_math.h) |
 | `lutools/src/domain/color/dcp_compiler.cpp` | `lutools/src/domain/color/dcp_compiler.cpp` | Layer 4 (`domain`) | Native .rlook DCP compiler |

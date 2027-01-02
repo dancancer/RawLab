@@ -124,6 +124,11 @@ set(CORE_SOURCES
     src/codecs/raw/capture_sharpening_psf.cpp
     src/codecs/raw/dual_demosaic_weight.cpp
     src/codecs/raw/dng_gain_map.cpp
+    src/codecs/raw/xtrans/xtrans_green_only.cpp
+    src/codecs/raw/xtrans/xtrans_ca_estimate.cpp
+    src/codecs/raw/xtrans/xtrans_lslc_hwy.cpp
+    src/codecs/raw/xtrans/xtrans_demosaic_strip.cpp
+    src/codecs/raw/xtrans/raw_processor_xtrans.cpp
     src/backends/cpu_hwy/eaw_hwy.cpp
     src/backends/cpu_hwy/simd_hwy.cpp
     src/domain/effects/photo_effects.cpp

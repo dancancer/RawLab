@@ -193,6 +193,9 @@ std::string rgbCacheKey(const std::string& rawKey, const RAWProcessOptions& opti
     if (!validKey(rawKey) || options.useAutoWhiteBalance)
         throw std::invalid_argument("invalid AI cache identity or unsupported auto white balance");
     Json key = {{"raw", rawKey}, {"bridge", 2}, {"demosaic", static_cast<int>(options.bayerDemosaic)}};
+    if (options.xTransDemosaic != XTransDemosaicMethod::Markesteijn) {
+        key["xtrans_demosaic"] = static_cast<int>(options.xTransDemosaic);
+    }
     if (options.useTemperatureWhiteBalance) {
         if (!std::isfinite(options.temperature) || !std::isfinite(options.tint)) throw std::invalid_argument("invalid AI white balance");
         key["wb"] = {"temperature", options.temperature, options.tint};

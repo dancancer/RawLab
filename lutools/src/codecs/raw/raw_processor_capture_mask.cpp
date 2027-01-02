@@ -166,33 +166,23 @@ ErrorCode RAWProcessor::Impl::renderMaskPreviewColdDecode(
     const ErrorCode memoryStatus = admitDemosaicMemory(maskOptions, false);
     if (memoryStatus != ErrorCode::Success) return memoryStatus;
 
-    const DualDemosaicRun savedDualRun = lastDualRun_;
-    const RAWDualDemosaicReport savedDualReport = lastDualDemosaic_;
-    const RAWInputProfileReport savedInputReport = lastInputProfile_;
-    const bool savedDemosaicValid = lastDemosaicMatrixValid_;
-    const auto savedDemosaicRgbCam = lastDemosaicRgbCam_;
-    const auto savedDemosaicWb = lastDemosaicWbUsed_;
-    const bool savedCalValid = lastCalibrationValid_;
-    const auto savedRgbCam = lastRgbCam_;
-    const auto savedWb = lastWbUsed_;
-    const bool savedCamSrgbValid = cameraToSrgbValid_;
-    const auto savedCamSrgb = cameraToSrgb_;
-    const bool savedAppliedWbValid = lastAppliedWbValid_;
-    const auto savedAppliedWb = lastAppliedWbMul_;
+    const DualDemosaicRun savedDualRun = lastDualRun_; const RAWDualDemosaicReport savedDualReport = lastDualDemosaic_;
+    const XTransDemosaicRun savedXTransRun = lastXTransRun_; const RAWXTransDemosaicReport savedXTransReport = lastXTransDemosaic_;
+    const bool savedMosaicTca = lastMosaicTcaApplied_; const RAWInputProfileReport savedInputReport = lastInputProfile_;
+    const bool savedDemosaicValid = lastDemosaicMatrixValid_; const auto savedDemosaicRgbCam = lastDemosaicRgbCam_;
+    const auto savedDemosaicWb = lastDemosaicWbUsed_; const bool savedCalValid = lastCalibrationValid_;
+    const auto savedRgbCam = lastRgbCam_; const auto savedWb = lastWbUsed_;
+    const bool savedCamSrgbValid = cameraToSrgbValid_; const auto savedCamSrgb = cameraToSrgb_;
+    const bool savedAppliedWbValid = lastAppliedWbValid_; const auto savedAppliedWb = lastAppliedWbMul_;
     auto restoreSavedReports = [&]() {
-        lastDualRun_ = savedDualRun;
-        lastDualDemosaic_ = savedDualReport;
-        lastInputProfile_ = savedInputReport;
-        lastDemosaicMatrixValid_ = savedDemosaicValid;
-        lastDemosaicRgbCam_ = savedDemosaicRgbCam;
-        lastDemosaicWbUsed_ = savedDemosaicWb;
-        lastCalibrationValid_ = savedCalValid;
-        lastRgbCam_ = savedRgbCam;
-        lastWbUsed_ = savedWb;
-        cameraToSrgbValid_ = savedCamSrgbValid;
-        cameraToSrgb_ = savedCamSrgb;
-        lastAppliedWbValid_ = savedAppliedWbValid;
-        lastAppliedWbMul_ = savedAppliedWb;
+        lastDualRun_ = savedDualRun; lastDualDemosaic_ = savedDualReport;
+        lastXTransRun_ = savedXTransRun; lastXTransDemosaic_ = savedXTransReport;
+        lastMosaicTcaApplied_ = savedMosaicTca; lastInputProfile_ = savedInputReport;
+        lastDemosaicMatrixValid_ = savedDemosaicValid; lastDemosaicRgbCam_ = savedDemosaicRgbCam;
+        lastDemosaicWbUsed_ = savedDemosaicWb; lastCalibrationValid_ = savedCalValid;
+        lastRgbCam_ = savedRgbCam; lastWbUsed_ = savedWb;
+        cameraToSrgbValid_ = savedCamSrgbValid; cameraToSrgb_ = savedCamSrgb;
+        lastAppliedWbValid_ = savedAppliedWbValid; lastAppliedWbMul_ = savedAppliedWb;
     };
 
     int width = 0, height = 0, channels = 0;
@@ -238,6 +228,7 @@ ErrorCode RAWProcessor::Impl::renderMaskPreviewColdDecode(
     lastDualDemosaic_ = {};
     lastDualDemosaic_.requested = maskOptions.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG;
     reportDualDemosaic();
+    reportXTransDemosaic(maskOptions);
     lastInputProfile_ = {};
     lastInputProfile_.requested = maskOptions.inputProfile != nullptr;
     float profileMatrix[3][4]{};

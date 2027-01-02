@@ -290,20 +290,36 @@ std::array<float, 3> DngGainMap::at(float x, float y) const {
     return gain;
 }
 
+namespace {
+LensCorrectionOptions effectiveCameraLensOptions(LensCorrectionOptions options, bool mosaicTcaApplied) noexcept {
+    if (mosaicTcaApplied) options.tca = false;
+    return options;
+}
+}
+
 CameraCorrection::CameraCorrection(std::shared_ptr<const LensCorrectionDatabase> database,
     const LensMetadata& metadata, const LensCorrectionOptions& options, int width, int height, int channels,
-    std::shared_ptr<const DngGainMap> fileGain, const std::array<float, 3>& wbUsed)
-    : lens_(std::move(database), metadata, options, width, height, channels),
+    std::shared_ptr<const DngGainMap> fileGain, const std::array<float, 3>& wbUsed, bool mosaicTcaApplied)
+    : lens_(std::move(database), metadata, effectiveCameraLensOptions(options, mosaicTcaApplied), width, height, channels),
       report_(lens_.report()), fileGain_(std::move(fileGain)),
       lensVignetting_(report_.appliedVignetting && !fileGain_), lensTca_(report_.appliedTCA) {
-    if (!fileGain_) return;
-    // 半尺寸解码的一个像素是全尺寸的 2x2。
-    step_ = width == fileGain_->width() ? 1.f : 2.f;
-    white_ = *std::min_element(wbUsed.begin(), wbUsed.end());
-    if (!options.vignetting) return;
-    // 用户要的暗角校正已由文件完成，镜头库里有没有这支镜头都算成功。
-    report_.appliedVignetting = true;
-    if (!options.distortion && !options.tca) report_.state = LensCorrectionState::Matched;
+    if (fileGain_) {
+        // 半尺寸解码的一个像素是全尺寸的 2x2。
+        step_ = width == fileGain_->width() ? 1.f : 2.f;
+        white_ = *std::min_element(wbUsed.begin(), wbUsed.end());
+        if (options.vignetting) {
+            // 用户要的暗角校正已由文件完成，镜头库里有没有这支镜头都算成功。
+            report_.appliedVignetting = true;
+            if (!options.distortion && (!options.tca || mosaicTcaApplied)) report_.state = LensCorrectionState::Matched;
+        }
+    }
+    if (mosaicTcaApplied && options.tca && channels == 3) {
+        // 横向色差已在 X-Trans 马赛克对齐阶段完成，屏蔽镜头库重复 TCA 并记为已应用。
+        report_.appliedTCA = true;
+        const bool distortionOk = !options.distortion || report_.appliedDistortion;
+        const bool vignettingOk = !options.vignetting || report_.appliedVignetting;
+        if (distortionOk && vignettingOk) report_.state = LensCorrectionState::Matched;
+    }
 }
 
 std::array<float, 3> CameraCorrection::fileGains(int col, int row, const float* coordinates,

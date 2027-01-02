@@ -63,9 +63,11 @@ private:
 class CameraCorrection {
 public:
     // wbUsed 是以绿色归一化的白平衡倍数，用来判断像素是否已被 LibRaw 当作过曝处理。
+    // mosaicTcaApplied 为真时表示横向色差已在 X-Trans 马赛克对齐阶段校正，此处屏蔽镜头库的重复 TCA。
     CameraCorrection(std::shared_ptr<const LensCorrectionDatabase> database, const LensMetadata& metadata,
         const LensCorrectionOptions& options, int width, int height, int channels,
-        std::shared_ptr<const DngGainMap> fileGain, const std::array<float, 3>& wbUsed);
+        std::shared_ptr<const DngGainMap> fileGain, const std::array<float, 3>& wbUsed,
+        bool mosaicTcaApplied = false);
 
     bool hasGeometry() const { return lens_.hasGeometry(); }
     void map(int x, int y, int width, int height, float* coordinates) const {

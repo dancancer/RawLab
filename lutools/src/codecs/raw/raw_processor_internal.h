@@ -12,6 +12,7 @@
 #include "codecs/raw/file_path.h"
 #include "codecs/raw/x3f_processor.h"
 #include "codecs/raw/dng_gain_map.h"
+#include "codecs/raw/xtrans/xtrans_demosaic.h"
 #include "base/processing_cancellation.h"
 #include <algorithm>
 #include <array>
@@ -30,6 +31,7 @@ namespace sony2fuji {
 
 struct PostDemosaicCaptureKey {
     BayerDemosaicMethod bayerDemosaic = BayerDemosaicMethod::Legacy;
+    XTransDemosaicMethod xTransDemosaic = XTransDemosaicMethod::Markesteijn;
     bool halfSize = false;
     bool fastAhdDemosaic = false;
     int rawNoiseReduction = 0;
@@ -65,6 +67,8 @@ struct PostDemosaicCaptureCache {
     bool hasPsfEstimate = false;
     CaptureSharpeningPsfEstimate psfEstimate{};
     RAWDualDemosaicReport dualDemosaicReport{};
+    RAWXTransDemosaicReport xTransDemosaicReport{};
+    bool mosaicTcaApplied = false;
     RAWInputProfileReport inputProfileReport{};
     bool demosaicMatrixValid = false;
     std::array<std::array<float, 3>, 3> demosaicRgbCam{};
@@ -86,6 +90,10 @@ inline bool validBayerDemosaic(BayerDemosaicMethod method) {
     return method == BayerDemosaicMethod::Legacy || method == BayerDemosaicMethod::VNG ||
         method == BayerDemosaicMethod::DHT || method == BayerDemosaicMethod::AAHD ||
         method == BayerDemosaicMethod::DualAAHDVNG;
+}
+
+inline bool validXTransDemosaic(XTransDemosaicMethod method) {
+    return method == XTransDemosaicMethod::Markesteijn || method == XTransDemosaicMethod::AlignedFreqLslc;
 }
 
 inline ErrorCode decodeError(int ret) {
@@ -158,6 +166,16 @@ struct DualDemosaicRun {
     dual_demosaic::BlendStats stats;
 };
 
+struct XTransDemosaicRun {
+    xtrans::XTransRadialCaModel caModel{};
+    float caFixedGreenScale = 1.0f;
+    bool reusedCa = false;
+    bool ran = false;
+    bool applied = false;
+    bool mosaicTcaApplied = false;
+    XTransFallbackReason fallbackReason = XTransFallbackReason::None;
+};
+
 class RawLabLibRaw final : public LibRaw {
 public:
     struct Area {
@@ -166,16 +184,20 @@ public:
 
     RawLabLibRaw() { callbacks.post_identify_cb = &RawLabLibRaw::rememberActiveArea; }
     void setDualDemosaic(DualDemosaicRun* run);
+    void setXTransDemosaic(XTransDemosaicRun* run);
     // 文件写的 ActiveArea。识别完成后 LibRaw 会把奇数边距进成偶数，那之后 sizes 里就没有原值了。
     const Area& activeArea() const { return activeArea_; }
 
 private:
     static void rememberActiveArea(void* context);
     static void interpolateBayer(void* context);
+    static void interpolateXTrans(void* context);
     void reportProgress(int step, int steps);
     void dualInterpolate();
+    void xTransInterpolate();
 
     DualDemosaicRun* dual_ = nullptr;
+    XTransDemosaicRun* xTrans_ = nullptr;
     Area activeArea_;
 };
 
@@ -185,6 +207,17 @@ public:
     ~DualDemosaicScope() { raw_.setDualDemosaic(nullptr); }
     DualDemosaicScope(const DualDemosaicScope&) = delete;
     DualDemosaicScope& operator=(const DualDemosaicScope&) = delete;
+
+private:
+    RawLabLibRaw& raw_;
+};
+
+class XTransDemosaicScope {
+public:
+    XTransDemosaicScope(RawLabLibRaw& raw, XTransDemosaicRun* run) : raw_(raw) { raw_.setXTransDemosaic(run); }
+    ~XTransDemosaicScope() { raw_.setXTransDemosaic(nullptr); }
+    XTransDemosaicScope(const XTransDemosaicScope&) = delete;
+    XTransDemosaicScope& operator=(const XTransDemosaicScope&) = delete;
 
 private:
     RawLabLibRaw& raw_;
@@ -327,6 +360,7 @@ public:
     LensCorrectionReport getLensCorrectionReport() const;
     RAWCaptureSharpeningReport getCaptureSharpeningReport() const;
     RAWDualDemosaicReport getDualDemosaicReport() const;
+    RAWXTransDemosaicReport getXTransDemosaicReport() const;
     RAWInputProfileReport getInputProfileReport() const;
     bool getCameraColorMatrix(float matrix[3][3]) const;
     bool getLastRgbCam(float matrix[3][3]) const;
@@ -565,6 +599,12 @@ private:
     );
 
     bool dualDemosaicApplies(BayerDemosaicMethod method) const;
+    bool xTransAlignedDemosaicApplies(const RAWProcessOptions& options, bool effectiveHalfSize, bool fastAhdDemosaic) const noexcept;
+    uint64_t estimateDemosaicAdmissionBytes(const RAWProcessOptions& options, uint64_t decW, uint64_t decH,
+                                            bool effectiveHalfSize, bool fullResSingleDemosaic) const noexcept;
+    void prepareXTransDemosaicRun(const RAWProcessOptions& options, bool halfSize, bool fastAhdDemosaic,
+                                  XTransDemosaicRun& outRun, bool& outEnableCallback);
+    void reportXTransDemosaic(const RAWProcessOptions& options) noexcept;
     DualNoiseKey dualNoiseKey() const;
     bool useCachedDualNoise(const DualNoiseKey& key, DualDemosaicRun& run) const;
     void rememberDualNoise(const DualNoiseKey& key, const dual_demosaic::NoiseParams& params);
@@ -624,9 +664,15 @@ private:
     float resolvedPixelPitchUm_ = 0.0f;
     float exifAperture_ = 0.0f;
     RAWDualDemosaicReport lastDualDemosaic_;
+    RAWXTransDemosaicReport lastXTransDemosaic_;
     RAWInputProfileReport lastInputProfile_;
     ProfileCompatibilitySnapshot profileSourceSnapshot_;
     DualDemosaicRun lastDualRun_;
+    XTransDemosaicRun lastXTransRun_;
+    bool lastMosaicTcaApplied_ = false;
+    xtrans::XTransRadialCaModel cachedXTransCa_{};
+    float cachedXTransCaGreenScale_ = 1.0f;
+    bool cachedXTransCaReady_ = false;
     std::vector<std::pair<DualNoiseKey, dual_demosaic::NoiseParams>> dualNoise_;
     bool sourceReady_ = false;
     bool cameraHDRInspected_ = false;

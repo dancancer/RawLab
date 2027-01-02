@@ -58,6 +58,7 @@ bool buildSensorClipMask(const libraw_data_t& data, int width, int height, Captu
 
 bool PostDemosaicCaptureKey::operator==(const PostDemosaicCaptureKey& other) const noexcept {
     if (bayerDemosaic != other.bayerDemosaic ||
+        xTransDemosaic != other.xTransDemosaic ||
         halfSize != other.halfSize ||
         fastAhdDemosaic != other.fastAhdDemosaic ||
         rawNoiseReduction != other.rawNoiseReduction ||
@@ -106,6 +107,8 @@ void PostDemosaicCaptureCache::reset() noexcept {
     hasPsfEstimate = false;
     psfEstimate = {};
     dualDemosaicReport = {};
+    xTransDemosaicReport = {};
+    mosaicTcaApplied = false;
     inputProfileReport = {};
     demosaicMatrixValid = false;
     demosaicRgbCam = {};
@@ -136,6 +139,7 @@ PostDemosaicCaptureKey RAWProcessor::Impl::makePostDemosaicCaptureKey(
 ) const {
     PostDemosaicCaptureKey key;
     key.bayerDemosaic = options.bayerDemosaic;
+    key.xTransDemosaic = options.xTransDemosaic;
     key.halfSize = effectiveHalfSize;
     key.fastAhdDemosaic = fastAhdDemosaic;
     key.rawNoiseReduction = options.rawNoiseReduction;
@@ -239,6 +243,8 @@ void RAWProcessor::Impl::tryPopulateCaptureCache(
     captureCache_.resolvedInput = resolvedInput;
     captureCache_.clipMask = clipMask;
     captureCache_.dualDemosaicReport = lastDualDemosaic_;
+    captureCache_.xTransDemosaicReport = lastXTransDemosaic_;
+    captureCache_.mosaicTcaApplied = lastMosaicTcaApplied_;
     captureCache_.inputProfileReport = lastInputProfile_;
     captureCache_.demosaicMatrixValid = lastDemosaicMatrixValid_;
     captureCache_.demosaicRgbCam = lastDemosaicRgbCam_;
@@ -294,6 +300,8 @@ ErrorCode RAWProcessor::Impl::unpackCaptureCacheToWorking(
 
 void RAWProcessor::Impl::restoreCachedProcessMetadata() {
     lastDualDemosaic_ = captureCache_.dualDemosaicReport;
+    lastXTransDemosaic_ = captureCache_.xTransDemosaicReport;
+    lastMosaicTcaApplied_ = captureCache_.mosaicTcaApplied;
     lastInputProfile_ = captureCache_.inputProfileReport;
     lastDemosaicMatrixValid_ = captureCache_.demosaicMatrixValid;
     lastDemosaicRgbCam_ = captureCache_.demosaicRgbCam;
