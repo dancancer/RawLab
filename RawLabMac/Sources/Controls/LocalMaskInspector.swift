@@ -1250,6 +1250,7 @@ struct LocalMaskInspector: View {
                 channel: .rgb,
                 showSplitMarkers: false,
                 allowsPointEditing: true,
+                isLocalMask: true,
                 histogramCurves: model.result?.histogramCurves ?? .empty,
                 hoverNormalizedX: $curveHoverX,
                 canResetChannel: { isCurveModified },

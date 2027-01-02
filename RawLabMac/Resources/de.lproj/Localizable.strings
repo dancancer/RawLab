@@ -247,6 +247,7 @@
 "任务未保存：%@" = "Aufgabe nicht gespeichert: %@";
 "任务结束后安装" = "Nach Abschluss der Aufgaben installieren";
 "仿制" = "Klonen";
+"优化饱和度" = "Sättigung verfeinern";
 "传感器基准" = "Sensorreferenz";
 "传统曲线" = "Klassische Kurve";
 "伪红外模式暂不支持自动调整。" = "Automatische Anpassung wird im Legacy-Falschfarben-X3F-Modus nicht unterstützt.";
@@ -312,6 +313,7 @@
 "先处理每张照片的未保存调整，再检查最终设置。跳过只影响本次导出。" = "Klären Sie die ungespeicherten Anpassungen jedes Fotos und prüfen Sie dann die endgültigen Einstellungen. Überspringen gilt nur für diesen Export.";
 "先开启畸变、横向色差或暗角校正" = "Zuerst Verzeichnung, laterale chromatische Aberration oder Vignettierung aktivieren";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Vergleichen Sie die Kandidatenergebnisse vor dem Import. Sie enthalten Annahmen und belegen nicht, dass der Look des Autors reproduziert wurde.";
+"先调整点曲线" = "Passen Sie zuerst die Punktkurve an";
 "光学暗房" = "Analoge Dunkelkammer";
 "光晕" = "Lichthof";
 "光晕半径" = "Lichthof-Radius";
@@ -1616,6 +1618,7 @@
 "这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。" = "Der Inhalt des Fotos an diesem Ort hat sich geändert: Es wurde möglicherweise von einer anderen App verändert oder durch ein anderes Foto ersetzt.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Diese Änderungen wurden noch nicht angewendet. Wenden Sie sie an und verlassen Sie die Bearbeitung, verwerfen Sie sie oder bearbeiten Sie weiter.";
 "这台 Mac 不支持选择主体。" = "„Motiv auswählen“ wird auf diesem Mac nicht unterstützt.";
+"这张照片的曲线用的是旧版算法。想用新版效果，请先重置全部曲线再调。" = "Die Kurve dieses Fotos verwendet die bisherige Berechnung. Setzen Sie zuerst alle Kurven zurück, um den neuen Look zu nutzen.";
 "这次的边缘没有修细，可以用画笔修整。" = "Die Kanten wurden diesmal nicht verfeinert. Sie können sie mit dem Pinsel nachbessern.";
 "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "Hier wird nur entfernt, was mit diesem Pinsel gemalt wurde. Wähle zum Radieren der automatischen Auswahl zuerst die Bildmaske.";
 "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。" = "Hier ist kein klares Objekt zu erkennen. Klicken Sie auf eine andere Stelle, oder ziehen Sie einen Rahmen darum.";

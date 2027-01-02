@@ -623,6 +623,14 @@ public struct ToneCurveSettings: Equatable, Hashable, Codable, Sendable {
     }
 
     public var usesHuePreserving: Bool { algorithm == .huePreserving && !hasDefaultCurves }
+
+    /// 摘要文案：新曲线且四舍五入显示值不为 100 时返回“优化饱和度 N”，否则返回 `nil`。
+    public func curveRefineSaturationSummary(text: (String) -> String = { L10n.text($0) }) -> String? {
+        guard algorithm == .huePreserving else { return nil }
+        let rounded = Int(refineSaturation.rounded())
+        guard rounded != 100 else { return nil }
+        return "\(text("优化饱和度")) \(rounded)"
+    }
     public var isDefault: Bool {
         hasDefaultCurves && algorithm == .perChannel && refineSaturation == Self.defaultRefineSaturation
     }
@@ -676,7 +684,7 @@ public struct ToneCurveSettings: Equatable, Hashable, Codable, Sendable {
         result.master = master.scaled(by: strength, algorithm: algorithm)
         result.channels = channels.scaled(by: strength, algorithm: algorithm)
         result.parametric = parametric.scaled(by: strength)
-        return result
+        return result.normalized()
     }
     public func isInterior(_ index: Int) -> Bool { master.isInterior(index) }
     public func isEndpoint(_ index: Int) -> Bool { master.isEndpoint(index) }

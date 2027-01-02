@@ -660,7 +660,8 @@ public enum AgentV25ParameterMapper {
         _ rawChanges: [String: Any], to settings: inout Adjustments, filmID: inout String, films: [Film],
         mode: String = "diff", units: String = "ui", asShotWB: WhiteBalance? = nil, isRaster: Bool = false,
         disambiguateDiffTargets: Bool = true, leftOut: inout [String],
-        waveletAvailable: Bool? = nil, aiDenoisePreparing: Bool = false
+        waveletAvailable: Bool? = nil, aiDenoisePreparing: Bool = false,
+        notesOut: UnsafeMutablePointer<[String]>? = nil
     ) throws -> [String] {
         if mode != "diff" && mode != "replace" && mode != "absolute" { throw AgentRpcError(code: .invalidParams, message: "Unsupported edit mode: \(mode)") }
         let storedMasks = settings.localMasks ?? .init()
@@ -696,6 +697,9 @@ public enum AgentV25ParameterMapper {
         for fieldID in clampReport.sanitizedChanges.keys {
             if let resolved = clampReport.nextUIState[fieldID] { normalizedChanges[fieldID] = resolved.foundationObject }
         }
+        var curveNotes: [String] = []
+        try AgentV25AdvancedMapper.applyCurveBatch(from: uiDeltaOrValueChanges, normalizedChanges: normalizedChanges, to: &settings, notes: &curveNotes)
+        if !curveNotes.isEmpty { notesOut?.pointee.append(contentsOf: curveNotes) }
 
         let hslChannels = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]
         for fieldID in normalizedChanges.keys.sorted(by: { ($0 == "looks.reference" ? 0 : 1, $0) < ($1 == "looks.reference" ? 0 : 1, $1) }) {
@@ -725,10 +729,7 @@ public enum AgentV25ParameterMapper {
                     if settings.isHDREditing { settings.hdr?.shadows = min(max(v, -100.0), 100.0) }
                     else { settings.shadows = min(max(v / 100.0, -1.0), 1.0) }
                 }
-            case "light.s_curve":
-                if let v = numericValue(val) {
-                    settings.toneCurve = min(max(v / 100.0, -1.0), 1.0)
-                }
+            case "light.s_curve": break
             case "tone.black_point":
                 if let v = numericValue(val) { settings.blackPoint = min(max(v, -100.0), 100.0) }
             case "tone.white_point":

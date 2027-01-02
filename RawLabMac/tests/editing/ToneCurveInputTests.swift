@@ -295,5 +295,116 @@ import SwiftUI
         }
 
         print("PASS: 1/255 & 10/255 nudges, mid-drag Option/Shift speed switch, context menus, and parametric canvas interaction")
+
+        // 5. 助手边界（总控复核三项中的前两项）：
+        // (a) 总开关为 hue_preserving 时，默认照片只写非零 light.s_curve（未传 algorithm）按 per_channel 写入，不报错；
+        // (b) 已有 hue_preserving 新曲线的照片未传 algorithm 而传 apply_to_luminosity: true 时同样自动转为 refine_saturation = 0 并返回说明。
+        RawLabCoreBackends.withDefaultNewToneCurveAlgorithm(.huePreserving) {
+            var failures: [String] = []
+            do {
+                var s = Adjustments()
+                var film = ""
+                var leftOut: [String] = []
+                var notes: [String] = []
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["light.s_curve": 20.0],
+                    to: &s,
+                    filmID: &film,
+                    films: [],
+                    mode: "absolute",
+                    units: "ui",
+                    leftOut: &leftOut,
+                    notesOut: &notes
+                )
+                if !(abs(s.toneCurve - 0.20) < 1e-9 && s.curveSettings.algorithm == .perChannel && s.toneCurveConfig == nil) {
+                    failures.append("item1: s_curve state mismatch")
+                }
+                var diffS = Adjustments()
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["light.s_curve": -15.0],
+                    to: &diffS,
+                    filmID: &film,
+                    films: [],
+                    mode: "diff",
+                    units: "ui",
+                    leftOut: &leftOut
+                )
+                if !(abs(diffS.toneCurve - (-0.15)) < 1e-9 && diffS.curveSettings.algorithm == .perChannel) {
+                    failures.append("item1: diff s_curve state mismatch")
+                }
+                // 已有新曲线或显式传 hue_preserving 时再写非零 s_curve 仍须报错
+                var existingHp = Adjustments()
+                existingHp.curveSettings = ToneCurveSettings(
+                    parametric: ToneCurveParametric(shadows: 25),
+                    algorithm: .huePreserving
+                )
+                if (try? AgentV25ParameterMapper.applyChanges(
+                    ["light.s_curve": 20.0], to: &existingHp, filmID: &film, films: [], mode: "absolute", units: "ui", leftOut: &leftOut
+                )) != nil {
+                    failures.append("item1: existing hue_preserving must reject non-zero s_curve")
+                }
+                var explicitHp = Adjustments()
+                if (try? AgentV25ParameterMapper.applyChanges(
+                    ["light.s_curve": 20.0, "light.curve": ["mode": "legacy", "points": [Any](), "algorithm": "hue_preserving"]],
+                    to: &explicitHp, filmID: &film, films: [], mode: "absolute", units: "ui", leftOut: &leftOut
+                )) != nil {
+                    failures.append("item1: explicit hue_preserving must reject non-zero s_curve")
+                }
+            } catch {
+                failures.append("item1: \(error)")
+            }
+
+            do {
+                var existingNew = Adjustments()
+                var film = ""
+                var leftOut: [String] = []
+                existingNew.curveSettings = ToneCurveSettings(
+                    mode: .custom,
+                    points: [.init(x: 0, y: 0), .init(x: 0.35, y: 0.72), .init(x: 1, y: 1)],
+                    algorithm: .huePreserving,
+                    refineSaturation: 65
+                )
+                var secondNotes: [String] = []
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["tone_curve": [
+                        "mode": "custom",
+                        "points": [[0.0, 0.0], [0.5, 0.8], [1.0, 1.0]],
+                        "apply_to_luminosity": true,
+                    ]],
+                    to: &existingNew,
+                    filmID: &film,
+                    films: [],
+                    mode: "absolute",
+                    units: "ui",
+                    leftOut: &leftOut,
+                    notesOut: &secondNotes
+                )
+                if !(existingNew.curveSettings.algorithm == .huePreserving &&
+                     !existingNew.curveSettings.applyToLuminosity &&
+                     abs(existingNew.curveSettings.refineSaturation) < 1e-9 &&
+                     secondNotes.contains(AgentV25AdvancedMapper.luminosityConvertedNote)) {
+                    failures.append("item2: existing hue_preserving state mismatch")
+                }
+                // 显式传 algorithm: "hue_preserving" 又带 apply_to_luminosity: true 时仍须报错
+                if (try? AgentV25ParameterMapper.applyChanges(
+                    ["tone_curve": [
+                        "mode": "custom",
+                        "points": [[0.0, 0.0], [0.5, 0.8], [1.0, 1.0]],
+                        "algorithm": "hue_preserving",
+                        "apply_to_luminosity": true,
+                    ]],
+                    to: &existingNew, filmID: &film, films: [], mode: "absolute", units: "ui", leftOut: &leftOut
+                )) != nil {
+                    failures.append("item2: explicit hue_preserving must reject apply_to_luminosity=true")
+                }
+            } catch {
+                failures.append("item2: \(error)")
+            }
+
+            if !failures.isEmpty {
+                fatalError("Agent curve review regression failed: \(failures.joined(separator: " | "))")
+            }
+        }
+        print("PASS: Agent s_curve default per_channel & existing hue_preserving apply_to_luminosity conversion")
     }
 }

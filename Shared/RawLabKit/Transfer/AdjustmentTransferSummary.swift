@@ -303,6 +303,9 @@ public struct AdjustmentTransferSummary {
             return title + "：" + points
         }
         var parts = [describe(curve.master)]
+        if let refineSummary = curve.curveRefineSaturationSummary(text: text) {
+            parts[0] += " · " + refineSummary
+        }
         for channel in ToneCurveChannel.allCases where channel != .rgb && curve.shape(channel).mode == .custom {
             parts.append(channel.shortLabel + " · " + describe(curve.shape(channel)))
         }

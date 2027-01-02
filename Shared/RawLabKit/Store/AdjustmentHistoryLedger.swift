@@ -103,6 +103,13 @@ public struct SharedAdjustmentHistoryTransaction<Identity, EditState> {
     }
 }
 
+public extension SharedAdjustmentHistoryTransaction where EditState == PhotoEditState {
+    /// 历史摘要：若本条事务写入了非 100 的新曲线优化饱和度，返回“优化饱和度 N”。
+    func curveRefineSaturationHistorySummary(text: (String) -> String = { L10n.text($0) }) -> String? {
+        parts.compactMap { $0.after?.settings.curveSettings.curveRefineSaturationSummary(text: text) }.first
+    }
+}
+
 public struct PreparedTransferTargetSpec<Record, EditState> {
     public let id: String
     public let displayName: String

@@ -458,12 +458,16 @@ struct MacBatchSettingsSummaryView: View {
         !settings.isHDREditing && !omitTopSummaryFields
     }
 
+    static func refineSaturationSummaryText(for curve: ToneCurveSettings) -> String? {
+        curve.curveRefineSaturationSummary()
+    }
+
     static func summaryParameters(for settings: Adjustments, omitTopSummaryFields: Bool = false) -> [AdjustmentParameter] {
         let curve = settings.editingCurveSettings
         return AdjustmentParameter.allCases.filter { parameter in
             if settings.isHDREditing { return parameter.hdrKeyPath != nil }
             if omitTopSummaryFields && parameter == .exposure { return false }
-            return curve.mode == .legacy || parameter != .toneCurve
+            return (curve.mode == .legacy && curve.algorithm != .huePreserving) || parameter != .toneCurve
         }
     }
 
@@ -507,7 +511,15 @@ struct MacBatchSettingsSummaryView: View {
                 }
             }
             if !curve.isDefault {
-                DisclosureGroup(L10n.format("多点曲线（%d 个控制点）", curve.labeledPoints.count)) {
+                let curveHeader = [
+                    L10n.format("多点曲线（%d 个控制点）", curve.labeledPoints.count),
+                    Self.refineSaturationSummaryText(for: curve)
+                ].compactMap { $0 }.joined(separator: " · ")
+                DisclosureGroup(curveHeader) {
+                    if let refineText = Self.refineSaturationSummaryText(for: curve) {
+                        summary("优化饱和度", String(Int(curve.refineSaturation.rounded())))
+                            .accessibilityLabel(refineText)
+                    }
                     if curve.applyToLuminosity {
                         summary("仅作用于明度", enabled(true))
                     }

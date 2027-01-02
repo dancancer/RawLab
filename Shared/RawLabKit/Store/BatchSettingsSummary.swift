@@ -33,11 +33,12 @@ public enum BatchSettingsSummary {
             } + geometry(settings.geometrySettings)
         }
         let scalars: [AdjustmentKind] = [.strength, .highlights, .shadows, .contrast, .toneCurve, .blackPoint, .whitePoint, .saturation, .vibrance, .sharpening, .clarity, .dehaze, .texture]
-        let tools = scalars.filter { settings.curveSettings.mode == .legacy || $0 != .toneCurve }.map {
+        let tools = scalars.filter { (settings.curveSettings.mode == .legacy && settings.curveSettings.algorithm != .huePreserving) || $0 != .toneCurve }.map {
             BatchSettingRow(title: $0 == .toneCurve ? L10n.text("S 曲线") : $0.title, value: $0.displayValue($0.value(from: settings)))
         }
+        let refineSuffix = settings.curveSettings.curveRefineSaturationSummary().map { " · \($0)" } ?? ""
         let curve = settings.curveSettings.isDefault ? [] :
-            [row("曲线", L10n.format("多点曲线（%d 个控制点）", settings.curveSettings.labeledPoints.count))] +
+            [row("曲线", L10n.format("多点曲线（%d 个控制点）", settings.curveSettings.labeledPoints.count) + refineSuffix)] +
             settings.curveSettings.labeledPoints.enumerated().map { index, point in
                 BatchSettingRow(title: point.channel.shortLabel + " · " + L10n.format("控制点 %d", index + 1), value: String(format: "%.2f → %.2f", locale: L10n.locale, point.point.x, point.point.y))
             }

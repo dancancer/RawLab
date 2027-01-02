@@ -9,6 +9,7 @@ public struct ToneCurveInputConfiguration {
     public let isHDR: Bool
     public let isLocalMask: Bool
     public let readBlockSettings: (() -> ToneCurveSettings)?
+    public let readBlockLegacyPercent: (() -> Double)?
     public let readLegacyPercent: () -> Double
     public let clearLegacy: () -> Void
     public let evaluateY: ((ToneCurveSettings, Double) -> Double)?
@@ -29,6 +30,7 @@ public struct ToneCurveInputConfiguration {
         isHDR: Bool = false,
         isLocalMask: Bool = false,
         readBlockSettings: (() -> ToneCurveSettings)? = nil,
+        readBlockLegacyPercent: (() -> Double)? = nil,
         readLegacyPercent: @escaping () -> Double = { 0 },
         clearLegacy: @escaping () -> Void = {},
         evaluateY: ((ToneCurveSettings, Double) -> Double)? = nil,
@@ -45,19 +47,12 @@ public struct ToneCurveInputConfiguration {
         self.scope = scope
         self.fine = fine
         self.enabled = enabled
-        self.isHDR = isHDR
-        self.isLocalMask = isLocalMask
-        self.readBlockSettings = readBlockSettings
-        self.readLegacyPercent = readLegacyPercent
-        self.clearLegacy = clearLegacy
-        self.evaluateY = evaluateY
-        self.isCurrent = isCurrent
-        self.prepare = prepare
-        self.begin = begin
-        self.select = select
-        self.change = change
-        self.end = end
-        self.cancel = cancel
+        self.isHDR = isHDR; self.isLocalMask = isLocalMask
+        self.readBlockSettings = readBlockSettings; self.readBlockLegacyPercent = readBlockLegacyPercent
+        self.readLegacyPercent = readLegacyPercent; self.clearLegacy = clearLegacy
+        self.evaluateY = evaluateY; self.isCurrent = isCurrent
+        self.prepare = prepare; self.begin = begin
+        self.select = select; self.change = change; self.end = end; self.cancel = cancel
     }
 
     /// 兼容未迁移的整数选中索引调用方（如 iOS 现行面板）。
@@ -224,7 +219,7 @@ public final class ToneCurveInputSession {
         let blockBefore = config.readBlockSettings?() ?? rawOriginal
         let resolvedAlgorithm = ToneCurveSettings.resolveAlgorithmForInteraction(
             before: blockBefore,
-            legacySCurve: legacyPct,
+            legacySCurve: (config.readBlockLegacyPercent?() ?? legacyPct) / 100.0,
             isHDR: config.isHDR,
             isLocalMask: config.isLocalMask
         )
@@ -465,7 +460,7 @@ public final class ToneCurveInputSession {
         let blockBefore = config.readBlockSettings?() ?? rawOriginal
         let resolvedAlgorithm = ToneCurveSettings.resolveAlgorithmForInteraction(
             before: blockBefore,
-            legacySCurve: legacyPct,
+            legacySCurve: (config.readBlockLegacyPercent?() ?? legacyPct) / 100.0,
             isHDR: config.isHDR,
             isLocalMask: config.isLocalMask
         )

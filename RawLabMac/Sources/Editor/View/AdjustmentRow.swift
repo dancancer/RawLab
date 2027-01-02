@@ -159,11 +159,18 @@ struct ParameterRow: View {
     @State private var validationMessage: String?
     var trackColors: [Color] = []
     var directionHelp = ""
+    var disabledHelp: String? = nil
     var accessibilityTitle: String? = nil
     var inputScope = ""
     var compact = false
     var showsTicks = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isEnabled) private var isEnabled
+
+    private func resolveHelp(_ normal: String) -> String {
+        if !isEnabled, let disabledHelp { return disabledHelp }
+        return normal
+    }
 
     private var valueWidth: CGFloat {
         let font = NSFont.monospacedDigitSystemFont(ofSize: textSize, weight: .regular)
@@ -188,7 +195,7 @@ struct ParameterRow: View {
     private var name: some View {
         Text(title).font(.system(size: textSize)).fixedSize(horizontal: false, vertical: true)
             .modifier(ParameterResetGesture(action: reset))
-            .help(metadata + " " + pointerHelp)
+            .help(resolveHelp(metadata + " " + pointerHelp))
     }
     private var number: some View {
         HStack(spacing: 6) {
@@ -199,7 +206,7 @@ struct ParameterRow: View {
                                 onEditingChanged: onEditingChanged, invalidInputPolicy: invalidInputPolicy,
                                 onValidityChange: onValidityChange)
                 .frame(width: valueWidth, height: max(26, textSize + 13))
-                .help(metadata)
+                .help(resolveHelp(metadata))
             Text(unit).font(.system(size: textSize)).foregroundStyle(.secondary)
                 .frame(width: max(22, textSize * 1.7), alignment: .leading).accessibilityHidden(true)
         }.fixedSize()
@@ -214,7 +221,7 @@ struct ParameterRow: View {
             .accessibilityIdentifier(controlIdentifier("slider"))
             .accessibilityValue((precision.text(value, signed: range.lowerBound < 0) + (unit.isEmpty ? "" : " " + unit)) + " · " + L10n.text(value == defaultValue ? "未调整" : "已调整"))
             .accessibilityAction(named: L10n.format("重置%@", title), reset)
-            .help(metadata + " " + directionHelp + " " + pointerHelp)
+            .help(resolveHelp(metadata + " " + directionHelp + " " + pointerHelp))
     }
     private var labeledTrack: some View {
         VStack(spacing: 0) {
@@ -251,15 +258,18 @@ struct ParameterRow: View {
                     .accessibilityIdentifier(identifier + ".error")
             }
         }
+        .opacity(isEnabled ? 1 : 0.45)
         .frame(minHeight: max(32, textSize + 16)).frame(maxWidth: 720)
-        .contextMenu { Button(L10n.format("重置%@", title), action: reset) }
+        .help(!isEnabled ? (disabledHelp ?? "") : "")
+        .contextMenu { Button(L10n.format("重置%@", title), action: reset).disabled(!isEnabled) }
     }
 }
 
 struct ParameterResetGesture: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
     let action: () -> Void
     @ViewBuilder func body(content: Content) -> some View {
-        if NSWorkspace.shared.isVoiceOverEnabled { content }
+        if NSWorkspace.shared.isVoiceOverEnabled || !isEnabled { content }
         else { content.simultaneousGesture(TapGesture(count: 2).onEnded(action)) }
     }
 

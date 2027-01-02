@@ -14,7 +14,10 @@ struct ToneCurveCanvas: View {
     var allowsParametricEditing = false
     var fine = false
     var usesExposureStops = false
+    var isLocalMask = false
     var legacyPercent: Double = 0
+    var blockLegacyPercent: Double? = nil
+    var readBlockSettings: (() -> ToneCurveSettings)? = nil
     var clearLegacy: () -> Void = {}
     var histogramCurves: HistogramCurves = .empty
     var scopeLoci: [ToneCurveScopeLocus] = []
@@ -47,7 +50,10 @@ struct ToneCurveCanvas: View {
         allowsParametricEditing: Bool = false,
         fine: Bool = false,
         usesExposureStops: Bool = false,
+        isLocalMask: Bool = false,
         legacyPercent: Double = 0,
+        blockLegacyPercent: Double? = nil,
+        readBlockSettings: (() -> ToneCurveSettings)? = nil,
         clearLegacy: @escaping () -> Void = {},
         histogramCurves: HistogramCurves = .empty,
         scopeLoci: [ToneCurveScopeLocus] = [],
@@ -75,7 +81,10 @@ struct ToneCurveCanvas: View {
         self.allowsParametricEditing = allowsParametricEditing
         self.fine = fine
         self.usesExposureStops = usesExposureStops
+        self.isLocalMask = isLocalMask
         self.legacyPercent = legacyPercent
+        self.blockLegacyPercent = blockLegacyPercent
+        self.readBlockSettings = readBlockSettings
         self.clearLegacy = clearLegacy
         self.histogramCurves = histogramCurves
         self.scopeLoci = scopeLoci
@@ -204,10 +213,26 @@ struct ToneCurveCanvas: View {
         return samples[lo].y + (samples[lo + 1].y - samples[lo].y) * frac
     }
 
+    private var effectiveBlockLegacyPercent: Double {
+        blockLegacyPercent ?? legacyPercent
+    }
+
+    private var effectiveCanvasAlgorithm: ToneCurveAlgorithm {
+        ToneCurveSettings.resolveAlgorithmForInteraction(
+            before: readBlockSettings?() ?? value,
+            legacySCurve: effectiveBlockLegacyPercent / 100.0,
+            isHDR: usesExposureStops,
+            isLocalMask: isLocalMask
+        )
+    }
+
     private func parametricBandEnvelope(for band: ToneCurveParametricBand) -> (lower: [ToneCurvePoint], upper: [ToneCurvePoint]) {
+        let algo = effectiveCanvasAlgorithm
         var lowSettings = value
+        lowSettings.algorithm = algo
         lowSettings.parametric = value.parametric.settingBand(band, to: -100)
         var highSettings = value
+        highSettings.algorithm = algo
         highSettings.parametric = value.parametric.settingBand(band, to: 100)
         let low = lowSettings.sampledDisplayPoints(
             channel: .rgb,
@@ -447,6 +472,9 @@ struct ToneCurveCanvas: View {
             fine: fine,
             enabled: enabled,
             isHDR: isHDR,
+            isLocalMask: isLocalMask,
+            readBlockSettings: readBlockSettings,
+            readBlockLegacyPercent: { effectiveBlockLegacyPercent },
             readLegacyPercent: { effectiveLegacyPercent },
             clearLegacy: clearLegacy,
             evaluateY: { curve, x in
@@ -478,6 +506,9 @@ struct ToneCurveCanvas: View {
             scope: "\(scope).parametric",
             fine: fine,
             enabled: enabled,
+            isHDR: usesExposureStops,
+            readBlockSettings: readBlockSettings ?? { value },
+            readLegacyPercent: { effectiveBlockLegacyPercent },
             isCurrent: isCurrent,
             prepare: { isCurrent() && canChange() && prepareEditing() },
             begin: { onEditingChanged(true); return isCurrent() && canChange() },
@@ -486,6 +517,17 @@ struct ToneCurveCanvas: View {
             change: { next in
                 guard isCurrent(), canChange() else { return }
                 var copy = value
+                copy.parametric = next
+                value = copy
+            },
+            changeWithAlgorithm: { next, algo in
+                guard isCurrent(), canChange() else { return }
+                var copy = value
+                copy.algorithm = algo
+                if algo == .huePreserving {
+                    clearLegacy()
+                    copy.applyToLuminosity = false
+                }
                 copy.parametric = next
                 value = copy
             },

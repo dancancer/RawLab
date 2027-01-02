@@ -1863,6 +1863,14 @@
     "ja": "コピースタンプ",
     "zh-Hans": "仿制"
   },
+  "优化饱和度": {
+    "de": "Sättigung verfeinern",
+    "en": "Refine Saturation",
+    "es": "Perfeccionar saturación",
+    "fr": "Affiner la saturation",
+    "ja": "彩度を微調整",
+    "zh-Hans": "优化饱和度"
+  },
   "传感器基准": {
     "de": "Sensorreferenz",
     "en": "Sensor reference",
@@ -2358,6 +2366,14 @@
     "fr": "Comparez les résultats proposés avant l’importation. Ils reposent sur des hypothèses et ne prouvent pas que le rendu de l’auteur a été reproduit.",
     "ja": "読み込む前に候補の結果を比較してください。候補には推測が含まれ、作者のルックを再現できた証明にはなりません。",
     "zh-Hans": "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。"
+  },
+  "先调整点曲线": {
+    "de": "Passen Sie zuerst die Punktkurve an",
+    "en": "Adjust the point curve first",
+    "es": "Ajusta primero la curva de puntos",
+    "fr": "Ajustez d’abord la courbe à points",
+    "ja": "先にポイントカーブを調整してください",
+    "zh-Hans": "先调整点曲线"
   },
   "先进入一张照片，将它作为同步来源。": {
     "de": "Öffnen Sie ein Foto als Quelle für die Synchronisierung.",
@@ -12926,6 +12942,14 @@
     "fr": "Ces modifications n’ont pas encore été appliquées. Appliquez-les et quittez, abandonnez-les ou continuez à modifier.",
     "ja": "変更はまだ適用されていません。適用して終了、変更を破棄、または編集を続けます。",
     "zh-Hans": "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。"
+  },
+  "这张照片的曲线用的是旧版算法。想用新版效果，请先重置全部曲线再调。": {
+    "de": "Die Kurve dieses Fotos verwendet die bisherige Berechnung. Setzen Sie zuerst alle Kurven zurück, um den neuen Look zu nutzen.",
+    "en": "This photo’s curve uses the legacy calculation. Reset all curves first to use the new look.",
+    "es": "La curva de esta foto usa el cálculo anterior. Restablece primero todas las curvas para usar el nuevo aspecto.",
+    "fr": "La courbe de cette photo utilise l’ancien calcul. Réinitialisez d’abord toutes les courbes pour utiliser le nouveau rendu.",
+    "ja": "この写真のカーブは旧方式で計算されています。新しい効果を使うには、先にすべてのカーブをリセットしてから調整してください。",
+    "zh-Hans": "这张照片的曲线用的是旧版算法。想用新版效果，请先重置全部曲线再调。"
   },
   "这次的边缘没有修细，可以用画笔修整。": {
     "de": "Die Kanten wurden diesmal nicht verfeinert. Sie können sie mit dem Pinsel nachbessern.",

@@ -137,4 +137,76 @@ final class ToneCurveModelTests: XCTestCase {
         let invertedParam = try AdjustmentTransferRefinement.logical(scaledParam, field: .curveParametric, strength: 0.5, preserving: ToneCurveParametric().transferValue)
         XCTAssertTrue(AdjustmentTransferRefinement.equivalent(invertedParam, unpinned.parametric.transferValue, field: .curveParametric))
     }
+
+    func testScaledToZeroNormalizesHuePreservingParametricAndDetachesRecipe() throws {
+        let paramOnlyNew = ToneCurveSettings(
+            parametric: ToneCurveParametric(highlights: -25, shadows: 40),
+            algorithm: .huePreserving,
+            refineSaturation: 60
+        )
+        let zeroScaled = paramOnlyNew.scaled(by: 0)
+        XCTAssertTrue(zeroScaled.isDefault)
+        XCTAssertEqual(zeroScaled.algorithm, .perChannel)
+        XCTAssertEqual(zeroScaled.refineSaturation, ToneCurveSettings.defaultRefineSaturation)
+
+        var adj = Adjustments()
+        adj.resolveWhiteBalance(WhiteBalance(temperature: 5500, tint: 0))
+        adj.masterRecipeID = MasterRecipe.hamadaDaylightV2.id
+        adj.masterRecipeSettingsVersion = 5
+        adj.strength = 0.0
+        adj.curveSettings = paramOnlyNew
+        let ctx = EditorAdjustmentContext(isRaw: true, defaultExposureMode: adj.exposureMode, neutralFilmID: "", analogAvailable: true)
+        let detached = try adj.detachingRecipeForReset(context: ctx)
+        XCTAssertTrue(detached.curveSettings.isDefault)
+    }
+
+    func testLegacyPhotosWithParametricMovedSplitsAndRedChannelStillDetachForReset() throws {
+        let movedSplitParam = ToneCurveParametric(
+            highlights: -25, lights: 35, darks: -15, shadows: 80,
+            splitShadow: 0.18, splitMidtone: 0.46, splitHighlight: 0.82
+        )
+        let redShapes: [ToneCurveShape] = [
+            ToneCurveShape(mode: .custom, points: [
+                .init(x: 0, y: 0), .init(x: 0.25, y: 0.18), .init(x: 0.75, y: 0.86), .init(x: 1, y: 1),
+            ]),
+            ToneCurveShape(mode: .custom, points: [
+                .init(x: 0.08, y: 0.05), .init(x: 0.50, y: 0.72), .init(x: 0.92, y: 0.95),
+            ]),
+        ]
+        for isRaw in [true, false] {
+            for version in [3, 4, 5] {
+                for strength in [0.0, 0.5, 1.0, 1.5] {
+                    for applyLum in [false, true] {
+                        for red in redShapes {
+                            var adj = Adjustments()
+                            if isRaw {
+                                adj.resolveWhiteBalance(WhiteBalance(temperature: 5400, tint: 4))
+                            } else {
+                                adj.exposureMode = .sensor
+                            }
+                            adj.masterRecipeID = MasterRecipe.hamadaDaylightV2.id
+                            adj.masterRecipeSettingsVersion = version
+                            adj.strength = strength
+                            adj.toneCurve = 0.30
+                            adj.curveSettings = ToneCurveSettings(
+                                channels: ToneCurveChannels(red: red),
+                                applyToLuminosity: applyLum,
+                                parametric: movedSplitParam,
+                                algorithm: .perChannel
+                            )
+                            let ctx = EditorAdjustmentContext(
+                                isRaw: isRaw,
+                                defaultExposureMode: adj.exposureMode,
+                                neutralFilmID: "",
+                                analogAvailable: true
+                            )
+                            let detached = try adj.detachingRecipeForReset(context: ctx)
+                            XCTAssertEqual(detached.curveSettings.algorithm, .perChannel)
+                            XCTAssertNil(detached.masterRecipeID)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

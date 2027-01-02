@@ -61,7 +61,7 @@ public struct ToneCurveParametricInputConfiguration {
         let block = readBlockSettings?() ?? ToneCurveSettings(parametric: fallbackParametric)
         return ToneCurveSettings.resolveAlgorithmForInteraction(
             before: block,
-            legacySCurve: readLegacyPercent(),
+            legacySCurve: readLegacyPercent() / 100.0,
             isHDR: isHDR,
             isLocalMask: false
         )

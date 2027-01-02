@@ -247,6 +247,7 @@
 "任务未保存：%@" = "Tarea no guardada: %@";
 "任务结束后安装" = "Instalar cuando terminen las tareas";
 "仿制" = "Clonar";
+"优化饱和度" = "Perfeccionar saturación";
 "传感器基准" = "Referencia del sensor";
 "传统曲线" = "Curva clásica";
 "伪红外模式暂不支持自动调整。" = "El ajuste automático no es compatible con el modo X3F heredado.";
@@ -312,6 +313,7 @@
 "先处理每张照片的未保存调整，再检查最终设置。跳过只影响本次导出。" = "Resuelve los ajustes sin guardar de cada foto y revisa los ajustes finales. Omitir solo afecta a esta exportación.";
 "先开启畸变、横向色差或暗角校正" = "Activa primero distorsión, aberración cromática lateral o viñeteo";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Compara los resultados candidatos antes de importarlos. Incluyen hipótesis y no demuestran que se haya reproducido el aspecto del autor.";
+"先调整点曲线" = "Ajusta primero la curva de puntos";
 "光学暗房" = "Cuarto oscuro analógico";
 "光晕" = "Halación";
 "光晕半径" = "Radio de halación";
@@ -1616,6 +1618,7 @@
 "这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。" = "El contenido de la foto en esta ubicación ha cambiado: es posible que otra app la haya modificado o que se haya reemplazado por otra foto.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "Estos cambios aún no se han aplicado. Aplícalos y sal, descártalos o sigue editando.";
 "这台 Mac 不支持选择主体。" = "Este Mac no admite la selección de sujeto.";
+"这张照片的曲线用的是旧版算法。想用新版效果，请先重置全部曲线再调。" = "La curva de esta foto usa el cálculo anterior. Restablece primero todas las curvas para usar el nuevo aspecto.";
 "这次的边缘没有修细，可以用画笔修整。" = "Esta vez no se han perfeccionado los bordes. Puedes retocarlos con el pincel.";
 "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "Aquí solo se borra lo pintado con este pincel. Para borrar la selección automática, elige primero la máscara de imagen.";
 "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。" = "Aquí no se distingue ningún objeto. Prueba en otro punto o arrastra un recuadro a su alrededor.";

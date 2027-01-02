@@ -2,6 +2,9 @@ import Foundation
 import RawLabKit
 
 public enum AgentV25AdvancedMapper {
+    public static let luminosityConvertedNote =
+        "tone_curve.apply_to_luminosity=true was converted to refine_saturation=0 for hue_preserving curve"
+
     private static let fieldAliases: [String: String] = [
         "exposure": "light.exposure",
         "exposure_ev": "light.exposure",
@@ -10,6 +13,7 @@ public enum AgentV25AdvancedMapper {
         "shadows": "light.shadows",
         "s_curve": "light.s_curve",
         "curve": "light.curve",
+        "tone_curve": "light.curve",
         "black_point": "tone.black_point",
         "white_point": "tone.white_point",
         "saturation": "color.saturation",
@@ -90,7 +94,12 @@ public enum AgentV25AdvancedMapper {
         }
         params["light.curve.apply_to_luminosity"] = .bool(curve.applyToLuminosity)
         if let paramJSON = encodeJSONValue(curve.parametric) {
-            params["light.curve.parametric"] = paramJSON
+            if curve.usesHuePreserving, case .object(var obj) = paramJSON {
+                obj["algorithm"] = .string(ToneCurveAlgorithm.huePreserving.rawValue)
+                params["light.curve.parametric"] = .object(obj)
+            } else {
+                params["light.curve.parametric"] = paramJSON
+            }
         }
 
         if !settings.pointColorSettings.isDefault, let pcJSON = encodeJSONValue(settings.pointColorSettings) {
@@ -138,10 +147,14 @@ public enum AgentV25AdvancedMapper {
             guard let parsed = parseGradingWheel(rawVal) else { return nil }
             return (wheelJSON(parsed.wheel), parsed.clamped)
         case "light.curve":
-            guard let parsed = parseToneCurveSettings(rawVal), let json = encodeJSONValue(parsed) else { return nil }
+            guard let d = rawVal as? [String: Any], let json = JSONValue.from(foundation: d) else { return nil }
             return (json, false)
         case "light.curve.parametric":
-            guard let parsed = parseParametricCurve(rawVal), let json = encodeJSONValue(parsed.parametric) else { return nil }
+            guard let parsed = parseParametricCurve(rawVal), var json = encodeJSONValue(parsed.parametric) else { return nil }
+            if let d = rawVal as? [String: Any], let alg = d["algorithm"] as? String, case .object(var obj) = json {
+                obj["algorithm"] = .string(alg)
+                json = .object(obj)
+            }
             return (json, parsed.clamped)
         case "color.point_color":
             guard let parsed = parsePointColorSettings(rawVal), let json = encodeJSONValue(parsed) else { return nil }
@@ -368,21 +381,7 @@ public enum AgentV25AdvancedMapper {
                 var g = settings.gradingSettings; g.balance = clamp(v, -100, 100); settings.gradingSettings = g
             }
             return true
-        case "light.curve":
-            if let c = parseToneCurveSettings(value) {
-                settings.curveSettings = c
-                if c.mode == .custom { settings.toneCurve = 0 }
-            }
-            return true
-        case "light.curve.apply_to_luminosity":
-            if let b = AgentV25ParameterMapper.boolValue(value) {
-                var c = settings.curveSettings; c.applyToLuminosity = b; settings.curveSettings = c
-            }
-            return true
-        case "light.curve.parametric":
-            if let p = parseParametricCurve(value) {
-                var c = settings.curveSettings; c.parametric = p.parametric; settings.curveSettings = c
-            }
+        case "light.curve", "light.curve.apply_to_luminosity", "light.curve.parametric":
             return true
         default:
             return false
@@ -492,16 +491,7 @@ public enum AgentV25AdvancedMapper {
         return (ColorGradingWheel(hue: h, saturation: s, luminance: l), clamped)
     }
 
-    private static func parseToneCurveSettings(_ raw: Any) -> ToneCurveSettings? {
-        guard JSONSerialization.isValidJSONObject(raw),
-              let data = try? JSONSerialization.data(withJSONObject: raw),
-              let decoded = try? JSONDecoder().decode(ToneCurveSettings.self, from: data) else {
-            return nil
-        }
-        return decoded.isValid ? decoded : nil
-    }
-
-    private static func parseParametricCurve(_ raw: Any) -> (parametric: ToneCurveParametric, clamped: Bool)? {
+    internal static func parseParametricCurve(_ raw: Any) -> (parametric: ToneCurveParametric, clamped: Bool)? {
         guard let d = raw as? [String: Any] else { return nil }
         let hi = clamp(AgentV25ParameterMapper.numericValue(d["highlights"] as Any) ?? 0, -100, 100)
         let li = clamp(AgentV25ParameterMapper.numericValue(d["lights"] as Any) ?? 0, -100, 100)
