@@ -1,4 +1,5 @@
 #include "DevelopController.h"
+#include "Ui/ParameterInputGuard.h"
 
 #include "../Workspace/ThumbnailCache.h"
 
@@ -330,6 +331,7 @@ void DevelopController::evaluateExternalEditsChange() {
 }
 
 void DevelopController::applyExternalStateToEditor(const DarkroomState& diskState, bool notifySynced) {
+    ParameterInputGuard::cancelPendingInputs();
     if (autoAdjust_) autoAdjust_->cancel();
     (void)editStore_.bumpPhotoSaveEpoch(currentPath_);
     saveTimer_.stop();

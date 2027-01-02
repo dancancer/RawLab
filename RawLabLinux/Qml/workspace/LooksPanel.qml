@@ -53,6 +53,7 @@ ColumnLayout {
 
     function updateVisiblePreviewItems() {
         if (!controller || !controller.lookPreviews) return
+        if (searchPreviewDebounceTimer.running) return
         const active = root.panelActive && root.visible
         controller.lookPreviews.setPanelVisible(active)
         controller.lookPreviews.setRecipesExpanded(root.recipesExpanded)
@@ -81,12 +82,39 @@ ColumnLayout {
             }
             return ids
         }
+        const filteredCatalog = []
+        if (controller.lookBrowser) {
+            if (controller.lookBrowser.showNeutral) {
+                filteredCatalog.push(root.neutralPreviewId)
+            }
+            const fIds = controller.lookBrowser.filteredBundledLookIds || []
+            for (let i = 0; i < fIds.length; ++i) filteredCatalog.push(fIds[i])
+            controller.lookPreviews.setFilteredBundledLookIds(filteredCatalog)
+        }
         controller.lookPreviews.setVisibleMasterRecipeIds(collectVisible(masterRecipeRepeater, root.recipesExpanded, null))
-        controller.lookPreviews.setVisibleBundledLookIds(collectVisible(bundledLookRepeater, root.bundledExpanded, neutralLookButton))
+        const neutralCandidate = (neutralLookButton && neutralLookButton.visible) ? neutralLookButton : null
+        controller.lookPreviews.setVisibleBundledLookIds(collectVisible(bundledLookRepeater, root.bundledExpanded, neutralCandidate))
     }
 
     function scheduleVisibilitySync() {
+        if (searchPreviewDebounceTimer.running) return
         Qt.callLater(updateVisiblePreviewItems)
+    }
+
+    function scheduleSearchPreviewSync() {
+        if (controller && controller.lookPreviews) {
+            controller.lookPreviews.pauseBundledPreviewsForFilter()
+        }
+        searchPreviewDebounceTimer.restart()
+    }
+
+    Timer {
+        id: searchPreviewDebounceTimer
+        interval: (root.controller && root.controller.lookPreviews)
+            ? Math.max(10, root.controller.lookPreviews.refreshDebounceMs)
+            : 200
+        repeat: false
+        onTriggered: root.updateVisiblePreviewItems()
     }
 
     onPanelActiveChanged: scheduleVisibilitySync()
@@ -111,6 +139,18 @@ ColumnLayout {
     Connections {
         target: root.controller
         function onCatalogChanged() { root.scheduleVisibilitySync() }
+    }
+    Connections {
+        target: root.controller ? root.controller.lookBrowser : null
+        function onStateChanged() {
+            if (lookCategoryCombo.currentIndex !== root.controller.lookBrowser.categoryIndex) {
+                lookCategoryCombo.currentIndex = root.controller.lookBrowser.categoryIndex
+            }
+            if (lookSearchField.text !== root.controller.lookBrowser.searchQuery) {
+                lookSearchField.text = root.controller.lookBrowser.searchQuery
+            }
+            root.scheduleVisibilitySync()
+        }
     }
 
     spacing: 0
@@ -330,14 +370,147 @@ ColumnLayout {
         title: root.controller.trKey("胶片")
         expanded: root.bundledExpanded
         modified: root.controller.lookKind === "builtin"
+        contentSpacing: 6
         onToggled: function(nextExpanded) { root.bundledExpanded = nextExpanded }
         headerTrailing: LivePreviewToggleButton {
             objectName: "bundledLivePreviewToggle"
         }
 
+        // 外观分类筛选下拉与搜索框（顺序、文案与空状态对齐 Mac FilmDock / LookBrowser）
+        DarkComboBox {
+            id: lookCategoryCombo
+            objectName: "lookCategoryCombo"
+            Layout.fillWidth: true
+            compact: true
+            model: {
+                const cats = (root.controller && root.controller.lookBrowser)
+                    ? root.controller.lookBrowser.categories
+                    : []
+                const titles = []
+                for (let i = 0; i < cats.length; ++i) titles.push(cats[i].title)
+                return titles
+            }
+            currentIndex: (root.controller && root.controller.lookBrowser)
+                ? root.controller.lookBrowser.categoryIndex
+                : 0
+            Accessible.name: root.controller.trKey("外观分类")
+            onActivated: function(index) {
+                if (root.controller && root.controller.lookBrowser) {
+                    root.controller.lookBrowser.setCategoryIndex(index)
+                }
+            }
+        }
+
+        TextField {
+            id: lookSearchField
+            objectName: "lookSearchField"
+            Layout.fillWidth: true
+            implicitHeight: Theme.compactHeight
+            text: (root.controller && root.controller.lookBrowser)
+                ? root.controller.lookBrowser.searchQuery
+                : ""
+            placeholderText: root.controller.trKey("搜索外观")
+            placeholderTextColor: Theme.subtle
+            color: Theme.foreground
+            selectionColor: Theme.accent
+            selectedTextColor: Theme.accentText
+            font.pixelSize: Theme.captionSize
+            leftPadding: 8
+            rightPadding: text.length > 0 ? 26 : 8
+            selectByMouse: true
+            Accessible.name: root.controller.trKey("搜索外观")
+            onTextEdited: {
+                if (root.controller && root.controller.lookBrowser) {
+                    root.scheduleSearchPreviewSync()
+                    root.controller.lookBrowser.setSearchQuery(text)
+                }
+            }
+            onAccepted: {
+                focus = false
+                root.focusFinished()
+            }
+            Keys.onEscapePressed: function(event) {
+                focus = false
+                root.focusFinished()
+                event.accepted = true
+            }
+            background: Rectangle {
+                radius: Theme.radiusControl
+                color: Theme.inputSurface
+                border.width: 1
+                border.color: lookSearchField.activeFocus ? Theme.accent : Theme.outline
+            }
+
+            ToolbarIconButton {
+                id: lookSearchClearButton
+                objectName: "lookSearchClearButton"
+                visible: lookSearchField.text.length > 0
+                anchors.right: parent.right
+                anchors.rightMargin: 2
+                anchors.verticalCenter: parent.verticalCenter
+                implicitWidth: 22
+                implicitHeight: 22
+                iconKind: "Dismiss"
+                iconSize: 11
+                tooltipText: root.controller.trKey("清除搜索")
+                Accessible.name: root.controller.trKey("清除搜索")
+                onClicked: {
+                    if (root.controller && root.controller.lookBrowser) {
+                        searchPreviewDebounceTimer.stop()
+                        root.controller.lookBrowser.clearSearch()
+                        root.scheduleVisibilitySync()
+                    }
+                }
+            }
+        }
+
+        ColumnLayout {
+            id: looksEmptyState
+            objectName: "looksEmptyState"
+            readonly property bool noMatches: Boolean(
+                root.controller && root.controller.lookBrowser &&
+                root.controller.lookBrowser.filteredBundledLooks.length === 0 &&
+                !root.controller.lookBrowser.showNeutral
+            )
+            visible: noMatches
+            Layout.fillWidth: true
+            Layout.topMargin: 8
+            Layout.bottomMargin: 8
+            spacing: 8
+
+            Text {
+                objectName: "looksEmptyMessage"
+                Layout.fillWidth: true
+                text: root.controller.trKey("没有匹配的外观")
+                color: Theme.muted
+                font.pixelSize: Theme.captionSize
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+            }
+
+            FlatButton {
+                objectName: "looksEmptyResetButton"
+                Layout.alignment: Qt.AlignHCenter
+                compact: true
+                text: root.controller.trKey(
+                    (root.controller && root.controller.lookBrowser && root.controller.lookBrowser.searchQuery.length > 0)
+                        ? "清除搜索"
+                        : "全部外观"
+                )
+                onClicked: {
+                    if (root.controller && root.controller.lookBrowser) {
+                        searchPreviewDebounceTimer.stop()
+                        root.controller.lookBrowser.clearSearchOrCategory()
+                        root.scheduleVisibilitySync()
+                    }
+                }
+            }
+        }
+
         GridLayout {
             id: bundledLooksGrid
             objectName: "bundledLooksGrid"
+            visible: !looksEmptyState.noMatches
             Layout.fillWidth: true
             columns: root.previewMetrics.columns
             columnSpacing: root.previewMetrics.columnSpacing
@@ -346,6 +519,7 @@ ColumnLayout {
             LookGridTile {
                 id: neutralLookButton
                 objectName: "neutralLookButton"
+                visible: !root.controller || !root.controller.lookBrowser || root.controller.lookBrowser.showNeutral
                 previewDomain: "builtin"
                 lookPreviewId: root.neutralPreviewId
                 livePreviewObjectName: "bundledLookLivePreview_" + root.neutralPreviewId
@@ -360,7 +534,9 @@ ColumnLayout {
 
             Repeater {
                 id: bundledLookRepeater
-                model: root.controller.bundledLooks
+                model: (root.controller && root.controller.lookBrowser)
+                    ? root.controller.lookBrowser.filteredBundledLooks
+                    : root.controller.bundledLooks
                 onCountChanged: root.scheduleVisibilitySync()
 
                 delegate: LookGridTile {

@@ -197,11 +197,13 @@ void LookPreviewController::setVisibleMasterRecipeIds(const QStringList& ids) {
 }
 
 void LookPreviewController::setVisibleBundledLookIds(const QStringList& ids) {
+    const bool wasPaused = bundledFilterPaused_;
+    bundledFilterPaused_ = false;
     QSet<QString> next;
     for (const QString& id : ids) {
         if (!id.isEmpty()) next.insert(id);
     }
-    if (next == visibleBundledLookIds_) return;
+    if (next == visibleBundledLookIds_ && !wasPaused) return;
     visibleBundledLookIds_ = std::move(next);
     if (!visibleBundledLookIds_.isEmpty()) {
         std::unordered_set<LookPreviewItemId, LookPreviewItemIdHash> touched;
@@ -213,6 +215,28 @@ void LookPreviewController::setVisibleBundledLookIds(const QStringList& ids) {
             scheduleActivePreviews(true);
         }
     } else if (!hasPendingWork()) {
+        debounceTimer_.stop();
+    }
+}
+
+void LookPreviewController::setFilteredBundledLookIds(const QStringList& ids) {
+    hasFilteredBundledCatalog_ = true;
+    if (filteredBundledCatalogIds_ == ids) return;
+    filteredBundledCatalogIds_ = ids;
+    // 筛选后把不再在当前列表里的在途内置外观任务立即取消，避免白算隐藏项。
+    if (activeRequestId_ != 0u && !activeHasMaster_ && !activeItemId_.isEmpty() &&
+        !filteredBundledCatalogIds_.contains(activeItemId_)) {
+        cancelInFlightWork();
+    }
+}
+
+void LookPreviewController::pauseBundledPreviewsForFilter() {
+    bundledFilterPaused_ = true;
+    visibleBundledLookIds_.clear();
+    if (activeRequestId_ != 0u && !activeHasMaster_) {
+        cancelInFlightWork();
+    }
+    if (!hasPendingWork()) {
         debounceTimer_.stop();
     }
 }
@@ -338,8 +362,11 @@ void LookPreviewController::setMaxCachedEntries(size_t maxEntries) {
 }
 
 void LookPreviewController::setRefreshDebounceMs(int ms) {
-    debounceMs_ = std::max(0, ms);
+    const int next = std::max(0, ms);
+    if (debounceMs_ == next) return;
+    debounceMs_ = next;
     debounceTimer_.setInterval(debounceMs_);
+    emit stateChanged();
 }
 
 void LookPreviewController::setNeighborPadding(int padding) {
@@ -537,6 +564,7 @@ void LookPreviewController::pumpNext() {
 
     activeRequestId_ = job.requestId;
     activeHasMaster_ = (domain == LookPreviewDomain::MasterRecipe);
+    activeItemId_ = next->itemId;
     activeJobKey_ = *keyOpt;
     activeJobGeneration_ = generation;
     ++renderDispatchCount_;
@@ -594,6 +622,9 @@ QStringList LookPreviewController::orderedMasterRecipeIds() const {
 }
 
 QStringList LookPreviewController::orderedBundledLookIds() const {
+    if (hasFilteredBundledCatalog_) {
+        return filteredBundledCatalogIds_;
+    }
     QStringList ids;
     if (!owner_) return ids;
     ids.append(LookPreviewPlan::kNeutralBundledLookId);
@@ -620,7 +651,10 @@ std::unordered_set<LookPreviewItemId, LookPreviewItemIdHash> LookPreviewControll
 
 bool LookPreviewController::isDomainPanelActive(LookPreviewDomain domain) const noexcept {
     if (!isEffectivePanelVisible()) return false;
-    return (domain == LookPreviewDomain::MasterRecipe) ? recipesExpanded_ : bundledExpanded_;
+    if (domain == LookPreviewDomain::BundledLook) {
+        return bundledExpanded_ && !bundledFilterPaused_;
+    }
+    return recipesExpanded_;
 }
 
 bool LookPreviewController::hasPendingWork() const {
@@ -680,6 +714,7 @@ void LookPreviewController::armRetryIfPending() {
 void LookPreviewController::cancelInFlightWork() {
     ++cancelEpoch_;
     activeRequestId_ = 0u;
+    activeItemId_.clear();
     activeJobKey_.reset();
     activeJobGeneration_ = 0u;
     if (owner_ && owner_->worker_) {

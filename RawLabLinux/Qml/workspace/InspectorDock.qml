@@ -42,11 +42,15 @@ Rectangle {
     onEditingModeActiveChanged: syncLocalToolForActiveGroup()
     onVisibleChanged: if (!visible && controller && controller.localTools) controller.localTools.exitMaskLayerIsolation()
     onTakeoverLockedChanged: {
-        if (takeoverLocked && processingPopup.opened) processingPopup.close()
+        if (takeoverLocked) {
+            ParameterInputGuard.cancelAll()
+            if (processingPopup.opened) processingPopup.close()
+        }
         syncLocalToolForActiveGroup()
     }
 
     onActiveGroupChanged: {
+        ParameterInputGuard.cancelAll()
         if (activeGroup === "masks" || activeGroup === "heal") {
             lastLocalSubGroup = activeGroup
         }
