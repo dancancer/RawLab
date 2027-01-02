@@ -18,6 +18,9 @@ namespace RawLab.Windows.Tests;
 [Trait("Suite", "editor-shell")]
 public sealed class ToneCurvePanelWpfTests
 {
+    [Fact]
+    public void ToneCurveModelAndLightroomVectorsPass() => ToneCurveChecks.Run();
+
     private static Point CanvasPt(ToneCurveCanvas canvas, double nx, double ny)
     {
         var w = Math.Max(1.0, canvas.ActualWidth - ToneCurveCanvas.PlotInset * 2.0);
