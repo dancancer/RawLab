@@ -7,6 +7,7 @@
 #include "EditHistoryLedger.h"
 #include "EditStoreBridge.h"
 #include "Store/PhotoIdentityController.h"
+#include "Ui/ToneCurveController.h"
 #include "LocalTools/LocalToolsController.h"
 #include "Loupe/LoupeController.h"
 #include "Recipes/LookBrowserController.h"
@@ -230,6 +231,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(rawlab::LookBrowserController* lookBrowser READ lookBrowser CONSTANT)
     Q_PROPERTY(rawlab::PhotoIdentityController* photoIdentity READ photoIdentity CONSTANT)
     Q_PROPERTY(rawlab::AutoAdjustController* autoAdjust READ autoAdjust CONSTANT)
+    Q_PROPERTY(rawlab::ToneCurveController* curveUi READ curveUi CONSTANT)
     Q_PROPERTY(double zoomScale READ zoomScale WRITE setZoomScale NOTIFY viewChanged)
     Q_PROPERTY(bool fitMode READ fitMode NOTIFY viewChanged)
     Q_PROPERTY(double panX READ panX NOTIFY viewChanged)
@@ -309,7 +311,7 @@ public:
     bool spotHealModified() const noexcept { return !state_.params.spotHeal.isDefault(); }
     LocalToolsController* localTools() const noexcept { return localTools_.get(); } WorkflowController* workflow() const noexcept { return workflow_.get(); }
     LoupeController* loupe() const noexcept { return loupe_.get(); } AgentController* agent() const noexcept { return agent_.get(); }
-    AiDenoiseController* ai() const noexcept { return ai_.get(); } LookPreviewController* lookPreviews() const noexcept { return lookPreviews_.get(); } LookBrowserController* lookBrowser() const noexcept { return lookBrowser_.get(); } PhotoIdentityController* photoIdentity() const noexcept { return photoIdentity_.get(); } AutoAdjustController* autoAdjust() const noexcept { return autoAdjust_.get(); }
+    AiDenoiseController* ai() const noexcept { return ai_.get(); } LookPreviewController* lookPreviews() const noexcept { return lookPreviews_.get(); } LookBrowserController* lookBrowser() const noexcept { return lookBrowser_.get(); } PhotoIdentityController* photoIdentity() const noexcept { return photoIdentity_.get(); } AutoAdjustController* autoAdjust() const noexcept { return autoAdjust_.get(); } ToneCurveController* curveUi() const noexcept { return curveUi_.get(); }
     bool geometryModified() const noexcept; bool cropModified() const noexcept;
     bool perspectiveModified() const noexcept; bool lensCorrectionModified() const noexcept;
     bool defringeModified() const noexcept; bool supportsLensProfileCorrection() const noexcept;
@@ -657,7 +659,7 @@ signals:
 
 private:
     friend class LocalToolsController; friend class LoupeController; friend class WorkflowController;
-    friend class AgentController; friend class AiDenoiseController; friend class LookPreviewController; friend class PhotoIdentityController; friend class AutoAdjustController;
+    friend class AgentController; friend class AiDenoiseController; friend class LookPreviewController; friend class PhotoIdentityController; friend class AutoAdjustController; friend class ToneCurveController; friend class LocalMaskCurveController;
     void applyAdoptedIdentityState(const DarkroomState& adoptedState);
     bool editingBlockedByIdentityDecision() const noexcept;
     static QString backendToString(int backend);
@@ -706,7 +708,7 @@ private:
     std::unique_ptr<WorkflowController> workflow_; std::unique_ptr<LoupeController> loupe_;
     std::unique_ptr<AgentController> agent_; std::unique_ptr<AiDenoiseController> ai_;
     std::unique_ptr<LookPreviewController> lookPreviews_; std::unique_ptr<LookBrowserController> lookBrowser_; std::unique_ptr<PhotoIdentityController> photoIdentity_;
-    std::unique_ptr<AutoAdjustController> autoAdjust_;
+    std::unique_ptr<AutoAdjustController> autoAdjust_; std::unique_ptr<ToneCurveController> curveUi_;
     QPointer<RawViewportItem> viewport_; QMetaObject::Connection vpDmabufCapConn_; QMetaObject::Connection vpDmabufFailConn_;
     QPointer<HistogramItem> histogram_;
     QTimer settleTimer_; QTimer renderIndicatorTimer_; QTimer saveTimer_; QTimer detailRoiTimer_; QTimer prefetchTimer_;

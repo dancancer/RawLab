@@ -1,5 +1,6 @@
 #include "LocalToolsController.h"
 #include "../DevelopController.h"
+#include "../Ui/LocalMaskCurveController.h"
 
 #include <algorithm>
 #include <cmath>
@@ -326,6 +327,9 @@ void LocalToolsController::stepActiveToolFeather(bool increase) {
 }
 
 bool LocalToolsController::handleEscape() {
+    if (maskCurve_ && maskCurve_->cancelActiveDrag()) {
+        return true;
+    }
     if (rangeEyedropperActive_) {
         setRangeEyedropperActive(false);
         return true;

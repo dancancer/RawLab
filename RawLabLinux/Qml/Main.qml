@@ -308,7 +308,10 @@ Window {
                 developController.setComparingBefore(true)
                 event.accepted = true
             } else if (event.key === Qt.Key_Escape) {
-                if (developController.cropToolActive) {
+                if (developController.curveUi.cancelActiveDrag() ||
+                    developController.localTools.maskCurve.cancelActiveDrag()) {
+                    event.accepted = true
+                } else if (developController.cropToolActive) {
                     developController.setCropToolActive(false)
                     event.accepted = true
                 } else if (objectSelectOverlay.cancelDrag() || developController.localTools.object.cancelFromUi()) {

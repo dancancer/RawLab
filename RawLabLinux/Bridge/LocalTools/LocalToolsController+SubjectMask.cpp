@@ -3,6 +3,7 @@
 #include "../ObjectMask/ObjectMaskController.h"
 #include "../SubjectMask/SubjectMaskController.h"
 #include "../SubjectMask/SubjectMaskLensMark.h"
+#include "../Ui/LocalMaskCurveController.h"
 
 #include <QGuiApplication>
 

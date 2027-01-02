@@ -138,7 +138,7 @@ ToneCurveShape ToneCurveShape::inserting(double x, double y, int* outIndex) cons
     const double cx = normZeroD(std::clamp(x, 0.0, 1.0));
     const double cy = normZeroD(std::clamp(y, 0.0, 1.0));
     for (size_t i = 0; i < base.points.size(); ++i) {
-        if (std::abs(base.points[i].x - cx) < 1e-6) {
+        if (doubleBitsEq(base.points[i].x, cx)) {
             if (outIndex) *outIndex = static_cast<int>(i);
             return base;
         }
@@ -164,27 +164,14 @@ ToneCurveShape ToneCurveShape::moving(int index, double x, double y) const {
         !std::isfinite(x) || !std::isfinite(y)) {
         return *this;
     }
-    constexpr double kMinXGap = 1e-4;
     ToneCurveShape next = *this;
     const size_t idx = static_cast<size_t>(index);
     const size_t last = next.points.size() - 1u;
-    double lowX = 0.0;
-    double highX = 1.0;
-    double lowY = 0.0;
-    double highY = 1.0;
-    if (idx > 0u) {
-        lowX = std::min(1.0, std::max(std::nextafter(next.points[idx - 1u].x, 1.0), next.points[idx - 1u].x + kMinXGap));
-        lowY = next.points[idx - 1u].y;
-    }
-    if (idx < last) {
-        highX = std::max(0.0, std::min(std::nextafter(next.points[idx + 1u].x, 0.0), next.points[idx + 1u].x - kMinXGap));
-        highY = next.points[idx + 1u].y;
-    }
-    if (lowX > highX) {
-        lowX = (idx > 0u) ? std::nextafter(next.points[idx - 1u].x, 1.0) : 0.0;
-        highX = (idx < last) ? std::nextafter(next.points[idx + 1u].x, 0.0) : 1.0;
-        if (lowX > highX) return *this;
-    }
+    const double lowX = (idx > 0u) ? std::nextafter(next.points[idx - 1u].x, INFINITY) : 0.0;
+    const double highX = (idx < last) ? std::nextafter(next.points[idx + 1u].x, -INFINITY) : 1.0;
+    if (lowX > highX) return *this;
+    const double lowY = (idx > 0u) ? next.points[idx - 1u].y : 0.0;
+    const double highY = (idx < last) ? next.points[idx + 1u].y : 1.0;
     next.points[idx].x = normZeroD(std::clamp(x, lowX, highX));
     next.points[idx].y = normZeroD(std::clamp(y, lowY, highY));
     return next.isValid() ? next : *this;
