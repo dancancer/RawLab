@@ -311,14 +311,15 @@ public sealed partial class ToneCurveCanvas
                 item.Click += (_, _) => OnResetParametricSplits?.Invoke();
                 menu.Items.Add(item);
             }
-            if (OnResetAll != null)
+            if (OnResetChannel != null)
             {
+                // 参数曲线页的“这条曲线”就是四段加分割点：不碰点曲线和红、绿、蓝。
                 var item = new MenuItem
                 {
                     Header = Loc.Text("全部重置"),
-                    IsEnabled = enabled && (CanResetAll?.Invoke() ?? false),
+                    IsEnabled = enabled && (CanResetChannel?.Invoke() ?? false),
                 };
-                item.Click += (_, _) => OnResetAll?.Invoke();
+                item.Click += (_, _) => OnResetChannel?.Invoke();
                 menu.Items.Add(item);
             }
             return menu;

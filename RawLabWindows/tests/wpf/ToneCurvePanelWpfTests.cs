@@ -312,7 +312,7 @@ public sealed class ToneCurvePanelWpfTests
                 Assert.True(((MenuItem)resetMenu.Items[1]!).IsEnabled);
                 resetMenu.IsOpen = false;
 
-                // 参数曲线页右键菜单：重置四段保留分割点，重置分割点保留四段，全部重置归零全部
+                // 参数曲线页右键菜单：重置四段保留分割点，重置分割点保留四段，全部重置只清参数曲线
                 panel.SelectTab(ToneCurveTab.Parametric);
                 host.UpdateLayout();
                 var pMenu1 = canvas.BuildContextMenu(null);
@@ -329,6 +329,19 @@ public sealed class ToneCurvePanelWpfTests
                 Assert.True(canvas.HandleLeftButtonUp(splitPt));
                 _ = canvas.HandleLeftButtonDown(splitPt, clickCount: 2, nowMsOverride: 3100);
                 Assert.InRange(current.Parametric.SplitShadow, 0.25 - 1e-9, 0.25 + 1e-9);
+
+                // 参数曲线页的“全部重置”：四段和分割点回到默认，点曲线和红色曲线原样保留
+                var pointShape = current.Shape(ToneCurveChannel.Rgb);
+                var redShape = current.Shape(ToneCurveChannel.Red);
+                Assert.False(pointShape.IsIdentity || redShape.IsIdentity);
+                panel.Refresh(
+                    new ToneCurveSettings(current.Mode, current.Points, current.Channels, current.ApplyToLuminosity, new ToneCurveParametric(10, 0, 0, 0, 0.20, 0.50, 0.75)),
+                    legacy, "photo-ui", hdr: false);
+                ((MenuItem)canvas.BuildContextMenu(null).Items[2]!).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.True(current.Parametric.IsDefault);
+                Assert.Equal(pointShape, current.Shape(ToneCurveChannel.Rgb));
+                Assert.Equal(redShape, current.Shape(ToneCurveChannel.Red));
+                Assert.False(((MenuItem)canvas.BuildContextMenu(null).Items[2]!).IsEnabled);
 
                 // HDR 模式下显示 EV 刻度、隐藏预设下拉，输入框按 0.01 / 0.10 EV 步进
                 panel.SelectTab(ToneCurveTab.Rgb);
