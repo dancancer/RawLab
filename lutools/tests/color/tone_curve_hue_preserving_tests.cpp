@@ -194,6 +194,102 @@ void verifyColorReferenceTable() {
     requireNear(dInv.b, 0.8f, 1e-6, "invert min channel");
 }
 
+struct ParametricCheckRow {
+    double x;
+    float shadows;
+    float darks;
+    float lights;
+    float highlights;
+    float splitShadow;
+    float splitMidtone;
+    float splitHighlight;
+    double expected;
+};
+
+// 80 组参数曲线标准核对值（涵盖单段、四段组合、默认分割点、偏移分割点与 0.02 极窄分割点）
+constexpr std::array<ParametricCheckRow, 80> kParametricCheckValues{{
+    {0.0000000, -100.0f, -100.0f, +100.0f, +100.0f, 0.25f, 0.50f, 0.75f, 0.0000000},
+    {1.0000000, -100.0f, -100.0f, +100.0f, +100.0f, 0.25f, 0.50f, 0.75f, 1.0000000},
+    {0.2500000,   +0.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.2500000},
+    {0.7300000,   +0.0f,   +0.0f,   +0.0f,   +0.0f, 0.15f, 0.38f, 0.85f, 0.7300000},
+    {0.1250000, -100.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.0068109},
+    {0.2500000, -100.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.1433536},
+    {0.1250000,  -50.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.0603757},
+    {0.2500000,  -50.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.2046609},
+    {0.1800000,  +50.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.2298776},
+    {0.3500000,  +50.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.3709851},
+    {0.1800000, +100.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.2953279},
+    {0.5000000, +100.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.5000000},
+    {0.6500000, +100.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.6500000},
+    {0.2000000,  -75.0f,   +0.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.1030667},
+    {0.2000000,   +0.0f, -100.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.0039424},
+    {0.5000000,   +0.0f, -100.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.3027703},
+    {0.2500000,   +0.0f,  -50.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.1330215},
+    {0.5000000,   +0.0f,  -50.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.4155340},
+    {0.3750000,   +0.0f,  +50.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.4674014},
+    {0.6250000,   +0.0f,  +50.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.6817005},
+    {0.3750000,   +0.0f, +100.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.5916303},
+    {0.5000000,   +0.0f, +100.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.7011697},
+    {0.3000000,   +0.0f,  -25.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.2526667},
+    {0.3000000,   +0.0f,  +25.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.3418360},
+    {0.3000000,   +0.0f,  -75.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.1178114},
+    {0.3000000,   +0.0f,  +75.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.4390142},
+    {0.5000000,   +0.0f,   +0.0f, -100.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.3193753},
+    {0.7500000,   +0.0f,   +0.0f, -100.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.5332847},
+    {0.5000000,   +0.0f,   +0.0f,  -50.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.4217398},
+    {0.7500000,   +0.0f,   +0.0f,  -50.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.6470504},
+    {0.5000000,   +0.0f,   +0.0f,  +50.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.5891027},
+    {0.7200000,   +0.0f,   +0.0f,  +50.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.8584697},
+    {0.5000000,   +0.0f,   +0.0f, +100.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.7214376},
+    {0.6500000,   +0.0f,   +0.0f, +100.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.9290156},
+    {0.6800000,   +0.0f,   +0.0f,  -25.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.6295245},
+    {0.6800000,   +0.0f,   +0.0f,  +25.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.7374502},
+    {0.6800000,   +0.0f,   +0.0f,  -75.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.5174262},
+    {0.6800000,   +0.0f,   +0.0f,  +75.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.8969198},
+    {0.3500000,   +0.0f,   +0.0f,   +0.0f, -100.0f, 0.25f, 0.50f, 0.75f, 0.3500000},
+    {0.5000000,   +0.0f,   +0.0f,   +0.0f, -100.0f, 0.25f, 0.50f, 0.75f, 0.5000000},
+    {0.7500000,   +0.0f,   +0.0f,   +0.0f, -100.0f, 0.25f, 0.50f, 0.75f, 0.6288354},
+    {0.8500000,   +0.0f,   +0.0f,   +0.0f, -100.0f, 0.25f, 0.50f, 0.75f, 0.7081788},
+    {0.8000000,   +0.0f,   +0.0f,   +0.0f,  -50.0f, 0.25f, 0.50f, 0.75f, 0.7390616},
+    {0.8000000,   +0.0f,   +0.0f,   +0.0f,  +50.0f, 0.25f, 0.50f, 0.75f, 0.8667569},
+    {0.8000000,   +0.0f,   +0.0f,   +0.0f, +100.0f, 0.25f, 0.50f, 0.75f, 0.9418082},
+    {0.9200000,   +0.0f,   +0.0f,   +0.0f, +100.0f, 0.25f, 0.50f, 0.75f, 0.9979581},
+    {0.8200000,   +0.0f,   +0.0f,   +0.0f,  -35.0f, 0.25f, 0.50f, 0.75f, 0.7780609},
+    {0.8200000,   +0.0f,   +0.0f,   +0.0f,  +75.0f, 0.25f, 0.50f, 0.75f, 0.9325080},
+    {0.2500000,   +0.0f,  -75.0f,  +75.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.1050250},
+    {0.5000000,   +0.0f,  -75.0f,  +75.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.5000503},
+    {0.7500000,   +0.0f,  -75.0f,  +75.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.9116761},
+    {0.2500000,   +0.0f,  -60.0f,  +60.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.1386639},
+    {0.5000000,   +0.0f,  -60.0f,  +60.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.5000364},
+    {0.7500000,   +0.0f,  -60.0f,  +60.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.8763723},
+    {0.1800000, +100.0f, -100.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.0488158},
+    {0.3500000, +100.0f, -100.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.1654938},
+    {0.6500000, +100.0f, -100.0f,   +0.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.5291364},
+    {0.3500000,   +0.0f, +100.0f, -100.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.4735837},
+    {0.5000000,   +0.0f, +100.0f, -100.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.4999713},
+    {0.6500000,   +0.0f, +100.0f, -100.0f,   +0.0f, 0.25f, 0.50f, 0.75f, 0.5208736},
+    {0.2000000,  -40.0f,  +30.0f,  -20.0f,  +60.0f, 0.25f, 0.50f, 0.75f, 0.1924366},
+    {0.4500000,  -40.0f,  +30.0f,  -20.0f,  +60.0f, 0.25f, 0.50f, 0.75f, 0.4733800},
+    {0.7000000,  -40.0f,  +30.0f,  -20.0f,  +60.0f, 0.25f, 0.50f, 0.75f, 0.7349101},
+    {0.8800000,  -40.0f,  +30.0f,  -20.0f,  +60.0f, 0.25f, 0.50f, 0.75f, 0.9465625},
+    {0.1500000,  +50.0f,   +0.0f,   +0.0f,   +0.0f, 0.15f, 0.38f, 0.85f, 0.1828103},
+    {0.3000000,  +50.0f,   +0.0f,   +0.0f,   +0.0f, 0.15f, 0.38f, 0.85f, 0.3055713},
+    {0.2500000,   +0.0f,  +50.0f,   +0.0f,   +0.0f, 0.15f, 0.38f, 0.85f, 0.3251604},
+    {0.6000000,   +0.0f,  +50.0f,   +0.0f,   +0.0f, 0.15f, 0.38f, 0.85f, 0.6385604},
+    {0.3800000,   +0.0f,   +0.0f,  +50.0f,   +0.0f, 0.15f, 0.38f, 0.85f, 0.4611473},
+    {0.7000000,   +0.0f,   +0.0f,  +50.0f,   +0.0f, 0.15f, 0.38f, 0.85f, 0.8794902},
+    {0.6000000,   +0.0f,   +0.0f,   +0.0f,  +50.0f, 0.15f, 0.38f, 0.85f, 0.6164918},
+    {0.8500000,   +0.0f,   +0.0f,   +0.0f,  +50.0f, 0.15f, 0.38f, 0.85f, 0.8964725},
+    {0.0500000,  -75.0f,  -50.0f,  +50.0f,  +75.0f, 0.05f, 0.25f, 0.55f, 0.0028784},
+    {0.2000000,  -75.0f,  -50.0f,  +50.0f,  +75.0f, 0.05f, 0.25f, 0.55f, 0.1752905},
+    {0.4500000,  -75.0f,  -50.0f,  +50.0f,  +75.0f, 0.05f, 0.25f, 0.55f, 0.7046644},
+    {0.5500000,  +60.0f,  -40.0f,  +40.0f,  -60.0f, 0.45f, 0.75f, 0.95f, 0.5340915},
+    {0.7500000,  +60.0f,  -40.0f,  +40.0f,  -60.0f, 0.45f, 0.75f, 0.95f, 0.7500170},
+    {0.9200000,  +60.0f,  -40.0f,  +40.0f,  -60.0f, 0.45f, 0.75f, 0.95f, 0.9293814},
+    {0.1100000,  +80.0f,  -80.0f,  +80.0f,  -80.0f, 0.10f, 0.12f, 0.14f, 0.1078261},
+    {0.8900000,  -80.0f,  +80.0f,  -80.0f,  +80.0f, 0.86f, 0.88f, 0.90f, 0.8842109}
+}};
+
 void verifyParametricAndSwitch() {
     // 默认编译开关必须返回 PerChannel，测试作用域可覆盖到 HuePreserving 并自动恢复
     require(defaultNewToneCurveAlgorithm() == ToneCurveAlgorithm::PerChannel,
@@ -210,6 +306,37 @@ void verifyParametricAndSwitch() {
     const ToneCurveParametric zeroParam(zeroCfg, ToneCurveAlgorithm::HuePreserving);
     require(!zeroParam.active() && zeroParam.prebakedTable() == nullptr, "zero parametric inactive");
 
+    size_t validSplitChecked = 0;
+    for (size_t i = 0; i < kParametricCheckValues.size(); ++i) {
+        const auto& row = kParametricCheckValues[i];
+        ToneCurveParametricConfig cfg;
+        cfg.shadows = row.shadows;
+        cfg.darks = row.darks;
+        cfg.lights = row.lights;
+        cfg.highlights = row.highlights;
+        cfg.splitShadow = row.splitShadow;
+        cfg.splitMidtone = row.splitMidtone;
+        cfg.splitHighlight = row.splitHighlight;
+
+        const std::string label = "parametric_check[" + std::to_string(i) + "]";
+        requireNear(evaluateHuePreservingParametric(row.x, cfg), row.expected, 1e-6, label + " exact");
+        if (cfg.valid()) {
+            ++validSplitChecked;
+            const ToneCurveParametric hpParam(cfg, ToneCurveAlgorithm::HuePreserving);
+            const ToneCurveParametricLut hpLut(hpParam);
+            requireNear(hpParam.evaluate(row.x), row.expected, 1e-5, label + " 4097_eval");
+            requireNear(hpLut.apply(static_cast<float>(row.x)), row.expected, 1e-5, label + " 4097_lut");
+            if (hpParam.active()) {
+                const auto* tbl = hpParam.prebakedTable();
+                require(tbl != nullptr, label + " prebaked 4097 table exists");
+                for (size_t k = 1; k < tbl->size(); ++k) {
+                    require((*tbl)[k] >= (*tbl)[k - 1], label + " 4097 table strictly non-decreasing");
+                }
+            }
+        }
+    }
+    require(validSplitChecked == 78u, "78 of 80 check rows fall within recipe split bounds");
+
     ToneCurveParametricConfig activeCfg;
     activeCfg.shadows = -40.0f;
     activeCfg.darks = -25.0f;
@@ -221,10 +348,6 @@ void verifyParametricAndSwitch() {
     const ToneCurveParametric hpParam(activeCfg, ToneCurveAlgorithm::HuePreserving);
     const ToneCurveParametric pcParam(activeCfg, ToneCurveAlgorithm::PerChannel);
     require(hpParam.active() && hpParam.prebakedTable() != nullptr, "4097 prebaked table built");
-    requireNear(hpParam.evaluate(0.0), 0.0, 1e-7, "parametric 0 endpoint");
-    requireNear(hpParam.evaluate(1.0), 1.0, 1e-7, "parametric 1 endpoint");
-    require(hpParam.evaluate(0.20) < 0.20, "negative shadows/darks lowers shadows");
-    require(hpParam.evaluate(0.80) > 0.80, "positive lights/highlights lifts highlights");
     require(std::abs(hpParam.evaluate(0.25) - pcParam.evaluate(0.25)) > 1e-3,
         "hue_preserving parametric uses distinct 4097 table");
 }

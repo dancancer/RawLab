@@ -60,6 +60,9 @@ struct ToneCurveParametricConfig {
     bool active() const noexcept;
 };
 
+// 按单档基准表与三点分式线性变换计算保色相参数曲线的单点精确映射（sRGB 0..1 -> sRGB 0..1）
+double evaluateHuePreservingParametric(double x, const ToneCurveParametricConfig& config) noexcept;
+
 enum class ToneCurveEndpoints : uint8_t {
     Pinned = 0,
     FreeY = 1,

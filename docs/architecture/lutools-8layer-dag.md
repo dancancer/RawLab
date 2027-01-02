@@ -639,6 +639,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/store/gui_store_tone_curve.h` | `lutools/src/domain/store/gui_store_tone_curve.h` | Layer 4 (`domain`) | GUI store & transfer tone curve algorithm validation and new-curve resolution |
 | `lutools/src/domain/store/gui_store_validation.cpp` | `lutools/src/domain/store/gui_store_validation.cpp` | Layer 4 (`domain`) | GUI store schema validation |
 | `lutools/src/domain/store/gui_store_windows.cpp` | `lutools/src/domain/store/gui_store_windows.cpp` | Layer 4 (`domain`) | GUI store Windows path integration |
+| `lutools/src/domain/tone/parametric_tables.h` | `lutools/src/domain/tone/parametric_tables.h` | Layer 4 (`domain`) | 16 smoothed 65-point single-band reference tables for hue-preserving parametric tone curves |
 | `lutools/src/domain/tone/photo_auto_adjust.cpp` | `lutools/src/domain/tone/photo_auto_adjust.cpp` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, contrast, tone endpoints, vibrance) |
 | `lutools/src/domain/tone/photo_auto_adjust.h` | `lutools/src/domain/tone/photo_auto_adjust.h` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, contrast, tone endpoints, vibrance) |
 | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | `lutools/src/domain/tone/photo_basic_controls_v3.cpp` | Layer 4 (`domain`) | Basic v3 local-contrast tone field operator |

@@ -1,4 +1,5 @@
 #include "domain/tone/photo_tone_curve.h"
+#include "domain/tone/parametric_tables.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -206,7 +207,7 @@ double smoothstepBump(double x, double left, double center, double right) noexce
     return t * t * (3.0 - 2.0 * t);
 }
 
-// 保色相参数曲线（在 260p 数值表交付前采用实测拟合系数）：Gamma 2.2 域 Bernstein 多项式 + 分割点共轭重映射
+// 保色相参数曲线：sRGB -> 线性光 -> 三点分式线性变换归一化坐标 t -> 16 张 65 点单档光滑表（两步过渡）-> 预烤 4097 点 1D LUT
 double srgbToLinear01(double u) noexcept {
     if (u <= 0.0) return 0.0;
     if (u >= 1.0) return 1.0;
@@ -219,237 +220,186 @@ double linearToSrgb01(double x) noexcept {
     return (x <= 0.0031308) ? (12.92 * x) : (1.055 * std::pow(x, 1.0 / 2.4) - 0.055);
 }
 
-double srgbToGamma22(double x) noexcept {
-    return (x > 0.0) ? std::pow(srgbToLinear01(x), 1.0 / 2.2) : 0.0;
+double mobius3Pt(double x, double x0, double y0, double x1, double y1, double x2, double y2) noexcept {
+    if (x <= x0) return y0;
+    if (x >= x2) return y2;
+    const double k = ((x1 - x2) / (x1 - x0)) * ((y1 - y0) / (y1 - y2));
+    const double r = k * (x - x0) / (x - x2);
+    const double denom = 1.0 - r;
+    if (std::abs(denom) <= 1e-15) return 0.5 * (y0 + y2);
+    return (y0 - r * y2) / denom;
 }
 
-double gamma22ToSrgb(double u) noexcept {
-    const double c = std::clamp(u, 0.0, 1.0);
-    return linearToSrgb01(std::pow(c, 2.2));
+double lookup65(const std::array<float, kParametricTablePoints>& tab, double t) noexcept {
+    if (t <= 0.0) return 0.0;
+    if (t >= 1.0) return 1.0;
+    const double pos = t * static_cast<double>(kParametricTableSegments);
+    size_t idx = static_cast<size_t>(pos);
+    if (idx >= kParametricTableSegments) idx = kParametricTableSegments - 1;
+    const double lo = static_cast<double>(tab[idx]);
+    const double hi = static_cast<double>(tab[idx + 1]);
+    return lo + (hi - lo) * (pos - static_cast<double>(idx));
 }
 
-struct NotAKnotSpline4 {
-    std::array<double, 4> xs{};
-    std::array<double, 4> ys{};
-    std::array<double, 3> h{};
-    std::array<double, 4> m{};
-
-    NotAKnotSpline4(std::array<double, 4> inXs, std::array<double, 4> inYs) noexcept
-        : xs(inXs), ys(inYs) {
-        for (size_t i = 0; i < 3; ++i) h[i] = xs[i + 1] - xs[i];
-        double mat[4][5]{};
-        mat[0][0] = -h[1];
-        mat[0][1] = h[0] + h[1];
-        mat[0][2] = -h[0];
-        mat[1][0] = h[0];
-        mat[1][1] = 2.0 * (h[0] + h[1]);
-        mat[1][2] = h[1];
-        mat[1][4] = 6.0 * ((ys[2] - ys[1]) / h[1] - (ys[1] - ys[0]) / h[0]);
-        mat[2][1] = h[1];
-        mat[2][2] = 2.0 * (h[1] + h[2]);
-        mat[2][3] = h[2];
-        mat[2][4] = 6.0 * ((ys[3] - ys[2]) / h[2] - (ys[2] - ys[1]) / h[1]);
-        mat[3][1] = -h[2];
-        mat[3][2] = h[1] + h[2];
-        mat[3][3] = -h[1];
-
-        for (int col = 0; col < 4; ++col) {
-            int piv = col;
-            for (int r = col + 1; r < 4; ++r) {
-                if (std::abs(mat[r][col]) > std::abs(mat[piv][col])) piv = r;
-            }
-            if (piv != col) {
-                for (int j = col; j < 5; ++j) std::swap(mat[col][j], mat[piv][j]);
-            }
-            const double diag = mat[col][col];
-            if (std::abs(diag) < 1e-15) continue;
-            for (int j = col; j < 5; ++j) mat[col][j] /= diag;
-            for (int r = 0; r < 4; ++r) {
-                if (r != col && mat[r][col] != 0.0) {
-                    const double factor = mat[r][col];
-                    for (int j = col; j < 5; ++j) mat[r][j] -= factor * mat[col][j];
-                }
-            }
-        }
-        for (size_t i = 0; i < 4; ++i) m[i] = mat[i][4];
-    }
-
-    double eval(double v) const noexcept {
-        if (v <= xs[0]) return ys[0];
-        if (v >= xs[3]) return ys[3];
-        size_t idx = 0;
-        while (idx + 1 < 3 && v > xs[idx + 1]) ++idx;
-        const double hi = h[idx];
-        const double dxL = xs[idx + 1] - v;
-        const double dxR = v - xs[idx];
-        const double val = m[idx] * (dxL * dxL * dxL) / (6.0 * hi)
-            + m[idx + 1] * (dxR * dxR * dxR) / (6.0 * hi)
-            + (ys[idx] - m[idx] * hi * hi / 6.0) * (dxL / hi)
-            + (ys[idx + 1] - m[idx + 1] * hi * hi / 6.0) * (dxR / hi);
-        return std::clamp(val, 0.0, 1.0);
-    }
-};
-
-double evalMidtoneQuadWarp(double s1, double v) noexcept {
-    if (v <= 0.0) return 0.0;
-    if (v >= 1.0) return 1.0;
-    const double l1 = (v * (v - 1.0)) / (s1 * (s1 - 1.0));
-    const double l2 = (v * (v - s1)) / (1.0 - s1);
-    return std::clamp(0.5 * l1 + l2, 0.0, 1.0);
-}
-
-template <size_t N>
-double invertMonotoneTable(const std::array<double, N>& ys, double target) noexcept {
-    if (target <= ys.front()) return 0.0;
-    if (target >= ys.back()) return 1.0;
-    size_t lo = 0, hi = N - 2;
+double invert65(const std::array<float, kParametricTablePoints>& tab, double y) noexcept {
+    if (y <= 0.0) return 0.0;
+    if (y >= 1.0) return 1.0;
+    size_t lo = 0, hi = kParametricTableSegments - 1;
     while (lo < hi) {
         const size_t mid = (lo + hi + 1) >> 1;
-        if (ys[mid] <= target) lo = mid;
+        if (static_cast<double>(tab[mid]) <= y) lo = mid;
         else hi = mid - 1;
     }
-    const double span = std::max(1e-12, ys[lo + 1] - ys[lo]);
-    return (static_cast<double>(lo) + (target - ys[lo]) / span) / static_cast<double>(N - 1);
+    const double tLo = static_cast<double>(tab[lo]);
+    const double span = static_cast<double>(tab[lo + 1]) - tLo;
+    const double frac = (span <= 1e-12) ? 0.0 : ((y - tLo) / span);
+    return (static_cast<double>(lo) + frac) / static_cast<double>(kParametricTableSegments);
+}
+
+double w1Smooth(double r) noexcept {
+    return r * (0.8 + 0.2 * r);
+}
+
+double w2Smooth(double rem) noexcept {
+    return rem * (1.5 - 0.5 * rem);
+}
+
+double evalEndpointSegment(
+    double t,
+    double v,
+    const std::array<float, kParametricTablePoints>& tabTwo100,
+    const std::array<float, kParametricTablePoints>& tabTwo50,
+    const std::array<float, kParametricTablePoints>& tabOne50,
+    const std::array<float, kParametricTablePoints>& tabOne100,
+    bool twoStageOnPositive
+) noexcept {
+    if (v == 0.0 || t <= 0.0 || t >= 1.0) return t;
+    const double ve = twoStageOnPositive ? -v : v;
+    if (ve >= 0.0) {
+        const double d50 = lookup65(tabOne50, t) - t;
+        const double d100 = lookup65(tabOne100, t) - t;
+        return std::clamp(t + 4.0 * ve * (1.0 - ve) * d50 + ve * (2.0 * ve - 1.0) * d100, 0.0, 1.0);
+    }
+    const double r = std::min(1.0, -ve * 2.0);
+    const double t1 = std::clamp(t + w1Smooth(r) * (lookup65(tabTwo50, t) - t), 0.0, 1.0);
+    if (ve >= -0.5) return t1;
+    const double alpha = w2Smooth((-ve - 0.5) * 2.0);
+    const double s2 = lookup65(tabTwo100, invert65(tabTwo50, t1));
+    return std::clamp(t1 + alpha * (s2 - t1), 0.0, 1.0);
+}
+
+double evalMidtonePair(double t, double vd, double vl) noexcept {
+    if ((vd == 0.0 && vl == 0.0) || t <= 0.0 || t >= 1.0) return t;
+    double duD1 = 0.0;
+    if (vd >= 0.0) {
+        const double d50 = lookup65(kParametricDarksP050, t) - t;
+        const double d100 = lookup65(kParametricDarksP100, t) - t;
+        duD1 = 4.0 * vd * (1.0 - vd) * d50 + vd * (2.0 * vd - 1.0) * d100;
+    } else {
+        duD1 = w1Smooth(std::min(1.0, -vd * 2.0)) * (lookup65(kParametricDarksM050, t) - t);
+    }
+
+    double duL1 = 0.0;
+    if (vl <= 0.0) {
+        const double a = -vl;
+        const double l50 = lookup65(kParametricLightsM050, t) - t;
+        const double l100 = lookup65(kParametricLightsM100, t) - t;
+        duL1 = 4.0 * a * (1.0 - a) * l50 + a * (2.0 * a - 1.0) * l100;
+    } else {
+        duL1 = w1Smooth(std::min(1.0, vl * 2.0)) * (lookup65(kParametricLightsP050, t) - t);
+    }
+
+    const double t1 = std::clamp(t + duD1 + duL1, 0.0, 1.0);
+    const double remD = std::max(0.0, (-vd - 0.5) * 2.0);
+    const double remL = std::max(0.0, (vl - 0.5) * 2.0);
+    if (remD == 0.0 && remL == 0.0) return t1;
+
+    double du2 = 0.0;
+    if (remD > 0.0) {
+        const double s2D = lookup65(kParametricDarksM100, invert65(kParametricDarksM050, t1));
+        du2 += w2Smooth(remD) * (s2D - t1);
+    }
+    if (remL > 0.0) {
+        const double s2L = lookup65(kParametricLightsP100, invert65(kParametricLightsP050, t1));
+        du2 += w2Smooth(remL) * (s2L - t1);
+    }
+    return std::clamp(t1 + du2, 0.0, 1.0);
+}
+
+struct PreparedParametricSplits {
+    double ls0 = 0.0;
+    double ls1 = 0.0;
+    double ls2 = 0.0;
+    double sh = 0.0;
+    double dk = 0.0;
+    double lt = 0.0;
+    double hi = 0.0;
+};
+
+PreparedParametricSplits prepareParametricParams(const ToneCurveParametricConfig& config) noexcept {
+    constexpr double kEps = 1e-4;
+    const double c0 = std::clamp(static_cast<double>(config.splitShadow), kEps, 1.0 - 3.0 * kEps);
+    const double c1 = std::clamp(static_cast<double>(config.splitMidtone), c0 + kEps, 1.0 - 2.0 * kEps);
+    const double c2 = std::clamp(static_cast<double>(config.splitHighlight), c1 + kEps, 1.0 - kEps);
+    return {
+        srgbToLinear01(c0),
+        srgbToLinear01(c1),
+        srgbToLinear01(c2),
+        std::clamp(static_cast<double>(config.shadows), -100.0, 100.0) / 100.0,
+        std::clamp(static_cast<double>(config.darks), -100.0, 100.0) / 100.0,
+        std::clamp(static_cast<double>(config.lights), -100.0, 100.0) / 100.0,
+        std::clamp(static_cast<double>(config.highlights), -100.0, 100.0) / 100.0
+    };
+}
+
+double evalPreparedParametricPoint(double x, const PreparedParametricSplits& p) noexcept {
+    if (x <= 0.0) return 0.0;
+    if (x >= 1.0) return 1.0;
+    if (p.sh == 0.0 && p.dk == 0.0 && p.lt == 0.0 && p.hi == 0.0) return x;
+
+    double lin = srgbToLinear01(x);
+    if (p.sh != 0.0 && lin < p.ls1) {
+        const double t = mobius3Pt(lin, 0.0, 0.0, p.ls0, 0.5, p.ls1, 1.0);
+        const double tp = evalEndpointSegment(
+            t, p.sh,
+            kParametricShadowsM100, kParametricShadowsM050,
+            kParametricShadowsP050, kParametricShadowsP100, false);
+        lin = mobius3Pt(tp, 0.0, 0.0, 0.5, p.ls0, 1.0, p.ls1);
+    } else if (p.hi != 0.0 && lin > p.ls1) {
+        const double t = mobius3Pt(lin, p.ls1, 0.0, p.ls2, 0.5, 1.0, 1.0);
+        const double tp = evalEndpointSegment(
+            t, p.hi,
+            kParametricHighlightsP100, kParametricHighlightsP050,
+            kParametricHighlightsM050, kParametricHighlightsM100, true);
+        lin = mobius3Pt(tp, 0.0, p.ls1, 0.5, p.ls2, 1.0, 1.0);
+    }
+    if (p.dk != 0.0 || p.lt != 0.0) {
+        const double t = mobius3Pt(lin, 0.0, 0.0, p.ls1, 0.5, 1.0, 1.0);
+        const double tp = evalMidtonePair(t, p.dk, p.lt);
+        lin = mobius3Pt(tp, 0.0, 0.0, 0.5, p.ls1, 1.0, 1.0);
+    }
+    return linearToSrgb01(std::clamp(lin, 0.0, 1.0));
 }
 
 std::shared_ptr<const ToneCurveParametric::Table> buildHuePreservingParametricTable(
     const ToneCurveParametricConfig& config
 ) {
-    constexpr double kU05 = 0.4962272059936065;
-    constexpr std::array<double, 12> kCSh{
-        0.09572659, 0.45420149, -0.01176427, 0.1276162,
-        -0.18419365, 0.09364119, -0.01074862, -0.00555606,
-        0.17625788, -0.30784385, 0.43999853, -0.08845587
-    };
-    constexpr std::array<double, 12> kCHi{
-        0.32773318, 0.4185194, 0.0954761, 0.1310702,
-        -0.05308852, -0.0311473, 0.09230735, -0.01517523,
-        -0.05711445, -0.09106024, 0.32335715, -0.02975767
-    };
-    constexpr std::array<double, 15> kCDk{
-        0.15301173, 0.40740464, -0.06497703, 0.17788316, -0.02738542,
-        -0.12569498, 0.04698338, 0.03420142, -0.02710434, 0.00575322,
-        0.06405387, -0.22653088, 0.49501262, -0.20546432, 0.05277935
-    };
-    constexpr std::array<double, 15> kCLt{
-        -0.03020158, 0.1178349, -0.10181881, 0.44900454, 0.36834101,
-        0.0128922, -0.03599229, -0.00776357, 0.18387153, -0.09967984,
-        0.06690727, -0.28032465, 0.53448005, -0.12033959, -0.14652496
-    };
-    constexpr std::array<double, 5> kCCross{
-        -0.11316501, 0.04023751, 0.34987264, -0.3731205, 0.04788061
-    };
-
-    const double vSh = static_cast<double>(config.shadows) / 100.0;
-    const double vDk = static_cast<double>(config.darks) / 100.0;
-    const double vLt = static_cast<double>(config.lights) / 100.0;
-    const double vHi = static_cast<double>(config.highlights) / 100.0;
-    const double s0 = static_cast<double>(config.splitShadow);
-    const double s1 = static_cast<double>(config.splitMidtone);
-    const double s2 = static_cast<double>(config.splitHighlight);
-
-    const NotAKnotSpline4 wSh({0.0, s0, s1, 1.0}, {0.0, 0.25, 0.50, 1.0});
-    const NotAKnotSpline4 wHi({0.0, s1, s2, 1.0}, {0.0, 0.50, 0.75, 1.0});
-
-    constexpr size_t kWarpGrid = 1024;
-    std::array<double, kWarpGrid> tabSh{};
-    std::array<double, kWarpGrid> tabMid{};
-    std::array<double, kWarpGrid> tabHi{};
-    for (size_t i = 0; i < kWarpGrid; ++i) {
-        const double xg = static_cast<double>(i) / static_cast<double>(kWarpGrid - 1);
-        tabSh[i] = wSh.eval(xg);
-        tabMid[i] = evalMidtoneQuadWarp(s1, xg);
-        tabHi[i] = wHi.eval(xg);
-    }
-
-    auto evalHalfBasis = [](double t, double v, const std::array<double, 12>& coeffs) noexcept -> double {
-        const double omt = 1.0 - t;
-        const double omt2 = omt * omt;
-        const double t2 = t * t;
-        const std::array<double, 4> bs{
-            6.0 * t * (omt2 * omt2 * omt),
-            15.0 * t2 * (omt2 * omt2),
-            20.0 * (t2 * t) * (omt2 * omt),
-            15.0 * (t2 * t2) * omt2
-        };
-        const std::array<double, 3> vt{v, v * v, v * std::abs(v)};
-        double sum = 0.0;
-        size_t idx = 0;
-        for (double a : vt) {
-            for (double b : bs) {
-                sum += coeffs[idx++] * (a * b);
-            }
-        }
-        return sum;
-    };
-
-    auto canSh = [&](double xCan) noexcept -> double {
-        if (vSh == 0.0 || xCan <= 0.0 || xCan >= 0.50) return xCan;
-        const double u = srgbToGamma22(xCan);
-        const double du = kU05 * evalHalfBasis(u / kU05, vSh, kCSh);
-        return gamma22ToSrgb(u + du);
-    };
-
-    auto canHi = [&](double xCan) noexcept -> double {
-        if (vHi == 0.0 || xCan <= 0.50 || xCan >= 1.0) return xCan;
-        const double u = srgbToGamma22(xCan);
-        const double du = (1.0 - kU05) * evalHalfBasis((1.0 - u) / (1.0 - kU05), vHi, kCHi);
-        return gamma22ToSrgb(u + du);
-    };
-
-    auto canMid = [&](double xCan) noexcept -> double {
-        if ((vDk == 0.0 && vLt == 0.0) || xCan <= 0.0 || xCan >= 1.0) return xCan;
-        const double u = srgbToGamma22(xCan);
-        const double omu = 1.0 - u;
-        const double omu2 = omu * omu;
-        const double u2 = u * u;
-        const std::array<double, 5> bs{
-            6.0 * u * (omu2 * omu2 * omu),
-            15.0 * u2 * (omu2 * omu2),
-            20.0 * (u2 * u) * (omu2 * omu),
-            15.0 * (u2 * u2) * omu2,
-            6.0 * (u2 * u2 * u) * omu
-        };
-        double du = 0.0;
-        if (vDk != 0.0) {
-            const std::array<double, 3> vtd{vDk, vDk * vDk, vDk * std::abs(vDk)};
-            size_t idx = 0;
-            for (double a : vtd) {
-                for (double b : bs) du += kCDk[idx++] * (a * b);
-            }
-        }
-        if (vLt != 0.0) {
-            const std::array<double, 3> vtl{vLt, vLt * vLt, vLt * std::abs(vLt)};
-            size_t idx = 0;
-            for (double a : vtl) {
-                for (double b : bs) du += kCLt[idx++] * (a * b);
-            }
-        }
-        if (vDk != 0.0 && vLt != 0.0) {
-            const double cross = vDk * vLt;
-            for (size_t i = 0; i < 5; ++i) du += kCCross[i] * (cross * bs[i]);
-        }
-        return gamma22ToSrgb(u + du);
-    };
-
+    const PreparedParametricSplits prep = prepareParametricParams(config);
     auto table = std::make_shared<ToneCurveParametric::Table>();
     for (int i = 0; i <= kToneCurveLutSize; ++i) {
-        double x = static_cast<double>(i) / static_cast<double>(kToneCurveLutSize);
-        if (vSh != 0.0 && x < s1) {
-            x = invertMonotoneTable(tabSh, canSh(wSh.eval(x)));
-        } else if (vHi != 0.0 && x > s1) {
-            x = invertMonotoneTable(tabHi, canHi(wHi.eval(x)));
-        }
-        if (vDk != 0.0 || vLt != 0.0) {
-            x = invertMonotoneTable(tabMid, canMid(evalMidtoneQuadWarp(s1, x)));
-        }
-        (*table)[static_cast<size_t>(i)] = static_cast<float>(std::clamp(x, 0.0, 1.0));
+        const double x = static_cast<double>(i) / static_cast<double>(kToneCurveLutSize);
+        (*table)[static_cast<size_t>(i)] = static_cast<float>(evalPreparedParametricPoint(x, prep));
     }
     (*table)[0] = 0.0f;
     (*table)[static_cast<size_t>(kToneCurveLutSize)] = 1.0f;
     return table;
 }
 
+}
+
+double evaluateHuePreservingParametric(double x, const ToneCurveParametricConfig& config) noexcept {
+    if (!std::isfinite(x)) return x;
+    return evalPreparedParametricPoint(x, prepareParametricParams(config));
 }
 
 ToneCurveParametric::ToneCurveParametric(
