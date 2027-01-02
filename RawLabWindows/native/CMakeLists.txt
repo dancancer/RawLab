@@ -5,12 +5,15 @@ include(FetchContent)
 include(CTest)
 add_compile_options(/utf-8)
 get_filename_component(_rawlab_win_repo "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+# 去掉末尾反斜杠，避免路径含空格被引号包裹时把 \" 解析成转义引号；Debug 版保留真实路径便于调试。
 file(TO_NATIVE_PATH "${_rawlab_win_repo}" _rawlab_win_repo_native)
+string(REGEX REPLACE "\\\\+$" "" _rawlab_win_repo_native "${_rawlab_win_repo_native}")
 file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}" _rawlab_win_bin_native)
-set(_rawlab_win_trim_guard "$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<NOT:$<BOOL:$<TARGET_PROPERTY:RAWLAB_IS_TEST_TARGET>>>>")
+string(REGEX REPLACE "\\\\+$" "" _rawlab_win_bin_native "${_rawlab_win_bin_native}")
+set(_rawlab_win_trim_guard "$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<NOT:$<CONFIG:Debug>>,$<NOT:$<BOOL:$<TARGET_PROPERTY:RAWLAB_IS_TEST_TARGET>>>>")
 add_compile_options(
-    "$<${_rawlab_win_trim_guard}:/d1trimfile:${_rawlab_win_repo_native}\\>"
-    "$<${_rawlab_win_trim_guard}:/d1trimfile:${_rawlab_win_bin_native}\\>"
+    "$<${_rawlab_win_trim_guard}:/d1trimfile:${_rawlab_win_repo_native}>"
+    "$<${_rawlab_win_trim_guard}:/d1trimfile:${_rawlab_win_bin_native}>"
 )
 set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(zlib

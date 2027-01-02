@@ -47,9 +47,10 @@ cmake -S "$SOURCES/libjpeg-turbo-3.1.3" -B "$BUILD/jpeg" "${COMMON[@]}" \
 cmake --build "$BUILD/jpeg" -j "$JOBS"
 cmake --install "$BUILD/jpeg"
 
-cmake -S "$SOURCES/openmp-21.1.8.src" -B "$BUILD/openmp" "${COMMON[@]}" \
-    -DCMAKE_C_FLAGS="-ffile-prefix-map=$SOURCES=/rawlab-deps/sources" \
-    -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$SOURCES=/rawlab-deps/sources" \
+OPENMP_PREFIX_FLAG="$(rawlab_prefix_map_flag "$SOURCES" /rawlab-deps/sources)"
+CFLAGS="${CFLAGS:+${CFLAGS} }${OPENMP_PREFIX_FLAG}" \
+    CXXFLAGS="${CXXFLAGS:+${CXXFLAGS} }${OPENMP_PREFIX_FLAG}" \
+    cmake -S "$SOURCES/openmp-21.1.8.src" -B "$BUILD/openmp" "${COMMON[@]}" \
     -DOPENMP_ENABLE_LIBOMPTARGET=OFF -DOPENMP_ENABLE_OMPT_TOOLS=OFF
 cmake --build "$BUILD/openmp" -j "$JOBS"
 cmake --install "$BUILD/openmp"

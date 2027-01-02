@@ -4,7 +4,7 @@
     <AssemblyName>RawLab.Windows.Core</AssemblyName>
     <RootNamespace>RawLab.Windows</RootNamespace>
     <Deterministic>true</Deterministic>
-    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))=/rawlab</PathMap>
+    <PathMap Condition="'$(Configuration)' == 'Release'">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))=/rawlab</PathMap>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../Resources/Localization/*.json"

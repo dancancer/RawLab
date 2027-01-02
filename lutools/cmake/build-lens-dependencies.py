@@ -6,6 +6,7 @@ import json
 import os
 import platform
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -131,6 +132,27 @@ def install_tools(tools, pins, sources, cache):
                 target.chmod(0o755)
 
 
+def build_path_trim_flag(target, base):
+    if base is None:
+        return None
+    resolved = str(Path(base).resolve())
+    # 路径含空白字符时跳过，避免拼接到空白分隔的编译参数环境变量时断词失败。
+    if any(ch.isspace() for ch in resolved):
+        return None
+    if target == "windows":
+        return "/d1trimfile:" + resolved.replace("/", "\\").rstrip("\\")
+    return "-ffile-prefix-map=" + resolved + "=/rawlab-build/lens"
+
+
+def append_env_flag(env, keys, flag):
+    if not flag:
+        return env
+    updated = env.copy()
+    for key in keys:
+        updated[key] = (updated.get(key, "") + " " + flag).strip()
+    return updated
+
+
 def cross_file(args):
     binaries = {"c": args.cc, "cpp": args.cxx, "ar": args.ar}
     flags = []
@@ -159,14 +181,9 @@ def cross_file(args):
         prefix = args.build.resolve() / "install"
         flags = ["-I" + str(prefix / "include")]
         link_flags = ["-L" + str(prefix / "lib")]
-    build_dir = getattr(args, "build", None)
-    if build_dir is not None:
-        resolved_build = str(Path(build_dir).resolve())
-        if system == "windows":
-            # 不带尾随反斜杠，避免 Ninja 对含冒号参数加双引号时把 \" 解析成转义引号。
-            flags += ["/d1trimfile:" + resolved_build.replace("/", "\\").rstrip("\\")]
-        else:
-            flags += ["-ffile-prefix-map=" + resolved_build + "=/rawlab-build/lens"]
+    trim_flag = build_path_trim_flag(args.platform, getattr(args, "build", None))
+    if trim_flag:
+        flags += [trim_flag]
     cpu = "aarch64" if args.arch in ("arm64", "arm64-v8a") else "x86_64"
     lines = ["[host_machine]", "system = " + repr(system), "cpu_family = " + repr(cpu),
              "cpu = " + repr(cpu), "endian = 'little'", "", "[binaries]"]
@@ -206,22 +223,30 @@ def cmake_fresh_args(target):
     return ["--fresh"] if target == "macos" else []
 
 
-def lensfun_path_map_args(target, base):
-    if target == "windows":
-        trim_flag = "/d1trimfile:" + str(base).replace("/", "\\").rstrip("\\")
-        return ["-DCMAKE_C_FLAGS=" + trim_flag, "-DCMAKE_CXX_FLAGS=" + trim_flag]
-    map_flag = "-ffile-prefix-map=" + str(base) + "=/rawlab-build/lens"
-    return ["-DCMAKE_C_FLAGS=" + map_flag, "-DCMAKE_CXX_FLAGS=" + map_flag]
+def lensfun_configure_env(env, target, base):
+    # 通过 CFLAGS/CXXFLAGS 环境变量追加，保留 CMake 默认编译器参数（如 MSVC 的 /EHsc /GR）。
+    return append_env_flag(env, ("CFLAGS", "CXXFLAGS"), build_path_trim_flag(target, base))
 
 
 def glib_compile_env(env, target, base):
     if target != "windows":
         return env
     # 通过 MSVC CL 环境变量传入 /d1trimfile，避免 Meson/Ninja 转义导致头文件 __FILE__ 未裁剪。
-    updated = env.copy()
-    trim_arg = "/d1trimfile:" + str(base).replace("/", "\\").rstrip("\\")
-    updated["CL"] = (updated.get("CL", "") + " " + trim_arg).strip()
-    return updated
+    return append_env_flag(env, ("CL",), build_path_trim_flag(target, base))
+
+
+def sanitize_config_macros(header, replacements):
+    # 清理依赖库配置期写进 config.h 的编译机安装目录绝对路径，避免带进发布二进制。
+    path = Path(header)
+    if not path.is_file():
+        return
+    original = path.read_text(encoding="utf-8")
+    updated = original
+    for macro, value in replacements.items():
+        pattern = re.compile(rf'^(#define\s+{re.escape(macro)}\s+)"[^"]*"', re.MULTILINE)
+        updated = pattern.sub(rf'\1"{value}"', updated)
+    if updated != original:
+        path.write_text(updated, encoding="utf-8")
 
 
 def find_library(prefix, stem):
@@ -322,6 +347,7 @@ def main():
     configure += glib_setup_flags(glib_build, setup_record, setup_inputs)
     run(configure, env)
     setup_record.write_text(setup_inputs, encoding="utf-8")
+    sanitize_config_macros(glib_build / "config.h", {"GLIB_LOCALE_DIR": "share/locale", "GLIB_LOCALSTATEDIR": "var"})
     run([*meson, "compile", "-C", glib_build, "-j", args.jobs, "glib-2.0", "pcre2-8", "intl"],
         glib_compile_env(env, args.platform, base))
     if args.platform == "macos":
@@ -379,8 +405,8 @@ def main():
     elif args.platform == "windows":
         configure += ["-DPLATFORM_WINDOWS=ON",
                       "-DCMAKE_INSTALL_DATAROOTDIR=" + str(prefix / "share")]
-    configure.extend(lensfun_path_map_args(args.platform, base))
-    run(configure, env)
+    run(configure, lensfun_configure_env(env, args.platform, base))
+    sanitize_config_macros(lens_build / "config.h", {"CONF_DATADIR": "share/lensfun"})
     run([args.cmake, "--build", lens_build, "--parallel", args.jobs], env)
     run([args.cmake, "--install", lens_build], env)
     notices = prefix / "licenses/lensfun"

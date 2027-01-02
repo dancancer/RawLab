@@ -118,6 +118,7 @@
   https://oliverbetz.de/pages/Artikel/ExifTool-for-Windows.
   The runtime files, Perl scripts and runtime notices are retained
   under `ExifTool/exiftool_files/`, including `LICENSE` and `Licenses_Strawberry_Perl.zip`.
+  The documentation and test files of that package are left out.
   From RawLab 0.19.0 on, the source of the compiled Perl, GNU MP and GCC runtime files is
   in `dependency-sources/exiftool-13.59` of `RawLab-<version>-source.tar.gz`.
   The Windows launcher is CC0; see `readme_windows.txt` in that directory.

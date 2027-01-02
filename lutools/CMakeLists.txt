@@ -6,10 +6,10 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     add_compile_options(-ffp-contract=off)
 endif()
 
-# 去除编译机绝对路径残留（不作用于测试目标，避免影响依赖 __FILE__ 定位夹具的单元测试）
+# 去除编译机绝对路径残留（不作用于 Debug 调试版与测试目标，避免影响断点定位和依赖 __FILE__ 定位夹具的单元测试）
 get_filename_component(_rawlab_repo_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-    set(_rawlab_prefix_guard "$<AND:$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>,$<NOT:$<BOOL:$<TARGET_PROPERTY:RAWLAB_IS_TEST_TARGET>>>>")
+    set(_rawlab_prefix_guard "$<AND:$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>,$<NOT:$<CONFIG:Debug>>,$<NOT:$<BOOL:$<TARGET_PROPERTY:RAWLAB_IS_TEST_TARGET>>>>")
     add_compile_options(
         "$<${_rawlab_prefix_guard}:-ffile-prefix-map=${_rawlab_repo_root}=/rawlab>"
         "$<${_rawlab_prefix_guard}:-ffile-prefix-map=${CMAKE_BINARY_DIR}=/rawlab-build>"
@@ -20,17 +20,21 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         )
     endif()
 elseif(MSVC)
+    # 去掉末尾反斜杠，避免路径含空格被引号包裹时把 \" 解析成转义引号。
     file(TO_NATIVE_PATH "${_rawlab_repo_root}" _rawlab_repo_root_native)
+    string(REGEX REPLACE "\\\\+$" "" _rawlab_repo_root_native "${_rawlab_repo_root_native}")
     file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}" _rawlab_binary_dir_native)
-    set(_rawlab_prefix_guard "$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<NOT:$<BOOL:$<TARGET_PROPERTY:RAWLAB_IS_TEST_TARGET>>>>")
+    string(REGEX REPLACE "\\\\+$" "" _rawlab_binary_dir_native "${_rawlab_binary_dir_native}")
+    set(_rawlab_prefix_guard "$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<NOT:$<CONFIG:Debug>>,$<NOT:$<BOOL:$<TARGET_PROPERTY:RAWLAB_IS_TEST_TARGET>>>>")
     add_compile_options(
-        "$<${_rawlab_prefix_guard}:/d1trimfile:${_rawlab_repo_root_native}\\>"
-        "$<${_rawlab_prefix_guard}:/d1trimfile:${_rawlab_binary_dir_native}\\>"
+        "$<${_rawlab_prefix_guard}:/d1trimfile:${_rawlab_repo_root_native}>"
+        "$<${_rawlab_prefix_guard}:/d1trimfile:${_rawlab_binary_dir_native}>"
     )
     if(NOT CMAKE_CURRENT_BINARY_DIR STREQUAL CMAKE_BINARY_DIR)
         file(TO_NATIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}" _rawlab_cur_binary_dir_native)
+        string(REGEX REPLACE "\\\\+$" "" _rawlab_cur_binary_dir_native "${_rawlab_cur_binary_dir_native}")
         add_compile_options(
-            "$<${_rawlab_prefix_guard}:/d1trimfile:${_rawlab_cur_binary_dir_native}\\>"
+            "$<${_rawlab_prefix_guard}:/d1trimfile:${_rawlab_cur_binary_dir_native}>"
         )
     endif()
 endif()
