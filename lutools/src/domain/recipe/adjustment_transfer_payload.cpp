@@ -234,6 +234,20 @@ Json buildRecipeParametricJson(const EditRecipe& recipe) {
     };
 }
 
+// 离开应用输出转移参数时，只保留照片文件名，去掉本机目录、用户名和盘符。
+std::string exportSourceFileName(const std::string& identifier) {
+    size_t end = identifier.size();
+    while (end > 0 && (identifier[end - 1] == '/' || identifier[end - 1] == '\\')) --end;
+    size_t start = end;
+    while (start > 0 && identifier[start - 1] != '/' && identifier[start - 1] != '\\') --start;
+    std::string name = identifier.substr(start, end - start);
+    if (name.size() >= 2 && name[1] == ':') {
+        const unsigned char c = static_cast<unsigned char>(name[0]);
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) name.erase(0, 2);
+    }
+    return (name.empty() || name == "." || name == "..") ? std::string("photo") : name;
+}
+
 Json buildHdrRecipeTransferPayload(const EditRecipe& recipe) {
     const auto& h = *recipe.hdr;
     const uint32_t hv = h.processingVersion;
@@ -329,7 +343,7 @@ Json buildHdrRecipeTransferPayload(const EditRecipe& recipe) {
         {"payload_version", 2},
         {"scope_version", 2},
         {"source", {
-            {"identifier", recipe.inputPath},
+            {"identifier", exportSourceFileName(recipe.inputPath)},
             {"is_raw", false},
             {"processing_version", 3},
             {"hdr_processing_version", hv},
@@ -559,7 +573,7 @@ nlohmann::json recipeToTransferPayload(const EditRecipe& recipe) {
         {"payload_version", 1},
         {"scope_version", 1},
         {"source", {
-            {"identifier", recipe.inputPath},
+            {"identifier", exportSourceFileName(recipe.inputPath)},
             {"is_raw", isRaw},
             {"processing_version", procVer},
         }},

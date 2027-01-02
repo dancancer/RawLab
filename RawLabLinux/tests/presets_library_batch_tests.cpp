@@ -684,7 +684,8 @@ private slots:
         QVERIFY(QFileInfo::exists(exportedPath));
 
         // 核对导出的 JSON 符合三端共享协议，并通过核心 validateTransferPayload 校验。
-        const QJsonDocument exportedDoc = QJsonDocument::fromJson(readUtf8File(exportedPath).toUtf8());
+        const QString exportedText = readUtf8File(exportedPath);
+        const QJsonDocument exportedDoc = QJsonDocument::fromJson(exportedText.toUtf8());
         QVERIFY(exportedDoc.isObject());
         const QJsonObject exportedObj = exportedDoc.object();
         QCOMPARE(exportedObj.value(QStringLiteral("payload_version")).toInt(), 1);
@@ -692,13 +693,90 @@ private slots:
         QVERIFY(exportedObj.value(QStringLiteral("source")).isObject());
         QCOMPARE(exportedObj.value(QStringLiteral("source")).toObject().value(QStringLiteral("identifier")).toString(),
                  QStringLiteral("摄影样片_🌅.dng"));
-        QVERIFY(!readUtf8File(exportedPath).contains(photoDir.path()));
+        QVERIFY(!exportedText.contains(photoDir.path()));
+        QVERIFY(!exportedText.contains(QLatin1Char('/')));
+        QVERIFY(!exportedText.contains(QLatin1Char('\\')));
         QVERIFY(exportedObj.value(QStringLiteral("values")).isObject());
         QVERIFY(exportedObj.value(QStringLiteral("local_masks")).isObject());
         QVERIFY(exportedObj.value(QStringLiteral("spot_heal")).isObject());
         QString valErr;
         QVERIFY2(rawlab::AdjustmentTransferBridge::validateTransferPayload(exportedObj, nullptr, &valErr),
                  qPrintable(valErr));
+
+        // 校验跨平台路径剥离（POSIX、Windows 反斜杠、盘符、UNC、中文与表情符号、退化路径）。
+        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("/Volumes/alice_secret/Pictures/DSC06271.ARW")),
+                 QStringLiteral("DSC06271.ARW"));
+        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("C:\\bob_secret\\照片\\日落🌅.DNG")),
+                 QStringLiteral("日落🌅.DNG"));
+        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("D:摄影样片_🌅.ARW")),
+                 QStringLiteral("摄影样片_🌅.ARW"));
+        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("\\\\server\\share\\folder\\shot.ARW")),
+                 QStringLiteral("shot.ARW"));
+        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("C:\\")),
+                 QStringLiteral("photo"));
+        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("/")),
+                 QStringLiteral("photo"));
+        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("..")),
+                 QStringLiteral("photo"));
+
+        // 旧格式完整路径文件照旧可读并应用，应用后再还原以不干扰后续断言。
+        {
+            QJsonObject legacyObj = exportedObj;
+            QJsonObject legacySrc = legacyObj.value(QStringLiteral("source")).toObject();
+            legacySrc.insert(QStringLiteral("identifier"), QStringLiteral("/Volumes/legacy_linux_user/旧目录/摄影样片_🌅.dng"));
+            legacyObj.insert(QStringLiteral("source"), legacySrc);
+            const QString legacyPath = jsonDir.filePath(QStringLiteral("legacy-full-path.json"));
+            writeUtf8File(legacyPath, QString::fromUtf8(QJsonDocument(legacyObj).toJson(QJsonDocument::Indented)));
+            ctrl.resetAdjustments();
+            QVERIFY(std::abs(ctrl.exposureEv()) < 1e-4);
+            QVERIFY2(ctrl.workflow()->importTransferJsonFromPath(legacyPath),
+                     qPrintable(ctrl.workflow()->transferStatusMessage()));
+            QVERIFY(std::abs(ctrl.exposureEv() - 0.85) < 1e-4);
+        }
+
+        // 应用内复制同步给“来源照片 + 另外两张”，来源照旧被排除，另外两张都生效。
+        {
+            QTemporaryDir syncDataDir;
+            QTemporaryDir syncPhotoDir;
+            QVERIFY(syncDataDir.isValid() && syncPhotoDir.isValid());
+            const QString syncSrc = syncPhotoDir.filePath(QStringLiteral("摄影样片_🌅.dng"));
+            const QString other1 = syncPhotoDir.filePath(QStringLiteral("other_sync_1.dng"));
+            const QString other2 = syncPhotoDir.filePath(QStringLiteral("other_sync_2.dng"));
+            QVERIFY(QFile::copy(dngFixture, syncSrc));
+            QVERIFY(QFile::copy(dngFixture, other1));
+            QVERIFY(QFile::copy(dngFixture, other2));
+
+            rawlab::DevelopController syncCtrl;
+            syncCtrl.setDataDir(syncDataDir.path());
+            syncCtrl.setGpuMode(SONY2FUJI_GPU_OFF);
+            syncCtrl.setPreviewLongEdge(256);
+            syncCtrl.setAutoSaveTimerEnabled(false);
+            syncCtrl.openDirectory(syncPhotoDir.path());
+            syncCtrl.openFile(syncSrc);
+            QTRY_VERIFY_WITH_TIMEOUT(syncCtrl.settledEpoch() >= 1u, 15000);
+            syncCtrl.setExposureEv(0.85, false);
+            syncCtrl.workflow()->selectAllVisible();
+            QCOMPARE(syncCtrl.workflow()->selectedPhotoCount(), 3);
+            QVariantMap scopeMap;
+            scopeMap.insert(QStringLiteral("light"), true);
+            scopeMap.insert(QStringLiteral("looks"), false);
+            scopeMap.insert(QStringLiteral("curve"), false);
+            scopeMap.insert(QStringLiteral("wb"), false);
+            scopeMap.insert(QStringLiteral("color"), false);
+            scopeMap.insert(QStringLiteral("detail"), false);
+            scopeMap.insert(QStringLiteral("effects"), false);
+            const int synced = syncCtrl.workflow()->syncCurrentToSelectedPhotos(scopeMap);
+            QCOMPARE(synced, 2);
+            QVERIFY(syncCtrl.workflow()->waitForPendingBatchTransfer(5000));
+
+            rawlab::EditStoreBridge store;
+            store.setDataDir(syncDataDir.path());
+            rawlab::DarkroomState st1{}, st2{};
+            QVERIFY(store.loadPhotoEdit(other1, rawlab::CatalogRepository{}, st1));
+            QVERIFY(store.loadPhotoEdit(other2, rawlab::CatalogRepository{}, st2));
+            QVERIFY(std::abs(st1.params.exposureEv - 0.85f) < 1e-4f);
+            QVERIFY(std::abs(st2.params.exposureEv - 0.85f) < 1e-4f);
+        }
 
         // 直接把刚导出的文件导回当前照片，所有参数完全不变。
         const int undoBeforeSelfImport = ctrl.undoCount();

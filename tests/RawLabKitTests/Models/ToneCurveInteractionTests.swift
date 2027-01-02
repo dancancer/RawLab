@@ -441,7 +441,7 @@ final class ToneCurveInteractionTests: XCTestCase {
         XCTAssertNil(target.accept(graySample, token: staleToken, currentRevision: HSLTargetRevision(source: 3, request: 10)))
     }
 
-    func testCrossPlatformRuleSection8ExactValuesAndLegacyTargetReturnToOrigin() {
+    func testCrossPlatformRuleSection8ExactValues() {
         // 8.1 预设点归一化坐标（8 位精度）与容差边界
         let medExpected: [(Double, Double)] = [
             (0.0, 0.0),
@@ -579,56 +579,87 @@ final class ToneCurveInteractionTests: XCTestCase {
         XCTAssertEqual(-8.0 + 0.25 * 16.0, -4.00, accuracy: 1e-12)
         XCTAssertEqual(-8.0 + 0.50 * 16.0, 0.00, accuracy: 1e-12)
         XCTAssertEqual(-8.0 + 0.8125 * 16.0, 5.00, accuracy: 1e-12)
+    }
 
-        // 目标工具在旧 S 曲线上命中原 5 节点之一时：一旦拖动换算成 5 点，拖回起点 (delta = 0) 也必须保持 5 点换算态，不能退回旧 legacy 导致变直线。
-        let rev = HSLTargetRevision(source: 7, request: 2)
-        let sdr50 = ToneCurveShape.fromLegacySCurve(percent: 50.0, isHDR: false)
-        let legacySamples = (0...256).map { i -> ToneCurvePoint in
-            let x = Double(i) / 256.0
-            return ToneCurvePoint(x: x, y: ToneCurveShape.evaluateSDRLegacySCurve(at: x, percent: 50.0))
-        }
-        let node1Y = ToneCurveShape.evaluateSDRLegacySCurve(at: 0.25, percent: 50.0)
-        let node1Sample = HSLTargetSample(
+    func testCurveTargetLegacySCurveReturnToZeroKeepsFivePointsWhileUntouchedZeroStaysLegacy() {
+        var target = CurveTargetInteraction()
+        let rev = HSLTargetRevision(source: 7, request: 1)
+        let expectedShape = ToneCurveShape.fromLegacySCurve(percent: 45, isHDR: false)
+        let p1 = expectedShape.points[1].y
+        let nodeSample = HSLTargetSample(
             revision: rev,
             availability: .nearGray,
-            rgb: [node1Y, node1Y, node1Y],
-            weights: [Double](repeating: 0, count: 8),
-            preview: false
+            rgb: [p1, p1, p1],
+            weights: Array(repeating: 0, count: 8),
+            preview: true
         )
+        let legacySamples = (0...100).map { idx -> ToneCurvePoint in
+            let x = Double(idx) / 100.0
+            return ToneCurvePoint(x: x, y: ToneCurveShape.evaluateSDRLegacySCurve(at: x, percent: 45))
+        }
 
-        var target = CurveTargetInteraction()
-        // (a) 点住未移动即松开：不换算
-        let tapToken = target.begin(
+        // 1) 从未离开过 0 就松手：不换算、完全保持旧 S 曲线模式。
+        let idleToken = target.begin(
             before: ToneCurveSettings(),
             channel: .rgb,
             revision: rev,
             sampledCurve: legacySamples,
-            legacyPercent: 50.0
+            legacyPercent: 45
         )
-        let tapInitial = target.accept(node1Sample, token: tapToken, currentRevision: rev)
-        XCTAssertEqual(tapInitial?.mode, .legacy)
+        let idleAccepted = target.accept(nodeSample, token: idleToken, currentRevision: rev)
         XCTAssertFalse(target.activeConvertedLegacy)
+        XCTAssertEqual(idleAccepted, ToneCurveSettings())
+        let idleZero = target.move(delta: 0)
+        XCTAssertFalse(target.activeConvertedLegacy)
+        XCTAssertEqual(idleZero, ToneCurveSettings())
         target.end()
 
-        // (b) 拖动后再拖回起点 delta = 0：保持已换算 5 点状态，绝不退回空 legacy
+        // 2) 命中 5 节点之一后 move(5) 再拖回 move(0)：必须保持已换算的 5 个控制点，不能退回空点 legacy。
         let dragToken = target.begin(
             before: ToneCurveSettings(),
             channel: .rgb,
             revision: rev,
             sampledCurve: legacySamples,
-            legacyPercent: 50.0
+            legacyPercent: 45
         )
-        _ = target.accept(node1Sample, token: dragToken, currentRevision: rev)
-        let movedAway = target.move(delta: 20.0)
+        _ = target.accept(nodeSample, token: dragToken, currentRevision: rev)
+        XCTAssertEqual(target.selectedPointIndex, 1)
+        guard let movedAway = target.move(delta: 5) else {
+            return XCTFail("Expected non-nil curve on move(5)")
+        }
         XCTAssertTrue(target.activeConvertedLegacy)
-        XCTAssertEqual(movedAway?.mode, .custom)
-        XCTAssertEqual(movedAway?.points.count, 5)
+        XCTAssertEqual(movedAway.mode, .custom)
+        XCTAssertEqual(movedAway.points.count, 5)
+        XCTAssertEqual(movedAway.points[1].y, p1 + 5.0 / 200.0, accuracy: 1e-12)
 
-        let movedBackToStart = target.move(delta: 0.0)
-        XCTAssertTrue(target.activeConvertedLegacy, "Returning to start must keep activeConvertedLegacy latched")
-        XCTAssertEqual(movedBackToStart?.mode, .custom, "Returning to start must stay in custom 5-point mode")
-        XCTAssertEqual(movedBackToStart?.points.count, 5)
-        XCTAssertEqual(movedBackToStart?.points[1].y ?? -1, sdr50.points[1].y, accuracy: 1e-8)
+        guard let movedBackToZero = target.move(delta: 0) else {
+            return XCTFail("Expected non-nil curve on move(0)")
+        }
+        XCTAssertTrue(target.activeConvertedLegacy)
+        XCTAssertEqual(movedBackToZero.mode, .custom)
+        XCTAssertEqual(movedBackToZero.points, expectedShape.points)
+        target.end()
+
+        // 3) 取样返回前已发生非零拖动（accept 时 delta != 0），随后拖回 move(0)：同样保持 5 个换算点。
+        let preMovedToken = target.begin(
+            before: ToneCurveSettings(),
+            channel: .rgb,
+            revision: rev,
+            sampledCurve: legacySamples,
+            legacyPercent: 45
+        )
+        XCTAssertNil(target.move(delta: 5))
+        guard let acceptedWithDelta = target.accept(nodeSample, token: preMovedToken, currentRevision: rev) else {
+            return XCTFail("Expected non-nil curve on accept with pre-accumulated delta")
+        }
+        XCTAssertTrue(target.activeConvertedLegacy)
+        XCTAssertEqual(acceptedWithDelta.points[1].y, p1 + 5.0 / 200.0, accuracy: 1e-12)
+        guard let preMovedBackToZero = target.move(delta: 0) else {
+            return XCTFail("Expected non-nil curve on move(0) after pre-moved accept")
+        }
+        XCTAssertTrue(target.activeConvertedLegacy)
+        XCTAssertEqual(preMovedBackToZero.mode, .custom)
+        XCTAssertEqual(preMovedBackToZero.points, expectedShape.points)
         target.end()
     }
 }

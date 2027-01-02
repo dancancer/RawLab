@@ -594,7 +594,7 @@ public struct CurveTargetDrag {
             next.parametric = initial.parametric.settingBand(band, to: base + delta * 0.5)
             return next
         }
-        if !keepConvertedLegacy && convertedFromLegacy && !insertedNewPoint && abs(delta) <= 1e-12 {
+        if convertedFromLegacy && !insertedNewPoint && !keepConvertedLegacy && abs(delta) <= 1e-12 {
             return before
         }
         let shape = initial.shape(channel)
