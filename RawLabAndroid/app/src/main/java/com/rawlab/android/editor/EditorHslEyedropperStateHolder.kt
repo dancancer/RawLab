@@ -9,23 +9,28 @@ import com.rawlab.android.settings.HslTargetInteraction
 import com.rawlab.android.settings.HslTargetRevision
 import com.rawlab.android.settings.HslTargetState
 import com.rawlab.android.settings.ToneCurveChannel
+import com.rawlab.android.settings.ToneCurveInputSession
 import com.rawlab.android.settings.ToneCurveMode
 import com.rawlab.android.settings.ToneCurvePoint
 import com.rawlab.android.settings.ToneCurveSettings
 import com.rawlab.android.settings.ToneCurveShape
 import com.rawlab.android.settings.canonicalZeros
 import com.rawlab.android.settings.editingCurve
+import com.rawlab.android.settings.editingCurveStrength
 import com.rawlab.android.settings.editingHsl
 import com.rawlab.android.settings.synchronizeHDR
 import com.rawlab.android.settings.withEditingCurve
+import com.rawlab.android.settings.withEditingCurveStrength
 import com.rawlab.android.settings.withEditingHsl
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.abs
 
 internal class EditorHslEyedropperStateHolder(
     private val session: EditorDocumentSession,
     private val sampleCurve: (ToneCurveSettings, ToneCurveChannel) -> List<ToneCurvePoint> = session.dependencies.curveSampler,
     private val sampleParametric: (ToneCurveSettings, Double) -> Double = session.dependencies.curveParametricSampler,
+    private val samplePointCurve: (ToneCurveSettings, ToneCurveChannel, Double) -> Double = session.dependencies.curvePointSampler,
 ) {
     private val mutable get() = session.mutable
     private val mutableTarget = MutableStateFlow(HslTargetState())
@@ -66,7 +71,57 @@ internal class EditorHslEyedropperStateHolder(
 
     fun setCurveChannel(channel: ToneCurveChannel) {
         cancel()
-        mutableTarget.value = mutableTarget.value.copy(curveChannel = channel)
+        mutableTarget.value = mutableTarget.value.copy(
+            curveChannel = channel,
+            curveSelectedPoint = null,
+            curveParametricBand = null,
+        )
+    }
+
+    fun setCurveParametric(parametric: Boolean) {
+        cancel()
+        mutableTarget.value = mutableTarget.value.copy(
+            curveParametric = parametric,
+            curveSelectedPoint = null,
+            curveParametricBand = null,
+        )
+    }
+
+    private fun sampleDisplayCurveForTarget(
+        editing: ToneCurveSettings,
+        channel: ToneCurveChannel,
+        legacyPercent: Double,
+        isHdr: Boolean,
+    ): List<ToneCurvePoint> {
+        val targetShape = editing.shape(channel)
+        val hasLegacyS = channel == ToneCurveChannel.RGB && targetShape.mode == ToneCurveMode.LEGACY && abs(legacyPercent) > 1e-6
+        if (!hasLegacyS) {
+            val samplingInput = if (targetShape.mode == ToneCurveMode.LEGACY) {
+                editing.replacing(channel, ToneCurveShape.identity)
+            } else {
+                editing
+            }
+            return runCatching { sampleCurve(samplingInput, channel) }.getOrElse { ToneCurveShape.identity.points }
+        }
+        if (isHdr) {
+            val hdrShape = ToneCurveShape.fromLegacySCurve(legacyPercent, isHdr = true)
+            return runCatching { sampleCurve(editing.replacing(ToneCurveChannel.RGB, hdrShape), ToneCurveChannel.RGB) }
+                .getOrElse { hdrShape.points }
+        }
+        if (!editing.parametric.isIdentity) {
+            val paramSamples = runCatching {
+                sampleCurve(editing.replacing(ToneCurveChannel.RGB, ToneCurveShape.identity), ToneCurveChannel.RGB)
+            }.getOrNull()
+            if (paramSamples != null && paramSamples.size >= 2) {
+                return paramSamples.map { sample ->
+                    ToneCurvePoint(sample.x, ToneCurveShape.evaluateSdrLegacySCurve(sample.y, legacyPercent))
+                }
+            }
+        }
+        return (0..256).map { idx ->
+            val x = idx / 256.0
+            ToneCurvePoint(x, ToneCurveShape.evaluateSdrLegacySCurve(x, legacyPercent))
+        }
     }
 
     fun begin(x: Float, y: Float, keyDelta: Float? = null) {
@@ -89,30 +144,54 @@ internal class EditorHslEyedropperStateHolder(
         }
         activeGroup = group
         val token = if (isCurve) {
+            val isParametric = target.curveParametric
+            val effectiveChannel = if (isParametric) ToneCurveChannel.RGB else target.curveChannel
             val editing = current.visibleEdits.editingCurve
-            val samplingInput = if (editing.shape(target.curveChannel).mode == ToneCurveMode.LEGACY) {
-                editing.replacing(target.curveChannel, ToneCurveShape.identity)
+            val isHdr = current.visibleEdits.isHDREditing
+            val legacyPct = if (effectiveChannel == ToneCurveChannel.RGB) {
+                current.visibleEdits.editingCurveStrength.toDouble() * 100.0
             } else {
-                editing
+                0.0
             }
-            val sampled = runCatching { sampleCurve(samplingInput, target.curveChannel) }.getOrElse {
-                ToneCurveShape.identity.points
-            }
+            val sampled = sampleDisplayCurveForTarget(editing, effectiveChannel, legacyPct, isHdr)
             val parametricEvaluator: ((Double) -> Double)? =
-                if (target.curveChannel == ToneCurveChannel.RGB && !editing.parametric.isIdentity) {
+                if (!isParametric && effectiveChannel == ToneCurveChannel.RGB && !editing.parametric.isIdentity) {
                     { px -> sampleParametric(editing, px) }
                 } else {
                     null
                 }
+            val pointEvaluator: ((ToneCurveShape, Double) -> Double)? = if (!isParametric) {
+                { shape, px ->
+                    runCatching { samplePointCurve(editing.replacing(effectiveChannel, shape), effectiveChannel, px) }
+                        .getOrElse { ToneCurveInputSession.fallbackEvaluateY(editing.replacing(ToneCurveChannel.RGB, shape), px) }
+                }
+            } else {
+                null
+            }
             curveInteraction.begin(
-                editing, target.curveChannel, revision, sampled,
-                isHdr = current.visibleEdits.isHDREditing,
+                before = editing,
+                channel = effectiveChannel,
+                revision = revision,
+                sampledCurve = sampled,
+                isHdr = isHdr,
+                isParametric = isParametric,
+                legacyPercent = legacyPct,
                 parametricEvaluator = parametricEvaluator,
+                pointCurveEvaluator = pointEvaluator,
             )
         } else {
             interaction.begin(current.visibleEdits.editingHsl, target.axis, revision)
         }
-        mutableTarget.value = target.copy(x = x, y = y, sample = null, waiting = true, notice = null, curveMode = isCurve)
+        mutableTarget.value = target.copy(
+            x = x,
+            y = y,
+            sample = null,
+            waiting = true,
+            notice = null,
+            curveMode = isCurve,
+            curveSelectedPoint = null,
+            curveParametricBand = null,
+        )
         if (keyDelta != null) {
             if (isCurve) {
                 curveInteraction.move(keyDelta)
@@ -147,14 +226,24 @@ internal class EditorHslEyedropperStateHolder(
                 sample = curveInteraction.selection,
                 waiting = false,
                 notice = if (next == null) curveInteraction.selection?.availability ?: HslTargetAvailability.STALE else null,
+                curveSelectedPoint = if (next != null) curveInteraction.selectedPointIndex else null,
+                curveParametricBand = if (next != null) curveInteraction.selectedParametricBand else null,
             )
             if (next == null) return
-            changeTargetDraft(current.visibleEdits.withEditingCurve(next), AdjustmentGroup.CURVE, true)
-            historyActive = mutable.value.draft?.interacting == true
-            if (!historyActive) {
-                clear()
-                mutableTarget.value = target.copy(notice = HslTargetAvailability.FAILED)
-                return
+            var nextEdits = current.visibleEdits.withEditingCurve(next)
+            if (curveInteraction.activeConvertedLegacy) {
+                nextEdits = nextEdits.withEditingCurveStrength(0f)
+            }
+            if (nextEdits != current.visibleEdits) {
+                changeTargetDraft(nextEdits, AdjustmentGroup.CURVE, true)
+                historyActive = mutable.value.draft?.interacting == true
+                if (!historyActive) {
+                    clear()
+                    mutableTarget.value = target.copy(notice = HslTargetAvailability.FAILED)
+                    return
+                }
+            } else {
+                historyActive = false
             }
             if (!curveInteraction.dragging) end()
         } else {
@@ -179,8 +268,15 @@ internal class EditorHslEyedropperStateHolder(
     fun move(delta: Float) {
         if (activeGroup == AdjustmentGroup.CURVE) {
             val next = curveInteraction.move(delta) ?: return
-            if (!historyActive) return
-            changeTargetDraft(mutable.value.visibleEdits.withEditingCurve(next), AdjustmentGroup.CURVE, true)
+            val current = mutable.value
+            if (current.draft?.group != AdjustmentGroup.CURVE) return
+            var nextEdits = current.visibleEdits.withEditingCurve(next)
+            if (curveInteraction.activeConvertedLegacy) {
+                nextEdits = nextEdits.withEditingCurveStrength(0f)
+            }
+            if (!historyActive && nextEdits == current.visibleEdits) return
+            changeTargetDraft(nextEdits, AdjustmentGroup.CURVE, true)
+            historyActive = mutable.value.draft?.interacting == true
             return
         }
         val next = interaction.move(delta) ?: return
@@ -190,7 +286,14 @@ internal class EditorHslEyedropperStateHolder(
 
     fun end() {
         val group = activeGroup
-        if (group == AdjustmentGroup.CURVE) curveInteraction.end() else interaction.end()
+        if (group == AdjustmentGroup.CURVE) {
+            curveInteraction.end()
+            if (!curveInteraction.waiting) {
+                mutableTarget.value = mutableTarget.value.copy(curveParametricBand = null)
+            }
+        } else {
+            interaction.end()
+        }
         if (historyActive && group != null) {
             historyActive = false
             changeTargetDraft(mutable.value.visibleEdits, group, false)
@@ -215,6 +318,8 @@ internal class EditorHslEyedropperStateHolder(
             sample = null,
             waiting = false,
             notice = null,
+            curveSelectedPoint = null,
+            curveParametricBand = null,
         )
     }
 

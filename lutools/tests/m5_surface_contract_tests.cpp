@@ -18,6 +18,7 @@
 #include <IOSurface/IOSurface.h>
 #endif
 #if defined(__linux__) && !defined(__ANDROID__) && defined(SONY2FUJI_ENABLE_GLES) && !defined(SONY2FUJI_FAKE_EGL_GLES)
+#include "../../Shared/tests/linux_software_egl_dmabuf_probe.h"
 #include <sys/mman.h>
 #include <unistd.h>
 #endif
@@ -555,13 +556,26 @@ bool allocateLinuxMemfd(uint32_t strideBytes, uint32_t height, LinuxMemfdHolder&
 }
 
 void testLinuxDmabufRenderAndStats() {
+    const bool expectDmabuf = rawlab::test::softwareEglExpectsDmabuf("m5_surface_contract");
+    const uint32_t dmabufBit = 1u << SONY2FUJI_GPU_SURFACE_LINUX_DMABUF;
     sony2fuji_gpu_surface_caps_v1 autoCaps{};
     autoCaps.version = SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION;
     autoCaps.struct_size = sizeof(autoCaps);
     checkPass(sony2fuji_gpu_query_surface_caps(SONY2FUJI_GPU_AUTO, &autoCaps) == SONY2FUJI_STATUS_OK,
               "Linux GLES query_surface_caps succeeds in GPU_AUTO");
-    checkPass((autoCaps.supported_surface_kinds & (1u << SONY2FUJI_GPU_SURFACE_LINUX_DMABUF)) != 0u,
-              "Linux GLES GPU_AUTO reports SONY2FUJI_GPU_SURFACE_LINUX_DMABUF");
+    if (expectDmabuf) {
+        checkPass((autoCaps.supported_surface_kinds & dmabufBit) != 0u,
+                  "Linux GLES GPU_AUTO reports SONY2FUJI_GPU_SURFACE_LINUX_DMABUF");
+    } else {
+        checkPass((autoCaps.supported_surface_kinds & dmabufBit) == 0u,
+                  "Linux GLES GPU_AUTO honestly omits SONY2FUJI_GPU_SURFACE_LINUX_DMABUF when EGL lacks import ext");
+        sony2fuji_gpu_surface_caps_v1 forceCaps{};
+        forceCaps.version = SONY2FUJI_GPU_SURFACE_CAPS_V1_VERSION;
+        forceCaps.struct_size = sizeof(forceCaps);
+        checkPass(sony2fuji_gpu_query_surface_caps(SONY2FUJI_GPU_FORCE, &forceCaps) == SONY2FUJI_STATUS_OK &&
+                      (forceCaps.supported_surface_kinds & dmabufBit) == 0u,
+                  "Linux GLES GPU_FORCE honestly omits SONY2FUJI_GPU_SURFACE_LINUX_DMABUF when EGL lacks import ext");
+    }
 
     const uint32_t w = 64u;
     const uint32_t h = 48u;
@@ -610,7 +624,7 @@ void testLinuxDmabufRenderAndStats() {
     checkPass(sony2fuji_analyze_image(&refBuf, SONY2FUJI_GPU_OFF, cpuBins.data(), &cpuShadows, &cpuHighlights, &cpuClip) == SONY2FUJI_STATUS_OK,
               "CPU reference analyze_image succeeds on Linux");
 
-    // 1. RGBA8 with padded stride + histogram-only stats
+    // 1. RGBA8 with padded stride + histogram-only stats (or fallback buffer verification when software EGL lacks DMA-BUF)
     const uint32_t paddedStride = w * 4u + 64u;
     LinuxMemfdHolder rgbaMem;
     checkPass(allocateLinuxMemfd(paddedStride, h, rgbaMem), "allocate RGBA8 Linux DMA-BUF memfd");
@@ -625,6 +639,34 @@ void testLinuxDmabufRenderAndStats() {
     rgbaDesc.height = h;
     rgbaDesc.stride_bytes = paddedStride;
     rgbaDesc.native_handle = &rgbaMem.fd;
+
+    if (!expectDmabuf) {
+        checkPass(sony2fuji_session_render_surface(forceSess, &surfOpts, editJson, &rgbaDesc, nullptr, nullptr) ==
+                      SONY2FUJI_STATUS_UNSUPPORTED,
+                  "Linux GLES render_surface cleanly returns UNSUPPORTED when software EGL lacks DMA-BUF import");
+        sony2fuji_session* autoSess = createSessionWithGpu(SONY2FUJI_GPU_AUTO);
+        checkPass(autoSess != nullptr, "create AUTO session for fallback buffer verification");
+        if (autoSess) {
+            sony2fuji_buffer autoBuf{};
+            checkPass(sony2fuji_session_render(autoSess, &bufOpts, editJson, &autoBuf, nullptr) == SONY2FUJI_STATUS_OK,
+                      "Linux AUTO fallback buffer render succeeds");
+            if (autoBuf.data) {
+                const auto* a = static_cast<const uint8_t*>(autoBuf.data);
+                const auto* r = static_cast<const uint8_t*>(refBuf.data);
+                int maxDiff = 0;
+                for (size_t idx = 0; idx < static_cast<size_t>(w) * h * 4u; ++idx) {
+                    maxDiff = std::max(maxDiff, std::abs(static_cast<int>(a[idx]) - static_cast<int>(r[idx])));
+                }
+                checkPass(maxDiff <= 1, "Linux AUTO fallback buffer pixels match GLES reference within 1 DN");
+                sony2fuji_release_buffer(&autoBuf);
+            }
+            sony2fuji_session_destroy(autoSess);
+        }
+        sony2fuji_release_buffer(&cpuClip);
+        sony2fuji_release_buffer(&refBuf);
+        sony2fuji_session_destroy(forceSess);
+        return;
+    }
 
     sony2fuji_image_stats_result_v1 histOnly{};
     histOnly.version = SONY2FUJI_IMAGE_STATS_RESULT_V1_VERSION;

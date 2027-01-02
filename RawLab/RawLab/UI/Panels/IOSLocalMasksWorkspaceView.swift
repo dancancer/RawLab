@@ -32,15 +32,14 @@ struct IOSLocalMasksWorkspaceView: View {
     let subjectMask: IOSSubjectMaskInput
     var objectSelect = IOSObjectSelectInput(supported: false, available: false, notice: nil, select: {})
     var layerActions = IOSMaskLayerActionsInput.disabled
+    var histogramCurves: HistogramCurves = .empty
     let onEditingChanged: (Bool) -> Void
     let onAddLayer: (LocalMaskComponentKind) -> Void
     let onAddComponent: (LocalMaskComponentKind, LocalMaskBooleanOp) -> Void
     let onOverlayStateChanged: () -> Void
 
-    @Environment(\.adjustmentFine) private var fine
     @Environment(\.adjustmentInputContext) private var inputContext
     @State private var adjustmentTab: LocalMaskAdjustmentTab = .light
-    @State private var curveSelectedPoint = 0
     @State private var showingRenameAlert = false
     @State private var renameDraft = ""
     @State private var renamingLayerID: String?
@@ -856,89 +855,15 @@ struct IOSLocalMasksWorkspaceView: View {
     }
 
     private func localCurveEditor(_ layer: LocalMaskLayer) -> some View {
-        let shape = layer.adjustments.toneCurve
-        let effective = shape.mode == .custom ? shape : ToneCurveShape.identity
-        let curveBinding = Binding<ToneCurveSettings>(
-            get: {
-                ToneCurveSettings(mode: .custom, points: effective.points)
-            },
-            set: { next in
-                guard inputContext.isCurrent(), inputContext.canChange() else { return }
-                let nextShape = ToneCurveShape(mode: next.isIdentity ? .legacy : .custom, points: next.points)
-                guard nextShape.isValid else { return }
-                updateLayer(id: layer.id) { $0.adjustments.toneCurve = nextShape }
+        IOSLocalMaskToneCurveEditor(
+            layerID: layer.id,
+            shape: layer.adjustments.toneCurve,
+            histogramCurves: histogramCurves,
+            onEditingChanged: onEditingChanged,
+            onUpdateShape: { shape in
+                updateLayer(id: layer.id) { $0.adjustments.toneCurve = shape }
             }
         )
-        let safeIdx = min(curveSelectedPoint, max(0, effective.points.count - 1))
-        let pt = effective.points[safeIdx]
-        return VStack(spacing: 6) {
-            ToneCurveCanvas(
-                value: curveBinding,
-                selected: $curveSelectedPoint,
-                scope: "\(inputContext.id).localMask.\(layer.id)",
-                channel: .rgb,
-                showSplitMarkers: false,
-                allowsPointEditing: true,
-                fine: fine,
-                isCurrent: inputContext.isCurrent,
-                canChange: inputContext.canChange,
-                onEditingChanged: onEditingChanged,
-                onCancelled: inputContext.onInteractionCancelled
-            )
-            .frame(width: 184, height: 184)
-
-            HStack(spacing: 8) {
-                Text(String(format: "X %.0f · Y %.0f", locale: L10n.locale, pt.x * 255, pt.y * 255))
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 4)
-                Button {
-                    let current = curveBinding.wrappedValue
-                    guard let insertIdx = current.points.indices.dropFirst().max(by: {
-                        current.points[$0].x - current.points[$0 - 1].x < current.points[$1].x - current.points[$1 - 1].x
-                    }) else { return }
-                    let a = current.points[insertIdx - 1]
-                    let b = current.points[insertIdx]
-                    onEditingChanged(true)
-                    curveBinding.wrappedValue = current.inserting(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
-                    onEditingChanged(false)
-                    curveSelectedPoint = insertIdx
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .buttonStyle(EditorCompactActionStyle())
-                .disabled(effective.points.count >= 33)
-                .accessibilityLabel(L10n.text("添加控制点"))
-                .accessibilityIdentifier("localMask.curve.add")
-
-                Button {
-                    let current = curveBinding.wrappedValue
-                    guard current.isInterior(safeIdx) else { return }
-                    onEditingChanged(true)
-                    curveBinding.wrappedValue = current.removing(index: safeIdx)
-                    onEditingChanged(false)
-                    curveSelectedPoint = max(0, safeIdx - 1)
-                } label: {
-                    Image(systemName: "minus")
-                }
-                .buttonStyle(EditorCompactActionStyle())
-                .disabled(!curveBinding.wrappedValue.isInterior(safeIdx))
-                .accessibilityLabel(L10n.text("删除控制点"))
-                .accessibilityIdentifier("localMask.curve.remove")
-
-                Button(L10n.text("重置")) {
-                    onEditingChanged(true)
-                    updateLayer(id: layer.id) { $0.adjustments.toneCurve = .init() }
-                    onEditingChanged(false)
-                    curveSelectedPoint = 0
-                }
-                .buttonStyle(EditorCompactActionStyle())
-                .disabled(shape.isIdentity)
-                .accessibilityIdentifier("localMask.curve.reset")
-            }
-            .padding(.horizontal, 14)
-        }
     }
 
     private var emptyMasksState: some View {

@@ -13,6 +13,7 @@ from .gui_sync import NEW_PHOTO_PROCESSING_VERSION
 from .tone_curve_spec import (
     MAX_RECIPE_SCHEMA_VERSION,
     TONE_CURVE_ALGORITHMS,
+    TONE_CURVE_BY_ALGORITHM,
     TONE_CURVE_PRESET_DOC_SUFFIX,
     TONE_CURVE_SYNC_DOC_SUFFIX,
     TONE_CURVE_V30_OPTIONAL_KEYS,
@@ -148,6 +149,7 @@ class SavePresetArguments(Arguments):
             "x_v25_transfer_fields": list(_V25_TRANSFERABLE_FIELDS),
             "x_v30_tone_curve_optional_keys": list(TONE_CURVE_V30_OPTIONAL_KEYS),
             "x_v30_tone_curve_algorithms": list(TONE_CURVE_ALGORITHMS),
+            "x_v30_tone_curve_by_algorithm": TONE_CURVE_BY_ALGORITHM,
         },
     )
     is_raw: bool | None = Field(default=None, description="Whether source adjustments came from a RAW image (defaults to false for HDR presets, true for SDR)")
@@ -188,6 +190,7 @@ class SyncPhotoEditArguments(Arguments):
             "x_v25_capabilities": _V25_CAPABILITIES,
             "x_v30_tone_curve_optional_keys": list(TONE_CURVE_V30_OPTIONAL_KEYS),
             "x_v30_tone_curve_algorithms": list(TONE_CURVE_ALGORITHMS),
+            "x_v30_tone_curve_by_algorithm": TONE_CURVE_BY_ALGORITHM,
         },
     )
     film_id: str = Field(default="", description="Optional film LUT identifier (empty, builtin:<name>, or managed UUID)")

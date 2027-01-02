@@ -4,6 +4,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+TRIAL_FLAGS=()
+if [[ "${1:-}" == "--ci-trial-host-abi" ]]; then
+    TRIAL_FLAGS=(--ci-trial-host-abi)
+    echo "WARNING: --ci-trial-host-abi: 只用于检查，不能发布 (CI trial build only; do not distribute)" >&2
+    shift
+fi
 OUT="${1:?usage: build-appimage.sh <output-dir>}"
 QT_VERSION="$(sed -n 's/^QT_VERSION=//p' "$ROOT/RawLabLinux/build.sh")"
 QT_ROOT="${RAWLAB_QT_ROOT:-$ROOT/.cache/shared/qt}"
@@ -35,7 +41,9 @@ fi
 python3 "$ROOT/RawLabLinux/Packaging/make_appdir.py" \
     --app "$BUILD_DIR/rawlab" --core "$LUTOOLS_BUILD_DIR" --qt "$QT_ROOT/$QT_VERSION/gcc_64" \
     --gphoto "${RAWLAB_GPHOTO2_LIBDIR:-/usr/lib/x86_64-linux-gnu}" --appdir "$WORK/AppDir" \
+    ${RAWLAB_BUILT_DEPS_PREFIX:+--built-deps "$RAWLAB_BUILT_DEPS_PREFIX"} \
     ${RAWLAB_ONNXRUNTIME_ROOT:+--ai-runtime "$RAWLAB_ONNXRUNTIME_ROOT"} \
+    ${TRIAL_FLAGS[@]+"${TRIAL_FLAGS[@]}"} \
     --patchelf "uvx --from patchelf==$PATCHELF_VERSION patchelf"
 
 # AppImage 就是运行头后面接一个 squashfs。运行头自带的许可按版本存放，换版本时这里会因缺文件而停下。

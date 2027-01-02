@@ -274,8 +274,7 @@ final class EditorCoordinator {
         var hslTargetPoint: CGPoint?
         var hslTargetNotice: HSLTargetAvailability?
         var hslTargetHistoryActive = false
-        var curveTargetEnabled = false
-        var curveTargetChannel: ToneCurveChannel = .rgb
+        var curveTargetEnabled = false; var curveTargetChannel: ToneCurveChannel = .rgb; var curveTargetParametric = false
         var curveTargetInteraction = CurveTargetInteraction()
         var curveTargetPoint: CGPoint?
         var curveTargetNotice: HSLTargetAvailability?
@@ -671,14 +670,9 @@ final class EditorCoordinator {
         get { toolState.hslTargetHistoryActive }
         set { toolState.hslTargetHistoryActive = newValue }
     }
-    var curveTargetEnabled: Bool {
-        get { toolState.curveTargetEnabled }
-        set { toolState.curveTargetEnabled = newValue }
-    }
-    var curveTargetChannel: ToneCurveChannel {
-        get { toolState.curveTargetChannel }
-        set { toolState.curveTargetChannel = newValue }
-    }
+    var curveTargetEnabled: Bool { get { toolState.curveTargetEnabled } set { toolState.curveTargetEnabled = newValue } }
+    var curveTargetChannel: ToneCurveChannel { get { toolState.curveTargetChannel } set { toolState.curveTargetChannel = newValue } }
+    var curveTargetParametric: Bool { get { toolState.curveTargetParametric } set { toolState.curveTargetParametric = newValue } }
     var curveTargetInteraction: CurveTargetInteraction {
         get { toolState.curveTargetInteraction }
         set { toolState.curveTargetInteraction = newValue }

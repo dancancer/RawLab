@@ -1052,32 +1052,49 @@ void LocalMasksSpotHealTests::testV2InterrogateRegressions() {
     lt->resetLayerAdjustments(0);
     QVERIFY(!lt->selectedLayer().value(QStringLiteral("adjustments")).toMap().value(QStringLiteral("toneCurveCustom")).toBool());
 
-    // 2. Local Tone Curve double-click removes interior point without moving white endpoint (1, 1)
-    lt->setLocalToneCurveCustom(0, true);
-    QVERIFY(lt->insertLocalToneCurvePoint(0, 0.5, 0.7, false) == 1);
+    // 2. Local Tone Curve starts as an always-visible square identity line; double-click removes interior points without moving white endpoint (1, 1) and collapses back to default straight line when 2 identity endpoints remain
+    QVERIFY(window->findChild<QQuickItem*>(QStringLiteral("localCurveSwitch")) == nullptr);
+    auto* curveCanvas = window->findChild<QQuickItem*>(QStringLiteral("localToneCurveCanvas"));
+    QVERIFY(curveCanvas != nullptr);
     QCoreApplication::processEvents();
-    auto* curveMouse = window->findChild<QQuickItem*>(QStringLiteral("localToneCurveMouseArea"));
-    QVERIFY(curveMouse != nullptr);
-    QVERIFY2(curveMouse->width() > 60.0 && curveMouse->height() > 60.0,
-             qPrintable(QStringLiteral("curveMouse size=%1x%2").arg(curveMouse->width()).arg(curveMouse->height())));
-    const double pad = 6.0;
-    const QPointF midPx(pad + 0.5 * (curveMouse->width() - 2.0 * pad) + 3.0,
-                        pad + (1.0 - 0.7) * (curveMouse->height() - 2.0 * pad) - 2.0);
-    QMouseEvent p1(QEvent::MouseButtonPress, midPx, midPx, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-    QMouseEvent r1(QEvent::MouseButtonRelease, midPx, midPx, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-    QMouseEvent p2(QEvent::MouseButtonPress, midPx, midPx, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-    QMouseEvent dbl(QEvent::MouseButtonDblClick, midPx, midPx, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-    QMouseEvent r2(QEvent::MouseButtonRelease, midPx, midPx, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-    QCoreApplication::sendEvent(curveMouse, &p1);
-    QCoreApplication::sendEvent(curveMouse, &r1);
-    QCoreApplication::sendEvent(curveMouse, &p2);
-    QCoreApplication::sendEvent(curveMouse, &dbl);
-    QCoreApplication::sendEvent(curveMouse, &r2);
-    const QVariantList ptsAfter = lt->selectedLayer().value(QStringLiteral("adjustments")).toMap()
-                                      .value(QStringLiteral("toneCurvePoints")).toList();
-    QCOMPARE(ptsAfter.size(), 2);
-    QVERIFY(std::abs(ptsAfter.last().toMap().value(QStringLiteral("x")).toDouble() - 1.0) < 1e-4);
-    QVERIFY(std::abs(ptsAfter.last().toMap().value(QStringLiteral("y")).toDouble() - 1.0) < 1e-4);
+    QVERIFY2(curveCanvas->width() > 60.0 && std::abs(curveCanvas->width() - curveCanvas->height()) < 1.5,
+             qPrintable(QStringLiteral("localToneCurveCanvas size=%1x%2").arg(curveCanvas->width()).arg(curveCanvas->height())));
+    QVERIFY(!lt->selectedLayer().value(QStringLiteral("adjustments")).toMap().value(QStringLiteral("toneCurveCustom")).toBool());
+
+    lt->setLocalToneCurveCustom(0, true);
+    QVERIFY(lt->insertLocalToneCurvePoint(0, 0.25, 0.30, false) == 1);
+    QVERIFY(lt->insertLocalToneCurvePoint(0, 0.50, 0.70, false) == 2);
+    QCoreApplication::processEvents();
+    const double pad = 14.0;
+    auto sendDblClick = [&](double nx, double ny) {
+        const QPointF px(pad + nx * (curveCanvas->width() - 2.0 * pad) + 2.0,
+                         pad + (1.0 - ny) * (curveCanvas->height() - 2.0 * pad) - 2.0);
+        QMouseEvent p1(QEvent::MouseButtonPress, px, px, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent r1(QEvent::MouseButtonRelease, px, px, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QMouseEvent p2(QEvent::MouseButtonPress, px, px, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent dbl(QEvent::MouseButtonDblClick, px, px, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent r2(QEvent::MouseButtonRelease, px, px, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(curveCanvas, &p1);
+        QCoreApplication::sendEvent(curveCanvas, &r1);
+        QCoreApplication::sendEvent(curveCanvas, &p2);
+        QCoreApplication::sendEvent(curveCanvas, &dbl);
+        QCoreApplication::sendEvent(curveCanvas, &r2);
+    };
+    sendDblClick(0.50, 0.70);
+    const QVariantList ptsAfterFirst = lt->selectedLayer().value(QStringLiteral("adjustments")).toMap()
+                                           .value(QStringLiteral("toneCurvePoints")).toList();
+    QCOMPARE(ptsAfterFirst.size(), 3);
+    QVERIFY(std::abs(ptsAfterFirst.last().toMap().value(QStringLiteral("x")).toDouble() - 1.0) < 1e-4);
+    QVERIFY(std::abs(ptsAfterFirst.last().toMap().value(QStringLiteral("y")).toDouble() - 1.0) < 1e-4);
+
+    sendDblClick(0.25, 0.30);
+    QVERIFY(!lt->selectedLayer().value(QStringLiteral("adjustments")).toMap().value(QStringLiteral("toneCurveCustom")).toBool());
+    const QVariantList polyAfter = lt->sampleLocalToneCurvePolyline(0, 33);
+    QCOMPARE(polyAfter.size(), 33);
+    QVERIFY(std::abs(polyAfter.first().toMap().value(QStringLiteral("x")).toDouble() - 0.0) < 1e-6);
+    QVERIFY(std::abs(polyAfter.first().toMap().value(QStringLiteral("y")).toDouble() - 0.0) < 1e-6);
+    QVERIFY(std::abs(polyAfter.last().toMap().value(QStringLiteral("x")).toDouble() - 1.0) < 1e-6);
+    QVERIFY(std::abs(polyAfter.last().toMap().value(QStringLiteral("y")).toDouble() - 1.0) < 1e-6);
 
     // 3. Interrupted Radial drag via space-pan closes history gesture cleanly (next drag is a separate undo step)
     const int undoBeforeDrag = ctrl->undoCount();

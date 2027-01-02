@@ -1,6 +1,6 @@
 # Desktop Release Packaging How-to Guide
 
-This guide covers building, signing, verifying, and publishing macOS and Windows desktop packages and update metadata. For the unified release procedure, the Linux AppImage, provenance, Draft-to-Publish, and local config conventions (`"$HOME/.config/rawlab/release-env.sh"` and `"$HOME/.config/rawlab/release-hosts.md"`), see [release-packaging-guide.md](release-packaging-guide.md). Running these scripts does not authorize a release, upload, tag, or replacement of a user's installed app.
+This guide covers building, signing, verifying, and publishing macOS and Windows desktop packages and update metadata. For the unified release procedure, the Linux AppImage (`RawLabLinux/Packaging/build-ubuntu22-appimage.sh`, isolated Ubuntu 22.04 `glibc 2.35+` build + `collect_sources.py`), provenance, Draft-to-Publish, and local config conventions (`"$HOME/.config/rawlab/release-env.sh"` and `"$HOME/.config/rawlab/release-hosts.md"`), see [release-packaging-guide.md](release-packaging-guide.md). Running these scripts does not authorize a release, upload, tag, or replacement of a user's installed app.
 
 ---
 
@@ -21,7 +21,7 @@ This guide covers building, signing, verifying, and publishing macOS and Windows
    ```
 
 2. Verify shared asset boundaries (keep ordinary development builds on defaults):
-   - **AI runtimes and catalog (v2)**: Apple Silicon macOS (`arm64`) and Windows (`x64`) release packages bundle the inference runtimes (ONNX Runtime `1.23.2` on macOS; ONNX Runtime DirectML `1.23.0` / DirectML `1.15.4` on Windows, pinned in `scripts/ci/ai-inputs.py` and `RawLabWindows/build.ps1`) plus `Shared/ai-models/catalog.json` (`ai-model-catalog.json`). **Release packages never bundle DualDn / Ansel / NAFNet model weights**; users download models on demand in-app (Intel macOS omits AI runtimes and controls).
+   - **AI runtimes and catalog (v2)**: Apple Silicon macOS (`arm64`), Windows (`x64`), and Linux (`x86_64` AppImage) release packages bundle the inference runtimes (ONNX Runtime `1.23.2` on macOS; ONNX Runtime DirectML `1.23.0` / DirectML `1.15.4` on Windows, pinned in `scripts/ci/ai-inputs.py` and `RawLabWindows/build.ps1`; ONNX Runtime `1.28.3` + WebGPU plugin `0.2.1` on Linux, pinned in `RawLabLinux/Packaging/fetch-ai-runtime.sh` and packaged in an isolated Ubuntu 22.04 `glibc 2.35` environment via `RawLabLinux/Packaging/build-ubuntu22-appimage.sh`) plus `Shared/ai-models/catalog.json` (`ai-model-catalog.json`). **Release packages never bundle DualDn / Ansel / NAFNet model weights**; users download models on demand in-app (Intel macOS omits AI runtimes and controls).
    - **Pinned v2 external model manifests** (`Shared/ai-models/catalog.json`, `rawlab-ai-denoise-v2`):
      - `macos-arm64`: manifest SHA-256 `01f7402acd3d4e40e707257a904fd24e8753d46fba9b59deba83476a4efbe0b4` (`ansel_coarse_bayer.mlmodelc`, `ansel_coarse_xtrans.mlmodelc`, `ansel_fine.mlmodelc`, `raw.mlmodelc`, `blind_rgb.mlmodelc`, plus `Ansel-LICENSE.txt`, `DualDn-LICENSE.txt`, `NAFNet-LICENSE.txt`).
      - `windows-x64`: manifest SHA-256 `2e42c4e3525b10d7d342413695c695247bd69177c614b730ccba976dc66f9d2a` (`ansel_coarse_bayer.onnx`, `ansel_coarse_xtrans.onnx`, `ansel_fine.onnx`, `raw.onnx`, `blind_rgb.onnx`, plus `Ansel-LICENSE.txt`, `DualDn-LICENSE.txt`, `NAFNet-LICENSE.txt`).

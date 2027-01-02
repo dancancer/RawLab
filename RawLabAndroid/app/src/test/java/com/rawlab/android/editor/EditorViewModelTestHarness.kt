@@ -549,6 +549,12 @@ internal class EditorViewModelTestHarness : AutoCloseable {
                     com.rawlab.android.settings.ToneCurvePoint(1.0, 1.0),
                 )
             },
+            curvePointSampler = { settings, channel, x ->
+                com.rawlab.android.settings.ToneCurveInputSession.fallbackEvaluateY(
+                    settings.replacing(com.rawlab.android.settings.ToneCurveChannel.RGB, settings.shape(channel)),
+                    x,
+                )
+            },
             viewportTilePlanner = tilePlanner,
             lookPreviewDispatcher = lookPreviewDispatcher,
             lookPreviewDebounceMs = lookPreviewDebounceMs,

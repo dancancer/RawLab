@@ -111,6 +111,53 @@ public sealed class ToneCurveShape : IEquatable<ToneCurveShape>
         if (!IsInterior(index)) return this;
         var result = Points.ToList(); result.RemoveAt(index); return new(Mode, result);
     }
+    /// <summary>将旧 S 曲线百分比（-100..100）换算成 5 个控制点。</summary>
+    public static ToneCurveShape FromLegacySCurve(double percent, bool isHdr = false)
+    {
+        if (!double.IsFinite(percent) || Math.Abs(percent) <= 1e-6) return Identity;
+        if (isHdr)
+        {
+            var clamped = Math.Clamp(percent, -100.0, 100.0);
+            var offset = clamped / 1600.0;
+            return new(ToneCurveMode.Custom, [
+                new(0.0, 0.0),
+                new(0.25, Math.Clamp(0.25 - offset, 0.0, 1.0)),
+                new(0.5, 0.5),
+                new(0.75, Math.Clamp(0.75 + offset, 0.0, 1.0)),
+                new(1.0, 1.0),
+            ]);
+        }
+        var t = Math.Clamp(percent / 100.0, -1.0, 1.0);
+        var cs = (t >= 0.0 ? 1.0 : -1.0) * Math.Pow(Math.Abs(t), 1.2);
+        var lift = cs * 0.2;
+        var mid = cs * 0.05;
+        var p1 = Math.Clamp(0.25 - lift, 0.0, 1.0);
+        var p2 = Math.Clamp(Math.Clamp(0.5 + mid, 0.0, 1.0), p1, 1.0);
+        var p3 = Math.Clamp(Math.Clamp(0.75 + lift, 0.0, 1.0), p2, 1.0);
+        return new(ToneCurveMode.Custom, [
+            new(0.0, 0.0),
+            new(0.25, p1),
+            new(0.5, p2),
+            new(0.75, p3),
+            new(1.0, 1.0),
+        ]);
+    }
+    /// <summary>未转换前在画布上求值 SDR 旧 S 曲线形状（与核心 4 段折线一致，不改写编辑数据）。</summary>
+    public static double EvaluateSdrLegacySCurve(double x, double percent)
+    {
+        var v = Math.Clamp(x, 0.0, 1.0);
+        if (!double.IsFinite(percent) || Math.Abs(percent) <= 1e-6) return v;
+        var t = (float)Math.Clamp(percent / 100.0, -1.0, 1.0);
+        var sign = t >= 0f ? 1f : -1f;
+        var cs = sign * MathF.Pow(MathF.Abs(t), 1.2f);
+        var p1 = (double)Math.Clamp(0.25f - cs * 0.2f, 0f, 1f);
+        var p2 = (double)Math.Clamp(0.50f + cs * 0.05f, 0f, 1f);
+        var p3 = (double)Math.Clamp(0.75f + cs * 0.2f, 0f, 1f);
+        if (v <= 0.25) return p1 * (v / 0.25);
+        if (v <= 0.50) return p1 + (p2 - p1) * ((v - 0.25) / 0.25);
+        if (v <= 0.75) return p2 + (p3 - p2) * ((v - 0.50) / 0.25);
+        return p3 + (1.0 - p3) * ((v - 0.75) / 0.25);
+    }
     public bool Equals(ToneCurveShape? other) => other is not null && Mode == other.Mode && Points.SequenceEqual(other.Points);
     public override bool Equals(object? other) => other is ToneCurveShape curve && Equals(curve);
     public override int GetHashCode() { var hash = new HashCode(); hash.Add(Mode); foreach (var point in Points) hash.Add(point); return hash.ToHashCode(); }
@@ -159,6 +206,82 @@ public sealed class ToneCurveShapeJsonConverter : JsonConverter<ToneCurveShape>
 }
 
 public enum ToneCurveChannel { Rgb, Red, Green, Blue }
+
+/// <summary>白色点曲线预设（对齐 Lightroom 的线性 / 中对比度 / 强对比度 / 自定义）。</summary>
+public enum ToneCurvePointPreset { Linear, MediumContrast, StrongContrast, Custom }
+
+public static class ToneCurvePointPresets
+{
+    public static IReadOnlyList<ToneCurvePointPreset> SelectableCases { get; } =
+        [ToneCurvePointPreset.Linear, ToneCurvePointPreset.MediumContrast, ToneCurvePointPreset.StrongContrast];
+
+    public static ToneCurveShape MediumContrastShape { get; } = new(ToneCurveMode.Custom, [
+        new(0.0 / 255.0, 0.0 / 255.0),
+        new(32.0 / 255.0, 22.0 / 255.0),
+        new(64.0 / 255.0, 56.0 / 255.0),
+        new(128.0 / 255.0, 128.0 / 255.0),
+        new(192.0 / 255.0, 196.0 / 255.0),
+        new(255.0 / 255.0, 255.0 / 255.0),
+    ]);
+
+    public static ToneCurveShape StrongContrastShape { get; } = new(ToneCurveMode.Custom, [
+        new(0.0 / 255.0, 0.0 / 255.0),
+        new(32.0 / 255.0, 16.0 / 255.0),
+        new(64.0 / 255.0, 50.0 / 255.0),
+        new(128.0 / 255.0, 128.0 / 255.0),
+        new(192.0 / 255.0, 202.0 / 255.0),
+        new(255.0 / 255.0, 255.0 / 255.0),
+    ]);
+
+    public static ToneCurveShape? ShapeFor(ToneCurvePointPreset preset) => preset switch
+    {
+        ToneCurvePointPreset.Linear => new ToneCurveShape(),
+        ToneCurvePointPreset.MediumContrast => MediumContrastShape,
+        ToneCurvePointPreset.StrongContrast => StrongContrastShape,
+        _ => null,
+    };
+
+    public static ToneCurvePointPreset Detect(ToneCurveShape shape, double legacyPercent = 0)
+    {
+        if (shape.Mode == ToneCurveMode.Legacy)
+            return Math.Abs(legacyPercent) <= 1e-6 ? ToneCurvePointPreset.Linear : ToneCurvePointPreset.Custom;
+        if (shape.Points.Count == 2 && shape.IsIdentity)
+            return ToneCurvePointPreset.Linear;
+        if (PointsMatch(shape.Points, MediumContrastShape.Points))
+            return ToneCurvePointPreset.MediumContrast;
+        if (PointsMatch(shape.Points, StrongContrastShape.Points))
+            return ToneCurvePointPreset.StrongContrast;
+        return ToneCurvePointPreset.Custom;
+    }
+
+    private static bool PointsMatch(IReadOnlyList<ToneCurvePoint> a, IReadOnlyList<ToneCurvePoint> b, double tolerance = 1e-6)
+    {
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (Math.Abs(a[i].X - b[i].X) > tolerance || Math.Abs(a[i].Y - b[i].Y) > tolerance)
+                return false;
+        }
+        return true;
+    }
+}
+
+public enum ToneCurveParametricBand { Shadows, Darks, Lights, Highlights }
+
+public enum ToneCurveParametricSplit { Shadow, Midtone, Highlight }
+
+public static class ToneCurveParametricExtensions
+{
+    public static double NominalAmplitude(this ToneCurveParametricBand band) =>
+        band is ToneCurveParametricBand.Shadows or ToneCurveParametricBand.Highlights ? 0.12 : 0.15;
+
+    public static double DefaultValue(this ToneCurveParametricSplit split) => split switch
+    {
+        ToneCurveParametricSplit.Shadow => AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitShadowDefault,
+        ToneCurveParametricSplit.Midtone => AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitMidtoneDefault,
+        _ => AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitHighlightDefault,
+    };
+}
 public sealed record ToneCurveChannels(ToneCurveShape Red, ToneCurveShape Green, ToneCurveShape Blue)
 {
     public ToneCurveChannels() : this(new(), new(), new()) { }
@@ -183,6 +306,106 @@ public sealed record ToneCurveParametric(
         SplitMidtone == AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitMidtoneDefault &&
         SplitHighlight == AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitHighlightDefault;
     public bool IsIdentity => Highlights == 0 && Lights == 0 && Darks == 0 && Shadows == 0;
+    public bool AreSplitsDefault =>
+        SplitShadow == AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitShadowDefault &&
+        SplitMidtone == AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitMidtoneDefault &&
+        SplitHighlight == AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitHighlightDefault;
+
+    public ToneCurveParametricBand BandAt(double x)
+    {
+        if (x < SplitShadow) return ToneCurveParametricBand.Shadows;
+        if (x < SplitMidtone) return ToneCurveParametricBand.Darks;
+        if (x < SplitHighlight) return ToneCurveParametricBand.Lights;
+        return ToneCurveParametricBand.Highlights;
+    }
+
+    public (double Lower, double Upper) BandInterval(ToneCurveParametricBand band) => band switch
+    {
+        ToneCurveParametricBand.Shadows => (0.0, SplitShadow),
+        ToneCurveParametricBand.Darks => (SplitShadow, SplitMidtone),
+        ToneCurveParametricBand.Lights => (SplitMidtone, SplitHighlight),
+        _ => (SplitHighlight, 1.0),
+    };
+
+    public double ValueFor(ToneCurveParametricBand band) => band switch
+    {
+        ToneCurveParametricBand.Shadows => Shadows,
+        ToneCurveParametricBand.Darks => Darks,
+        ToneCurveParametricBand.Lights => Lights,
+        _ => Highlights,
+    };
+
+    public ToneCurveParametric SettingBand(ToneCurveParametricBand band, double value)
+    {
+        if (!double.IsFinite(value)) return this;
+        var clamped = Math.Clamp(value,
+            AdjustmentFieldSpec.SubFields.LightCurveParametric.BandMin,
+            AdjustmentFieldSpec.SubFields.LightCurveParametric.BandMax);
+        return band switch
+        {
+            ToneCurveParametricBand.Shadows => this with { Shadows = clamped },
+            ToneCurveParametricBand.Darks => this with { Darks = clamped },
+            ToneCurveParametricBand.Lights => this with { Lights = clamped },
+            _ => this with { Highlights = clamped },
+        };
+    }
+
+    public double ValueFor(ToneCurveParametricSplit split) => split switch
+    {
+        ToneCurveParametricSplit.Shadow => SplitShadow,
+        ToneCurveParametricSplit.Midtone => SplitMidtone,
+        _ => SplitHighlight,
+    };
+
+    public (double Lower, double Upper) AllowedRange(ToneCurveParametricSplit split)
+    {
+        var gap = AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitMinGap;
+        switch (split)
+        {
+            case ToneCurveParametricSplit.Shadow:
+            {
+                var low = AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitShadowMin;
+                var high = Math.Max(low, Math.Min(AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitShadowMax, SplitMidtone - gap));
+                return (low, high);
+            }
+            case ToneCurveParametricSplit.Midtone:
+            {
+                var low = Math.Min(AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitMidtoneMax,
+                    Math.Max(AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitMidtoneMin, SplitShadow + gap));
+                var high = Math.Max(low, Math.Min(AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitMidtoneMax, SplitHighlight - gap));
+                return (low, high);
+            }
+            default:
+            {
+                var high = AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitHighlightMax;
+                var low = Math.Min(high, Math.Max(AdjustmentFieldSpec.SubFields.LightCurveParametric.SplitHighlightMin, SplitMidtone + gap));
+                return (low, high);
+            }
+        }
+    }
+
+    public ToneCurveParametric SettingSplit(ToneCurveParametricSplit split, double value)
+    {
+        if (!double.IsFinite(value)) return this;
+        var (low, high) = AllowedRange(split);
+        var clamped = Math.Clamp(value, low, high);
+        var copy = split switch
+        {
+            ToneCurveParametricSplit.Shadow => this with { SplitShadow = clamped },
+            ToneCurveParametricSplit.Midtone => this with { SplitMidtone = clamped },
+            _ => this with { SplitHighlight = clamped },
+        };
+        return copy.IsValid ? copy : this;
+    }
+
+    public ToneCurveParametric ResettingSplit(ToneCurveParametricSplit split) =>
+        SettingSplit(split, split.DefaultValue());
+
+    public ToneCurveParametric ResettingBands() =>
+        new(0, 0, 0, 0, SplitShadow, SplitMidtone, SplitHighlight);
+
+    public ToneCurveParametric ResettingSplits() =>
+        new(Highlights, Lights, Darks, Shadows);
     public bool IsValid => double.IsFinite(Highlights) && double.IsFinite(Lights) &&
         double.IsFinite(Darks) && double.IsFinite(Shadows) &&
         double.IsFinite(SplitShadow) && double.IsFinite(SplitMidtone) && double.IsFinite(SplitHighlight) &&

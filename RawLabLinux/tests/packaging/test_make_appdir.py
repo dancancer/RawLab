@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "Packaging"))
@@ -164,6 +165,104 @@ class PackagedFilesTests(unittest.TestCase):
         script = (make_appdir.ROOT / "RawLabLinux/Packaging/build-appimage.sh").read_text(encoding="utf-8")
         self.assertIn('EXPECTED_CLI_VERSION="RawLab $VERSION (build $BUILD_NUMBER)"', script)
         self.assertIn('if [[ "$cli_version" != "$EXPECTED_CLI_VERSION" ]]; then', script)
+
+    def test_symbol_ceiling_accepts_ubuntu_2204_abi_and_lists_newer_symbols(self) -> None:
+        # 验证默认 GLIBC<=2.35、GLIBCXX<=3.4.30、CXXABI<=1.3.13 门禁：合规则放行，任一族超限则列出文件与符号并拒绝。
+        with tempfile.TemporaryDirectory() as tmp:
+            appdir = self._make_minimal_appdir(Path(tmp))
+            elf = appdir / "usr/bin/sony2fuji"
+            elf.write_bytes(b"\x7fELFclean /rawlab/lutools/src/cli/main.cpp")
+
+            ok_objdump = "\n".join([
+                "0000000000000000      DF *UND*  0000000000000000  GLIBC_2.35  fchmodat",
+                "0000000000000000      DF *UND*  0000000000000000  (GLIBC_2.34) pthread_create",
+                "0000000000000000      DF *UND*  0000000000000000  GLIBCXX_3.4.30 _ZSt28__throw_bad_array_new_lengthv",
+                "0000000000000000      DF *UND*  0000000000000000  CXXABI_1.3.13 __cxa_throw_bad_array_new_length",
+            ])
+
+            def fake_run_factory(objdump_out: str):
+                def fake_run(*args, **kw):
+                    cmd = [str(a) for a in args]
+                    if cmd[0] == "readelf":
+                        return " 0x0000000000000001 (NEEDED) Shared library: [libc.so.6]\n 0x000000000000001d (RUNPATH) Library runpath: [$ORIGIN/../lib]\n"
+                    if cmd[0] == "objdump":
+                        return objdump_out
+                    raise AssertionError(f"unexpected command: {cmd}")
+                return fake_run
+
+            with mock.patch.object(make_appdir, "run", side_effect=fake_run_factory(ok_objdump)):
+                errors, top_c, top_cxx, top_abi = make_appdir.check_symbol_versions(appdir)
+                self.assertEqual(errors, [])
+                self.assertEqual((top_c, top_cxx, top_abi), ("GLIBC_2.35", "GLIBCXX_3.4.30", "CXXABI_1.3.13"))
+                make_appdir.verify(appdir)
+
+            bad_objdump = ok_objdump + "\n" + "\n".join([
+                "0000000000000000      DF *UND*  0000000000000000  GLIBC_2.38  __isoc23_strtol",
+                "0000000000000000      DF *UND*  0000000000000000  GLIBCXX_3.4.32 _ZSt21ios_base_library_initv",
+                "0000000000000000      DF *UND*  0000000000000000  CXXABI_1.3.15 __cxa_call_terminate",
+            ])
+            with mock.patch.object(make_appdir, "run", side_effect=fake_run_factory(bad_objdump)):
+                with self.assertRaises(SystemExit) as ctx:
+                    make_appdir.verify(appdir)
+                msg = str(ctx.exception)
+                self.assertIn("usr/bin/sony2fuji: requires GLIBC_2.38 > GLIBC_2.35 (__isoc23_strtol@GLIBC_2.38)", msg)
+                self.assertIn("usr/bin/sony2fuji: requires GLIBCXX_3.4.32 > GLIBCXX_3.4.30 (_ZSt21ios_base_library_initv@GLIBCXX_3.4.32)", msg)
+                self.assertIn("usr/bin/sony2fuji: requires CXXABI_1.3.15 > CXXABI_1.3.13 (__cxa_call_terminate@CXXABI_1.3.15)", msg)
+
+    def test_built_licences_require_every_declared_text_and_record_pins(self) -> None:
+        # 自编上游库（lensfun、libgphoto2）必须补齐全部许可证文件并写出固定版本与 SHA-256，缺任何一个许可证即变红。
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            built = base / "built-deps"
+            out = base / "licenses"
+            out.mkdir()
+            files = {}
+            for comp, rel in (("lensfun", "lib/liblensfun.so.1"),
+                              ("libgphoto2", "lib/libgphoto2.so.6"),
+                              ("libgphoto2", "lib/libgphoto2/ptp2.so")):
+                src = built / rel
+                src.parent.mkdir(parents=True, exist_ok=True)
+                src.write_bytes(b"elf")
+                files[src] = rel
+            for comp, spec in make_appdir.BUILT_DEPS.items():
+                doc_dir = built / "share/doc" / comp
+                doc_dir.mkdir(parents=True, exist_ok=True)
+                for text_name in spec["required_texts"]:
+                    (doc_dir / text_name).write_text(f"{comp} {text_name}", encoding="utf-8")
+
+            covered = make_appdir.add_built_licenses(built, files, out)
+            self.assertEqual(covered, set(files))
+            manifest = (out / "BUILT-SOURCES.txt").read_text(encoding="utf-8")
+            self.assertIn("lensfun 0.3.4", manifest)
+            self.assertIn("libgphoto2 2.5.31", manifest)
+            self.assertIn(f"SHA-256 {make_appdir.BUILT_DEPS['libgphoto2']['sha256']}", manifest)
+            self.assertTrue((out / "built/libgphoto2/COPYING.LIB").is_file())
+            self.assertTrue((out / "built/lensfun/lgpl-3.0.txt").is_file())
+
+            (built / "share/doc/libgphoto2/COPYING.LIB").unlink()
+            with self.assertRaises(SystemExit) as ctx:
+                make_appdir.add_built_licenses(built, files, base / "licenses-missing")
+            self.assertIn("COPYING.LIB", str(ctx.exception))
+
+    def test_ci_trial_host_abi_flag_never_appears_in_release_scripts_or_docs(self) -> None:
+        # 试打参数仅允许出现在线上 24.04 冒烟脚本，且必须包含不可发布警示；正式打包脚本与发布文档中绝不允许出现。
+        self.assertIn("只用于检查，不能发布", make_appdir.CI_TRIAL_NOTICE)
+        smoke = (make_appdir.ROOT / "RawLabLinux/scripts/ci-build-smoke.sh").read_text(encoding="utf-8")
+        self.assertIn("--ci-trial-host-abi", smoke)
+
+        release_paths = (
+            "RawLabLinux/Packaging/build-ubuntu22-appimage.sh",
+            "RawLabLinux/README.md",
+            "RawLabLinux/ThirdPartyNotices.md",
+            "docs/process/release-packaging-guide.md",
+            "docs/process/desktop-release.md",
+            "docs/guides/installation.md",
+            "README.md",
+            "docs/README.zh-CN.md",
+        )
+        for rel in release_paths:
+            text = (make_appdir.ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn("--ci-trial-host-abi", text, f"{rel} must never mention --ci-trial-host-abi")
 
 
 if __name__ == "__main__":

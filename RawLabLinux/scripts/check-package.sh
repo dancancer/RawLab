@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 在干净的 Ubuntu 24.04 和 26.04、Debian 13、Fedora 43 里启动 AppImage：命令行用胶片模拟冲洗一张 RAW，再在窗口里打开它。
-# 四个系统同时跑，任何一个失败或导出的图片不一致都以非 0 退出。
+# 在干净的 Ubuntu 22.04、24.04 和 26.04、Debian 12 和 13、Fedora 43 里启动 AppImage：命令行用胶片模拟冲洗一张 RAW，再在窗口里打开它。
+# 六个系统同时跑，任何一个失败或导出的图片不一致都以非 0 退出。
 # 用法：check-package.sh <AppImage> [RAW 照片]。需要 podman（不用 root）和 python3。
-# 第一次要下载系统镜像并装包；装好的镜像留给下次用，不要时运行 podman rmi rawlab-check-{ubuntu24,ubuntu26,debian,fedora}。
+# 第一次要下载系统镜像并装包；装好的镜像留给下次用，不要时运行 podman rmi rawlab-check-{ubuntu22,ubuntu24,ubuntu26,debian12,debian,fedora}。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -22,10 +22,12 @@ libgl1 libx11-6 libx11-xcb1 libxcb1 libsm6 libice6 libfontconfig1 libfreetype6 l
 libwayland-client0 fonts-dejavu-core"
 DNF="dnf -yq install xorg-x11-server-Xvfb xorg-x11-xauth which mesa-libEGL mesa-libGL mesa-dri-drivers libglvnd-gles \
 libX11 libX11-xcb libxcb libSM libICE fontconfig freetype dbus-libs libwayland-client dejavu-sans-fonts"
-SYSTEMS=(ubuntu24 ubuntu26 debian fedora)
-declare -A BASE=([ubuntu24]=docker.io/library/ubuntu:24.04 [ubuntu26]=docker.io/library/ubuntu:26.04
+SYSTEMS=(ubuntu22 ubuntu24 ubuntu26 debian12 debian fedora)
+declare -A BASE=([ubuntu22]=docker.io/library/ubuntu:22.04 [ubuntu24]=docker.io/library/ubuntu:24.04
+                 [ubuntu26]=docker.io/library/ubuntu:26.04 [debian12]=docker.io/library/debian:12
                  [debian]=docker.io/library/debian:13 [fedora]=registry.fedoraproject.org/fedora:43)
-declare -A INSTALL=([ubuntu24]="$APT" [ubuntu26]="$APT" [debian]="$APT" [fedora]="$DNF")
+declare -A INSTALL=([ubuntu22]="$APT" [ubuntu24]="$APT" [ubuntu26]="$APT"
+                    [debian12]="$APT" [debian]="$APT" [fedora]="$DNF")
 
 WORK="$(mktemp -d)"
 cleanup() {

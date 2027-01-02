@@ -508,6 +508,19 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((self.write_root / "export.jpg").exists())
         self.assertEqual(list(self.write_root.glob(".rawlab-mcp-*")), [])
 
+    @unittest.skipUnless(os.name == "posix", "process groups")
+    async def test_timeout_while_the_program_is_just_ending_is_still_a_timeout(self):
+        adapter = self.adapter(FAKE_SLEEP="0.2")
+        await adapter.start()
+        adapter.config = ServerConfig(self.cli, (self.read_root,), (self.write_root,), timeout=0.1)
+        # 进程已结束、还没回收时，macOS 的 killpg 就是报这个错。
+        with patch.object(adapter_module.os, "killpg", side_effect=PermissionError(errno.EPERM, "Operation not permitted")):
+            result = await adapter.export_photo(self.recipe_path)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error.code, "processing_error")
+        self.assertFalse((self.write_root / "export.jpg").exists())
+        self.assertEqual(list(self.write_root.glob(".rawlab-mcp-*")), [])
+
     async def test_cancellation_cleans_own_process_and_does_not_publish(self):
         adapter = self.adapter(FAKE_SLEEP="1")
         await adapter.start()
@@ -1772,11 +1785,26 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             preset_schema["properties"]["values"]["x_v30_tone_curve_optional_keys"],
             ["algorithm", "refine_saturation"],
         )
+        by_algo = preset_schema["properties"]["values"]["x_v30_tone_curve_by_algorithm"]
+        self.assertEqual(by_algo["per_channel"]["interpolation"], "pchip")
+        self.assertTrue(by_algo["per_channel"]["monotone"])
+        self.assertEqual(by_algo["hue_preserving"]["interpolation"], "natural_cubic_spline")
+        self.assertTrue(by_algo["hue_preserving"]["allows_decreasing"])
+        self.assertFalse(by_algo["hue_preserving"]["apply_to_luminosity"])
+        self.assertTrue(by_algo["hue_preserving"]["refine_saturation"])
+
         sync_schema = SyncPhotoEditArguments.model_json_schema()
         self.assertEqual(
             sync_schema["properties"]["adjustments"]["x_v30_tone_curve_algorithms"],
             ["per_channel", "hue_preserving"],
         )
+        self.assertEqual(
+            sync_schema["properties"]["adjustments"]["x_v30_tone_curve_by_algorithm"]["hue_preserving"]["interpolation"],
+            "natural_cubic_spline",
+        )
+        sync_desc = sync_schema["properties"]["adjustments"]["description"]
+        self.assertIn("natural cubic spline", sync_desc)
+        self.assertIn("s_curve", sync_desc)
         snap_args = CreateEditSnapshotArguments.model_validate({
             "photo_key": str(self.input_path),
             "rendition": "sdr",

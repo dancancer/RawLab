@@ -18,6 +18,7 @@
 namespace rawlab {
 
 class DevelopController;
+class LocalMaskCurveController;
 class ObjectMaskController;
 class SubjectMaskController;
 struct ObjectMaskOverlayJob;
@@ -31,6 +32,7 @@ class LocalToolsController : public QObject {
     QML_UNCREATABLE("Owned by DevelopController")
     Q_MOC_INCLUDE("Bridge/ObjectMask/ObjectMaskController.h")
     Q_MOC_INCLUDE("Bridge/SubjectMask/SubjectMaskController.h")
+    Q_MOC_INCLUDE("Bridge/Ui/LocalMaskCurveController.h")
 
     Q_PROPERTY(int activeTool READ activeTool WRITE setActiveTool NOTIFY uiStateChanged)
     Q_PROPERTY(bool localMasksToolActive READ localMasksToolActive NOTIFY uiStateChanged)
@@ -52,6 +54,7 @@ class LocalToolsController : public QObject {
     Q_PROPERTY(bool imageMaskBrushFull READ imageMaskBrushFull NOTIFY uiStateChanged)
     Q_PROPERTY(rawlab::SubjectMaskController* subject READ subject CONSTANT)
     Q_PROPERTY(rawlab::ObjectMaskController* object READ object CONSTANT)
+    Q_PROPERTY(rawlab::LocalMaskCurveController* maskCurve READ maskCurve CONSTANT)
 
     Q_PROPERTY(int spotMode READ spotMode WRITE setSpotMode NOTIFY uiStateChanged)
     Q_PROPERTY(double spotRadius READ spotRadius WRITE setSpotRadius NOTIFY uiStateChanged)
@@ -109,6 +112,7 @@ public:
     bool imageMaskBrushFull() const;
     SubjectMaskController* subject();
     ObjectMaskController* object();
+    LocalMaskCurveController* maskCurve() const noexcept { return maskCurve_.get(); }
     bool objectOpen() const noexcept;
 
     int spotMode() const noexcept { return spotMode_; }
@@ -282,6 +286,7 @@ signals:
     void rangeSampleReady(const QVariantMap& sample);
 
 private:
+    friend class LocalMaskCurveController;
     // 正在图像蒙版上画的一笔，和落笔前的图层。
     struct ImageMaskStroke {
         LocalMaskLayerState layer;
@@ -349,6 +354,7 @@ private:
     QVariantMap lastRangeSample_;
     std::unique_ptr<SubjectMaskController> subject_;
     std::unique_ptr<ObjectMaskController> object_;
+    std::unique_ptr<LocalMaskCurveController> maskCurve_;
 };
 
 }  // namespace rawlab

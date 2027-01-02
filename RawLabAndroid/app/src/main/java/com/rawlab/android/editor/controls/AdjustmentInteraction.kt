@@ -2,6 +2,7 @@ package com.rawlab.android.editor.controls
 
 import com.rawlab.android.settings.canonicalZero
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.round
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -125,6 +126,110 @@ internal fun editorDockLayout(availableHeight: Float, fontScale: Float, sideDock
     return EditorDockLayout(if (sideDock) availableHeight else if (!expanded) {
         48f * fontScale.coerceAtLeast(1f)
     } else regular.coerceAtMost(maximum), compact)
+}
+
+internal const val TONE_CURVE_TOOL_ID = 6
+internal const val TONE_CURVE_SINGLE_ROW_MIN_WIDTH = 308f
+internal const val TONE_CURVE_MIN_GRAPH_SIDE = 168f
+internal const val TONE_CURVE_IDEAL_PORTRAIT_GRAPH_SIDE = 300f
+internal const val TONE_CURVE_MAX_GRAPH_SIDE = 340f
+internal const val EDITOR_DOCK_ACTION_BAR_HEIGHT = 49f
+
+internal fun toneCurveHeaderRows(availableWidth: Float): Int =
+    if (availableWidth.isFinite() && availableWidth > 0f && availableWidth < TONE_CURVE_SINGLE_ROW_MIN_WIDTH) 2 else 1
+
+internal fun toneCurveHeaderButtonWidth(availableWidth: Float): Float =
+    if (toneCurveHeaderRows(availableWidth) == 1 && availableWidth.isFinite() && availableWidth > 0f && availableWidth < 336f) {
+        (availableWidth / 7f).coerceIn(44f, 48f)
+    } else {
+        48f
+    }
+
+internal data class EditorToneCurvePortraitMetrics(
+    val dockHeight: Float,
+    val headerRows: Int,
+    val headerHeight: Float,
+    val graphSide: Float,
+    val verticalSpacing: Float,
+    val photoHeight: Float,
+)
+
+/**
+ * 竖屏曲线工具高度与画布尺寸的唯一规则来源（输入为不含系统栏与顶栏的编辑区宽高）：
+ * - 理想高度 = 顶栏实际高度 + 图 300 dp + 输入/输出 48 dp + 间距 18 dp + 下一行露出 14 dp + 底部操作栏 49 dp + 字号增量；
+ * - 上限保留至少四成编辑区高度给照片；放不下时先缩图（最小 168 dp），保证整张正方形曲线图无需滚动完整可见。
+ */
+internal fun editorToneCurvePortraitMetrics(
+    editorWidth: Float,
+    editorHeight: Float,
+    fontScale: Float,
+    usesExposureStops: Boolean = false,
+): EditorToneCurvePortraitMetrics {
+    val safeW = if (editorWidth.isFinite() && editorWidth > 0f) editorWidth else 360f
+    val safeH = if (editorHeight.isFinite() && editorHeight > 0f) editorHeight else 640f
+    val headerRows = toneCurveHeaderRows(safeW)
+    val headerHeight = 48f * headerRows
+    val maxGraphByWidth = (safeW - 24f).coerceIn(TONE_CURVE_MIN_GRAPH_SIDE, TONE_CURVE_MAX_GRAPH_SIDE)
+    val targetGraph = minOf(TONE_CURVE_IDEAL_PORTRAIT_GRAPH_SIDE, maxGraphByWidth)
+    val hdrAxisExtra = if (usesExposureStops) 34f else 0f
+    val fontExtra = 96f * (fontScale - 1f).coerceAtLeast(0f)
+    val idealDock = headerHeight + targetGraph + hdrAxisExtra + 48f + 18f + 14f + EDITOR_DOCK_ACTION_BAR_HEIGHT + fontExtra
+    val regularDock = editorDockLayout((safeH - EDITOR_BOTTOM_DOCK_VERTICAL_INSET).coerceAtLeast(0f), fontScale, false, true).height
+    val photoBudgetCap = floor((safeH * 0.60f - 1f).toDouble()).toFloat().coerceAtLeast(0f)
+    val dockHeight = minOf(maxOf(idealDock, regularDock), photoBudgetCap)
+    val viewportHeight = (dockHeight - EDITOR_DOCK_ACTION_BAR_HEIGHT).coerceAtLeast(0f)
+    val verticalSpacing = if (viewportHeight >= headerHeight + TONE_CURVE_MIN_GRAPH_SIDE + 12f) {
+        6f
+    } else {
+        ((viewportHeight - headerHeight - TONE_CURVE_MIN_GRAPH_SIDE) / 2f).coerceIn(0f, 6f)
+    }
+    val hdrChrome = if (usesExposureStops) (28f + verticalSpacing) else 0f
+    val maxGraphByHeight = floor((viewportHeight - headerHeight - verticalSpacing * 2f - hdrChrome).toDouble())
+        .toFloat()
+        .coerceAtLeast(TONE_CURVE_MIN_GRAPH_SIDE)
+    val graphSide = minOf(targetGraph, maxGraphByHeight)
+    val photoHeight = (safeH - 1f - dockHeight).coerceAtLeast(0f)
+    return EditorToneCurvePortraitMetrics(
+        dockHeight = dockHeight,
+        headerRows = headerRows,
+        headerHeight = headerHeight,
+        graphSide = graphSide,
+        verticalSpacing = verticalSpacing,
+        photoHeight = photoHeight,
+    )
+}
+
+internal fun editorResolvedDockLayout(
+    editorWidth: Float,
+    editorHeight: Float,
+    fontScale: Float,
+    sideDock: Boolean,
+    expanded: Boolean,
+    toolOpen: Boolean = true,
+    quickPresetsVisible: Boolean = false,
+    tool: Int = -1,
+    usesExposureStops: Boolean = false,
+): EditorDockLayout {
+    val availableDockHeight = editorHeight - if (sideDock) EDITOR_SIDE_DOCK_VERTICAL_INSET else EDITOR_BOTTOM_DOCK_VERTICAL_INSET
+    val base = editorDockLayout(availableDockHeight, fontScale, sideDock, expanded)
+    if (sideDock || !expanded || !toolOpen || quickPresetsVisible || tool != TONE_CURVE_TOOL_ID) return base
+    val curve = editorToneCurvePortraitMetrics(editorWidth, editorHeight, fontScale, usesExposureStops)
+    return EditorDockLayout(curve.dockHeight, base.compactNavigation)
+}
+
+/** 局部蒙版底栏高度保持不变（332 dp），竖屏时按可见参数区高度自适应缩小正方形曲线图（最小 168 dp），保证整图不裁切。 */
+internal fun editorLocalMaskCurveGraphSide(
+    availableWidth: Float,
+    editorHeight: Float,
+    fontScale: Float,
+    sideDock: Boolean,
+): Float {
+    val maxByWidth = (availableWidth - 8f).coerceIn(TONE_CURVE_MIN_GRAPH_SIDE, TONE_CURVE_MAX_GRAPH_SIDE)
+    if (sideDock || !editorHeight.isFinite() || editorHeight <= 0f) return maxByWidth
+    val maskDock = editorDockLayout((editorHeight - EDITOR_BOTTOM_DOCK_VERTICAL_INSET).coerceAtLeast(0f), fontScale, false, true).height
+    val maskViewport = (maskDock - EDITOR_DOCK_ACTION_BAR_HEIGHT).coerceAtLeast(0f)
+    val maxByHeight = floor((maskViewport - 56f).toDouble()).toFloat().coerceAtLeast(TONE_CURVE_MIN_GRAPH_SIDE)
+    return minOf(maxByWidth, maxByHeight)
 }
 
 internal fun parseAdjustmentNumber(text: String, locale: Locale): Double? {

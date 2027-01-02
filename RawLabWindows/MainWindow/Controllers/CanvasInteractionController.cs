@@ -3,7 +3,7 @@ using System.Windows.Media.Imaging;
 
 namespace RawLab.Windows;
 
-internal sealed class CanvasInteractionController
+internal sealed partial class CanvasInteractionController
 {
     internal sealed record Host(
         Func<string?> GetFile,
@@ -87,6 +87,7 @@ internal sealed class CanvasInteractionController
     private bool curveHistoryActive;
     private int hslTargetAxis;
     private ToneCurveChannel curveTargetChannel;
+    private bool curveTargetIsParametric;
     private Point? hslTargetPoint, curveTargetPoint;
     private HslTargetAvailability? hslTargetNotice, curveTargetNotice;
     private RenderWork? hslAcceptedWork;
@@ -120,6 +121,7 @@ internal sealed class CanvasInteractionController
     internal bool CurveHistoryActive { get => curveHistoryActive; set => curveHistoryActive = value; }
     internal int HslTargetAxis { get => hslTargetAxis; set => hslTargetAxis = value; }
     internal ToneCurveChannel CurveTargetChannel { get => curveTargetChannel; set => curveTargetChannel = value; }
+    internal bool CurveTargetIsParametric { get => curveTargetIsParametric; set => curveTargetIsParametric = value; }
     internal Point? HslTargetPoint { get => hslTargetPoint; set => hslTargetPoint = value; }
     internal Point? CurveTargetPoint { get => curveTargetPoint; set => curveTargetPoint = value; }
     internal HslTargetAvailability? HslTargetNotice { get => hslTargetNotice; set => hslTargetNotice = value; }
@@ -899,109 +901,6 @@ internal sealed class CanvasInteractionController
         BeginHslTarget(point, delta, host, refreshHslTarget);
     }
 
-    internal void BeginCurveTarget(Point point, double? keyDelta, Host host, Action refreshCurveTarget)
-    {
-        CancelCurveTarget(false, host, refreshCurveTarget);
-        if (!canvasProbes.IsCurveTarget || !host.GetResultCanvasHslTargetEnabled() || !ValidateProbeWorkReady(host, out var work, out var revision))
-        {
-            curveTargetNotice = HslTargetAvailability.Stale;
-            refreshCurveTarget();
-            return;
-        }
-        var settings = host.GetSettings();
-        var before = settings.Capture();
-        var curve = settings.EditingCurve;
-        var sampledCurve = ToneCurveSampling.Samples(curve, curveTargetChannel);
-        Func<double, double>? parametricEval = curveTargetChannel == ToneCurveChannel.Rgb && !curve.Parametric.IsIdentity
-            ? x => ToneCurveSampling.SampleParametricValue(curve, x)
-            : null;
-        var token = curveTarget.Begin(curve, curveTargetChannel, revision, sampledCurve, settings.IsHDREditing, parametricEval);
-        curveTargetPoint = point;
-        if (keyDelta is { } delta) { curveTarget.Move(delta); curveTarget.End(); }
-        host.SubmitWork(work with { Probe = new(token, (int)curveTargetChannel, revision, before, point) });
-        refreshCurveTarget();
-        host.UpdateBusy();
-        host.Pump();
-    }
-
-    internal void AcceptCurveTarget(RenderWork work, HslTargetSample sample, bool current, Host host, Action refreshCurveTarget)
-    {
-        if (work.Probe is not { } probe || !curveTarget.Matches(probe.Token)) return;
-        if (!current || !canvasProbes.IsCurveTarget || probe.Axis != (int)curveTargetChannel ||
-            !ValidateProbeAcceptance(work, probe.Revision, probe.Before, host))
-        {
-            CancelCurveTarget(true, host, refreshCurveTarget);
-            curveTargetNotice = HslTargetAvailability.Stale;
-            refreshCurveTarget();
-            return;
-        }
-        var next = curveTarget.Accept(sample, probe.Token, hslAcceptedRevision);
-        curveTargetNotice = next == null ? curveTarget.Selection?.Availability ?? HslTargetAvailability.Stale : null;
-        if (next != null)
-        {
-            host.BeginEditGesture();
-            curveHistoryActive = host.HasEditGesture();
-            if (!curveHistoryActive)
-            {
-                CancelCurveTarget(true, host, refreshCurveTarget);
-                curveTargetNotice = HslTargetAvailability.Failed;
-            }
-            else
-            {
-                host.SetInteracting(true);
-                host.GetSettings().EditingCurve = next;
-                host.MarkEdited();
-                host.RefreshControls();
-                host.Schedule();
-                if (!curveTarget.Dragging) EndCurveTarget(host, refreshCurveTarget);
-            }
-        }
-        refreshCurveTarget();
-    }
-
-    internal void MoveCurveTarget(double delta, Host host)
-    {
-        var next = curveTarget.Move(delta);
-        if (next == null || !curveHistoryActive) return;
-        host.GetSettings().EditingCurve = next;
-        host.SetInteracting(true);
-        host.MarkEdited();
-        host.RefreshControls();
-        host.Schedule();
-    }
-
-    internal void EndCurveTarget(Host host, Action refreshCurveTarget)
-    {
-        curveTarget.End();
-        if (curveHistoryActive)
-        {
-            curveHistoryActive = false;
-            host.SetInteracting(false);
-            try { host.MarkEdited(); host.RefreshControls(); host.Schedule(); }
-            finally { host.ClearEditGesture(); }
-        }
-        refreshCurveTarget();
-    }
-
-    internal void CancelCurveTarget(bool pointer, Host host, Action refreshCurveTarget)
-    {
-        if (pointer) host.ResetHslPointer();
-        curveTarget.Cancel();
-        curveTargetPoint = null;
-        curveTargetNotice = null;
-        var active = curveHistoryActive;
-        curveHistoryActive = false;
-        if (active) host.CancelEditGesture();
-        refreshCurveTarget();
-    }
-
-    internal void KeyCurveTarget(double delta, Host host, Action refreshCurveTarget)
-    {
-        if (curveTarget.Dragging || curveTargetPoint is not { } point) return;
-        if (curveTarget.Waiting) { curveTarget.AccumulateReleased(delta); return; }
-        BeginCurveTarget(point, delta, host, refreshCurveTarget);
-    }
-
     internal void BeginWbProbe(Point point, Host host, Action refreshWbProbe)
     {
         if (!canvasProbes.IsWhiteBalance || !host.GetResultCanvasWbProbeEnabled() ||
@@ -1116,5 +1015,37 @@ internal sealed class CanvasInteractionController
         host.RefreshControls();
         selectSwatch(updated.Count - 1);
         host.Schedule();
+    }
+
+    internal void EndCurveTarget(Host host, Action refreshCurveTarget)
+    {
+        curveTarget.End();
+        if (curveHistoryActive)
+        {
+            curveHistoryActive = false;
+            host.SetInteracting(false);
+            try { host.MarkEdited(); host.RefreshControls(); host.Schedule(); }
+            finally { host.ClearEditGesture(); }
+        }
+        refreshCurveTarget();
+    }
+
+    internal void CancelCurveTarget(bool pointer, Host host, Action refreshCurveTarget)
+    {
+        if (pointer) host.ResetHslPointer();
+        curveTarget.Cancel();
+        curveTargetPoint = null;
+        curveTargetNotice = null;
+        var active = curveHistoryActive;
+        curveHistoryActive = false;
+        if (active) host.CancelEditGesture();
+        refreshCurveTarget();
+    }
+
+    internal void KeyCurveTarget(double delta, Host host, Action refreshCurveTarget)
+    {
+        if (curveTarget.Dragging || curveTargetPoint is not { } point) return;
+        if (curveTarget.Waiting) { curveTarget.AccumulateReleased(delta); return; }
+        BeginCurveTarget(point, delta, host, refreshCurveTarget);
     }
 }

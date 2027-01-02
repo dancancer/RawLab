@@ -3080,6 +3080,12 @@
       "source": "输入坐标",
       "types": []
     },
+    "curve_input_short": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "输入",
+      "types": []
+    },
     "curve_lights": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -3096,6 +3102,12 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "输出坐标",
+      "types": []
+    },
+    "curve_parametric_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。",
       "types": []
     },
     "curve_parametric_mode": {
@@ -3120,6 +3132,30 @@
         "d"
       ]
     },
+    "curve_preset_custom": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "自定义",
+      "types": []
+    },
+    "curve_preset_linear": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "线性",
+      "types": []
+    },
+    "curve_preset_medium_contrast": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "中对比度",
+      "types": []
+    },
+    "curve_preset_strong_contrast": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "强对比度",
+      "types": []
+    },
     "curve_remove_point": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -3132,16 +3168,76 @@
       "source": "重置参数曲线",
       "types": []
     },
+    "curve_reset_all": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重置全部曲线",
+      "types": []
+    },
+    "curve_reset_bands": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重置四段",
+      "types": []
+    },
+    "curve_reset_channel": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重置这条曲线",
+      "types": []
+    },
     "curve_reset_identity": {
       "file": "editor_strings.xml",
       "formats": [],
       "source": "重置为直线",
       "types": []
     },
+    "curve_reset_parametric_all": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "全部重置",
+      "types": []
+    },
+    "curve_reset_splits": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "重置分割点",
+      "types": []
+    },
+    "curve_select_next_point": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "选取下一个控制点",
+      "types": []
+    },
+    "curve_select_prev_point": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "选取上一个控制点",
+      "types": []
+    },
+    "curve_split_highlight": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "高光拆分",
+      "types": []
+    },
+    "curve_split_midtone": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "中间调拆分",
+      "types": []
+    },
     "curve_split_points": {
       "file": "editor_strings.xml",
       "formats": [],
       "source": "拆分点",
+      "types": []
+    },
+    "curve_split_shadow": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "阴影拆分",
       "types": []
     },
     "curve_summary": {
@@ -3183,6 +3279,22 @@
       "formats": [],
       "source": "曲线",
       "types": []
+    },
+    "curve_touch_hint": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "轻点或拖动曲线添加并调整控制点；按住 Alt 或 Shift 慢速微调；双击或拖出画布删除；长按打开重置菜单。",
+      "types": []
+    },
+    "curve_value_label": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "{0}数值",
+      "types": [
+        "s"
+      ]
     },
     "dcp_automatic_black": {
       "file": "editor_strings.xml",
@@ -12226,6 +12338,14 @@
       "ja": "パスの例",
       "zh-Hans": "路径示例"
     },
+    "轻点或拖动曲线添加并调整控制点；按住 Alt 或 Shift 慢速微调；双击或拖出画布删除；长按打开重置菜单。": {
+      "de": "Auf die Kurve tippen oder ziehen, um Punkte hinzuzufügen und anzupassen; Alt oder Umschalttaste für Feineinstellung halten; Doppeltippen oder Herausziehen löscht einen Punkt; lange drücken für Zurücksetzen-Optionen.",
+      "en": "Tap or drag the curve to add and adjust a point; hold Alt or Shift for fine control; double-tap or drag outside to delete; long-press for reset options.",
+      "es": "Toca o arrastra la curva para añadir y ajustar un punto; mantén Alt o Mayús para ajuste fino; toca dos veces o arrastra fuera para eliminar; mantén pulsado para ver opciones de restablecimiento.",
+      "fr": "Touchez ou faites glisser la courbe pour ajouter et régler un point ; maintenez Alt ou Maj pour un réglage fin ; touchez deux fois ou glissez hors du cadre pour supprimer ; maintenez appuyé pour les options de réinitialisation.",
+      "ja": "カーブをタップまたはドラッグしてポイントを追加・調整、Alt または Shift を押しながら微調整、ダブルタップまたは枠外へのドラッグで削除、長押しでリセットメニューを開きます。",
+      "zh-Hans": "轻点或拖动曲线添加并调整控制点；按住 Alt 或 Shift 慢速微调；双击或拖出画布删除；长按打开重置菜单。"
+    },
     "轻触或拖动照片即可修复或仿制瑕疵。": {
       "de": "Tippe oder ziehe über das Foto, um Makel zu reparieren oder zu klonen.",
       "en": "Tap or drag on the photo to heal or clone blemishes.",
@@ -12265,6 +12385,22 @@
       "fr": "Connecter l’appareil photo",
       "ja": "カメラに接続",
       "zh-Hans": "连接相机"
+    },
+    "选取上一个控制点": {
+      "de": "Vorherigen Kontrollpunkt auswählen",
+      "en": "Select Previous Control Point",
+      "es": "Seleccionar punto de control anterior",
+      "fr": "Sélectionner le point de contrôle précédent",
+      "ja": "前のコントロールポイントを選択",
+      "zh-Hans": "选取上一个控制点"
+    },
+    "选取下一个控制点": {
+      "de": "Nächsten Kontrollpunkt auswählen",
+      "en": "Select Next Control Point",
+      "es": "Seleccionar siguiente punto de control",
+      "fr": "Sélectionner le point de contrôle suivant",
+      "ja": "次のコントロールポイントを選択",
+      "zh-Hans": "选取下一个控制点"
     },
     "选择可供 RawLab 浏览的照片。也可以从文件导入 JPEG、PNG 或 RAW。": {
       "de": "Wählen Sie Fotos aus, die RawLab durchsuchen darf. JPEG-, PNG- oder RAW-Dateien können auch aus Dateien importiert werden.",

@@ -26,7 +26,7 @@
 | 3 | `RawLab.Desktop-stable-Setup.exe` | Windows x64 当前用户安装器（DirectML 运行时 + 自动更新，不含模型权重） |
 | 4 | `RawLab.Desktop-<version>-stable-full.nupkg` | Velopack 更新包（供 `windows-stable.json` 校验与更新） |
 | 5 | `RawLab-Windows-<version>-x64.zip` | Windows x64 手动免安装包（DirectML 运行时，不含模型权重） |
-| 6 | `RawLab-Linux-<version>-x86_64.AppImage` | Linux x64 测试版单文件应用（ONNX Runtime + WebGPU 插件，不含模型权重；未签名，需要 glibc 2.39） |
+| 6 | `RawLab-Linux-<version>-x86_64.AppImage` | Linux x64 测试版单文件应用（ONNX Runtime + WebGPU 插件，不含模型权重；未签名，需要 glibc 2.35，支持 Ubuntu 22.04、Linux Mint 21、Debian 12 及之后版本） |
 | 7 | `RawLab-Linux-<version>-third-party-sources.tar` | AppImage 内 LGPL、GPL、MPL 组件的源码，须与 AppImage 一同上传 |
 | 8 | `RawLab-Android-<version>.apk` | Android 正式签名 APK（`arm64-v8a` + `x86_64`，16 KiB 对齐，含 RUM） |
 | 9 | `RawLab-iOS-<version>-unsigned.ipa` | iOS 未签名正式包（含 `sony2fuji.framework` 与 RUM SDK） |
@@ -248,50 +248,42 @@
 
 对外一律写明“Linux 测试版”（英文 “Linux beta”）。依赖与各环境变量见 [Linux 文档](../../RawLabLinux/README.md)。
 
-1. **准备外观文件与 AI 运行库**：在 Ubuntu 24.04 `x86_64` 机器（配置同 [ci.md](ci.md) 中的 Proxmox VM 105，打包还需要 `squashfs-tools`、`libwayland-cursor0` 和 `libwayland-egl1`）把 `RawLab-$VERSION-source.tar.gz` 解压到干净目录，后续命令都在该目录运行。不要换更新的系统打包，否则用户需要的 glibc 会高于 2.39：
+1. **在隔离的 Ubuntu 22.04 环境一键完成编译、全套测试、打包与第三方源码归档**：在装有 `sudo`、`unshare`、`chroot`、`findmnt`、`curl`、`rsync` 的 `x86_64` Linux 机器（如 [ci.md](ci.md) 中的 Proxmox VM 105，不改动宿主机任何软件包）把 `RawLab-$VERSION-source.tar.gz` 解压到干净目录，在该目录运行：
    ```bash
    OUT="$PWD/.cache/tmp/appimage"
    APPIMAGE="$OUT/RawLab-Linux-$VERSION-x86_64.AppImage"
-   python3 scripts/assets/prepare.py --group luts
-   export RAWLAB_ONNXRUNTIME_ROOT="$PWD/.cache/shared/linux-ai-runtime"
-   bash RawLabLinux/Packaging/fetch-ai-runtime.sh "$RAWLAB_ONNXRUNTIME_ROOT"
+   bash RawLabLinux/Packaging/build-ubuntu22-appimage.sh "$OUT"
    ```
-2. **构建核心、应用与 AppImage**（核心测试与 CI 一样用 Mesa 软件渲染）：
-   ```bash
-   __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json LIBGL_ALWAYS_SOFTWARE=1 \
-     bash lutools/platform/linux/verify-headless.sh
-   RAWLAB_GPHOTO2=ON bash RawLabLinux/build.sh
-   bash RawLabLinux/Packaging/build-appimage.sh "$OUT"
-   ```
-   **门禁判断**：三条命令均退出 `0`。`build-appimage.sh` 在缺少系统库、许可、外观文件或核心可选功能时拒绝打包，并会打开一次主窗口；记下最后一行的 SHA-256。
-3. **收集第三方源码**（与 AppImage 一一对应，重新打包后重做）：
-   ```bash
-   python3 RawLabLinux/Packaging/collect_sources.py "$APPIMAGE" "$OUT"
-   ```
-   得到 `$OUT/RawLab-Linux-$VERSION-third-party-sources.tar`；遇到来源或许可不明的组件时脚本会停下并列出名字。
-4. **在干净系统里启动**（需要 `podman`，不用 root；打包机没有时，把同一份源码目录和 AppImage 复制到有的机器上运行）：
+   - 脚本自动下载并按固定 SHA-256 校验官方 `ubuntu-base-22.04.5` 与构建工具，在私有挂载命名空间内拉取 `jammy-security` 最新安全补丁并写出 `$OUT/RawLab-Linux-$VERSION-ubuntu22-packages.tsv` 清单；从固定官方源码编译 `libgphoto2 2.5.31` 与 `lensfun 0.3.4`，构建带 AI 降噪的核心库与客户端并跑完全套核心与客户端测试。
+   - Ubuntu 22.04 的免费安全更新到 2027 年 5 月为止（[发行周期](https://ubuntu.com/about/release-cycle)）。之后发版前先定好随包的 OpenSSL、GLib、libxml2、krb5 从哪里取修复版，不能继续打包没有修复的版本。
+   - **严禁直接在 Ubuntu 24.04 宿主上调用 `build-appimage.sh` 发版**：`make_appdir.py` 默认强制校验全部 ELF 的 `GLIBC <= 2.35`、`GLIBCXX <= 3.4.30`、`CXXABI <= 1.3.13`，超限即报错拒绝。
+   - **门禁判断**：命令退出 `0`，产出 `$APPIMAGE`、`$OUT/RawLab-Linux-$VERSION-third-party-sources.tar`（由 `collect_sources.py` 自动校验并生成，含 `ubuntu/`、`built/`、`qt/`、`core/`、`onnxruntime/`、`appimage-launcher/`）及软件包清单；记下 AppImage 与源码包的 SHA-256。
+2. **在干净系统里启动**（需要 `podman`，不用 root；打包机没有时，把同一份源码目录和 AppImage 复制到有的机器上运行，或在私有挂载空间对各官方基础镜像逐一执行同等校验）：
    ```bash
    bash RawLabLinux/scripts/check-package.sh "$APPIMAGE"            # 用入库的小 DNG
    bash RawLabLinux/scripts/check-package.sh "$APPIMAGE" "$PHOTO"   # 再用一张相机 RAW
    ```
-   **门禁判断**：两次都以 `package check passed` 结尾并退出 `0`，即 Ubuntu 24.04 和 26.04、Debian 13 与 Fedora 43 都能冲洗照片、打开窗口，且导出结果相同。
-5. **真实显卡 AI 对照门禁（发布前必过）**：在有实体 GPU 和 Vulkan 驱动的机器上，用第 2 步的核心构建目录逐个网络比对 GPU 与 CPU 结果。模型用 `catalog.json` 里的 `windows-x64` 包，只供测试，不打包：
+   **门禁判断**：两次都以 `package check passed` 结尾并退出 `0`，即干净的 Ubuntu 22.04、24.04 和 26.04、Debian 12 和 13、Fedora 43 都能冲洗照片、打开窗口，且导出结果逐字节相同；另在断网、`LANG=C`、`Xvfb` `800x600` 的干净 Ubuntu 22.04 中确认 30 秒内出现英文主窗口。
+3. **真实显卡 AI 对照门禁（发布前必过）**：在有实体 GPU 和 Vulkan 驱动的机器上，用第 1 步的核心构建目录与 AppImage 随包的运行库逐个网络比对 GPU 与 CPU 结果。模型用 `catalog.json` 里的 `windows-x64` 包，只供测试，不打包：
    ```bash
-   CORE="$PWD/.cache/tmp/linux-headless-build/core"
+   CORE="${RAWLAB_UBUNTU22_WORK:-$PWD/.cache/tmp/ubuntu22-package}/work/build/lutools/core"
    MODELS="$PWD/.cache/tmp/ai-models"
+   EXTRACT="$PWD/.cache/tmp/ai-appimage"
    read -r URL SHA < <(python3 -c 'import json; p = json.load(open("Shared/ai-models/catalog.json"))["platforms"]["windows-x64"]; print(p["url"], p["archiveSha256"])')
-   mkdir -p "$MODELS"
+   mkdir -p "$MODELS" "$EXTRACT"
    curl -fL -o "$MODELS.tar.gz" "$URL"
    echo "$SHA  $MODELS.tar.gz" | sha256sum -c - && tar -xzf "$MODELS.tar.gz" -C "$MODELS"
+   (cd "$EXTRACT" && "$APPIMAGE" --appimage-extract 'usr/lib/*' >/dev/null)
    cmake -S lutools -B "$CORE" -DRAWLAB_DUALDN_TEST_PACKAGE="$MODELS"
    cmake --build "$CORE" --target ai_gpu_parity_tests
    env -u __EGL_VENDOR_LIBRARY_FILENAMES \
-     RAWLAB_ORT_EP_PLUGINS="$RAWLAB_ONNXRUNTIME_ROOT/ort-plugins/libonnxruntime_providers_webgpu.so" \
+     LD_LIBRARY_PATH="$EXTRACT/squashfs-root/usr/lib" \
+     RAWLAB_ORT_EP_PLUGINS="$EXTRACT/squashfs-root/usr/lib/ort-plugins/libonnxruntime_providers_webgpu.so" \
      ctest --test-dir "$CORE" -R '^ai_gpu_parity$' --verbose
    ```
    **门禁判断**：5 个网络均打印 `PASS ... on WebGPU`，测试显示 `Passed`（显示 `Skipped` 表示没有可用显卡，不算通过）。Vulkan 看到多块显卡时 AI 不启用，要按 [Linux 文档](../../RawLabLinux/README.md#ai-降噪) 指定一块。
-6. **桌面真实启动**：把 AppImage 复制到带实体 GPU 的 Linux 桌面，`chmod +x` 后双击或从终端打开；确认初始无内置模型、打开 RAW、调整并导出，在界面触发一次模型下载并跑通 AI 降噪。
-7. **取回产物**：把两个文件放入 `$DIST/`，用 `shasum -a 256` 核对 AppImage 与第 2 步记下的值一致；显卡型号、驱动版本与各步结果写入 `BUILD-PROVENANCE.json`，本次没有测到的显卡厂商和双显卡电脑写为未覆盖。
+4. **桌面真实启动**：把 AppImage 复制到带实体 GPU 的 Linux 桌面，`chmod +x` 后双击或从终端打开；确认初始无内置模型、打开 RAW、调整并导出，在界面触发一次模型下载并跑通 AI 降噪。
+5. **取回产物**：把 `RawLab-Linux-$VERSION-x86_64.AppImage` 与 `RawLab-Linux-$VERSION-third-party-sources.tar` 两个文件放入 `$DIST/`，用 `shasum -a 256` 核对与第 1 步记下的值一致；显卡型号、驱动版本、`ubuntu22-packages.tsv` 摘要与各步结果写入 `BUILD-PROVENANCE.json`，本次没有测到的显卡厂商和双显卡电脑写为未覆盖。
    - AppImage 没有签名，应用也不会自动更新。发布说明里写明用户用同一发布页的 `SHA256SUMS.txt` 核对：两个文件放在同一目录后运行 `sha256sum -c --ignore-missing SHA256SUMS.txt`。
 
 ---

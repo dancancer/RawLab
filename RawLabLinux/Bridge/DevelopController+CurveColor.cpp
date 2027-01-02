@@ -288,9 +288,10 @@ void DevelopController::resetParametricCurve() {
 }
 
 void DevelopController::resetToneCurveAll() {
-    if (state_.params.toneCurve.isDefault()) return;
+    if (state_.params.toneCurve.isDefault() && std::abs(state_.params.sCurve) <= 1e-6f) return;
     recordHistoryBefore(QStringLiteral("重置曲线"), {}, false);
     state_.params.toneCurve = ToneCurveState{};
+    state_.params.sCurve = 0.0f;
     commitCurveOrColorChange(false);
 }
 

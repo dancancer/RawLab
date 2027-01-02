@@ -187,6 +187,41 @@ void testSection3PipelineReference(sony2fuji_session* s) {
             require(std::abs(redOut[2][c] - exp2[c]) <= 2e-4, "red channel gray pixel matches Section 3");
         }
     }
+
+    // R2 端到端 4097 级灰核对（sRGB 16 位渲染输出三通道完全相等）
+    std::vector<uint16_t> grayRamp(4097u * 4u);
+    for (uint32_t k = 0; k <= 4096u; ++k) {
+        const uint16_t u = static_cast<uint16_t>(std::lround((static_cast<double>(k) / 4096.0) * 65535.0));
+        grayRamp[k * 4u + 0u] = u;
+        grayRamp[k * 4u + 1u] = u;
+        grayRamp[k * 4u + 2u] = u;
+        grayRamp[k * 4u + 3u] = 65535u;
+    }
+    const auto grayOpts = makeDisplayOptions(grayRamp.data(), 4097u, 1u, SONY2FUJI_PIXEL_RGBA16);
+    for (int refine : {0, 40, 100}) {
+        json rec = makeBaseRecipe(5);
+        rec["edits"]["tone"]["curve"] = {
+            {"mode", "custom"},
+            {"algorithm", "hue_preserving"},
+            {"refine_saturation", refine},
+            {"points", steepSPoints()},
+            {"parametric", {{"shadows", -45.0}, {"darks", 30.0}, {"lights", 40.0}, {"highlights", -50.0}}}
+        };
+        sony2fuji_buffer buf{};
+        require(
+            sony2fuji_session_render_rgba16_with_options(s, &grayOpts, rec.dump().c_str(), &buf) == SONY2FUJI_STATUS_OK,
+            "render 4097 gray strip succeeds");
+        const auto* u16 = static_cast<const uint16_t*>(buf.data);
+        int maxChDiff = 0;
+        for (size_t i = 0; i < 4097u; ++i) {
+            const int r16 = static_cast<int>(u16[i * 4u + 0u]);
+            const int g16 = static_cast<int>(u16[i * 4u + 1u]);
+            const int b16 = static_cast<int>(u16[i * 4u + 2u]);
+            maxChDiff = std::max(maxChDiff, std::max({r16, g16, b16}) - std::min({r16, g16, b16}));
+        }
+        sony2fuji_release_buffer(&buf);
+        require(maxChDiff == 0, "4097-level neutral gray RGBA16 render must have 0 LSB channel diff");
+    }
 }
 
 // 核对处理次序（版本 3..5 对比度在曲线之前；版本 1..2 在对比度饱和度步之前）与直线零开销旁路

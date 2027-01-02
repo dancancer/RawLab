@@ -249,6 +249,25 @@ class AgentCommands(unittest.TestCase):
                     "default_new_algorithm": "per_channel",
                     "refine_saturation_range": [0, 100],
                     "parametric": ["highlights", "lights", "darks", "shadows", "split_shadow", "split_midtone", "split_highlight"],
+                    "by_algorithm": {
+                        "per_channel": {
+                            "recipe_min_version": 5,
+                            "interpolation": "pchip",
+                            "monotone": True,
+                            "allows_decreasing": False,
+                            "apply_to_luminosity": True,
+                            "refine_saturation": False,
+                        },
+                        "hue_preserving": {
+                            "recipe_min_version": 30,
+                            "interpolation": "natural_cubic_spline",
+                            "monotone": False,
+                            "allows_decreasing": True,
+                            "apply_to_luminosity": False,
+                            "refine_saturation": True,
+                            "refine_saturation_range": [0, 100],
+                        },
+                    },
                 })
                 self.assertEqual(result["result"]["output_sharpening"], ["off", "low", "standard", "high"])
                 self.assertEqual(result["result"]["atmosphere"], {

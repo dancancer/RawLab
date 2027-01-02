@@ -225,13 +225,49 @@ public sealed partial class MaskPanel
         sharpenRow.Refresh(Loc.Text("锐化"), SignedBipolarUnitRange, a.Sharpening, 0.0, "", enabled: !isHdr, inputScope: scope);
         denoiseRow.Refresh(Loc.Text("降噪"), UnitRange, a.Denoise, 0.0, "", enabled: !isHdr, inputScope: scope);
 
-        var isCustom = a.ToneCurve.Mode == ToneCurveMode.Custom;
-        curveModeButton.Content = Loc.Text(isCustom ? "传统曲线" : "点曲线");
-        curveModeButton.ToolTip = Loc.Text("切换曲线模式");
-        curveResetButton.IsEnabled = !isHdr && !a.ToneCurve.IsDefault;
+        var curveScope = (sourceIdentity, layer.Id);
+        if (!Equals(maskCurveScope, curveScope))
+        {
+            curveCanvas.CancelGesture();
+            curveCoordinateBar.CancelInput();
+            maskCurveScope = curveScope;
+            maskCurveSelectedPoint = null;
+            maskCurveHoverX = null;
+        }
+        var editingPts = a.ToneCurve.Mode == ToneCurveMode.Custom ? a.ToneCurve.Points : ToneCurveShape.Identity.Points;
+        if (maskCurveSelectedPoint is { } sel && (sel < 0 || sel >= editingPts.Count))
+            maskCurveSelectedPoint = null;
+
+        var curveModified = !a.ToneCurve.IsIdentity;
+        curveTitleLabel.SetResourceReference(TextBlock.ForegroundProperty, "Foreground");
+        curveTitleLabel.Text = Loc.Text("曲线") + (curveModified ? " •" : "");
+        curveTitleLabel.FontWeight = FontWeights.Normal;
         curveCanvas.IsEnabled = !isHdr;
-        curveCanvas.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
-        curveCanvas.Refresh(new ToneCurveSettings(a.ToneCurve.Mode, a.ToneCurve.Points), (sourceIdentity, layer.Id), 0);
+        curveCanvas.Visibility = Visibility.Visible;
+        curveCanvas.Refresh(
+            new ToneCurveSettings(a.ToneCurve.Mode, a.ToneCurve.Points),
+            curveScope,
+            maskCurveSelectedPoint,
+            ToneCurveChannel.Rgb,
+            nextShowSplitMarkers: false,
+            nextAllowsPointEditing: true,
+            nextAllowsParametricEditing: false);
+        RefreshMaskCurveCoordinateBar(layer);
+    }
+
+    private void RefreshMaskCurveCoordinateBar(LocalMaskLayer layer)
+    {
+        curveCoordinateBar.IsEnabled = !isHdr;
+        curveCoordinateBar.Refresh(
+            layer.Adjustments.ToneCurve,
+            maskCurveSelectedPoint,
+            maskCurveHoverX,
+            curveCanvas.SampledPoints,
+            hdr: false,
+            hasActiveLegacySCurve: false,
+            sourceIdentity: sourceIdentity,
+            inputScopePrefix: (sourceIdentity, layer.Id, "maskCurve"),
+            assignGlobalAutomationIds: false);
     }
 
     private void CreateLayerWithComponent(LocalMaskComponentKind kind)

@@ -126,8 +126,19 @@ inline bool parseXmpParametricCurve(HasNonZeroFn&& hasNonZeroNumber, Json& value
     return true;
 }
 
+inline bool isDefaultXmpParametricJson(const Json& p) noexcept {
+    if (!p.is_object()) return true;
+    return std::abs(p.value("highlights", 0.0)) <= 1e-12 &&
+           std::abs(p.value("lights", 0.0)) <= 1e-12 &&
+           std::abs(p.value("darks", 0.0)) <= 1e-12 &&
+           std::abs(p.value("shadows", 0.0)) <= 1e-12 &&
+           std::abs(p.value("split_shadow", 0.25) - 0.25) <= 1e-12 &&
+           std::abs(p.value("split_midtone", 0.50) - 0.50) <= 1e-12 &&
+           std::abs(p.value("split_highlight", 0.75) - 0.75) <= 1e-12;
+}
+
 template <typename ParseDoubleFn, typename AddSkippedFn>
-inline void applyHuePreservingXmpMetadata(
+inline bool applyHuePreservingXmpMetadata(
     bool useHuePreserving,
     bool hasCompositeCurve,
     bool hasParam,
@@ -137,8 +148,16 @@ inline void applyHuePreservingXmpMetadata(
     Json& values
 ) {
     if (!useHuePreserving) {
-        return;
+        return false;
     }
+    // 整块曲线仍在默认状态（点曲线未改动、参数曲线四段全 0 且分割点 25/50/75）时不写新字段，与开关关闭逐字节一致
+    const bool hasActiveParam =
+        hasParam && values.contains("light.curve.parametric") &&
+        !isDefaultXmpParametricJson(values.at("light.curve.parametric"));
+    if (!hasCompositeCurve && !hasActiveParam) {
+        return false;
+    }
+
     double refineSat = 100.0;
     bool hasNonDefaultRefineSat = false;
     if (const auto it = scalarMap.find("CurveRefineSaturation"); it != scalarMap.end()) {
@@ -151,15 +170,12 @@ inline void applyHuePreservingXmpMetadata(
         }
     }
 
-    if (!hasCompositeCurve && !hasParam) {
-        return;
-    }
     if (hasCompositeCurve) {
         values["light.curve"]["algorithm"] = "hue_preserving";
         if (hasNonDefaultRefineSat) {
             values["light.curve"]["refine_saturation"] = refineSat;
         }
-    } else if (hasParam && hasNonDefaultRefineSat) {
+    } else if (hasActiveParam && hasNonDefaultRefineSat) {
         values["light.curve"] = {
             {"mode", "legacy"},
             {"points", Json::array()},
@@ -170,6 +186,7 @@ inline void applyHuePreservingXmpMetadata(
     if (hasParam) {
         values["light.curve.parametric"]["algorithm"] = "hue_preserving";
     }
+    return true;
 }
 
 } // namespace sony2fuji::xmp::curve_detail
