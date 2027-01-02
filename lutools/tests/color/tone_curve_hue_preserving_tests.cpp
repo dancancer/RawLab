@@ -345,11 +345,119 @@ void verifyParametricAndSwitch() {
     activeCfg.splitShadow = 0.20f;
     activeCfg.splitMidtone = 0.55f;
     activeCfg.splitHighlight = 0.80f;
-    const ToneCurveParametric hpParam(activeCfg, ToneCurveAlgorithm::HuePreserving);
+    const ToneCurveParametric hpParamCheck(activeCfg, ToneCurveAlgorithm::HuePreserving);
     const ToneCurveParametric pcParam(activeCfg, ToneCurveAlgorithm::PerChannel);
-    require(hpParam.active() && hpParam.prebakedTable() != nullptr, "4097 prebaked table built");
-    require(std::abs(hpParam.evaluate(0.25) - pcParam.evaluate(0.25)) > 1e-3,
+    require(hpParamCheck.active() && hpParamCheck.prebakedTable() != nullptr, "4097 prebaked table built");
+    require(std::abs(hpParamCheck.evaluate(0.25) - pcParam.evaluate(0.25)) > 1e-3,
         "hue_preserving parametric uses distinct 4097 table");
+}
+
+void verifyNeutralGrayPreservation() {
+    const auto& srgbLut = simd::SrgbTransferLut::instance();
+    const std::array<ToneCurveLut, 3> emptyChannels{};
+
+    ToneCurveParametricConfig pmCfg;
+    pmCfg.shadows = -45.0f;
+    pmCfg.darks = 30.0f;
+    pmCfg.lights = 40.0f;
+    pmCfg.highlights = -50.0f;
+    const ToneCurveParametric pmCurve(pmCfg, ToneCurveAlgorithm::HuePreserving);
+    const ToneCurveParametricLut pmLut(pmCurve);
+
+    const ToneCurve steepSCurve(
+        makeCurve255({{0, 0}, {64, 22}, {128, 128}, {192, 234}, {255, 255}}),
+        ToneCurveEndpoints::Free,
+        ToneCurveAlgorithm::HuePreserving);
+    const ToneCurveLut steepSLut(steepSCurve);
+
+    ToneCurveConfig sharpCfg;
+    sharpCfg.mode = ToneCurveMode::Custom;
+    sharpCfg.count = 4;
+    sharpCfg.points[0] = {0.0, 0.0};
+    sharpCfg.points[1] = {0.249999, 0.0};
+    sharpCfg.points[2] = {0.250001, 1.0};
+    sharpCfg.points[3] = {1.0, 1.0};
+    const ToneCurve sharpCurve(sharpCfg, ToneCurveEndpoints::Free, ToneCurveAlgorithm::HuePreserving);
+    const ToneCurveLut sharpLut(sharpCurve);
+
+    const ToneCurve inwardCurve(
+        makeCurve255({{20, 28}, {128, 128}, {235, 224}}),
+        ToneCurveEndpoints::Free,
+        ToneCurveAlgorithm::HuePreserving);
+    const ToneCurveLut inwardLut(inwardCurve);
+
+    auto quant16 = [](float v) noexcept -> uint16_t {
+        const float clamped = std::clamp(v, 0.0f, 1.0f);
+        return static_cast<uint16_t>(std::lround(static_cast<double>(clamped) * 65535.0));
+    };
+
+    // 4097 级中性灰过白色曲线 + 参数曲线，优化饱和度 0/40/100，四种输出色彩空间 16 位三通道完全相等
+    const std::array<ExportColorSpace, 4> kColorSpaces{{
+        ExportColorSpace::sRGB,
+        ExportColorSpace::DisplayP3,
+        ExportColorSpace::AdobeRGB,
+        ExportColorSpace::ProPhotoRGB
+    }};
+    for (ExportColorSpace cs : kColorSpaces) {
+        const TargetGamut tg = targetGamutFromExportColorSpace(cs);
+        for (float refSat : {0.0f, 40.0f, 100.0f}) {
+            for (const ToneCurveLut* whiteLut : {&steepSLut, &sharpLut}) {
+                ImageData fastImg(4097, 1);
+                ImageData exactImg(4097, 1);
+                for (int k = 0; k <= 4096; ++k) {
+                    const float g = static_cast<float>(k) / 4096.0f;
+                    const RGB in(g, g, g);
+                    const RGB fOut = applyHuePreservingToneCurvesPixel(
+                        in, pmLut, *whiteLut, refSat, emptyChannels, srgbLut, tg, true);
+                    const RGB eOut = applyHuePreservingToneCurvesExact(
+                        in, pmLut, *whiteLut, refSat, emptyChannels, tg, true);
+                    require(fOut.r == fOut.g && fOut.g == fOut.b,
+                        "fast neutral gray working output channels must be strictly equal");
+                    require(eOut.r == eOut.g && eOut.g == eOut.b,
+                        "exact neutral gray working output channels must be strictly equal");
+                    fastImg.pixels[static_cast<size_t>(k)] = fOut;
+                    exactImg.pixels[static_cast<size_t>(k)] = eOut;
+                }
+                applyTargetEncodeFromWorkingSrgb(fastImg, cs);
+                applyTargetEncodeFromWorkingSrgb(exactImg, cs);
+                for (int k = 0; k <= 4096; ++k) {
+                    const RGB& fp = fastImg.pixels[static_cast<size_t>(k)];
+                    const RGB& ep = exactImg.pixels[static_cast<size_t>(k)];
+                    const uint16_t fr = quant16(fp.r), fg = quant16(fp.g), fb = quant16(fp.b);
+                    const uint16_t er = quant16(ep.r), eg = quant16(ep.g), eb = quant16(ep.b);
+                    require(fr == fg && fg == fb,
+                        "fast 16-bit neutral gray must have identical R==G==B across all 4 export color spaces");
+                    require(er == eg && eg == eb,
+                        "exact 16-bit neutral gray must have identical R==G==B across all 4 export color spaces");
+                }
+            }
+        }
+    }
+
+    // 超出 0-1 的灰和宽松输出（clampOutput01=false）：三通道严格相等，且与曲线一维边界值最大不超 1 LSB
+    const ToneCurveParametricLut emptyParam;
+    for (TargetGamut tg : {TargetGamut::sRGB, TargetGamut::DisplayP3, TargetGamut::AdobeRGB, TargetGamut::ProPhotoRGB}) {
+        for (float refSat : {0.0f, 40.0f, 100.0f}) {
+            for (float g : {-0.50f, -0.15f, -0.001f, 1.001f, 1.15f, 1.50f}) {
+                const RGB in(g, g, g);
+                const RGB oCombo = applyHuePreservingToneCurvesPixel(
+                    in, pmLut, steepSLut, refSat, emptyChannels, srgbLut, tg, false);
+                require(oCombo.r == oCombo.g && oCombo.g == oCombo.b,
+                    "out-of-range unbounded gray keeps R==G==B");
+                const float expCombo = steepSLut.apply(pmLut.apply(g));
+                require(std::abs(static_cast<int>(quant16(oCombo.r)) - static_cast<int>(quant16(expCombo))) <= 1,
+                    "out-of-range unbounded gray combo within 1 LSB of boundary");
+
+                const RGB oInward = applyHuePreservingToneCurvesPixel(
+                    in, emptyParam, inwardLut, refSat, emptyChannels, srgbLut, tg, false);
+                require(oInward.r == oInward.g && oInward.g == oInward.b,
+                    "out-of-range unbounded inward-endpoint gray keeps R==G==B");
+                const float expInward = inwardLut.apply(g);
+                require(std::abs(static_cast<int>(quant16(oInward.r)) - static_cast<int>(quant16(expInward))) <= 1,
+                    "out-of-range unbounded inward-endpoint gray within 1 LSB of boundary");
+            }
+        }
+    }
 }
 
 #endif
@@ -365,6 +473,7 @@ int main() {
         verifySplineReferenceTable();
         verifyColorReferenceTable();
         verifyParametricAndSwitch();
+        verifyNeutralGrayPreservation();
 #endif
         return 0;
     } catch (const std::exception& e) {

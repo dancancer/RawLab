@@ -99,6 +99,19 @@ inline RGB applyHuePreservingCurvesInWorkingProPhoto(
     return d;
 }
 
+// 红绿蓝通道曲线均未开启时的中性灰一维短路：不做色域矩阵往返，直接返回三通道完全相等的值
+inline float applyHuePreservingNeutralGray1D(
+    float v,
+    const ToneCurveParametricLut& paramLut,
+    const ToneCurveLut& masterLut,
+    bool clampOutput01
+) noexcept {
+    if (paramLut.active) v = paramLut.apply(v);
+    if (masterLut.active) v = masterLut.apply(v);
+    if (clampOutput01) v = std::clamp(v, 0.0f, 1.0f);
+    return v;
+}
+
 // 精确有符号工作 TRC 路径（覆盖 DisplayP3、越界无界像素与独立校验）
 inline RGB applyHuePreservingToneCurvesExact(
     const RGB& pixel,
@@ -112,6 +125,11 @@ inline RGB applyHuePreservingToneCurvesExact(
     const bool anyActive = paramLut.active || masterLut.active ||
         channelLuts[0].active || channelLuts[1].active || channelLuts[2].active;
     if (!anyActive) return pixel;
+    if (!channelLuts[0].active && !channelLuts[1].active && !channelLuts[2].active &&
+        std::isfinite(pixel.r) && pixel.r == pixel.g && pixel.g == pixel.b) {
+        const float v = applyHuePreservingNeutralGray1D(pixel.r, paramLut, masterLut, clampOutput01);
+        return RGB(v, v, v);
+    }
 
     RGB out = pixel;
     if (gamut == TargetGamut::ProPhotoRGB) {
@@ -163,6 +181,11 @@ inline RGB applyHuePreservingToneCurvesPixel(
     const bool anyActive = paramLut.active || masterLut.active ||
         channelLuts[0].active || channelLuts[1].active || channelLuts[2].active;
     if (!anyActive) return pixel;
+    if (!channelLuts[0].active && !channelLuts[1].active && !channelLuts[2].active &&
+        std::isfinite(pixel.r) && pixel.r == pixel.g && pixel.g == pixel.b) {
+        const float v = applyHuePreservingNeutralGray1D(pixel.r, paramLut, masterLut, clampOutput01);
+        return RGB(v, v, v);
+    }
 
     if (gamut == TargetGamut::ProPhotoRGB ||
         gamut == TargetGamut::DisplayP3 ||
