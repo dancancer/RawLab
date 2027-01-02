@@ -440,5 +440,56 @@ enum ToneCurveUIChecks {
         check(presetAX?.accessibilityValue == L10n.text("中对比度") && L10n.text("中对比度") == "Mittlerer Kontrast",
               "German preset dropdown reads 'Mittlerer Kontrast'")
         UserDefaults.standard.removeObject(forKey: L10n.preferenceKey)
+
+        // 6. 局部蒙版共用的 IOSLocalMaskToneCurveEditor：正方形尺寸、无顶栏通道图标、0–255 输入输出与读屏插点/删点一致
+        var maskShape = ToneCurveShape()
+        let maskHost = UIHostingController(
+            rootView: IOSLocalMaskToneCurveEditor(
+                layerID: "mask-layer-1",
+                shape: maskShape,
+                onEditingChanged: { _ in },
+                onUpdateShape: { maskShape = $0 }
+            )
+            .environment(\.editorPanelAvailableWidth, 375)
+            .frame(width: 375)
+            .ignoresSafeArea()
+        )
+        window.frame = CGRect(x: 0, y: 0, width: 375, height: 500)
+        window.rootViewController = maskHost
+        maskHost.view.frame = CGRect(x: 0, y: 0, width: 375, height: 440)
+        maskHost.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+
+        let maskPtViews = findPointInputViews(maskHost.view)
+        check(maskPtViews.count == 1 && abs(maskPtViews[0].bounds.width - 340) < 0.5 &&
+              abs(maskPtViews[0].bounds.height - 340) < 0.5,
+              "IOSLocalMaskToneCurveEditor renders 340x340 square point curve at 375pt panel width")
+        check(findAXElement("curve.channel.rgb", in: maskHost.view) == nil &&
+              findAXElement("curve.tab.parametric", in: maskHost.view) == nil,
+              "IOSLocalMaskToneCurveEditor omits top channel/parametric header icons")
+        check(findAXElement("curve.value.x.value", in: maskHost.view)?.accessibilityValue == "—",
+              "IOSLocalMaskToneCurveEditor dims Input readout to — when unselected")
+        if let maskCanvasAX = findAXElement("curve.canvas", in: maskHost.view),
+           let addMaskPt = maskCanvasAX.accessibilityCustomActions?.first(where: { $0.name == L10n.text("添加控制点") }) {
+            invokeAXCustomAction(addMaskPt)
+        }
+        // Re-render host with updated maskShape value
+        window.rootViewController = UIHostingController(
+            rootView: IOSLocalMaskToneCurveEditor(
+                layerID: "mask-layer-1",
+                shape: maskShape,
+                onEditingChanged: { _ in },
+                onUpdateShape: { maskShape = $0 }
+            )
+            .environment(\.editorPanelAvailableWidth, 375)
+            .frame(width: 375)
+            .ignoresSafeArea()
+        )
+        window.rootViewController?.view.frame = CGRect(x: 0, y: 0, width: 375, height: 440)
+        window.rootViewController?.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        check(maskShape.mode == .custom && maskShape.points.count == 3 &&
+              abs(maskShape.points[1].x - 0.5) < 1e-12 && abs(maskShape.points[1].y - 0.5) < 1e-12,
+              "IOSLocalMaskToneCurveEditor VoiceOver Add Control Point updates layer toneCurve without jumping")
     }
 }
