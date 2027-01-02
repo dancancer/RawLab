@@ -67,7 +67,9 @@ import com.rawlab.android.settings.X3fMode
 import com.rawlab.android.engine.NativeProcessor
 import com.rawlab.android.settings.ColorGradingZone
 import com.rawlab.android.editor.controls.ColorGradingControls
-import com.rawlab.android.editor.controls.ToneCurveControls
+import com.rawlab.android.editor.controls.ToneCurveDockSection
+import com.rawlab.android.editor.controls.rememberLatchedEditorHistogram
+import com.rawlab.android.editor.controls.toneCurvePortraitDockCap
 import com.rawlab.android.editor.controls.HslTargetControls
 import com.rawlab.android.editor.controls.HslTargetActions
 import com.rawlab.android.editor.controls.WbProbeActions
@@ -182,6 +184,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     var confirmProcessingRollback by remember { mutableStateOf(false) }
     var perspective by rememberSaveable(state.photo?.identity) { mutableStateOf(false) }
     var rotation by rememberSaveable(state.photo?.identity) { mutableStateOf(false) }
+    val latchedHistogram = rememberLatchedEditorHistogram(state)
+    val dockRootModifier = modifier.toneCurvePortraitDockCap(sideDock, toolOpen, quickPresetsVisible, tool)
     val groupList = rememberLazyListState()
     val parameterScroll = rememberScrollState()
     val parameterSession = listOf(state.photo?.identity, state.photo?.file?.absolutePath, tool, tool == 17 && perspective, tool == 17 && rotation,
@@ -195,7 +199,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
         EditorGroupStrip(state, expanded, if (quickPresetsVisible) 0 else tool, sideDock, groupList, navigationEnabled, true,
             onUnavailableClick = onToolUnavailable, select = selectGroup)
     }
-    Column(modifier.background(MaterialTheme.colorScheme.surface).testTag("adjustment-dock")) {
+    Column(dockRootModifier.background(MaterialTheme.colorScheme.surface).testTag("adjustment-dock")) {
         if (!toolOpen && !quickPresetsVisible) {
             val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
             val columns = com.rawlab.android.editor.controls.editorGridColumns(fontScale)
@@ -362,10 +366,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 { value, dragging -> editParameter(edits.copy(shadows = value / 100), dragging) }, { editParameter(edits.copy(shadows = 0f), false) })
             5 -> NumericControl(R.string.contrast, (edits.contrast - 1f) * 100, -100f..100f, "%", parameterEnabled,
                 { value, dragging -> editParameter(edits.copy(contrast = 1f + value / 100), dragging) }, { editParameter(edits.copy(contrast = 1f), false) })
-            6 -> ToneCurveControls(edits.editingCurve, edits.editingCurveStrength, parameterEnabled,
-                { value, dragging -> editParameter(edits.withEditingCurve(value), dragging) },
-                { value, dragging -> editParameter(edits.withEditingCurveStrength(value), dragging) },
-                edits.isHDREditing, hslTarget = hslTarget)
+            6 -> ToneCurveDockSection(state, edits, parameterEnabled, sideDock, expanded, hslTarget, latchedHistogram, editParameter)
             7 -> NumericControl(R.string.saturation, (edits.saturation - 1f) * 100, -100f..100f, "%", parameterEnabled,
                 { value, dragging -> editParameter(edits.copy(saturation = 1f + value / 100), dragging) }, { editParameter(edits.copy(saturation = 1f), false) })
             8 -> WhiteBalanceToolControls(
@@ -532,6 +533,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                     onToggleColorEyedropper = onToggleMaskColorEyedropper,
                     subjectMask = subjectMask,
                     comparing = compare,
+                    histogram = latchedHistogram,
                     onUpdateDraft = { next, dragging -> if (ownsDraft()) onWorkspaceDraftUpdate(next, dragging) },
                 )
             }

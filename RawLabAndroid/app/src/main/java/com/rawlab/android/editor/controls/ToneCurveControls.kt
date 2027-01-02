@@ -1,536 +1,730 @@
 package com.rawlab.android.editor.controls
 
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.rawlab.android.R
 import com.rawlab.android.adjustments.AdjustmentFieldSpec
-import com.rawlab.android.engine.ToneCurveSampling
-import com.rawlab.android.settings.*
+import com.rawlab.android.editor.EditorState
+import com.rawlab.android.engine.RgbHistogram
+import com.rawlab.android.settings.EditSettings
+import com.rawlab.android.settings.HslTargetAvailability
+import com.rawlab.android.settings.ToneCurveChannel
+import com.rawlab.android.settings.ToneCurveCoordinates
+import com.rawlab.android.settings.ToneCurveInputConfiguration
+import com.rawlab.android.settings.ToneCurveInputSession
+import com.rawlab.android.settings.ToneCurveMode
+import com.rawlab.android.settings.ToneCurveParametric
+import com.rawlab.android.settings.ToneCurveParametricBand
+import com.rawlab.android.settings.ToneCurveParametricInputConfiguration
+import com.rawlab.android.settings.ToneCurveParametricSession
+import com.rawlab.android.settings.ToneCurveParametricSplit
+import com.rawlab.android.settings.ToneCurvePointPreset
+import com.rawlab.android.settings.ToneCurveSettings
+import com.rawlab.android.settings.ToneCurveShape
+import com.rawlab.android.settings.ToneCurveTab
+import com.rawlab.android.settings.editingCurve
+import com.rawlab.android.settings.editingCurveStrength
+import com.rawlab.android.settings.withEditingCurve
+import com.rawlab.android.settings.withEditingCurveStrength
 import kotlin.math.abs
-import kotlin.math.hypot
+import kotlin.math.floor
 
-private const val CURVE_DRAG_OUT_DELETE_MARGIN = 0.12
-private const val CURVE_DOUBLE_TAP_DELETE_MS = 350L
-private const val CURVE_SIGNIFICANT_MOVE_THRESHOLD = 0.02
+/** 计算正方形曲线画布边长：侧栏/独立宽容器最宽 340 dp；竖屏底栏限制在可用视口预算内，保证整图可见且照片至少占屏高四成。 */
+internal fun resolveToneCurveGraphSideDp(
+    availableWidthDp: Float,
+    sideDock: Boolean,
+    maxViewportHeightDp: Float,
+    usesExposureStops: Boolean,
+): Float {
+    val maxByWidth = (availableWidthDp - 24f).coerceAtLeast(160f).coerceAtMost(340f)
+    if (sideDock || maxViewportHeightDp <= 0f || !maxViewportHeightDp.isFinite()) return maxByWidth
+    val nonGraphChrome = if (usesExposureStops) 82f else 58f
+    val maxByHeight = floor((maxViewportHeightDp - nonGraphChrome).toDouble()).toFloat().coerceAtLeast(168f)
+    return minOf(maxByWidth, maxByHeight)
+}
 
-private data class ArmedCurvePointDelete(val index: Int, val point: ToneCurvePoint, val uptimeMillis: Long)
-
-@OptIn(ExperimentalMaterial3Api::class)
+/** 记住当前照片最近一次有效直方图，使交互拖动期间衬底稳定不闪烁且不重复计算。 */
 @Composable
-internal fun ToneCurveControls(settings: ToneCurveSettings, legacy: Float, enabled: Boolean,
-    onEdit: (ToneCurveSettings, Boolean) -> Unit, onLegacyEdit: (Float, Boolean) -> Unit,
-    usesExposureStops: Boolean = false, hslTarget: HslTargetActions = HslTargetActions()) {
-    val scope = LocalAdjustmentSession.current
-    val scopeKey = scope?.toString().orEmpty()
-    val pointCurveModified = !settings.shape(ToneCurveChannel.RGB).isIdentity ||
-        (settings.mode == ToneCurveMode.LEGACY && abs(legacy) > 1e-6f)
-    val parametricModified = !settings.parametric.isDefault
-    var channelName by rememberSaveable(scopeKey) { mutableStateOf(ToneCurveChannel.RGB.name) }
-    val channel = ToneCurveChannel.entries.firstOrNull { it.name == channelName } ?: ToneCurveChannel.RGB
-    var parametricMode by rememberSaveable(scopeKey) {
-        mutableStateOf(parametricModified && !pointCurveModified)
+internal fun rememberLatchedEditorHistogram(state: EditorState): RgbHistogram? {
+    val identity = state.photo?.identity
+    val resultHist = state.preview?.resultHistogram
+    val neutralHist = state.preview?.neutralHistogram
+    var latched by remember(identity) { mutableStateOf(resultHist ?: neutralHist) }
+    LaunchedEffect(identity, resultHist, neutralHist) {
+        if (resultHist != null) latched = resultHist
+        else if (latched == null) latched = neutralHist
     }
-    var selected by rememberSaveable(scopeKey, channelName) { mutableIntStateOf(0) }
-    var editing by remember(scope, channel) { mutableStateOf(false) }
-    var switching by remember(scope, channel) { mutableStateOf(false) }
-    var legacyEditing by remember(scope, channel) { mutableStateOf(false) }
-    val root by rememberUpdatedState(settings)
-    val shape = settings.shape(channel)
-    val curve = ToneCurveSettings(
-        mode = if (shape.mode == ToneCurveMode.LEGACY) ToneCurveMode.CUSTOM else shape.mode,
-        points = if (shape.mode == ToneCurveMode.LEGACY) ToneCurveShape.identity.points else shape.points,
-        applyToLuminosity = settings.applyToLuminosity,
-        parametric = if (channel == ToneCurveChannel.RGB) settings.parametric else ToneCurveParametric(),
+    return latched
+}
+
+/** 竖屏打开曲线工具时限制底栏最大高度，确保照片区域在矮屏上也至少占屏幕高度四成。 */
+@Composable
+internal fun Modifier.toneCurvePortraitDockCap(
+    sideDock: Boolean,
+    toolOpen: Boolean,
+    quickPresetsVisible: Boolean,
+    tool: Int,
+): Modifier {
+    if (sideDock || !toolOpen || quickPresetsVisible || tool != 6) return this
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
+    val maxDockDp = (screenHeightDp * 0.60f - 53f).coerceAtLeast(220f)
+    return this.heightIn(max = maxDockDp.dp)
+}
+
+@Composable
+internal fun ToneCurveDockSection(
+    state: EditorState,
+    edits: EditSettings,
+    parameterEnabled: Boolean,
+    sideDock: Boolean,
+    expanded: Boolean,
+    hslTarget: HslTargetActions,
+    histogram: RgbHistogram?,
+    editParameter: (EditSettings, Boolean) -> Unit,
+) {
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
+    val fontScale = LocalDensity.current.fontScale
+    val viewportBudgetDp = if (sideDock) {
+        0f
+    } else {
+        val maxPortraitDock = (screenHeightDp * 0.60f - 53f).coerceAtLeast(220f)
+        val regularDock = editorDockLayout((screenHeightDp - 53f).coerceAtLeast(0f), fontScale, false, expanded).height
+        (minOf(regularDock, maxPortraitDock) - 49f).coerceAtLeast(168f)
+    }
+    ToneCurveControls(
+        settings = edits.editingCurve,
+        legacy = edits.editingCurveStrength,
+        enabled = parameterEnabled,
+        onAtomicEdit = { nextCurve, nextLegacy, dragging ->
+            editParameter(edits.withEditingCurve(nextCurve).withEditingCurveStrength(nextLegacy), dragging)
+        },
+        usesExposureStops = edits.isHDREditing,
+        hslTarget = hslTarget,
+        histogram = histogram,
+        sideDock = sideDock,
+        maxViewportHeightDp = viewportBudgetDp,
     )
-    val current by rememberUpdatedState(curve)
-    val index = selected.coerceIn(0, curve.points.lastIndex)
-    val owner = channel
-    val update: (ToneCurveSettings, Boolean) -> Unit = { next, dragging ->
-        if (channel == owner) {
-            val updatedRoot = root.replacing(owner, next.master)
-            onEdit(
-                ToneCurveSettings(
-                    updatedRoot.mode,
-                    updatedRoot.points,
-                    updatedRoot.channels,
-                    applyToLuminosity = next.applyToLuminosity,
-                    parametric = if (owner == ToneCurveChannel.RGB) next.parametric else root.parametric,
-                ),
-                dragging,
-            )
-        }
+}
+
+@Composable
+internal fun ToneCurveControls(
+    settings: ToneCurveSettings,
+    legacy: Float,
+    enabled: Boolean,
+    onAtomicEdit: (ToneCurveSettings, Float, Boolean) -> Unit,
+    usesExposureStops: Boolean = false,
+    hslTarget: HslTargetActions = HslTargetActions(),
+    histogram: RgbHistogram? = null,
+    sideDock: Boolean = false,
+    maxViewportHeightDp: Float = 0f,
+    initialTabOverride: ToneCurveTab? = null,
+    initialSelectedPointOverride: Int? = null,
+    initialActiveBandOverride: ToneCurveParametricBand? = null,
+) {
+    val scopeKey = LocalAdjustmentSession.current?.toString().orEmpty()
+    val fine = LocalAdjustmentFine.current
+    val cancel = LocalAdjustmentCancellation.current
+    val legacyPercent = legacy.toDouble() * 100.0
+    val pointCurveModified = !settings.shape(ToneCurveChannel.RGB).isIdentity ||
+        (settings.mode == ToneCurveMode.LEGACY && abs(legacyPercent) > 1e-6)
+    val parametricModified = !settings.parametric.isDefault
+    val anyCurveModified = pointCurveModified || parametricModified || !settings.channels.isDefault || settings.applyToLuminosity
+
+    var activeTabName by rememberSaveable(scopeKey) {
+        mutableStateOf((initialTabOverride ?: ToneCurveTab.preferredInitialTab(settings, legacyPercent)).name)
     }
+    val activeTab = ToneCurveTab.entries.firstOrNull { it.name == activeTabName } ?: ToneCurveTab.RGB
+    var selectedPointIndex by rememberSaveable(scopeKey, activeTabName) { mutableIntStateOf(initialSelectedPointOverride ?: -1) }
+    var selectedSplitName by rememberSaveable(scopeKey) { mutableStateOf("") }
+    val selectedSplit = ToneCurveParametricSplit.entries.firstOrNull { it.name == selectedSplitName }
+    var hoverX by remember(scopeKey, activeTabName) { mutableStateOf<Double?>(null) }
+    var activeBand by remember(scopeKey, activeTabName) { mutableStateOf(initialActiveBandOverride) }
+
+    val liveRoot by rememberUpdatedState(settings)
+    val liveLegacy by rememberUpdatedState(legacy)
+    val liveEdit by rememberUpdatedState(onAtomicEdit)
+    val liveHslTarget by rememberUpdatedState(hslTarget)
+
+    LaunchedEffect(scopeKey, activeTab) {
+        val target = liveHslTarget
+        if (target.state.curveChannel != activeTab.channel) target.curveChannel(activeTab.channel)
+        if (target.state.curveParametric != activeTab.isParametric) target.curveParametric(activeTab.isParametric)
+    }
+
+    val activeShape = settings.shape(activeTab.channel)
+    var lastObservedShape by remember(scopeKey, activeTabName) { mutableStateOf(activeShape) }
+    LaunchedEffect(activeShape) {
+        val editingPts = if (activeShape.mode == ToneCurveMode.CUSTOM) activeShape.points else ToneCurveShape.identity.points
+        if ((activeShape.mode == ToneCurveMode.LEGACY || (activeShape.points.size <= 2 && activeShape.isIdentity)) && activeShape != lastObservedShape) {
+            if (activeShape.isIdentity) selectedPointIndex = -1
+        } else if (selectedPointIndex >= editingPts.size) {
+            selectedPointIndex = -1
+        }
+        lastObservedShape = activeShape
+    }
+
     val targetEnabled = hslTarget.state.enabled && hslTarget.state.curveMode
-    LaunchedEffect(targetEnabled, channel) {
-        if (targetEnabled && channel == ToneCurveChannel.RGB && parametricMode) {
-            parametricMode = false
+    val displayedSelectedPoint = selectedPointIndex.takeIf { it >= 0 }
+        ?: hslTarget.state.curveSelectedPoint.takeIf { targetEnabled && !activeTab.isParametric }
+    val displayedActiveBand = activeBand
+        ?: hslTarget.state.curveParametricBand.takeIf { targetEnabled && activeTab.isParametric }
+
+    val channelCurveView = remember(settings, activeTab) {
+        val s = settings.shape(activeTab.channel)
+        ToneCurveSettings(s.mode, s.points, settings.channels, settings.applyToLuminosity, settings.parametric)
+    }
+
+    fun normalizeShape(owner: ToneCurveChannel, incoming: ToneCurveShape, nextLegacy: Float): ToneCurveShape =
+        if (incoming.mode == ToneCurveMode.CUSTOM && incoming.points.size == 2 && incoming.isIdentity &&
+            (owner != ToneCurveChannel.RGB || abs(nextLegacy) <= 1e-6f)
+        ) ToneCurveShape() else incoming
+
+    fun commitChannelView(owner: ToneCurveChannel, nextView: ToneCurveSettings, clearLegacy: Boolean, dragging: Boolean) {
+        if (owner != activeTab.channel) return
+        val nextLegacy = if (clearLegacy && owner == ToneCurveChannel.RGB) 0f else liveLegacy
+        val replaced = liveRoot.replacing(owner, normalizeShape(owner, nextView.master, nextLegacy))
+        val nextParam = if (activeTab.isParametric || owner == ToneCurveChannel.RGB) nextView.parametric else liveRoot.parametric
+        liveEdit(ToneCurveSettings(replaced.mode, replaced.points, replaced.channels, nextView.applyToLuminosity, nextParam), nextLegacy, dragging)
+    }
+
+    fun isTabModified(tab: ToneCurveTab): Boolean = ToneCurveTab.isTabModified(tab, settings, legacyPercent)
+
+    fun resetActiveTab() {
+        if (!enabled || !isTabModified(activeTab)) return
+        liveHslTarget.cancel()
+        when (activeTab) {
+            ToneCurveTab.PARAMETRIC -> {
+                selectedSplitName = ""; activeBand = null
+                liveEdit(ToneCurveSettings(liveRoot.mode, liveRoot.points, liveRoot.channels, liveRoot.applyToLuminosity, ToneCurveParametric()), liveLegacy, false)
+            }
+            ToneCurveTab.RGB -> {
+                selectedPointIndex = -1
+                liveEdit(liveRoot.replacing(ToneCurveChannel.RGB, ToneCurveShape()), 0f, false)
+            }
+            ToneCurveTab.RED, ToneCurveTab.GREEN, ToneCurveTab.BLUE -> {
+                selectedPointIndex = -1
+                liveEdit(liveRoot.replacing(activeTab.channel, ToneCurveShape()), liveLegacy, false)
+            }
         }
     }
-    val legacyActive = channel == ToneCurveChannel.RGB && shape.mode == ToneCurveMode.LEGACY && legacy != 0f
-    val showParametric = channel == ToneCurveChannel.RGB && parametricMode
-    val labels = listOf("RGB", stringResource(R.string.hsl_red), stringResource(R.string.hsl_green), stringResource(R.string.hsl_blue))
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth()) {
-            ToneCurveChannel.entries.forEachIndexed { position, item ->
-                val itemModified = if (item == ToneCurveChannel.RGB) {
-                    pointCurveModified || parametricModified
-                } else {
-                    !settings.shape(item).isIdentity
-                }
-                val itemStatus = stringResource(if (itemModified) R.string.hsl_adjusted else R.string.hsl_unadjusted)
-                TextButton(onClick = {
-                    if (channel != item) {
-                        channelName = item.name
-                        hslTarget.curveChannel(item)
+
+    fun resetAllCurves() {
+        if (!enabled || !anyCurveModified) return
+        liveHslTarget.cancel(); selectedPointIndex = -1; selectedSplitName = ""; activeBand = null
+        liveEdit(ToneCurveSettings(), 0f, false)
+    }
+
+    val targetStatusMessage: String? = if (!targetEnabled) null else when {
+        hslTarget.state.waiting -> stringResource(R.string.hsl_target_waiting)
+        hslTarget.state.notice == HslTargetAvailability.OUTSIDE -> stringResource(R.string.hsl_target_outside)
+        hslTarget.state.notice == HslTargetAvailability.STALE -> stringResource(R.string.hsl_target_stale)
+        hslTarget.state.notice == HslTargetAvailability.NONFINITE -> stringResource(R.string.hsl_target_unavailable)
+        hslTarget.state.notice == HslTargetAvailability.FAILED -> stringResource(R.string.hsl_target_failed)
+        else -> null
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("tone-curve-panel")) {
+        val contentColumnWidth = (maxWidth.value - 24f).coerceAtLeast(160f).coerceAtMost(340f).dp
+        val graphSide = resolveToneCurveGraphSideDp(maxWidth.value, sideDock, maxViewportHeightDp, usesExposureStops).dp
+        val canvasScope = "$scopeKey.${activeTab.name}"
+        val effectiveLegacyForCanvas = if (activeTab == ToneCurveTab.RGB || activeTab.isParametric) legacyPercent else 0.0
+        val owner = activeTab.channel
+
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ToneCurveHeaderBar(
+                activeTab = activeTab,
+                onSelectTab = { next ->
+                    if (next != activeTab) {
+                        liveHslTarget.cancel(); activeTabName = next.name
+                        selectedPointIndex = -1; selectedSplitName = ""; hoverX = null; activeBand = null
+                        liveHslTarget.curveChannel(next.channel); liveHslTarget.curveParametric(next.isParametric)
                     }
-                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    .testTag("curve-channel-${item.name.lowercase()}")
-                    .semantics { this.selected = item == channel; stateDescription = itemStatus }) {
-                    Text(labels[position], color = if (item == channel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (itemModified) {
-                        Spacer(Modifier.width(4.dp))
-                        Box(Modifier.size(4.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
-                    }
-                }
+                },
+                isTabModified = ::isTabModified,
+                anyCurveModified = anyCurveModified,
+                targetEnabled = targetEnabled,
+                onToggleTarget = {
+                    liveHslTarget.cancel(); liveHslTarget.curveChannel(activeTab.channel)
+                    liveHslTarget.curveParametric(activeTab.isParametric); liveHslTarget.enabled(!liveHslTarget.state.enabled)
+                },
+                onResetActiveTab = ::resetActiveTab,
+                onResetAllCurves = ::resetAllCurves,
+                enabled = enabled,
+            )
+
+            if (targetStatusMessage != null) {
+                Text(targetStatusMessage, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(contentColumnWidth).testTag("curve-target-status"))
             }
-        }
-        if (channel == ToneCurveChannel.RGB) {
-            val pointTitle = stringResource(R.string.curve_point_mode)
-            val paramTitle = stringResource(R.string.curve_parametric_mode)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(!parametricMode, { parametricMode = false }, enabled = enabled,
-                    label = { Text(if (pointCurveModified) "$pointTitle •" else pointTitle) },
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("curve-mode-point"))
-                FilterChip(parametricMode, {
-                    parametricMode = true
-                    if (targetEnabled) hslTarget.enabled(false)
-                }, enabled = enabled,
-                    label = { Text(if (parametricModified) "$paramTitle •" else paramTitle) },
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("curve-mode-parametric"))
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(stringResource(R.string.curve_luminosity_only), style = MaterialTheme.typography.bodySmall)
-            Switch(settings.applyToLuminosity, { checked ->
-                onEdit(ToneCurveSettings(root.mode, root.points, root.channels, checked, root.parametric), false)
-            }, enabled = enabled, modifier = Modifier.testTag("curve-luminosity-only"))
-        }
-        if (!showParametric) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(targetEnabled, { hslTarget.enabled(!hslTarget.state.enabled) }, enabled = enabled,
-                    label = { Text(stringResource(R.string.hsl_target)) },
-                    modifier = Modifier.heightIn(min = 44.dp).testTag("curve-target"))
-                if (targetEnabled) {
-                    val targetMsg = when {
-                        hslTarget.state.waiting -> stringResource(R.string.hsl_target_waiting)
-                        hslTarget.state.notice == HslTargetAvailability.OUTSIDE -> stringResource(R.string.hsl_target_outside)
-                        hslTarget.state.notice == HslTargetAvailability.STALE -> stringResource(R.string.hsl_target_stale)
-                        hslTarget.state.notice == HslTargetAvailability.NONFINITE -> stringResource(R.string.hsl_target_unavailable)
-                        hslTarget.state.notice == HslTargetAvailability.FAILED -> stringResource(R.string.hsl_target_failed)
-                        else -> stringResource(R.string.hsl_target_instructions)
+
+            CurveCanvas(
+                value = channelCurveView,
+                selectedPoint = displayedSelectedPoint,
+                onSelectPoint = { selectedPointIndex = it ?: -1 },
+                scopeKey = canvasScope,
+                enabled = enabled,
+                modifier = Modifier.size(graphSide),
+                channel = owner,
+                showSplitMarkers = activeTab.isParametric,
+                allowsPointEditing = !activeTab.isParametric,
+                allowsParametricEditing = activeTab.isParametric,
+                fine = fine,
+                usesExposureStops = usesExposureStops,
+                legacyPercent = effectiveLegacyForCanvas,
+                histogram = histogram,
+                selectedSplit = selectedSplit,
+                onSelectSplit = { selectedSplitName = it?.name.orEmpty() },
+                hoverX = hoverX,
+                onHoverXChange = { hoverX = it },
+                activeParametricBand = displayedActiveBand,
+                onActiveParametricBandChange = { activeBand = it },
+                pointMenuActions = ToneCurvePointMenuActions({ isTabModified(activeTab) }, ::resetActiveTab, { anyCurveModified }, ::resetAllCurves),
+                parametricMenuActions = ToneCurveParametricMenuActions(
+                    canResetBands = { !settings.parametric.isIdentity },
+                    onResetBands = {
+                        if (enabled && !liveRoot.parametric.isIdentity) {
+                            liveHslTarget.cancel()
+                            liveEdit(ToneCurveSettings(liveRoot.mode, liveRoot.points, liveRoot.channels, liveRoot.applyToLuminosity, liveRoot.parametric.resettingBands()), liveLegacy, false)
+                        }
+                    },
+                    canResetSplits = { !settings.parametric.areSplitsDefault },
+                    onResetSplits = {
+                        if (enabled && !liveRoot.parametric.areSplitsDefault) {
+                            liveHslTarget.cancel(); selectedSplitName = ""
+                            liveEdit(ToneCurveSettings(liveRoot.mode, liveRoot.points, liveRoot.channels, liveRoot.applyToLuminosity, liveRoot.parametric.resettingSplits()), liveLegacy, false)
+                        }
+                    },
+                    canResetAll = { !settings.parametric.isDefault },
+                    onResetAll = {
+                        if (enabled && !liveRoot.parametric.isDefault) {
+                            liveHslTarget.cancel(); selectedSplitName = ""; activeBand = null
+                            liveEdit(ToneCurveSettings(liveRoot.mode, liveRoot.points, liveRoot.channels, liveRoot.applyToLuminosity, ToneCurveParametric()), liveLegacy, false)
+                        }
+                    },
+                ),
+                onCommitPointEdit = { next, clearLeg, dragging -> commitChannelView(owner, next, clearLeg, dragging) },
+                onCancelEdit = { restoreView, restoreLegacyPct ->
+                    cancel {
+                        if (owner == activeTab.channel) {
+                            val restoredLeg = if (owner == ToneCurveChannel.RGB) (restoreLegacyPct / 100.0).toFloat() else liveLegacy
+                            val replaced = liveRoot.replacing(owner, normalizeShape(owner, restoreView.master, restoredLeg))
+                            val param = if (activeTab.isParametric || owner == ToneCurveChannel.RGB) restoreView.parametric else liveRoot.parametric
+                            liveEdit(ToneCurveSettings(replaced.mode, replaced.points, replaced.channels, restoreView.applyToLuminosity, param), restoredLeg, false)
+                        }
                     }
-                    Text(targetMsg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f).testTag("curve-target-status"))
-                }
-            }
-        }
-        CompositionLocalProvider(LocalAdjustmentSession provides (scope to channel)) {
-            if (legacyActive && !showParametric) {
-                Column(Modifier.height(194.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.tone_curve))
-                    Text(formatAdjustmentNumber(legacy * 100.0, LocalConfiguration.current.locales[0]) + "%")
-                    TextButton(onClick = { switching = true }, enabled = enabled, modifier = Modifier.testTag("curve-switch")) {
-                        Text(stringResource(R.string.curve_custom))
-                    }
+                },
+            )
+
+            if (usesExposureStops) ToneCurveHdrExposureAxis(Modifier.width(graphSide))
+
+            if (activeTab.isParametric) {
+                ToneCurveParametricReadoutRow(settings.parametric, displayedActiveBand, selectedSplit, Modifier.width(contentColumnWidth))
+                ToneCurveParametricSliders(settings.parametric, enabled) { nextParam, dragging ->
+                    liveEdit(ToneCurveSettings(liveRoot.mode, liveRoot.points, liveRoot.channels, liveRoot.applyToLuminosity, nextParam), liveLegacy, dragging)
                 }
             } else {
-                CurveCanvas(
-                    curve, index, { selected = it }, enabled, Modifier.size(194.dp),
-                    channel = channel,
-                    showSplitMarkers = showParametric,
-                    allowsPointEditing = !showParametric,
-                    onEdit = update,
-                )
-                if (usesExposureStops) Row(Modifier.width(170.dp).testTag("curve-hdr-ev-axis"), horizontalArrangement = Arrangement.SpaceBetween) {
-                    for (value in listOf("−8 EV", "0 EV", "+8 EV")) Text(value, style = MaterialTheme.typography.labelSmall)
+                val coordinateSamples = remember(channelCurveView, activeTab, legacyPercent, usesExposureStops) {
+                    sampleCurveSafe(channelCurveView, ToneCurveChannel.RGB, false, if (activeTab == ToneCurveTab.RGB) legacyPercent else 0.0, usesExposureStops, 257)
                 }
-            }
-        }
-        if (showParametric) {
-            val sub = AdjustmentFieldSpec.SubFields.LightCurveParametric
-            val gap = sub.splitMinGap.toFloat()
-            val p = settings.parametric
-            fun updateParametric(nextParam: ToneCurveParametric, dragging: Boolean) {
-                onEdit(ToneCurveSettings(root.mode, root.points, root.channels, root.applyToLuminosity, nextParam), dragging)
-            }
-            NumericControl(R.string.highlights, p.highlights.toFloat(), sub.bandMin.toFloat()..sub.bandMax.toFloat(), "%", enabled,
-                { v, dragging -> updateParametric(root.parametric.copy(highlights = v.toDouble()), dragging) },
-                { updateParametric(root.parametric.copy(highlights = sub.bandDefault), false) })
-            NumericControl(R.string.curve_lights, p.lights.toFloat(), sub.bandMin.toFloat()..sub.bandMax.toFloat(), "%", enabled,
-                { v, dragging -> updateParametric(root.parametric.copy(lights = v.toDouble()), dragging) },
-                { updateParametric(root.parametric.copy(lights = sub.bandDefault), false) })
-            NumericControl(R.string.curve_darks, p.darks.toFloat(), sub.bandMin.toFloat()..sub.bandMax.toFloat(), "%", enabled,
-                { v, dragging -> updateParametric(root.parametric.copy(darks = v.toDouble()), dragging) },
-                { updateParametric(root.parametric.copy(darks = sub.bandDefault), false) })
-            NumericControl(R.string.shadows, p.shadows.toFloat(), sub.bandMin.toFloat()..sub.bandMax.toFloat(), "%", enabled,
-                { v, dragging -> updateParametric(root.parametric.copy(shadows = v.toDouble()), dragging) },
-                { updateParametric(root.parametric.copy(shadows = sub.bandDefault), false) })
-            Text(stringResource(R.string.curve_split_points), style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
-            val shadowMax = minOf(sub.splitShadowMax.toFloat(), p.splitMidtone.toFloat() - gap)
-            NumericControl(R.string.shadows, p.splitShadow.toFloat(), sub.splitShadowMin.toFloat()..shadowMax.coerceAtLeast(sub.splitShadowMin.toFloat()), "", enabled,
-                { v, dragging ->
-                    val clamped = v.toDouble().coerceIn(sub.splitShadowMin, minOf(sub.splitShadowMax, root.parametric.splitMidtone - sub.splitMinGap))
-                    updateParametric(root.parametric.copy(splitShadow = clamped), dragging)
-                },
-                {
-                    val resetVal = sub.splitShadowDefault.coerceAtMost(root.parametric.splitMidtone - sub.splitMinGap)
-                    updateParametric(root.parametric.copy(splitShadow = resetVal), false)
-                }, defaultValue = sub.splitShadowDefault.toFloat(), stepOverride = 0.01f)
-            val midMin = maxOf(sub.splitMidtoneMin.toFloat(), p.splitShadow.toFloat() + gap)
-            val midMax = minOf(sub.splitMidtoneMax.toFloat(), p.splitHighlight.toFloat() - gap)
-            NumericControl(R.string.grading_midtones, p.splitMidtone.toFloat(), midMin..midMax.coerceAtLeast(midMin), "", enabled,
-                { v, dragging ->
-                    val clamped = v.toDouble().coerceIn(maxOf(sub.splitMidtoneMin, root.parametric.splitShadow + sub.splitMinGap), minOf(sub.splitMidtoneMax, root.parametric.splitHighlight - sub.splitMinGap))
-                    updateParametric(root.parametric.copy(splitMidtone = clamped), dragging)
-                },
-                {
-                    val resetVal = sub.splitMidtoneDefault.coerceIn(root.parametric.splitShadow + sub.splitMinGap, root.parametric.splitHighlight - sub.splitMinGap)
-                    updateParametric(root.parametric.copy(splitMidtone = resetVal), false)
-                }, defaultValue = sub.splitMidtoneDefault.toFloat(), stepOverride = 0.01f)
-            val highMin = maxOf(sub.splitHighlightMin.toFloat(), p.splitMidtone.toFloat() + gap)
-            NumericControl(R.string.highlights, p.splitHighlight.toFloat(), highMin..sub.splitHighlightMax.toFloat().coerceAtLeast(highMin), "", enabled,
-                { v, dragging ->
-                    val clamped = v.toDouble().coerceIn(maxOf(sub.splitHighlightMin, root.parametric.splitMidtone + sub.splitMinGap), sub.splitHighlightMax)
-                    updateParametric(root.parametric.copy(splitHighlight = clamped), dragging)
-                },
-                {
-                    val resetVal = sub.splitHighlightDefault.coerceAtLeast(root.parametric.splitMidtone + sub.splitMinGap)
-                    updateParametric(root.parametric.copy(splitHighlight = resetVal), false)
-                }, defaultValue = sub.splitHighlightDefault.toFloat(), stepOverride = 0.01f)
-            TextButton(onClick = { updateParametric(ToneCurveParametric(), false) }, enabled = enabled && !p.isDefault,
-                modifier = Modifier.testTag("curve-parametric-reset")) { Text(stringResource(R.string.curve_reset)) }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                fun coordinate(value: Double) = if (usesExposureStops) formatAdjustmentNumber(value * 16 - 8, java.util.Locale.getDefault())
-                    else (value * 255).toInt().toString()
-                val point = curve.points[index]
-                Text("${stringResource(R.string.curve_input)} ${coordinate(point.x)} · ${stringResource(R.string.curve_output)} ${coordinate(point.y)}",
-                    Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                IconButton(
-                    onClick = {
-                        val next = current.removing(index)
-                        selected = minOf(index, (next.points.size - 1).coerceAtLeast(0))
-                        update(next, false)
-                    },
-                    enabled = enabled && curve.isInterior(index),
-                    modifier = Modifier.testTag("curve-quick-remove"),
-                ) {
-                    Icon(
-                        Icons.Outlined.Delete,
-                        contentDescription = stringResource(R.string.curve_remove_point),
-                        tint = if (enabled && curve.isInterior(index)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                ToneCurveCoordinateBar(
+                    shape = activeShape,
+                    selectedPoint = displayedSelectedPoint,
+                    hoverX = hoverX,
+                    sampledCurve = coordinateSamples,
+                    enabled = enabled,
+                    usesExposureStops = usesExposureStops,
+                    hasActiveLegacySCurve = activeTab == ToneCurveTab.RGB && settings.mode == ToneCurveMode.LEGACY && abs(legacyPercent) > 1e-6,
+                    scopeKey = canvasScope,
+                    onUpdateShape = { updated -> liveEdit(liveRoot.replacing(owner, normalizeShape(owner, updated, liveLegacy)), liveLegacy, false) },
+                    modifier = Modifier.width(contentColumnWidth),
+                )
+                if (activeTab == ToneCurveTab.RGB) {
+                    ToneCurveRgbExtras(
+                        shape = activeShape,
+                        legacyPercent = legacyPercent,
+                        applyToLuminosity = settings.applyToLuminosity,
+                        usesExposureStops = usesExposureStops,
+                        enabled = enabled,
+                        onSelectPreset = { preset ->
+                            val targetShape = preset.shape
+                            if (enabled && targetShape != null && (liveRoot.shape(ToneCurveChannel.RGB) != targetShape || abs(liveLegacy) > 1e-6f)) {
+                                liveHslTarget.cancel(); selectedPointIndex = -1
+                                liveEdit(liveRoot.replacing(ToneCurveChannel.RGB, targetShape), 0f, false)
+                            }
+                        },
+                        onToggleLuminosity = { checked ->
+                            liveHslTarget.cancel()
+                            liveEdit(ToneCurveSettings(liveRoot.mode, liveRoot.points, liveRoot.channels, checked, liveRoot.parametric), liveLegacy, false)
+                        },
+                        modifier = Modifier.width(contentColumnWidth),
                     )
                 }
-                TextButton(onClick = { editing = true }, modifier = Modifier.testTag("curve-edit-point")) { Text(stringResource(R.string.curve_edit_point)) }
             }
         }
     }
-    if (editing) ModalBottomSheet(onDismissRequest = { editing = false }) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(stringResource(R.string.curve_edit_point), style = MaterialTheme.typography.titleMedium)
-            LazyRow {
-                items(curve.points.size) { position ->
-                    TextButton(onClick = { selected = position }, enabled = enabled,
-                        modifier = Modifier.testTag("curve-point-$position").semantics { this.selected = position == index }) {
-                        Text((position + 1).toString())
-                    }
-                }
-            }
-            CompositionLocalProvider(LocalAdjustmentSession provides Triple(scope, channel, index)) {
-                val point = curve.points[index]
-                CurveCoordinate(R.string.curve_input, point.x, enabled && curve.canMoveX(index), "curve-x", usesExposureStops) { x ->
-                    update(current.moving(index, x, current.points[index].y), false)
-                }
-                CurveCoordinate(R.string.curve_output, point.y, enabled && curve.canMoveY(index), "curve-y", usesExposureStops) { y ->
-                    update(current.moving(index, current.points[index].x, y), false)
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = {
-                    val position = (1 until current.points.size).maxBy { current.points[it].x - current.points[it - 1].x }
-                    val a = current.points[position - 1]; val b = current.points[position]
-                    selected = position; update(current.inserting((a.x + b.x) / 2, (a.y + b.y) / 2), false)
-                }, enabled = enabled && curve.points.size < 33, modifier = Modifier.testTag("curve-add")) { Text(stringResource(R.string.curve_add_point)) }
-                TextButton(onClick = { update(current.removing(index), false) }, enabled = enabled && curve.isInterior(index),
-                    modifier = Modifier.testTag("curve-remove")) { Text(stringResource(R.string.curve_remove_point)) }
-            }
-            TextButton(onClick = { selected = 0; update(ToneCurveSettings.identity, false) }, enabled = enabled,
-                modifier = Modifier.testTag("curve-reset")) { Text(stringResource(R.string.curve_reset_identity)) }
-            if (channel == ToneCurveChannel.RGB) {
-                TextButton(onClick = { switching = true }, enabled = enabled, modifier = Modifier.testTag("curve-switch")) {
-                    Text(stringResource(if (shape.mode == ToneCurveMode.LEGACY) R.string.curve_custom else R.string.tone_curve))
-                }
-                if (shape.mode == ToneCurveMode.LEGACY) TextButton(onClick = { legacyEditing = !legacyEditing },
-                    modifier = Modifier.testTag("curve-legacy-editor")) { Text(stringResource(R.string.tone_curve)) }
-                if (legacyEditing && shape.mode == ToneCurveMode.LEGACY) NumericControl(R.string.tone_curve, legacy * 100, -100f..100f, "%", enabled,
-                    { value, dragging -> onLegacyEdit(value / 100, dragging) }, { onLegacyEdit(0f, false) })
-            }
-        }
-    }
-    if (switching) AlertDialog(onDismissRequest = { switching = false }, title = { Text(stringResource(R.string.curve_switch_title)) },
-        text = { Text(stringResource(if (shape.mode == ToneCurveMode.LEGACY) R.string.curve_switch_custom else R.string.curve_switch_legacy)) },
-        confirmButton = { TextButton(onClick = {
-            switching = false; selected = 0
-            legacyEditing = shape.mode != ToneCurveMode.LEGACY
-            update(if (shape.mode == ToneCurveMode.LEGACY) ToneCurveSettings.identity else ToneCurveSettings(), false)
-        }, enabled = enabled, modifier = Modifier.testTag("curve-switch-confirm")) { Text(stringResource(R.string.curve_switch)) } },
-        dismissButton = { TextButton(onClick = { switching = false }) { Text(stringResource(R.string.cancel)) } })
 }
 
+/** 全局曲线与局部蒙版曲线共用的 1:1 正方形曲线画布。 */
 @Composable
-private fun CurveCoordinate(label: Int, value: Double, enabled: Boolean, tag: String, usesExposureStops: Boolean, onValue: (Double) -> Unit) {
-    val scope = LocalAdjustmentSession.current
-    val session = remember(scope, value, enabled) { Any() }
-    val liveSession by rememberUpdatedState(session)
-    val update by rememberUpdatedState(onValue)
-    var editing by remember(session) { mutableStateOf(false) }
-    var input by remember(session) { mutableStateOf("") }
-    val locale = LocalConfiguration.current.locales[0]
-    val formatted = formatAdjustmentNumber(if (usesExposureStops) value * 16 - 8 else value, locale)
-    val range = if (usesExposureStops) -8.0..8.0 else 0.0..1.0
-    val parsed = parseAdjustmentNumber(input, locale)?.takeIf { it in range }?.let {
-        if (it == parseAdjustmentNumber(formatted, locale)) value else if (usesExposureStops) (it + 8) / 16 else it
-    }
-    val title = stringResource(label)
-    val displayed = if (usesExposureStops) "$formatted EV" else formatted
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(title, Modifier.heightIn(min = 48.dp).wrapContentHeight(), style = MaterialTheme.typography.labelMedium)
-        TextButton(onClick = { input = formatted; editing = true }, enabled = enabled,
-            modifier = Modifier.testTag(tag).semantics { contentDescription = title; stateDescription = displayed }) { Text(displayed) }
-    }
-    if (editing) AlertDialog(onDismissRequest = { editing = false }, title = { Text(title) },
-        text = { OutlinedTextField(input, { input = it }, singleLine = true, isError = parsed == null,
-            keyboardOptions = KeyboardOptions(keyboardType = if (usesExposureStops) KeyboardType.Text else KeyboardType.Decimal),
-            modifier = Modifier.testTag("curve-coordinate-input"),
-            suffix = if (usesExposureStops) ({ Text("EV") }) else null,
-            supportingText = { if (parsed == null) Text(stringResource(R.string.invalid_value)) }) },
-        confirmButton = { TextButton(onClick = {
-            if (liveSession === session && parsed != null) { editing = false; if (parsed != value) update(parsed) }
-        }, enabled = parsed != null, modifier = Modifier.testTag("curve-coordinate-apply")) { Text(stringResource(R.string.adjustment_apply)) } },
-        dismissButton = { TextButton(onClick = { editing = false }) { Text(stringResource(R.string.cancel)) } })
-}
-
-@Composable
-private fun CurveCanvas(value: ToneCurveSettings, selected: Int, onSelect: (Int) -> Unit, enabled: Boolean,
-    modifier: Modifier, channel: ToneCurveChannel = ToneCurveChannel.RGB, showSplitMarkers: Boolean = false,
-    allowsPointEditing: Boolean = true, onEdit: (ToneCurveSettings, Boolean) -> Unit) {
-    val scope = LocalAdjustmentSession.current
-    val liveScope by rememberUpdatedState(scope)
-    val current by rememberUpdatedState(value)
-    val update by rememberUpdatedState(onEdit)
-    val select by rememberUpdatedState(onSelect)
-    val cancel = LocalAdjustmentCancellation.current
+internal fun CurveCanvas(
+    value: ToneCurveSettings,
+    selectedPoint: Int?,
+    onSelectPoint: (Int?) -> Unit,
+    scopeKey: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    channel: ToneCurveChannel = ToneCurveChannel.RGB,
+    showSplitMarkers: Boolean = false,
+    allowsPointEditing: Boolean = true,
+    allowsParametricEditing: Boolean = false,
+    fine: Boolean = false,
+    usesExposureStops: Boolean = false,
+    legacyPercent: Double = 0.0,
+    histogram: RgbHistogram? = null,
+    selectedSplit: ToneCurveParametricSplit? = null,
+    onSelectSplit: (ToneCurveParametricSplit?) -> Unit = {},
+    hoverX: Double? = null,
+    onHoverXChange: (Double?) -> Unit = {},
+    activeParametricBand: ToneCurveParametricBand? = null,
+    onActiveParametricBandChange: (ToneCurveParametricBand?) -> Unit = {},
+    pointMenuActions: ToneCurvePointMenuActions = ToneCurvePointMenuActions(),
+    parametricMenuActions: ToneCurveParametricMenuActions = ToneCurveParametricMenuActions(),
+    onCommitPointEdit: (nextCurve: ToneCurveSettings, clearLegacy: Boolean, dragging: Boolean) -> Unit,
+    onCancelEdit: (restoreCurve: ToneCurveSettings, restoreLegacy: Double) -> Unit,
+) {
     val focus = LocalAdjustmentFocus.current
-    val fine = LocalAdjustmentFine.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val lifecycleOwner = LocalLifecycleOwner.current
     val requester = remember { FocusRequester() }
-    var active by remember { mutableStateOf(false) }
-    var cancellation by remember { mutableIntStateOf(0) }
-    var armedDelete by remember(scope, channel, showSplitMarkers) { mutableStateOf<ArmedCurvePointDelete?>(null) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var keyFineHeld by remember { mutableStateOf(false) }
+    var menuState by remember { mutableStateOf<CurveContextMenuState?>(null) }
+
     val isParametricView = showSplitMarkers && channel == ToneCurveChannel.RGB
-    val interactive = enabled && allowsPointEditing && !isParametricView
-    val samples = remember(value, channel, isParametricView) {
-        if (isParametricView) {
-            ToneCurveSampling.samples(
-                ToneCurveSettings(ToneCurveMode.CUSTOM, ToneCurveShape.identity.points, parametric = value.parametric),
-                ToneCurveChannel.RGB,
+    val effectiveLegacyPercent = if (channel == ToneCurveChannel.RGB) legacyPercent else 0.0
+    val hasActiveLegacy = value.mode == ToneCurveMode.LEGACY && abs(effectiveLegacyPercent) > 1e-6
+    val liveValue by rememberUpdatedState(value)
+    val liveLegacyPercent by rememberUpdatedState(effectiveLegacyPercent)
+    val liveSelectedPoint by rememberUpdatedState(if (hasActiveLegacy) null else selectedPoint)
+    val liveSelectedSplit by rememberUpdatedState(selectedSplit)
+    val liveEnabled by rememberUpdatedState(enabled)
+    val liveFine by rememberUpdatedState(fine)
+    val liveIsHdr by rememberUpdatedState(usesExposureStops)
+    val liveCommit by rememberUpdatedState(onCommitPointEdit)
+    val liveCancel by rememberUpdatedState(onCancelEdit)
+    val liveSelectPoint by rememberUpdatedState(onSelectPoint)
+    val liveSelectSplit by rememberUpdatedState(onSelectSplit)
+    val liveHoverXChange by rememberUpdatedState(onHoverXChange)
+    val liveActiveBandChange by rememberUpdatedState(onActiveParametricBandChange)
+
+    var dragStartCurve by remember { mutableStateOf(value) }
+    var dragStartLegacy by remember { mutableStateOf(effectiveLegacyPercent) }
+    var pendingClearLegacy by remember { mutableStateOf(false) }
+    var latestDraggedCurve by remember { mutableStateOf(value) }
+
+    val pointSession = remember { ToneCurveInputSession(nowSeconds = { SystemClock.uptimeMillis() / 1000.0 }) }
+    val parametricSession = remember { ToneCurveParametricSession(nowSeconds = { SystemClock.uptimeMillis() / 1000.0 }) }
+
+    pointSession.configure(
+        ToneCurveInputConfiguration(
+            read = { liveValue }, selected = liveSelectedPoint, scope = scopeKey, fine = liveFine || keyFineHeld,
+            enabled = liveEnabled && allowsPointEditing && !isParametricView, isHdr = liveIsHdr,
+            readLegacyPercent = { liveLegacyPercent }, clearLegacy = { pendingClearLegacy = true },
+            evaluateY = { curve, x -> sampleSinglePointCurveSafe(curve, x, if (pendingClearLegacy) 0.0 else liveLegacyPercent, liveIsHdr) },
+            isCurrent = { liveEnabled }, prepare = { liveEnabled },
+            begin = {
+                if (!liveEnabled) false else {
+                    dragStartCurve = liveValue; dragStartLegacy = liveLegacyPercent
+                    pendingClearLegacy = false; latestDraggedCurve = liveValue; focus(true); true
+                }
+            },
+            select = { liveSelectPoint(it) },
+            change = { next -> latestDraggedCurve = next; liveCommit(next, pendingClearLegacy, pointSession.isActive) },
+            end = { focus(false); val clr = pendingClearLegacy; pendingClearLegacy = false; liveCommit(latestDraggedCurve, clr, false) },
+            cancel = { focus(false); pendingClearLegacy = false; liveCancel(dragStartCurve, dragStartLegacy) },
+        ),
+    )
+
+    parametricSession.configure(
+        ToneCurveParametricInputConfiguration(
+            read = { liveValue.parametric }, selectedSplit = liveSelectedSplit, scope = "$scopeKey.parametric",
+            fine = liveFine || keyFineHeld, enabled = liveEnabled && isParametricView && allowsParametricEditing,
+            isCurrent = { liveEnabled }, prepare = { liveEnabled },
+            begin = { if (!liveEnabled) false else { dragStartCurve = liveValue; dragStartLegacy = liveLegacyPercent; latestDraggedCurve = liveValue; focus(true); true } },
+            selectSplit = { liveSelectSplit(it) }, activeBandChanged = { liveActiveBandChange(it) },
+            change = { nextParam ->
+                val next = ToneCurveSettings(liveValue.mode, liveValue.points, liveValue.channels, liveValue.applyToLuminosity, nextParam)
+                latestDraggedCurve = next; liveCommit(next, false, parametricSession.isActive)
+            },
+            end = { focus(false); liveCommit(latestDraggedCurve, false, false) },
+            cancel = { focus(false); liveCancel(dragStartCurve, dragStartLegacy) },
+        ),
+    )
+
+    DisposableEffect(lifecycleOwner, scopeKey) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                keyFineHeld = false; pointSession.cancel(); parametricSession.cancel(); liveHoverXChange(null)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer); keyFineHeld = false; pointSession.cancel(); parametricSession.cancel() }
+    }
+    DisposableEffect(windowFocused) {
+        if (!windowFocused) { keyFineHeld = false; pointSession.cancel(); parametricSession.cancel() }
+        onDispose { }
+    }
+
+    val histogramData = remember(histogram) {
+        histogram?.let { h -> h.curves().takeUnless { it.isEmpty }?.let { CurveHistogramBackdropData(it, it.tripleMinPoints()) } }
+    }
+    val histogramPathCache = remember { CurveHistogramBackdropPathCache() }
+    val backdropLayerPaint = remember { Paint().apply { alpha = 0.20f } }
+    val samples = remember(value, channel, isParametricView, effectiveLegacyPercent, usesExposureStops) {
+        sampleCurveSafe(value, ToneCurveChannel.RGB, isParametricView, effectiveLegacyPercent, usesExposureStops, 257)
+    }
+    val bandEnvelope = remember(value, isParametricView, activeParametricBand, effectiveLegacyPercent, usesExposureStops) {
+        if (!isParametricView || activeParametricBand == null) null else {
+            val low = ToneCurveSettings(value.mode, value.points, value.channels, value.applyToLuminosity, value.parametric.settingBand(activeParametricBand, -100.0))
+            val high = ToneCurveSettings(value.mode, value.points, value.channels, value.applyToLuminosity, value.parametric.settingBand(activeParametricBand, 100.0))
+            sampleCurveSafe(low, ToneCurveChannel.RGB, true, effectiveLegacyPercent, usesExposureStops, 65) to
+                sampleCurveSafe(high, ToneCurveChannel.RGB, true, effectiveLegacyPercent, usesExposureStops, 65)
+        }
+    }
+    val displayedPoints = remember(value.mode, value.points, hasActiveLegacy) {
+        when { value.mode == ToneCurveMode.CUSTOM -> value.points; hasActiveLegacy -> emptyList(); else -> ToneCurveShape.identity.points }
+    }
+    val strokeColor = when (channel) {
+        ToneCurveChannel.RGB -> Color.White; ToneCurveChannel.RED -> Color(0xFFF55C57)
+        ToneCurveChannel.GREEN -> Color(0xFF57DB70); ToneCurveChannel.BLUE -> Color(0xFF619EFA)
+    }
+    val interactive = enabled && ((allowsPointEditing && !isParametricView) || (isParametricView && allowsParametricEditing))
+    val canvasTitle = stringResource(if (isParametricView) R.string.curve_parametric_mode else R.string.curve_title)
+    val editingPts = if (value.mode == ToneCurveMode.CUSTOM) value.points else ToneCurveShape.identity.points
+    val activeSelected = if (hasActiveLegacy) null else selectedPoint?.takeIf { it in editingPts.indices }
+    val stateSummary = buildCurveCanvasStateDescription(isParametricView, value, hasActiveLegacy, editingPts, activeSelected, usesExposureStops)
+    val talkBackActions = buildCurveTalkBackActions(isParametricView, interactive, hasActiveLegacy, editingPts, activeSelected, value, pointSession, pointMenuActions, parametricMenuActions)
+
+    Box(
+        modifier.alpha(if (enabled) 1f else 0.4f).clip(TONE_CURVE_SHAPE)
+            .background(Color.Black.copy(alpha = 0.26f), TONE_CURVE_SHAPE)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), TONE_CURVE_SHAPE)
+            .onSizeChanged { canvasSize = it },
+    ) {
+        Canvas(
+            Modifier.fillMaxSize().testTag("curve-canvas")
+                .semantics { contentDescription = canvasTitle; stateDescription = stateSummary; customActions = talkBackActions; if (!enabled) disabled() }
+                .focusRequester(requester)
+                .toneCurveKeyboardInput(interactive, isParametricView, { keyFineHeld }, { keyFineHeld = it }, pointSession, parametricSession)
+                .focusable(interactive)
+                .toneCurveHoverAndSecondaryClick(scopeKey, isParametricView, interactive, pointSession, parametricSession, { liveValue }, liveSelectPoint, liveHoverXChange, liveActiveBandChange) { menuState = it }
+                .toneCurvePrimaryGesture(scopeKey, isParametricView, interactive, requester, pointSession, parametricSession, { keyFineHeld || liveFine }, liveSelectPoint, liveSelectSplit, liveHoverXChange, liveActiveBandChange) { menuState = it },
+        ) {
+            val insetPx = TONE_CURVE_PLOT_INSET.toPx()
+            val plotRect = Rect(insetPx, insetPx, (size.width - insetPx).coerceAtLeast(insetPx + 1f), (size.height - insetPx).coerceAtLeast(insetPx + 1f))
+            if (plotRect.width <= 0f || plotRect.height <= 0f) return@Canvas
+            if (!isParametricView && channel != ToneCurveChannel.RGB) drawChannelCornerTint(channel, plotRect)
+            if (histogramData != null) {
+                val backdropCh = if (isParametricView) ToneCurveChannel.RGB else channel
+                histogramPathCache.ensure(histogramData, backdropCh, plotRect)
+                drawHistogramBackdrop(histogramPathCache, backdropCh, plotRect, backdropLayerPaint)
+            }
+            drawCurveOverlay(plotRect, value, isParametricView, activeParametricBand, bandEnvelope, samples, displayedPoints, activeSelected, selectedSplit, hoverX, strokeColor)
+        }
+        if (isParametricView && allowsParametricEditing) {
+            ToneCurveSplitAccessibilityNodes(canvasSize, value, enabled, liveSelectSplit) { liveCommit(it, false, false) }
+        }
+        ToneCurveContextMenu(menuState, isParametricView, enabled, pointSession, requester, pointMenuActions, parametricMenuActions) { menuState = null }
+    }
+}
+
+@Composable
+private fun buildCurveCanvasStateDescription(
+    isParametricView: Boolean,
+    value: ToneCurveSettings,
+    hasActiveLegacy: Boolean,
+    editingPts: List<com.rawlab.android.settings.ToneCurvePoint>,
+    activeSelected: Int?,
+    usesExposureStops: Boolean,
+): String {
+    if (isParametricView) return stringResource(if (value.parametric.isDefault) R.string.hsl_unadjusted else R.string.hsl_adjusted)
+    if (hasActiveLegacy) return stringResource(R.string.hsl_adjusted)
+    val base = stringResource(R.string.curve_summary, editingPts.size)
+    if (activeSelected == null) return base
+    val pt = editingPts[activeSelected]
+    val xText = if (usesExposureStops) ToneCurveCoordinates.formatHdrEvWithUnit(pt.x) else ToneCurveCoordinates.sdrByteFromNorm(pt.x).toString()
+    val yText = if (usesExposureStops) ToneCurveCoordinates.formatHdrEvWithUnit(pt.y) else ToneCurveCoordinates.sdrByteFromNorm(pt.y).toString()
+    return "$base · ${stringResource(R.string.curve_input_short)} $xText, ${stringResource(R.string.message_output)} $yText"
+}
+
+@Composable
+private fun buildCurveTalkBackActions(
+    isParametricView: Boolean,
+    interactive: Boolean,
+    hasActiveLegacy: Boolean,
+    editingPts: List<com.rawlab.android.settings.ToneCurvePoint>,
+    activeSelected: Int?,
+    value: ToneCurveSettings,
+    pointSession: ToneCurveInputSession,
+    pointMenuActions: ToneCurvePointMenuActions,
+    parametricMenuActions: ToneCurveParametricMenuActions,
+): List<CustomAccessibilityAction> {
+    val nextLabel = stringResource(R.string.curve_select_next_point)
+    val prevLabel = stringResource(R.string.curve_select_prev_point)
+    val addLabel = stringResource(R.string.curve_add_point)
+    val removeLabel = stringResource(R.string.curve_remove_point)
+    val resetChannelLabel = stringResource(R.string.curve_reset_channel)
+    val resetAllLabel = stringResource(R.string.curve_reset_all)
+    val resetBandsLabel = stringResource(R.string.curve_reset_bands)
+    val resetSplitsLabel = stringResource(R.string.curve_reset_splits)
+    val resetParamAllLabel = stringResource(R.string.curve_reset_parametric_all)
+    return buildList {
+        if (!isParametricView && interactive) {
+            if (!hasActiveLegacy && editingPts.size >= 2) {
+                add(CustomAccessibilityAction(nextLabel) { pointSession.selectAdjacentPoint(1) })
+                add(CustomAccessibilityAction(prevLabel) { pointSession.selectAdjacentPoint(-1) })
+            }
+            if ((if (hasActiveLegacy) 5 else editingPts.size) < 33) {
+                add(CustomAccessibilityAction(addLabel) { pointSession.insertPointInLargestGap() })
+            }
+            if (activeSelected != null && value.mode == ToneCurveMode.CUSTOM && value.isInterior(activeSelected)) {
+                add(CustomAccessibilityAction(removeLabel) { pointSession.removePoint(activeSelected) })
+            }
+            if (pointMenuActions.onResetChannel != null && pointMenuActions.canResetChannel()) {
+                add(CustomAccessibilityAction(resetChannelLabel) { pointMenuActions.onResetChannel.invoke(); true })
+            }
+            if (pointMenuActions.onResetAll != null && pointMenuActions.canResetAll()) {
+                add(CustomAccessibilityAction(resetAllLabel) { pointMenuActions.onResetAll.invoke(); true })
+            }
+        } else if (isParametricView && interactive) {
+            if (parametricMenuActions.onResetBands != null && parametricMenuActions.canResetBands()) {
+                add(CustomAccessibilityAction(resetBandsLabel) { parametricMenuActions.onResetBands.invoke(); true })
+            }
+            if (parametricMenuActions.onResetSplits != null && parametricMenuActions.canResetSplits()) {
+                add(CustomAccessibilityAction(resetSplitsLabel) { parametricMenuActions.onResetSplits.invoke(); true })
+            }
+            if (parametricMenuActions.onResetAll != null && parametricMenuActions.canResetAll()) {
+                add(CustomAccessibilityAction(resetParamAllLabel) { parametricMenuActions.onResetAll.invoke(); true })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToneCurveParametricReadoutRow(
+    parametric: ToneCurveParametric,
+    activeBand: ToneCurveParametricBand?,
+    selectedSplit: ToneCurveParametricSplit?,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier.heightIn(min = 24.dp).padding(horizontal = 4.dp).testTag("curve-parametric-readout"), verticalAlignment = Alignment.CenterVertically) {
+        if (activeBand != null) {
+            val bandLabel = stringResource(
+                when (activeBand) {
+                    ToneCurveParametricBand.SHADOWS -> R.string.shadows
+                    ToneCurveParametricBand.DARKS -> R.string.curve_darks
+                    ToneCurveParametricBand.LIGHTS -> R.string.curve_lights
+                    ToneCurveParametricBand.HIGHLIGHTS -> R.string.highlights
+                },
             )
+            val valText = ToneCurveCoordinates.formatParametricBandValue(parametric.valueFor(activeBand))
+            Text(bandLabel, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.weight(1f))
+            Text(valText, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = if (valText != "0") TONE_CURVE_ACCENT_YELLOW else MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (selectedSplit != null) {
+            val splitLabel = stringResource(
+                when (selectedSplit) {
+                    ToneCurveParametricSplit.SHADOW -> R.string.curve_split_shadow
+                    ToneCurveParametricSplit.MIDTONE -> R.string.curve_split_midtone
+                    ToneCurveParametricSplit.HIGHLIGHT -> R.string.curve_split_highlight
+                },
+            )
+            Text(splitLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            Text(ToneCurveCoordinates.formatParametricSplitPercent(parametric.valueFor(selectedSplit)), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            ToneCurveSampling.samples(ToneCurveSettings(value.mode, value.points), ToneCurveChannel.RGB)
+            Text(stringResource(R.string.curve_parametric_mode), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f))
+            Spacer(Modifier.weight(1f))
+            Text("—", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
         }
     }
-    val title = stringResource(if (isParametricView) R.string.curve_parametric_mode else R.string.curve_title)
-    val description = if (isParametricView) {
-        stringResource(if (value.parametric.isDefault) R.string.hsl_unadjusted else R.string.hsl_adjusted)
-    } else {
-        stringResource(R.string.curve_summary, value.points.size)
-    }
-    val foreground = MaterialTheme.colorScheme.onSurface
-    val primary = MaterialTheme.colorScheme.primary
-    val curveTint = when (channel) {
-        ToneCurveChannel.RGB -> foreground
-        ToneCurveChannel.RED -> Color(0xFFE53935)
-        ToneCurveChannel.GREEN -> Color(0xFF43A047)
-        ToneCurveChannel.BLUE -> Color(0xFF1E88E5)
-    }
-    Canvas(modifier.testTag("curve-canvas").semantics {
-        contentDescription = title; stateDescription = description
-        if (!enabled) disabled()
-    }.focusRequester(requester).onKeyEvent { event ->
-        if (!interactive || event.type != KeyEventType.KeyDown) false
-        else if (active && event.key == Key.Escape) { armedDelete = null; cancellation++; true }
-        else if (active || !current.canMoveY(selected)) false
-        else {
-            armedDelete = null
-            val point = current.points[selected]; val step = if (event.isShiftPressed || fine) .001 else .01
-            val next = when (event.key) {
-                Key.DirectionLeft -> if (current.canMoveX(selected)) current.moving(selected, point.x - step, point.y) else null
-                Key.DirectionRight -> if (current.canMoveX(selected)) current.moving(selected, point.x + step, point.y) else null
-                Key.DirectionUp -> current.moving(selected, point.x, point.y + step)
-                Key.DirectionDown -> current.moving(selected, point.x, point.y - step)
-                Key.Backspace, Key.Delete -> if (current.isInterior(selected)) current.removing(selected) else null
-                else -> null
-            }
-            if (next == null) false else { if (next != current) update(next, false); true }
-        }
-    }.focusable(interactive).pointerInput(scope, fine, interactive, windowFocused, cancellation) {
-        if (!interactive || !windowFocused) return@pointerInput
-        awaitEachGesture {
-            val down = awaitFirstDown()
-            val padding = 12.dp.toPx(); val width = (size.width - 2 * padding).coerceAtLeast(1f); val height = (size.height - 2 * padding).coerceAtLeast(1f)
-            val hitRadiusSq = 20.dp.toPx() * 20.dp.toPx()
-            fun point(position: Offset) = ToneCurvePoint(((position.x - padding) / width).toDouble(), (1 - (position.y - padding) / height).toDouble())
-            fun distance(p: ToneCurvePoint): Double {
-                val dx = (p.x * width + padding - down.position.x); val dy = ((1 - p.y) * height + padding - down.position.y)
-                return dx * dx + dy * dy
-            }
-            val start = current; val origin = point(down.position)
-            val armed = armedDelete
-            armedDelete = null
-            if (armed != null &&
-                down.uptimeMillis >= armed.uptimeMillis &&
-                down.uptimeMillis - armed.uptimeMillis <= CURVE_DOUBLE_TAP_DELETE_MS &&
-                armed.index in start.points.indices &&
-                start.isInterior(armed.index) &&
-                start.points[armed.index] == armed.point &&
-                distance(armed.point) <= hitRadiusSq
-            ) {
-                val removed = start.removing(armed.index)
-                if (removed != start) {
-                    select(minOf(armed.index, (removed.points.size - 1).coerceAtLeast(0)))
-                    requester.requestFocus()
-                    down.consume()
-                    update(removed, false)
-                    return@awaitEachGesture
-                }
-            }
-            val nearest = start.points.indices.minBy { distance(start.points[it]) }
-            val hit = distance(start.points[nearest]) <= hitRadiusSq
-            val hitExistingInterior = hit && start.isInterior(nearest)
-            val initial = if (hit) start else start.inserting(origin.x, origin.y)
-            if (!hit && initial == start) return@awaitEachGesture
-            val index = if (hit) nearest else initial.points.indexOfFirst { it.x == origin.x }
-            select(index); requester.requestFocus()
-            val updateAtStart = update; val cancelAtStart = cancel
-            val handle = initial.points[index]; val scale = if (fine) .25 else 1.0
-            fun isOutsideBounds(p: ToneCurvePoint): Boolean =
-                p.x < -CURVE_DRAG_OUT_DELETE_MARGIN || p.x > 1.0 + CURVE_DRAG_OUT_DELETE_MARGIN ||
-                    p.y < -CURVE_DRAG_OUT_DELETE_MARGIN || p.y > 1.0 + CURVE_DRAG_OUT_DELETE_MARGIN
-            fun moved(position: Offset): ToneCurveSettings {
-                val p = point(position)
-                return initial.moving(index, handle.x + (p.x - origin.x) * scale, handle.y + (p.y - origin.y) * scale)
-            }
-            var latest = initial; var changed = initial != start; var released = false
-            var movedSignificantly = false; var removedByDragOut = false
-            fun stepPosition(position: Offset): ToneCurveSettings {
-                val raw = point(position)
-                if (hypot(raw.x - origin.x, raw.y - origin.y) > CURVE_SIGNIFICANT_MOVE_THRESHOLD) {
-                    movedSignificantly = true
-                }
-                if (initial.isInterior(index) && isOutsideBounds(raw)) {
-                    val removed = initial.removing(index)
-                    removedByDragOut = true
-                    select(minOf(index, (removed.points.size - 1).coerceAtLeast(0)))
-                    return removed
-                }
-                if (removedByDragOut) {
-                    removedByDragOut = false
-                    select(index)
-                }
-                return moved(position)
-            }
-            active = true; focus(true)
-            try {
-                if (changed) updateAtStart(initial, true)
-                var change = down
-                do {
-                    val next = stepPosition(change.position)
-                    if (next != latest) { changed = true; latest = next; updateAtStart(next, true) }
-                    change.consume()
-                    change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (!change.pressed && !change.isConsumed) {
-                        val final = stepPosition(change.position)
-                        if (final != latest) { changed = true; latest = final; updateAtStart(final, true) }
-                        released = true; change.consume(); break
-                    }
-                } while (change.pressed && !change.isConsumed)
-            } finally {
-                active = false; focus(false)
-                if (released && liveScope == scope && hitExistingInterior && !movedSignificantly && !removedByDragOut && index in latest.points.indices) {
-                    armedDelete = ArmedCurvePointDelete(index, latest.points[index], down.uptimeMillis)
-                }
-                if (changed) {
-                    if (released && liveScope == scope) updateAtStart(latest, false)
-                    else cancelAtStart { if (liveScope == scope) updateAtStart(start, false) }
-                }
-            }
-        }
-    }) {
-        val inset = 12.dp.toPx(); val width = size.width - 2 * inset; val height = size.height - 2 * inset
-        fun point(p: ToneCurvePoint) = Offset(inset + p.x.toFloat() * width, inset + (1 - p.y.toFloat()) * height)
-        for (i in 0..4) {
-            val t = i / 4.0
-            drawLine(foreground.copy(alpha = .15f), point(ToneCurvePoint(t, 0.0)), point(ToneCurvePoint(t, 1.0)))
-            drawLine(foreground.copy(alpha = .15f), point(ToneCurvePoint(0.0, t)), point(ToneCurvePoint(1.0, t)))
-        }
-        drawLine(foreground.copy(alpha = .5f), point(ToneCurvePoint(0.0, 0.0)), point(ToneCurvePoint(1.0, 1.0)),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
-        if (isParametricView) {
-            val markerEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
-            for (splitX in listOf(value.parametric.splitShadow, value.parametric.splitMidtone, value.parametric.splitHighlight)) {
-                drawLine(foreground.copy(alpha = .35f), point(ToneCurvePoint(splitX, 0.0)), point(ToneCurvePoint(splitX, 1.0)),
-                    pathEffect = markerEffect)
-            }
-        }
-        val path = Path(); samples.forEachIndexed { index, sample -> val p = point(sample); if (index == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y) }
-        drawPath(path, curveTint, style = Stroke(2.dp.toPx()))
-        if (!isParametricView) {
-            value.points.forEachIndexed { index, p -> drawCircle(if (index == selected) primary else curveTint,
-                (if (index == selected) 6.dp else 4.dp).toPx(), point(p)) }
-        }
+}
+
+@Composable
+private fun ToneCurveParametricSliders(
+    parametric: ToneCurveParametric,
+    enabled: Boolean,
+    onUpdateParametric: (ToneCurveParametric, Boolean) -> Unit,
+) {
+    val sub = AdjustmentFieldSpec.SubFields.LightCurveParametric
+    val range = sub.bandMin.toFloat()..sub.bandMax.toFloat()
+    val liveParam by rememberUpdatedState(parametric)
+    Column(Modifier.fillMaxWidth()) {
+        NumericControl(R.string.highlights, parametric.highlights.toFloat(), range, "", enabled,
+            { v, d -> onUpdateParametric(liveParam.settingBand(ToneCurveParametricBand.HIGHLIGHTS, v.toDouble()), d) },
+            { onUpdateParametric(liveParam.settingBand(ToneCurveParametricBand.HIGHLIGHTS, sub.bandDefault), false) })
+        NumericControl(R.string.curve_lights, parametric.lights.toFloat(), range, "", enabled,
+            { v, d -> onUpdateParametric(liveParam.settingBand(ToneCurveParametricBand.LIGHTS, v.toDouble()), d) },
+            { onUpdateParametric(liveParam.settingBand(ToneCurveParametricBand.LIGHTS, sub.bandDefault), false) })
+        NumericControl(R.string.curve_darks, parametric.darks.toFloat(), range, "", enabled,
+            { v, d -> onUpdateParametric(liveParam.settingBand(ToneCurveParametricBand.DARKS, v.toDouble()), d) },
+            { onUpdateParametric(liveParam.settingBand(ToneCurveParametricBand.DARKS, sub.bandDefault), false) })
+        NumericControl(R.string.shadows, parametric.shadows.toFloat(), range, "", enabled,
+            { v, d -> onUpdateParametric(liveParam.settingBand(ToneCurveParametricBand.SHADOWS, v.toDouble()), d) },
+            { onUpdateParametric(liveParam.settingBand(ToneCurveParametricBand.SHADOWS, sub.bandDefault), false) })
     }
 }
