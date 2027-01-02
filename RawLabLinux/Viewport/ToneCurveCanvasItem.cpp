@@ -1,10 +1,13 @@
 #include "ToneCurveCanvasItem.h"
+#include "../Bridge/LocalTools/LocalToolsController.h"
+#include "../Bridge/Ui/LocalMaskCurveController.h"
+#include "../Bridge/Ui/ParameterInputGuard.h"
+#include "../Bridge/Ui/ToneCurveController.h"
 
 #include <QHoverEvent>
+#include <QKeyEvent>
 #include <QMouseEvent>
-#include <QPainter>
-#include <QPainterPath>
-#include <QPen>
+#include <QQuickWindow>
 #include <QScopedValueRollback>
 
 #include <algorithm>
@@ -13,7 +16,13 @@
 namespace rawlab {
 namespace {
 
-ToneCurveChannel toChannel(int ch) noexcept {
+bool isFineModifiers(Qt::KeyboardModifiers mods) noexcept {
+    return (mods & (Qt::ShiftModifier | Qt::AltModifier)) != 0;
+}
+
+}  // namespace
+
+ToneCurveChannel ToneCurveCanvasItem::channelFromIndex(int ch) noexcept {
     switch (ch) {
         case 1: return ToneCurveChannel::Red;
         case 2: return ToneCurveChannel::Green;
@@ -23,47 +32,93 @@ ToneCurveChannel toChannel(int ch) noexcept {
     }
 }
 
-QColor channelColor(ToneCurveChannel ch, int alpha = 255) {
-    switch (ch) {
-        case ToneCurveChannel::Red: return QColor(239, 90, 90, alpha);
-        case ToneCurveChannel::Green: return QColor(98, 212, 126, alpha);
-        case ToneCurveChannel::Blue: return QColor(82, 168, 250, alpha);
-        case ToneCurveChannel::Rgb:
-        default: return QColor(242, 242, 247, alpha);
-    }
-}
-
-}  // namespace
-
 ToneCurveCanvasItem::ToneCurveCanvasItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
     setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton);
     setAcceptHoverEvents(true);
+    setActiveFocusOnTab(true);
     setAntialiasing(true);
+}
+
+ToneCurveController* ToneCurveCanvasItem::curveUi() const noexcept {
+    return controller_ ? controller_->curveUi() : nullptr;
+}
+
+LocalMaskCurveController* ToneCurveCanvasItem::maskCurveUi() const noexcept {
+    return (controller_ && controller_->localTools()) ? controller_->localTools()->maskCurve() : nullptr;
+}
+
+void ToneCurveCanvasItem::setDraggingState(bool next) {
+    if (draggingState_ == next) return;
+    draggingState_ = next;
+    emit draggingChanged();
+}
+
+void ToneCurveCanvasItem::unbindControllerSignals() {
+    if (!controller_) return;
+    if (localMaskMode_) {
+        if (auto* mui = maskCurveUi()) {
+            mui->setDragCanceller({});
+            disconnect(mui, nullptr, this, nullptr);
+        }
+        if (auto* lt = controller_->localTools()) {
+            disconnect(lt, nullptr, this, nullptr);
+        }
+    } else if (auto* ui = controller_->curveUi()) {
+        ui->setDragCanceller({});
+        disconnect(ui, nullptr, this, nullptr);
+    }
+    disconnect(controller_, nullptr, this, nullptr);
+}
+
+void ToneCurveCanvasItem::bindControllerSignals() {
+    if (!controller_) return;
+    if (localMaskMode_) {
+        if (auto* mui = maskCurveUi()) {
+            mui->setDragCanceller([this] { return cancelActiveDrag(); });
+            connect(mui, &LocalMaskCurveController::uiStateChanged, this, [this] {
+                configureSessions();
+                update();
+            });
+            connect(mui, &LocalMaskCurveController::hoverChanged, this, [this] { update(); });
+        }
+        if (auto* lt = controller_->localTools()) {
+            connect(lt, &LocalToolsController::masksChanged, this, [this] {
+                configureSessions();
+                update();
+            });
+        }
+    } else if (auto* ui = controller_->curveUi()) {
+        ui->setDragCanceller([this] { return cancelActiveDrag(); });
+        connect(ui, &ToneCurveController::uiStateChanged, this, [this] {
+            configureSessions();
+            update();
+        });
+        connect(ui, &ToneCurveController::hoverChanged, this, [this] { update(); });
+    }
+    connect(controller_, &DevelopController::adjustmentsChanged, this, [this] { update(); });
+    connect(controller_, &DevelopController::frameInfoChanged, this, [this] { update(); });
+    connect(controller_, &DevelopController::historyChanged, this, [this] {
+        if (!selfMutating_ && isDragging()) {
+            abortActiveDragWithoutRollback();
+            update();
+        }
+    });
+    connect(controller_, &DevelopController::photoStateChanged, this, [this] {
+        abortActiveDragWithoutRollback();
+        cachedHistHasData_ = false;
+        configureSessions();
+        update();
+    });
 }
 
 void ToneCurveCanvasItem::setController(DevelopController* controller) {
     if (controller_.data() == controller) return;
-    if (controller_) {
-        disconnect(controller_, nullptr, this, nullptr);
-    }
+    unbindControllerSignals();
+    abortActiveDragWithoutRollback();
     controller_ = controller;
-    draggedIndex_ = -1;
-    hoveredIndex_ = -1;
-    if (controller_) {
-        connect(controller_, &DevelopController::adjustmentsChanged, this, [this] { update(); });
-        connect(controller_, &DevelopController::frameInfoChanged, this, [this] { update(); });
-        connect(controller_, &DevelopController::historyChanged, this, [this] {
-            if (!selfMutating_ && draggedIndex_ != -1) {
-                draggedIndex_ = -1;
-                update();
-            }
-        });
-        connect(controller_, &DevelopController::photoStateChanged, this, [this] {
-            draggedIndex_ = -1;
-            hoveredIndex_ = -1;
-            update();
-        });
-    }
+    cachedHistHasData_ = false;
+    bindControllerSignals();
+    configureSessions();
     emit controllerChanged();
     update();
 }
@@ -71,37 +126,215 @@ void ToneCurveCanvasItem::setController(DevelopController* controller) {
 void ToneCurveCanvasItem::setActiveChannel(int channel) {
     const int clamped = std::clamp(channel, 0, 3);
     if (clamped == activeChannel_) return;
+    cancelActiveDrag();
     activeChannel_ = clamped;
-    draggedIndex_ = -1;
-    hoveredIndex_ = -1;
+    if (!localMaskMode_ && controller_ && controller_->activeToneCurveChannel() != clamped) {
+        controller_->setActiveToneCurveChannel(clamped);
+    }
+    configureSessions();
     emit activeChannelChanged();
     update();
 }
 
 void ToneCurveCanvasItem::setParametricMode(bool parametric) {
     if (parametric == parametricMode_) return;
+    cancelActiveDrag();
     parametricMode_ = parametric;
-    draggedIndex_ = -1;
-    hoveredIndex_ = -1;
+    configureSessions();
     emit parametricModeChanged();
+    update();
+}
+
+void ToneCurveCanvasItem::setLocalMaskMode(bool localMask) {
+    if (localMask == localMaskMode_) return;
+    cancelActiveDrag();
+    unbindControllerSignals();
+    localMaskMode_ = localMask;
+    bindControllerSignals();
+    configureSessions();
+    emit localMaskModeChanged();
     update();
 }
 
 void ToneCurveCanvasItem::setInteractiveEnabled(bool enabled) {
     if (enabled == interactiveEnabled_) return;
+    if (!enabled) cancelActiveDrag();
     interactiveEnabled_ = enabled;
-    if (!interactiveEnabled_) {
-        draggedIndex_ = -1;
-    }
+    configureSessions();
     emit interactiveEnabledChanged();
     update();
 }
 
+void ToneCurveCanvasItem::itemChange(ItemChange change, const ItemChangeData& value) {
+    QQuickPaintedItem::itemChange(change, value);
+    if (change == ItemSceneChange) {
+        disconnect(windowActiveConn_);
+        if (value.window) {
+            windowActiveConn_ = connect(value.window, &QWindow::activeChanged, this, [this] {
+                if (!window() || !window()->isActive()) {
+                    cancelActiveDrag();
+                    if (localMaskMode_) {
+                        if (auto* mui = maskCurveUi()) mui->setHoverXFromCanvas(std::nullopt);
+                    } else if (auto* ui = curveUi()) {
+                        ui->setHoverXFromCanvas(std::nullopt);
+                        ui->setActiveBandFromCanvas(-1);
+                    }
+                }
+            });
+        } else {
+            cancelActiveDrag();
+        }
+    }
+}
+
+void ToneCurveCanvasItem::configureSessions() {
+    if (!controller_) return;
+    if (localMaskMode_) {
+        auto* mui = maskCurveUi();
+        if (!mui) return;
+        ToneCurvePointCallbacks pcb{};
+        pcb.scope = mui->currentScopeKey();
+        pcb.isHdr = false;
+        pcb.allowLegacyConversion = false;
+        pcb.isEnabled = [this, mui] { return interactiveEnabled_ && mui->canMutate(); };
+        pcb.prepare = [mui] {
+            ParameterInputGuard::commitPendingInputs();
+            return mui->canMutate();
+        };
+        pcb.readShape = [mui] { return mui->activeShape(); };
+        pcb.readSelected = [mui] { return mui->selectedPoint(); };
+        pcb.readLegacyPercent = [] { return 0.0; };
+        pcb.beginTransaction = [this, mui] {
+            const QScopedValueRollback<bool> guard(selfMutating_, true);
+            return mui->beginCanvasTransaction();
+        };
+        pcb.clearLegacy = [] {};
+        pcb.selectPoint = [mui](int idx) { mui->setSelectedPointFromCanvas(idx); };
+        pcb.changeShape = [this, mui](const ToneCurveShape& next, bool interactive) {
+            const QScopedValueRollback<bool> guard(selfMutating_, true);
+            mui->applyPointShapeInTransaction(next, interactive);
+        };
+        pcb.endTransaction = [this, mui] {
+            const QScopedValueRollback<bool> guard(selfMutating_, true);
+            mui->endCanvasTransaction();
+        };
+        pcb.cancelTransaction = [this, mui] {
+            const QScopedValueRollback<bool> guard(selfMutating_, true);
+            mui->cancelCanvasTransaction();
+        };
+        pointSession_.configure(std::move(pcb));
+        return;
+    }
+
+    auto* ui = curveUi();
+    if (!ui) return;
+    const QString scopeKey = QStringLiteral("%1.%2.%3")
+                                 .arg(controller_->currentPath())
+                                 .arg(activeChannel_)
+                                 .arg(parametricMode_ ? 1 : 0);
+
+    ToneCurvePointCallbacks pcb{};
+    pcb.scope = scopeKey;
+    pcb.isHdr = false;
+    pcb.allowLegacyConversion = (!parametricMode_ && activeChannel_ == 0);
+    pcb.isEnabled = [this, ui] { return interactiveEnabled_ && ui->canMutate(); };
+    pcb.prepare = [ui] {
+        ParameterInputGuard::commitPendingInputs();
+        return ui->canMutate();
+    };
+    pcb.readShape = [this] {
+        return controller_ ? controller_->darkroomState().params.toneCurve.shape(channelFromIndex(activeChannel_))
+                           : ToneCurveShape::legacy();
+    };
+    pcb.readSelected = [ui] { return ui->selectedPoint(); };
+    pcb.readLegacyPercent = [this] {
+        return (controller_ && activeChannel_ == 0)
+            ? static_cast<double>(controller_->darkroomState().params.sCurve) * 100.0
+            : 0.0;
+    };
+    pcb.beginTransaction = [this, ui] {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        return ui->beginCanvasTransaction(QStringLiteral("色调曲线"));
+    };
+    pcb.clearLegacy = [this, ui] {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        ui->clearLegacyInTransaction();
+    };
+    pcb.selectPoint = [ui](int idx) { ui->setSelectedPointFromCanvas(idx); };
+    pcb.changeShape = [this, ui](const ToneCurveShape& next, bool interactive) {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        if (ui->activeChannel() != activeChannel_ || ui->isParametric()) {
+            ui->selectTab(activeChannel_ == 0 ? 1 : (activeChannel_ + 1));
+        }
+        ui->applyPointShapeInTransaction(next, interactive);
+    };
+    pcb.endTransaction = [this, ui] {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        ui->endCanvasTransaction();
+    };
+    pcb.cancelTransaction = [this, ui] {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        ui->cancelCanvasTransaction();
+    };
+    pointSession_.configure(std::move(pcb));
+
+    ToneCurveParametricCallbacks mcb{};
+    mcb.scope = scopeKey + QStringLiteral(".param");
+    mcb.isEnabled = [this, ui] { return interactiveEnabled_ && ui->canMutate(); };
+    mcb.prepare = [ui] {
+        ParameterInputGuard::commitPendingInputs();
+        return ui->canMutate();
+    };
+    mcb.readParametric = [ui] { return ui->parametricState(); };
+    mcb.readSelectedSplit = [ui] { return ui->selectedSplit(); };
+    mcb.beginTransaction = [this, ui] {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        return ui->beginCanvasTransaction(QStringLiteral("参数曲线"));
+    };
+    mcb.selectSplit = [ui](int sp) { ui->setSelectedSplitFromCanvas(sp); };
+    mcb.activeBandChanged = [ui](int band) { ui->setActiveBandFromCanvas(band); };
+    mcb.changeParametric = [this, ui](const ToneCurveParametricState& next, bool interactive) {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        ui->applyParametricInTransaction(next, interactive);
+    };
+    mcb.endTransaction = [this, ui] {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        ui->endCanvasTransaction();
+    };
+    mcb.cancelTransaction = [this, ui] {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        ui->cancelCanvasTransaction();
+    };
+    parametricSession_.configure(std::move(mcb));
+}
+
+bool ToneCurveCanvasItem::cancelActiveDrag() {
+    if (!isDragging()) return false;
+    pointSession_.cancel();
+    parametricSession_.cancel();
+    setDraggingState(false);
+    update();
+    return true;
+}
+
+void ToneCurveCanvasItem::finishActiveDrag() {
+    if (!isDragging()) return;
+    pointSession_.end();
+    parametricSession_.end();
+    setDraggingState(false);
+    update();
+}
+
+void ToneCurveCanvasItem::abortActiveDragWithoutRollback() {
+    pointSession_.abortWithoutRollback();
+    parametricSession_.abortWithoutRollback();
+    setDraggingState(false);
+}
+
 QRectF ToneCurveCanvasItem::plotRect() const noexcept {
-    const qreal pad = 10.0;
-    const qreal w = std::max<qreal>(1.0, width() - 2.0 * pad);
-    const qreal h = std::max<qreal>(1.0, height() - 2.0 * pad);
-    return QRectF(pad, pad, w, h);
+    const qreal w = std::max<qreal>(1.0, width() - 2.0 * kPlotInset);
+    const qreal h = std::max<qreal>(1.0, height() - 2.0 * kPlotInset);
+    return QRectF(kPlotInset, kPlotInset, w, h);
 }
 
 QPointF ToneCurveCanvasItem::normToPixel(double x, double y, const QRectF& plot) const noexcept {
@@ -111,162 +344,61 @@ QPointF ToneCurveCanvasItem::normToPixel(double x, double y, const QRectF& plot)
     );
 }
 
-QPointF ToneCurveCanvasItem::pixelToNorm(const QPointF& pos, const QRectF& plot) const noexcept {
+QPointF ToneCurveCanvasItem::pixelToUnclampedNorm(const QPointF& pos, const QRectF& plot) const noexcept {
     const double nx = (pos.x() - plot.left()) / std::max<double>(1.0, plot.width());
     const double ny = (plot.bottom() - pos.y()) / std::max<double>(1.0, plot.height());
-    return QPointF(std::clamp(nx, 0.0, 1.0), std::clamp(ny, 0.0, 1.0));
+    return QPointF(nx, ny);
 }
 
-int ToneCurveCanvasItem::hitTestPoint(const QPointF& pos, const QRectF& plot) const {
-    if (!controller_) return -1;
-    const ToneCurveShape& raw = controller_->darkroomState().params.toneCurve.shape(toChannel(activeChannel_));
-    const ToneCurveShape display = (raw.mode == ToneCurveMode::Custom) ? raw : ToneCurveShape::identityCustom();
-    int bestIdx = -1;
-    double bestDistSq = 11.0 * 11.0;
-    for (size_t i = 0; i < display.points.size(); ++i) {
-        const QPointF p = normToPixel(display.points[i].x, display.points[i].y, plot);
-        const double dx = pos.x() - p.x();
-        const double dy = pos.y() - p.y();
-        const double d2 = dx * dx + dy * dy;
-        if (d2 <= bestDistSq) {
-            bestDistSq = d2;
-            bestIdx = static_cast<int>(i);
-        }
-    }
-    return bestIdx;
-}
-
-void ToneCurveCanvasItem::drawHistogramBackdrop(QPainter* painter, const QRectF& plot) const {
-    if (!controller_) return;
-    const auto frame = controller_->latestFrame();
-    if (!frame || !frame->hasHistogram) return;
-    double maxVal = 1.0;
-    double luma[256]{};
-    for (int i = 0; i < 256; ++i) {
-        const double r = static_cast<double>(frame->rgbBins[static_cast<size_t>(i)]);
-        const double g = static_cast<double>(frame->rgbBins[static_cast<size_t>(256 + i)]);
-        const double b = static_cast<double>(frame->rgbBins[static_cast<size_t>(512 + i)]);
-        luma[i] = (r + g + b) / 3.0;
-        if (i >= 4 && i <= 251 && luma[i] > maxVal) {
-            maxVal = luma[i];
-        }
-    }
-    QPainterPath path;
-    path.moveTo(plot.left(), plot.bottom());
-    for (int i = 0; i < 256; ++i) {
-        const qreal x = plot.left() + (static_cast<qreal>(i) / 255.0) * plot.width();
-        const qreal norm = std::min<qreal>(1.0, static_cast<qreal>(luma[i] / maxVal));
-        const qreal y = plot.bottom() - norm * plot.height() * 0.85;
-        path.lineTo(x, y);
-    }
-    path.lineTo(plot.right(), plot.bottom());
-    path.closeSubpath();
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(QColor(150, 156, 174, 34));
-    painter->drawPath(path);
-}
-
-void ToneCurveCanvasItem::drawCurvePolyline(
-    QPainter* painter,
-    const QRectF& plot,
-    const ToneCurveState& tc,
-    ToneCurveChannel ch,
-    const QColor& color,
-    qreal lineWidth
-) const {
-    const std::vector<ToneCurvePoint> samples = sampleToneCurvePolyline(tc, ch, 257);
-    if (samples.size() < 2u) return;
-    QPainterPath path;
-    path.moveTo(normToPixel(samples[0].x, samples[0].y, plot));
-    for (size_t i = 1; i < samples.size(); ++i) {
-        path.lineTo(normToPixel(samples[i].x, samples[i].y, plot));
-    }
-    QPen pen(color, lineWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    painter->setPen(pen);
-    painter->setBrush(Qt::NoBrush);
-    painter->drawPath(path);
-}
-
-void ToneCurveCanvasItem::paint(QPainter* painter) {
-    painter->setRenderHint(QPainter::Antialiasing, true);
-    const QRectF bounds(0.5, 0.5, width() - 1.0, height() - 1.0);
-    painter->setPen(QPen(QColor(60, 62, 70), 1.0));
-    painter->setBrush(QColor(24, 26, 32));
-    painter->drawRoundedRect(bounds, 5.0, 5.0);
-
+void ToneCurveCanvasItem::handleLeftPress(const QPointF& pos, bool fine) {
+    if (!controller_ || !interactiveEnabled_) return;
+    configureSessions();
     const QRectF plot = plotRect();
-    drawHistogramBackdrop(painter, plot);
+    const QPointF norm = pixelToUnclampedNorm(pos, plot);
+    const double tolX = kHitRadiusPt / std::max<double>(1.0, plot.width());
+    const double tolY = kHitRadiusPt / std::max<double>(1.0, plot.height());
 
-    // 4x4 darkroom grid
-    painter->setPen(QPen(QColor(50, 53, 62), 1.0));
-    for (int i = 0; i <= 4; ++i) {
-        const qreal gx = plot.left() + plot.width() * (static_cast<qreal>(i) / 4.0);
-        const qreal gy = plot.top() + plot.height() * (static_cast<qreal>(i) / 4.0);
-        painter->drawLine(QPointF(gx, plot.top()), QPointF(gx, plot.bottom()));
-        painter->drawLine(QPointF(plot.left(), gy), QPointF(plot.right(), gy));
+    const bool isParamView = !localMaskMode_ && parametricMode_;
+    const bool started = isParamView
+        ? parametricSession_.begin(norm.x(), norm.y(), tolX, tolY, fine)
+        : pointSession_.begin(norm.x(), norm.y(), tolX, tolY, fine);
+    setDraggingState(started);
+    forceActiveFocus(Qt::MouseFocusReason);
+    if (!started && isParamView) {
+        updateParametricHover(pos);
     }
-
-    // Diagonal identity baseline
-    QPen diagPen(QColor(82, 86, 98), 1.0, Qt::DashLine);
-    painter->setPen(diagPen);
-    painter->drawLine(plot.bottomLeft(), plot.topRight());
-
-    const ToneCurveState tc = controller_ ? controller_->darkroomState().params.toneCurve : ToneCurveState{};
-    const ToneCurveChannel activeCh = parametricMode_ ? ToneCurveChannel::Rgb : toChannel(activeChannel_);
-
-    if (parametricMode_) {
-        const ToneCurveParametricState& p = tc.parametric;
-        QPen splitPen(QColor(242, 206, 72, 130), 1.0, Qt::DotLine);
-        painter->setPen(splitPen);
-        const double splits[3] = {p.splitShadow, p.splitMidtone, p.splitHighlight};
-        for (double s : splits) {
-            const qreal sx = plot.left() + std::clamp(s, 0.0, 1.0) * plot.width();
-            painter->drawLine(QPointF(sx, plot.top()), QPointF(sx, plot.bottom()));
-        }
-    }
-
-    // Draw inactive modified channels at reduced alpha
-    const ToneCurveChannel allCh[4] = {
-        ToneCurveChannel::Rgb, ToneCurveChannel::Red, ToneCurveChannel::Green, ToneCurveChannel::Blue
-    };
-    for (ToneCurveChannel ch : allCh) {
-        if (ch == activeCh) continue;
-        if (ch == ToneCurveChannel::Rgb && tc.master.isDefault() && tc.parametric.isDefault()) continue;
-        if (ch != ToneCurveChannel::Rgb && tc.shape(ch).isDefault()) continue;
-        drawCurvePolyline(painter, plot, tc, ch, channelColor(ch, 115), 1.3);
-    }
-
-    // Draw active channel curve sampled via sony2fuji_sample_tone_curve_v2
-    drawCurvePolyline(painter, plot, tc, activeCh, channelColor(activeCh, 255), 2.1);
-
-    // Draw control points in Point Curve mode
-    if (!parametricMode_) {
-        const ToneCurveShape& raw = tc.shape(activeCh);
-        const ToneCurveShape display = (raw.mode == ToneCurveMode::Custom) ? raw : ToneCurveShape::identityCustom();
-        for (size_t i = 0; i < display.points.size(); ++i) {
-            const int idx = static_cast<int>(i);
-            const QPointF pt = normToPixel(display.points[i].x, display.points[i].y, plot);
-            const bool activePt = (idx == draggedIndex_ || idx == hoveredIndex_);
-            const qreal r = activePt ? 5.2 : 4.0;
-            painter->setPen(QPen(activePt ? QColor(242, 206, 72) : channelColor(activeCh, 255), 1.6));
-            painter->setBrush(activePt ? QColor(242, 206, 72) : QColor(26, 28, 34));
-            painter->drawEllipse(pt, r, r);
-        }
-    }
+    update();
 }
 
 void ToneCurveCanvasItem::mousePressEvent(QMouseEvent* event) {
-    if (!controller_ || !interactiveEnabled_ || parametricMode_) {
+    if (!controller_ || !interactiveEnabled_) {
         event->ignore();
         return;
     }
-    const QRectF plot = plotRect();
-    const QPointF pos = event->position();
-    const int hit = hitTestPoint(pos, plot);
     if (event->button() == Qt::RightButton) {
-        if (hit > 0) {
-            controller_->removeToneCurvePoint(activeChannel_, hit);
+        cancelActiveDrag();
+        ParameterInputGuard::commitPendingInputs();
+        configureSessions();
+        const QRectF plot = plotRect();
+        const QPointF pos = event->position();
+        const QPointF norm = pixelToUnclampedNorm(pos, plot);
+        const double tolX = kHitRadiusPt / std::max<double>(1.0, plot.width());
+        const double tolY = kHitRadiusPt / std::max<double>(1.0, plot.height());
+        if (!localMaskMode_ && parametricMode_) {
+            emit parametricContextMenuRequested(pos.x(), pos.y());
+        } else {
+            const int hitIdx = pointSession_.hitPointIndex(norm.x(), norm.y(), tolX, tolY);
+            if (hitIdx >= 0) {
+                if (localMaskMode_) {
+                    if (auto* mui = maskCurveUi()) mui->setSelectedPointFromCanvas(hitIdx);
+                } else if (auto* ui = curveUi()) {
+                    ui->setSelectedPointFromCanvas(hitIdx);
+                }
+            }
+            const int hitInterior = pointSession_.hitInteriorPointIndex(norm.x(), norm.y(), tolX, tolY);
+            emit pointContextMenuRequested(pos.x(), pos.y(), hitInterior);
         }
+        update();
         event->accept();
         return;
     }
@@ -274,77 +406,236 @@ void ToneCurveCanvasItem::mousePressEvent(QMouseEvent* event) {
         event->ignore();
         return;
     }
-    const QPointF norm = pixelToNorm(pos, plot);
-    {
-        const QScopedValueRollback<bool> guard(selfMutating_, true);
-        if (hit >= 0) {
-            draggedIndex_ = hit;
-            controller_->moveToneCurvePoint(activeChannel_, draggedIndex_, norm.x(), norm.y(), true);
-        } else {
-            draggedIndex_ = controller_->insertToneCurvePoint(activeChannel_, norm.x(), norm.y(), true);
-        }
+    handleLeftPress(event->position(), isFineModifiers(event->modifiers()));
+    event->accept();
+}
+
+void ToneCurveCanvasItem::mouseDoubleClickEvent(QMouseEvent* event) {
+    if (!controller_ || !interactiveEnabled_ || event->button() != Qt::LeftButton) {
+        event->ignore();
+        return;
     }
-    update();
+    if (!localMaskMode_ && parametricMode_) {
+        if (parametricSession_.didJustResetOnBegin()) {
+            parametricSession_.clearJustResetFlag();
+            event->accept();
+            return;
+        }
+    } else if (pointSession_.didJustDeleteOnBegin()) {
+        pointSession_.clearJustDeletedFlag();
+        event->accept();
+        return;
+    }
+    handleLeftPress(event->position(), isFineModifiers(event->modifiers()));
     event->accept();
 }
 
 void ToneCurveCanvasItem::mouseMoveEvent(QMouseEvent* event) {
-    if (!controller_ || !interactiveEnabled_ || parametricMode_ || draggedIndex_ < 0) {
+    if (!controller_ || !interactiveEnabled_ || !isDragging()) {
         event->ignore();
         return;
     }
-    const QPointF norm = pixelToNorm(event->position(), plotRect());
-    {
-        const QScopedValueRollback<bool> guard(selfMutating_, true);
-        controller_->moveToneCurvePoint(activeChannel_, draggedIndex_, norm.x(), norm.y(), true);
+    const QPointF norm = pixelToUnclampedNorm(event->position(), plotRect());
+    if (localMaskMode_) {
+        if (auto* mui = maskCurveUi()) mui->setHoverXFromCanvas(std::clamp(norm.x(), 0.0, 1.0));
+    } else if (auto* ui = curveUi()) {
+        ui->setHoverXFromCanvas(std::clamp(norm.x(), 0.0, 1.0));
+    }
+    const bool fine = isFineModifiers(event->modifiers());
+    if (!localMaskMode_ && parametricMode_) {
+        parametricSession_.move(norm.x(), norm.y(), fine);
+    } else {
+        pointSession_.move(norm.x(), norm.y(), fine);
     }
     update();
     event->accept();
 }
 
 void ToneCurveCanvasItem::mouseReleaseEvent(QMouseEvent* event) {
-    if (event->button() != Qt::LeftButton || draggedIndex_ < 0) {
+    if (event->button() != Qt::LeftButton) {
         event->ignore();
         return;
     }
-    if (controller_ && interactiveEnabled_ && !parametricMode_) {
-        const QPointF norm = pixelToNorm(event->position(), plotRect());
-        const QScopedValueRollback<bool> guard(selfMutating_, true);
-        controller_->moveToneCurvePoint(activeChannel_, draggedIndex_, norm.x(), norm.y(), false);
+    pointSession_.clearJustDeletedFlag();
+    parametricSession_.clearJustResetFlag();
+    if (!isDragging()) {
+        event->accept();
+        return;
     }
-    draggedIndex_ = -1;
+    if (controller_ && interactiveEnabled_) {
+        const QPointF norm = pixelToUnclampedNorm(event->position(), plotRect());
+        const bool fine = isFineModifiers(event->modifiers());
+        if (!localMaskMode_ && parametricMode_) {
+            parametricSession_.move(norm.x(), norm.y(), fine);
+            parametricSession_.end();
+            updateParametricHover(event->position());
+        } else {
+            pointSession_.move(norm.x(), norm.y(), fine);
+            pointSession_.end();
+        }
+    } else {
+        abortActiveDragWithoutRollback();
+    }
+    setDraggingState(false);
     update();
     event->accept();
 }
 
-void ToneCurveCanvasItem::mouseDoubleClickEvent(QMouseEvent* event) {
-    if (!controller_ || !interactiveEnabled_ || parametricMode_ || event->button() != Qt::LeftButton) {
-        event->ignore();
+void ToneCurveCanvasItem::mouseUngrabEvent() {
+    QQuickPaintedItem::mouseUngrabEvent();
+    if (isDragging()) {
+        finishActiveDrag();
+    }
+}
+
+void ToneCurveCanvasItem::updateParametricHover(const QPointF& pos) {
+    auto* ui = curveUi();
+    if (!ui || localMaskMode_ || isDragging()) return;
+    const QRectF plot = plotRect();
+    const QPointF norm = pixelToUnclampedNorm(pos, plot);
+    const double tolX = kHitRadiusPt / std::max<double>(1.0, plot.width());
+    const double tolY = kHitRadiusPt / std::max<double>(1.0, plot.height());
+    if (parametricSession_.hitSplit(norm.x(), norm.y(), tolX, tolY).has_value()) {
+        ui->setHoverXFromCanvas(std::clamp(norm.x(), 0.0, 1.0));
+        ui->setActiveBandFromCanvas(-1);
         return;
     }
-    const int hit = hitTestPoint(event->position(), plotRect());
-    if (hit > 0) {
-        controller_->removeToneCurvePoint(activeChannel_, hit);
-        draggedIndex_ = -1;
-        update();
+    if (norm.x() >= 0.0 && norm.x() <= 1.0 && norm.y() >= 0.0 && norm.y() <= 1.0) {
+        ui->setHoverXFromCanvas(norm.x());
+        ui->setActiveBandFromCanvas(static_cast<int>(parametricBandAt(ui->parametricState(), norm.x())));
+    } else {
+        ui->setHoverXFromCanvas(std::nullopt);
+        ui->setActiveBandFromCanvas(-1);
     }
-    event->accept();
 }
 
 void ToneCurveCanvasItem::hoverMoveEvent(QHoverEvent* event) {
-    if (parametricMode_) return;
-    const int hit = hitTestPoint(event->position(), plotRect());
-    if (hit != hoveredIndex_) {
-        hoveredIndex_ = hit;
-        update();
+    if (isDragging()) return;
+    if (!localMaskMode_ && parametricMode_) {
+        updateParametricHover(event->position());
+        return;
+    }
+    const QPointF norm = pixelToUnclampedNorm(event->position(), plotRect());
+    const std::optional<double> hx = (norm.x() >= 0.0 && norm.x() <= 1.0 && norm.y() >= 0.0 && norm.y() <= 1.0)
+        ? std::optional<double>(norm.x())
+        : std::nullopt;
+    if (localMaskMode_) {
+        if (auto* mui = maskCurveUi()) mui->setHoverXFromCanvas(hx);
+    } else if (auto* ui = curveUi()) {
+        ui->setHoverXFromCanvas(hx);
     }
 }
 
 void ToneCurveCanvasItem::hoverLeaveEvent(QHoverEvent* /*event*/) {
-    if (hoveredIndex_ != -1) {
-        hoveredIndex_ = -1;
-        update();
+    if (isDragging()) return;
+    if (localMaskMode_) {
+        if (auto* mui = maskCurveUi()) mui->setHoverXFromCanvas(std::nullopt);
+    } else if (auto* ui = curveUi()) {
+        ui->setHoverXFromCanvas(std::nullopt);
+        ui->setActiveBandFromCanvas(-1);
     }
+}
+
+void ToneCurveCanvasItem::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Shift || event->key() == Qt::Key_Alt) {
+        if (isDragging()) {
+            pointSession_.setFine(true);
+            parametricSession_.setFine(true);
+        }
+        event->accept();
+        return;
+    }
+    if (event->key() == Qt::Key_Escape) {
+        if (cancelActiveDrag()) {
+            event->accept();
+        } else {
+            event->ignore();
+        }
+        return;
+    }
+    if (!controller_ || !interactiveEnabled_) {
+        event->ignore();
+        return;
+    }
+    configureSessions();
+    const bool isParamView = !localMaskMode_ && parametricMode_;
+    if (event->key() == Qt::Key_Menu ||
+        (event->key() == Qt::Key_F10 && (event->modifiers() & Qt::ShiftModifier) != 0)) {
+        cancelActiveDrag();
+        ParameterInputGuard::commitPendingInputs();
+        const QRectF plot = plotRect();
+        QPointF anchor = plot.center();
+        if (isParamView) {
+            emit parametricContextMenuRequested(anchor.x(), anchor.y());
+        } else {
+            int interiorIdx = -1;
+            const ToneCurveShape raw = localMaskMode_
+                ? (maskCurveUi() ? maskCurveUi()->activeShape() : ToneCurveShape::legacy())
+                : controller_->darkroomState().params.toneCurve.shape(channelFromIndex(activeChannel_));
+            const int sel = localMaskMode_
+                ? (maskCurveUi() ? maskCurveUi()->selectedPoint() : -1)
+                : (curveUi() ? curveUi()->selectedPoint() : -1);
+            if (raw.isInterior(sel)) {
+                interiorIdx = sel;
+                anchor = normToPixel(raw.points[static_cast<size_t>(sel)].x, raw.points[static_cast<size_t>(sel)].y, plot);
+            }
+            emit pointContextMenuRequested(anchor.x(), anchor.y(), interiorIdx);
+        }
+        event->accept();
+        return;
+    }
+    if ((event->modifiers() & Qt::ControlModifier) != 0 &&
+        (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right)) {
+        if (!isDragging()) {
+            const int dir = (event->key() == Qt::Key_Left) ? -1 : 1;
+            if (localMaskMode_) {
+                if (auto* mui = maskCurveUi()) mui->stepKeyboardSelection(dir);
+            } else if (auto* ui = curveUi()) {
+                ui->stepKeyboardSelection(dir);
+            }
+            update();
+        }
+        event->accept();
+        return;
+    }
+    if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
+        if (!isParamView && !isDragging()) {
+            pointSession_.key(0.0, 0.0, false, true);
+            update();
+        }
+        event->accept();
+        return;
+    }
+    if (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right ||
+        event->key() == Qt::Key_Up || event->key() == Qt::Key_Down) {
+        if (!isDragging()) {
+            const bool coarse = (event->modifiers() & Qt::ShiftModifier) != 0;
+            const double h = (event->key() == Qt::Key_Left) ? -1.0 : ((event->key() == Qt::Key_Right) ? 1.0 : 0.0);
+            const double v = (event->key() == Qt::Key_Down) ? -1.0 : ((event->key() == Qt::Key_Up) ? 1.0 : 0.0);
+            if (isParamView) {
+                if (h != 0.0) parametricSession_.key(h, coarse);
+            } else {
+                pointSession_.key(h, v, coarse, false);
+            }
+            update();
+        }
+        event->accept();
+        return;
+    }
+    QQuickPaintedItem::keyPressEvent(event);
+}
+
+void ToneCurveCanvasItem::keyReleaseEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Shift || event->key() == Qt::Key_Alt) {
+        if (isDragging()) {
+            const bool stillFine = isFineModifiers(event->modifiers() & ~(event->key() == Qt::Key_Shift ? Qt::KeyboardModifiers(Qt::ShiftModifier) : Qt::KeyboardModifiers(Qt::AltModifier)));
+            pointSession_.setFine(stillFine);
+            parametricSession_.setFine(stillFine);
+        }
+        event->accept();
+        return;
+    }
+    QQuickPaintedItem::keyReleaseEvent(event);
 }
 
 }  // namespace rawlab
