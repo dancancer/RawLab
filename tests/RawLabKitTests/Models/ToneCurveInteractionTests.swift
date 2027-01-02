@@ -3,13 +3,114 @@ import XCTest
 @testable import RawLabKit
 
 final class ToneCurveInteractionTests: XCTestCase {
-    func testToneCurveInputSessionDragFineKeyCancelAndStaleScope() {
+    func testInsertOnCurveWithoutJumpAndRelativeMove() {
         let session = ToneCurveInputSession()
         var value = ToneCurveSettings.identity
-        var before = value
-        var selected = 0
+        var selected: Int? = nil
         var begins = 0
         var ends = 0
+
+        func configure(evalY: ((ToneCurveSettings, Double) -> Double)? = nil) {
+            session.configure(.init(
+                read: { value },
+                selected: selected,
+                scope: "photo",
+                fine: false,
+                enabled: true,
+                evaluateY: evalY,
+                isCurrent: { true },
+                prepare: { true },
+                begin: { begins += 1; return true },
+                select: { selected = $0 },
+                change: { value = $0 },
+                end: { ends += 1 },
+                cancel: {}
+            ))
+        }
+
+        // 在 y = 0.85 的高处按下，应在当前曲线 (x = 0.4, y = 0.32) 原地加点不跳变，再按指针相对位移走。
+        configure(evalY: { _, x in x * 0.8 })
+        XCTAssertTrue(session.begin(x: 0.4, y: 0.85, toleranceX: 0.05, toleranceY: 0.05))
+        XCTAssertEqual(value.points.count, 3)
+        XCTAssertEqual(selected, 1)
+        XCTAssertEqual(value.points[1].x, 0.4, accuracy: 1e-12)
+        XCTAssertEqual(value.points[1].y, 0.32, accuracy: 1e-12)
+
+        session.move(x: 0.45, y: 0.75)
+        XCTAssertEqual(value.points[1].x, 0.45, accuracy: 1e-12)
+        XCTAssertEqual(value.points[1].y, 0.22, accuracy: 1e-12)
+        session.end()
+        XCTAssertEqual(begins, 1)
+        XCTAssertEqual(ends, 1)
+    }
+
+    func testMidDragSpeedSwitchDoesNotCancelOrJump() {
+        let session = ToneCurveInputSession()
+        var value = ToneCurveSettings.identity.inserting(x: 0.4, y: 0.4)
+        var before = value
+        var selected: Int? = 1
+        var begins = 0
+        var ends = 0
+        var cancels = 0
+
+        func configure(fine: Bool = false) {
+            session.configure(.init(
+                read: { value },
+                selected: selected,
+                scope: "photo",
+                fine: fine,
+                enabled: true,
+                isCurrent: { true },
+                prepare: { true },
+                begin: { before = value; begins += 1; return true },
+                select: { selected = $0 },
+                change: { value = $0 },
+                end: { ends += 1 },
+                cancel: { value = before; cancels += 1 }
+            ))
+        }
+
+        configure()
+        XCTAssertTrue(session.begin(x: 0.4, y: 0.4, toleranceX: 0.05, toleranceY: 0.05, fine: false))
+        session.move(x: 0.5, y: 0.6)
+        XCTAssertEqual(value.points[1].x, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(value.points[1].y, 0.6, accuracy: 1e-12)
+
+        // 中途按下 Option 切到 1/4 慢速：拖动不取消，当前位置一丝不跳。
+        session.setFine(true)
+        XCTAssertTrue(session.isActive)
+        XCTAssertEqual(cancels, 0)
+        XCTAssertEqual(value.points[1].x, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(value.points[1].y, 0.6, accuracy: 1e-12)
+
+        session.move(x: 0.7, y: 0.8, fine: true)
+        XCTAssertEqual(value.points[1].x, 0.55, accuracy: 1e-12)
+        XCTAssertEqual(value.points[1].y, 0.65, accuracy: 1e-12)
+
+        // 中途松开 Option 恢复常速：同样不取消、不跳变。
+        configure(fine: false)
+        session.setFine(false)
+        XCTAssertTrue(session.isActive)
+        XCTAssertEqual(value.points[1].x, 0.55, accuracy: 1e-12)
+        XCTAssertEqual(value.points[1].y, 0.65, accuracy: 1e-12)
+
+        session.move(x: 0.8, y: 0.9, fine: false)
+        XCTAssertEqual(value.points[1].x, 0.65, accuracy: 1e-12)
+        XCTAssertEqual(value.points[1].y, 0.75, accuracy: 1e-12)
+
+        session.end()
+        XCTAssertEqual(begins, 1)
+        XCTAssertEqual(ends, 1)
+        XCTAssertEqual(cancels, 0)
+    }
+
+    func testArrowKeyStepSizesNoSelectionDeleteDoubleClickAndDragOut() {
+        var clock: TimeInterval = 20.0
+        let session = ToneCurveInputSession(now: { clock })
+        var value = ToneCurveSettings.identity
+        var before = value
+        var selected: Int? = nil
+        var begins = 0
         var cancels = 0
         var current = true
 
@@ -25,99 +126,316 @@ final class ToneCurveInteractionTests: XCTestCase {
                 begin: { before = value; begins += 1; return true },
                 select: { selected = $0 },
                 change: { value = $0 },
-                end: { ends += 1 },
+                end: {},
                 cancel: { value = before; cancels += 1 }
             ))
         }
 
+        // 未选中任何点时按 Delete 或方向键：不触发事务、不改数据。
         configure()
-        XCTAssertTrue(session.begin(x: 0.4, y: 0.3, toleranceX: 0.05, toleranceY: 0.05))
-        session.move(x: 0.5, y: 0.4)
-        session.end()
-        XCTAssertEqual(value.points.count, 3)
-        XCTAssertEqual(value.points[1].x, 0.5, accuracy: 1e-12)
-        XCTAssertEqual(begins, 1)
-        XCTAssertEqual(ends, 1)
+        session.key(remove: true)
+        session.key(horizontal: 1, vertical: 1)
+        XCTAssertEqual(begins, 0)
+        XCTAssertEqual(value, .identity)
+
+        // 插入控制点后验证方向键步长：普通 1/255，按住 Shift 10/255。
+        value = ToneCurveSettings.identity.inserting(x: 0.5, y: 0.5)
+        selected = 1
+        configure()
+        session.key(vertical: 1, coarse: false)
+        XCTAssertEqual(value.points[1].y, 0.5 + 1.0 / 255.0, accuracy: 1e-12)
 
         configure()
-        let saved = value
-        XCTAssertTrue(session.begin(x: 0.5, y: 0.4, toleranceX: 0.05, toleranceY: 0.05, fine: true))
-        session.move(x: 0.9, y: 0.8)
-        XCTAssertEqual(value.points[1].x, 0.6, accuracy: 1e-12)
-        session.cancel()
-        XCTAssertEqual(value, saved)
-        XCTAssertEqual(cancels, 1)
+        session.key(horizontal: -1, vertical: 1, coarse: true)
+        XCTAssertEqual(value.points[1].x, 0.5 - 10.0 / 255.0, accuracy: 1e-12)
+        XCTAssertEqual(value.points[1].y, 0.5 + 11.0 / 255.0, accuracy: 1e-12)
 
-        configure()
-        session.key(vertical: 1, fine: true)
-        XCTAssertEqual(value.points[1].y, 0.401, accuracy: 1e-12)
-
+        // Delete 删除唯一中间点回到直线后，选中态必须清空为 nil；再按 Delete 无动作。
         configure()
         session.key(remove: true)
         XCTAssertEqual(value, .identity)
-
+        XCTAssertNil(selected)
+        let beginsBeforeEmptyDelete = begins
         configure()
-        selected = 0
-        _ = session.begin(x: 0, y: 0, toleranceX: 0.05, toleranceY: 0.05)
-        session.move(x: 0.2, y: 0.3)
+        session.key(remove: true)
+        XCTAssertEqual(begins, beginsBeforeEmptyDelete)
+
+        // 双击已有中间点可删除，回到直线时清空选中。
+        value = ToneCurveSettings.identity.inserting(x: 0.4, y: 0.6)
+        selected = nil
+        configure()
+        XCTAssertTrue(session.begin(x: 0.4, y: 0.6, toleranceX: 0.05, toleranceY: 0.05))
         session.end()
-        XCTAssertEqual(value.points[0], ToneCurvePoint(x: 0.2, y: 0.3))
+        clock += 0.15
         configure()
-        session.key(horizontal: 1, vertical: 1, fine: true)
-        XCTAssertEqual(value.points[0].x, 0.201, accuracy: 1e-12)
-        XCTAssertEqual(value.points[0].y, 0.301, accuracy: 1e-12)
-        value = .identity
-        selected = 0
+        XCTAssertFalse(session.begin(x: 0.4, y: 0.6, toleranceX: 0.05, toleranceY: 0.05))
+        XCTAssertEqual(value, .identity)
+        XCTAssertNil(selected)
 
+        // 拖出图外删除，拖回恢复，松手确认删除；Esc 可取消正在进行的拖动。
+        value = ToneCurveSettings.identity.inserting(x: 0.35, y: 0.55)
+        clock += 1.0
         configure()
+        XCTAssertTrue(session.begin(x: 0.35, y: 0.55, toleranceX: 0.05, toleranceY: 0.05))
+        session.move(x: 0.35, y: -0.2)
+        XCTAssertEqual(value.points.count, 2)
+        XCTAssertNil(selected)
+        session.move(x: 0.38, y: 0.58)
+        XCTAssertEqual(value.points.count, 3)
+        XCTAssertEqual(selected, 1)
+        session.cancel()
+        XCTAssertEqual(cancels, 1)
+        XCTAssertEqual(value.points[1], ToneCurvePoint(x: 0.35, y: 0.55))
+
+        clock += 1.0
+        configure()
+        XCTAssertTrue(session.begin(x: 0.35, y: 0.55, toleranceX: 0.05, toleranceY: 0.05))
+        session.move(x: 1.25, y: 0.55)
+        session.end()
+        XCTAssertEqual(value, .identity)
+        XCTAssertNil(selected)
+
         current = false
+        configure()
         XCTAssertFalse(session.begin(x: 0.5, y: 0.5, toleranceX: 0.05, toleranceY: 0.05))
-
-        current = true
-        let pending = ToneCurveSettings.identity.inserting(x: 0.25, y: 0.2)
-        session.configure(.init(
-            read: { value },
-            selected: 0,
-            scope: "photo",
-            fine: false,
-            enabled: true,
-            isCurrent: { true },
-            prepare: { value = pending; return true },
-            begin: { true },
-            select: { selected = $0 },
-            change: { value = $0 },
-            end: {},
-            cancel: {}
-        ))
-        XCTAssertTrue(session.begin(x: 0.75, y: 0.8, toleranceX: 0.05, toleranceY: 0.05))
-        session.end()
-        XCTAssertEqual(value.points.count, 4)
-        XCTAssertEqual(value.points[1], pending.points[1])
     }
 
-    func testCurveTargetInteractionNearGrayLegacySwitchDragCancelAndStaleRevision() {
+    func testLegacySCurveConversionUndoMergeAndStationaryClickNoOp() {
+        let session = ToneCurveInputSession()
+        var value = ToneCurveSettings()
+        var legacy = 40.0
+        var savedValue = value
+        var savedLegacy = legacy
+        var selected: Int? = nil
+        var begins = 0
+        var ends = 0
+
+        func configure(isHDR: Bool = false) {
+            session.configure(.init(
+                read: { value },
+                selected: selected,
+                scope: "legacy-photo",
+                fine: false,
+                enabled: true,
+                isHDR: isHDR,
+                readLegacyPercent: { legacy },
+                clearLegacy: { legacy = 0 },
+                isCurrent: { true },
+                prepare: { true },
+                begin: { savedValue = value; savedLegacy = legacy; begins += 1; return true },
+                select: { selected = $0 },
+                change: { value = $0 },
+                end: { ends += 1 },
+                cancel: { value = savedValue; legacy = savedLegacy }
+            ))
+        }
+
+        let expected5 = ToneCurveShape.fromLegacySCurve(percent: 40.0, isHDR: false)
+        XCTAssertEqual(expected5.points.count, 5)
+        XCTAssertTrue(expected5.isValid)
+
+        // 只是点一下 5 个节点之一且不移动就松开：不换算、不记撤销。
+        configure()
+        let node1 = expected5.points[1]
+        XCTAssertTrue(session.begin(x: node1.x, y: node1.y, toleranceX: 0.05, toleranceY: 0.05))
+        session.end()
+        XCTAssertEqual(value.mode, .legacy)
+        XCTAssertEqual(legacy, 40.0, accuracy: 1e-12)
+        XCTAssertEqual(begins, 0)
+        XCTAssertEqual(ends, 0)
+
+        // 点住该节点并拖动：换算为 5 个控制点、清零旧 S 曲线并移动该点，合并为一步撤销。
+        configure()
+        XCTAssertTrue(session.begin(x: node1.x, y: node1.y, toleranceX: 0.05, toleranceY: 0.05))
+        session.move(x: node1.x, y: node1.y + 0.05)
+        session.end()
+        XCTAssertEqual(begins, 1)
+        XCTAssertEqual(ends, 1)
+        XCTAssertEqual(legacy, 0.0, accuracy: 1e-12)
+        XCTAssertEqual(value.mode, .custom)
+        XCTAssertEqual(value.points.count, 5)
+        XCTAssertEqual(value.points[1].y, node1.y + 0.05, accuracy: 1e-12)
+
+        // 模拟一步撤销（恢复事务起点）：旧 S 曲线数值与 mode == .legacy 原样恢复。
+        value = savedValue
+        legacy = savedLegacy
+        XCTAssertEqual(value.mode, .legacy)
+        XCTAssertTrue(value.points.isEmpty)
+        XCTAssertEqual(legacy, 40.0, accuracy: 1e-12)
+
+        // 在空白处按下加点：加点本身算改动，立即换算为 5+1=6 个点并清零旧 S 曲线，Esc 可完整撤回。
+        configure()
+        XCTAssertTrue(session.begin(x: 0.62, y: 0.2, toleranceX: 0.03, toleranceY: 0.03))
+        XCTAssertEqual(value.mode, .custom)
+        XCTAssertEqual(value.points.count, 6)
+        XCTAssertEqual(legacy, 0.0, accuracy: 1e-12)
+        session.cancel()
+        XCTAssertEqual(value.mode, .legacy)
+        XCTAssertEqual(legacy, 40.0, accuracy: 1e-12)
+
+        // HDR 旧 S 曲线 5 点换算验证。
+        let hdr5 = ToneCurveShape.fromLegacySCurve(percent: 80.0, isHDR: true)
+        XCTAssertEqual(hdr5.points.count, 5)
+        XCTAssertEqual(hdr5.points[1].y, 0.20, accuracy: 1e-12)
+        XCTAssertEqual(hdr5.points[2].y, 0.50, accuracy: 1e-12)
+        XCTAssertEqual(hdr5.points[3].y, 0.80, accuracy: 1e-12)
+    }
+
+    func testPointPresetDropdownDetection() {
+        XCTAssertEqual(ToneCurvePointPreset.detect(shape: ToneCurveShape(), legacyPercent: 0), .linear)
+        XCTAssertEqual(ToneCurvePointPreset.detect(shape: .identity, legacyPercent: 0), .linear)
+        XCTAssertEqual(ToneCurvePointPreset.detect(shape: ToneCurveShape(), legacyPercent: 18), .custom)
+        XCTAssertEqual(
+            ToneCurvePointPreset.detect(shape: ToneCurvePointPreset.mediumContrastShape, legacyPercent: 0),
+            .mediumContrast
+        )
+        XCTAssertEqual(
+            ToneCurvePointPreset.detect(shape: ToneCurvePointPreset.strongContrastShape, legacyPercent: 0),
+            .strongContrast
+        )
+        let nudged = ToneCurvePointPreset.mediumContrastShape.moving(
+            index: 2,
+            x: 64.0 / 255.0,
+            y: 57.0 / 255.0
+        )
+        XCTAssertEqual(ToneCurvePointPreset.detect(shape: nudged, legacyPercent: 0), .custom)
+        let threeCollinear = ToneCurveShape.identity.inserting(x: 0.5, y: 0.5)
+        XCTAssertEqual(ToneCurvePointPreset.detect(shape: threeCollinear, legacyPercent: 0), .custom)
+    }
+
+    func testParametricBandClassificationSplitDragBoundsDoubleClickAndKeys() {
+        var clock: TimeInterval = 50.0
+        let session = ToneCurveParametricSession(now: { clock })
+        var param = ToneCurveParametric()
+        var before = param
+        var selectedSplit: ToneCurveParametricSplit? = nil
+        var activeBand: ToneCurveParametricBand? = nil
+        var begins = 0
+        var ends = 0
+
+        XCTAssertEqual(param.band(at: 0.0), .shadows)
+        XCTAssertEqual(param.band(at: 0.249), .shadows)
+        XCTAssertEqual(param.band(at: 0.25), .darks)
+        XCTAssertEqual(param.band(at: 0.499), .darks)
+        XCTAssertEqual(param.band(at: 0.50), .lights)
+        XCTAssertEqual(param.band(at: 0.749), .lights)
+        XCTAssertEqual(param.band(at: 0.75), .highlights)
+        XCTAssertEqual(param.band(at: 1.0), .highlights)
+
+        func configure() {
+            session.configure(.init(
+                read: { param },
+                selectedSplit: selectedSplit,
+                scope: "param",
+                fine: false,
+                enabled: true,
+                isCurrent: { true },
+                prepare: { true },
+                begin: { before = param; begins += 1; return true },
+                selectSplit: { selectedSplit = $0 },
+                activeBandChanged: { activeBand = $0 },
+                change: { param = $0 },
+                end: { ends += 1 },
+                cancel: { param = before }
+            ))
+        }
+
+        // 在暗部段 (x = 0.35) 上下拖动，调节 darks 到 ±100 为止，中途切慢速不跳变。
+        configure()
+        XCTAssertTrue(session.begin(x: 0.35, y: 0.35, toleranceX: 0.05, splitHitMaxY: 0.06))
+        XCTAssertEqual(activeBand, .darks)
+        session.move(x: 0.35, y: 0.35 + 0.075)
+        XCTAssertEqual(param.darks, 50.0, accuracy: 1e-9)
+        session.setFine(true)
+        XCTAssertEqual(param.darks, 50.0, accuracy: 1e-9)
+        session.move(x: 0.35, y: 0.35 + 0.075 + 0.06, fine: true)
+        XCTAssertEqual(param.darks, 60.0, accuracy: 1e-9)
+        session.move(x: 0.35, y: 1.5, fine: false)
+        XCTAssertEqual(param.darks, 100.0, accuracy: 1e-9)
+        session.end()
+        XCTAssertNil(activeBand)
+
+        // 底边分割三角拖动边界：splitShadow 上限受 min(0.45, splitMidtone - 0.02) 约束。
+        param.splitMidtone = 0.36
+        clock += 1.0
+        configure()
+        XCTAssertTrue(session.begin(x: 0.25, y: 0.02, toleranceX: 0.05, splitHitMaxY: 0.06))
+        XCTAssertEqual(selectedSplit, .shadow)
+        session.move(x: 0.60, y: 0.02)
+        XCTAssertEqual(param.splitShadow, 0.34, accuracy: 1e-9)
+        session.move(x: -0.20, y: 0.02)
+        XCTAssertEqual(param.splitShadow, 0.05, accuracy: 1e-9)
+        session.end()
+
+        // 方向键微调选中的分割点（普通 1%，Shift 5%）。
+        configure()
+        XCTAssertTrue(session.key(horizontal: 1, coarse: false))
+        XCTAssertEqual(param.splitShadow, 0.06, accuracy: 1e-9)
+        configure()
+        XCTAssertTrue(session.key(horizontal: 1, coarse: true))
+        XCTAssertEqual(param.splitShadow, 0.11, accuracy: 1e-9)
+
+        // 双击分割点复位为默认值 0.25。
+        clock += 1.0
+        configure()
+        _ = session.begin(x: 0.11, y: 0.02, toleranceX: 0.05, splitHitMaxY: 0.06)
+        session.end()
+        clock += 0.15
+        configure()
+        XCTAssertFalse(session.begin(x: 0.11, y: 0.02, toleranceX: 0.05, splitHitMaxY: 0.06))
+        XCTAssertEqual(param.splitShadow, 0.25, accuracy: 1e-9)
+        XCTAssertGreaterThan(begins, 0)
+        XCTAssertEqual(begins, ends)
+    }
+
+    func testCurveTargetInteractionPointLegacyAndParametricModes() {
         let rev = HSLTargetRevision(source: 3, request: 9)
         var target = CurveTargetInteraction()
-        let graySample = HSLTargetSample(revision: rev, availability: .nearGray, rgb: [0.4, 0.4, 0.4], weights: [Double](repeating: 0, count: 8), preview: false)
+        let graySample = HSLTargetSample(
+            revision: rev,
+            availability: .nearGray,
+            rgb: [0.38, 0.38, 0.38],
+            weights: [Double](repeating: 0, count: 8),
+            preview: false
+        )
         let samples = (0...100).map { ToneCurvePoint(x: Double($0) / 100.0, y: Double($0) / 100.0) }
 
-        let token = target.begin(before: ToneCurveSettings(), channel: .rgb, revision: rev, sampledCurve: samples)
-        XCTAssertTrue(target.isWaiting)
-        guard let started = target.accept(graySample, token: token, currentRevision: rev) else {
-            return XCTFail("Near-gray sample should start curve target interaction")
+        // 点曲线目标调整（含旧 S 曲线自动换算）。
+        let legacyToken = target.begin(
+            before: ToneCurveSettings(),
+            channel: .rgb,
+            revision: rev,
+            sampledCurve: samples,
+            legacyPercent: 30
+        )
+        guard let started = target.accept(graySample, token: legacyToken, currentRevision: rev) else {
+            return XCTFail("Legacy S-curve target sample should materialize 5 points plus target point")
         }
+        XCTAssertTrue(target.activeConvertedLegacy)
         XCTAssertEqual(started.mode, .custom)
-        XCTAssertEqual(started.points.count, 3)
-        XCTAssertEqual(started.points[1].x, 0.4, accuracy: 1e-12)
-        XCTAssertEqual(started.points[1].y, 0.4, accuracy: 1e-12)
-
-        guard let moved = target.move(delta: 50) else {
-            return XCTFail("Move should return updated curve")
-        }
-        XCTAssertEqual(moved.points[1].y, 0.65, accuracy: 1e-12)
+        XCTAssertEqual(started.points.count, 6)
         let cancelled = target.cancel()
         XCTAssertEqual(cancelled, ToneCurveSettings())
-        XCTAssertFalse(target.isDragging)
+        XCTAssertFalse(target.activeConvertedLegacy)
+
+        // 参数曲线目标调整：亮度 0.38 落在暗部段 [0.25, 0.50)，上下拖调节 darks。
+        let paramToken = target.begin(
+            before: .identity,
+            channel: .rgb,
+            revision: rev,
+            sampledCurve: samples,
+            isParametric: true
+        )
+        guard let paramStarted = target.accept(graySample, token: paramToken, currentRevision: rev) else {
+            return XCTFail("Parametric target sample should succeed")
+        }
+        XCTAssertEqual(target.selectedParametricBand, .darks)
+        XCTAssertEqual(paramStarted.parametric.darks, 0.0, accuracy: 1e-12)
+        guard let paramMoved = target.move(delta: 40) else {
+            return XCTFail("Parametric target move should update band")
+        }
+        XCTAssertEqual(paramMoved.parametric.darks, 20.0, accuracy: 1e-12)
+        target.end()
 
         let staleToken = target.begin(before: .identity, channel: .red, revision: rev, sampledCurve: samples)
         XCTAssertNil(target.accept(graySample, token: staleToken, currentRevision: HSLTargetRevision(source: 3, request: 10)))

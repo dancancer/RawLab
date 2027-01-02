@@ -189,6 +189,7 @@
 "专业示波器" = "Scopes";
 "东京雨夜 · 电青炽橘" = "Regennacht Tokio · Cyan & Glut-Orange";
 "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Regnerisches Tokio-Neon mit sattem Kontrast, kühlem elektrischem Cyan und glühend orangeroten Lichtern";
+"中对比度" = "Mittlerer Kontrast";
 "中性" = "Neutral";
 "中性显影" = "Neutrale Entwicklung";
 "中性显影与调整后对比" = "Neutrale Entwicklung mit Bearbeitung vergleichen";
@@ -327,6 +328,7 @@
 "全部互斥（单项展开）" = "Vollständig exklusiv (einzelnes Bedienfeld)";
 "全部外观" = "Alle Looks";
 "全部调整" = "Alle Anpassungen";
+"全部重置" = "Alles zurücksetzen";
 "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。" = "Farbton, Sättigung und Helligkeit aller acht Farbbereiche werden auf 0 zurückgesetzt. Andere Anpassungen bleiben unverändert.";
 "关" = "Aus";
 "关于 RawLab" = "Über RawLab";
@@ -478,6 +480,7 @@
 "在照片上拖动起点、终点或中点调整渐变。" = "Ziehe Start-, End- oder Mittelpunkt auf dem Foto, um den Verlauf anzupassen.";
 "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Male auf dem Foto, um die Auswahl zu ändern: Malen fügt hinzu, Radieren entfernt.";
 "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。" = "Klicken Sie auf bis zu 4 Referenzpunkte auf der Leinwand (z. B. Haut oder Himmel).";
+"在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。" = "Im Diagramm nach oben oder unten ziehen, um den Tonwertbereich anzupassen; untere Dreiecke ziehen, um Trennpunkte zu verschieben, oder zum Zurücksetzen doppelklicken.";
 "在目录树中定位" = "Im Ordnerbaum anzeigen";
 "在细节中调整" = "Unter Detail anpassen";
 "在编辑器中打开照片，然后选择“%@”。" = "Im Editor ein Foto öffnen und dann „%@“ wählen.";
@@ -718,6 +721,7 @@
 "开启对比" = "Vergleich einschalten";
 "开始导出 %@ 张" = "Export starten (%@)";
 "强制 GPU" = "GPU erzwingen";
+"强对比度" = "Starker Kontrast";
 "强度" = "Intensität";
 "强度为 0，其他参数会保留。" = "Die Stärke ist 0. Andere Einstellungen bleiben erhalten.";
 "当前" = "Aktuell";
@@ -817,7 +821,6 @@
 "接管前基准" = "Vor Agent-Bearbeitung";
 "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。" = "Regler und Export werden während der Übernahme gesperrt; Zoom, A/B-Vergleich und Scopes bleiben aktiv. Ein Basis-Schnappschuss wird automatisch erstellt.";
 "控制点 %d" = "Punkt %d";
-"控制点：%d" = "Punkte: %d";
 "推理后端" = "Anbieter";
 "推理轨迹" = "Arbeitsschritte";
 "插值方式" = "Interpolation";
@@ -1239,6 +1242,7 @@
 "滤镜系列" = "Filterserie";
 "滨田英明" = "Hideaki Hamada";
 "点击或涂抹添加污点修复；按住 Option 点击设置手动源，或在照片上拖动采样源圈。" = "Klicken oder ziehen, um eine Reparatur hinzuzufügen; Wahl-Klick für manuelle Quelle oder Quellring ziehen.";
+"点击曲线添加或拖动控制点；按住 Option 慢速微调；双击、拖出画布或按 Delete 删除控制点。" = "Auf die Kurve klicken, um Punkte hinzuzufügen oder zu ziehen; Wahltaste für Feineinstellung halten; Doppelklick, Herausziehen oder Löschen entfernt einen Punkt.";
 "点击添加控制点；双击控制点或拖出画布可删除。" = "Zum Hinzufügen tippen oder klicken; Punkt zum Löschen doppeltippen oder herausziehen.";
 "点击照片中的中性灰区域取样，按 Esc 退出。" = "Auf einen neutralgrauen Bereich im Foto klicken. Mit Esc beenden.";
 "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。" = "Auf das Foto klicken zum Aufnehmen (Stage-4-Linearfarbe), Esc zum Abbrechen.";
@@ -1377,6 +1381,7 @@
 "纯预览" = "Vorschau";
 "纹理" = "Struktur";
 "纽约电影 · 戏剧光影" = "New Yorker Filmlook · dramatisches Licht";
+"线性" = "Linear";
 "线性 sRGB" = "Lineares sRGB";
 "线性渐变" = "Linearer Verlauf";
 "组件不透明度" = "Komponentendeckkraft";
@@ -1581,6 +1586,7 @@
 "轻微" = "Leicht";
 "轻微提亮暗部，温和低饱和清透色调" = "Tiefen sanft anheben mit klaren, dezent entsättigten Farbtönen";
 "载入照片后可用" = "Verfügbar nach dem Laden von Fotos";
+"输入" = "Eingabe";
 "输入 API Key（不会写入明文配置或日志）" = "API-Schlüssel eingeben (nie im Klartext gespeichert)";
 "输入参考" = "Eingangsreferenz";
 "输入坐标" = "Eingabe";
@@ -1680,14 +1686,17 @@
 "重置光学暗房" = "Analoge Dunkelkammer zurücksetzen";
 "重置全部 HSL…" = "Alle HSL-Werte zurücksetzen…";
 "重置全部 HSL？" = "Alle HSL-Werte zurücksetzen?";
+"重置全部曲线" = "Alle Kurven zurücksetzen";
 "重置全部污点" = "Alle Stellen zurücksetzen";
 "重置全部蒙版" = "Alle Masken zurücksetzen";
 "重置全部调整" = "Alle Anpassungen zurücksetzen";
 "重置全部调整…" = "Alle Anpassungen zurücksetzen…";
 "重置全部调整？" = "Alle Anpassungen zurücksetzen?";
 "重置几何编辑" = "Geometrie zurücksetzen";
+"重置分割点" = "Trennpunkte zurücksetzen";
 "重置分割线" = "Trennlinie zurücksetzen";
 "重置参数曲线" = "Parametrische Kurve zurücksetzen";
+"重置四段" = "Bereiche zurücksetzen";
 "重置局部调整" = "Lokale Anpassungen zurücksetzen";
 "重置当前分区" = "Aktuellen Tonwertbereich zurücksetzen";
 "重置当前颜色" = "Aktuelle Farbe zurücksetzen";
@@ -1695,6 +1704,7 @@
 "重置曲线" = "Kurve zurücksetzen";
 "重置本工具" = "Dieses Werkzeug zurücksetzen";
 "重置调整" = "Anpassungen zurücksetzen";
+"重置这条曲线" = "Diese Kurve zurücksetzen";
 "重置镜头校正" = "Objektivkorrektur zurücksetzen";
 "重置降噪" = "Rauschreduzierung zurücksetzen";
 "重置颜色分级" = "Color-Grading zurücksetzen";
