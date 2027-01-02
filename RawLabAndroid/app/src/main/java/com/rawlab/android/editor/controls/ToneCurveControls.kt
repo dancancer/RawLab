@@ -39,7 +39,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -84,7 +83,7 @@ import com.rawlab.android.settings.withEditingCurveStrength
 import kotlin.math.abs
 import kotlin.math.floor
 
-/** 计算正方形曲线画布边长：侧栏/独立宽容器最宽 340 dp；竖屏底栏限制在可用视口预算内，保证整图可见且照片至少占屏高四成。 */
+/** 计算正方形曲线画布边长：侧栏/独立宽容器最宽 340 dp；竖屏底栏统一走 AdjustmentInteraction.editorToneCurvePortraitMetrics。 */
 internal fun resolveToneCurveGraphSideDp(
     availableWidthDp: Float,
     sideDock: Boolean,
@@ -93,8 +92,9 @@ internal fun resolveToneCurveGraphSideDp(
 ): Float {
     val maxByWidth = (availableWidthDp - 24f).coerceAtLeast(160f).coerceAtMost(340f)
     if (sideDock || maxViewportHeightDp <= 0f || !maxViewportHeightDp.isFinite()) return maxByWidth
-    val nonGraphChrome = if (usesExposureStops) 82f else 58f
-    val maxByHeight = floor((maxViewportHeightDp - nonGraphChrome).toDouble()).toFloat().coerceAtLeast(168f)
+    val headerH = 48f * toneCurveHeaderRows(availableWidthDp)
+    val hdrChrome = if (usesExposureStops) 34f else 0f
+    val maxByHeight = floor((maxViewportHeightDp - headerH - 12f - hdrChrome).toDouble()).toFloat().coerceAtLeast(TONE_CURVE_MIN_GRAPH_SIDE)
     return minOf(maxByWidth, maxByHeight)
 }
 
@@ -112,40 +112,15 @@ internal fun rememberLatchedEditorHistogram(state: EditorState): RgbHistogram? {
     return latched
 }
 
-/** 竖屏打开曲线工具时限制底栏最大高度，确保照片区域在矮屏上也至少占屏幕高度四成。 */
-@Composable
-internal fun Modifier.toneCurvePortraitDockCap(
-    sideDock: Boolean,
-    toolOpen: Boolean,
-    quickPresetsVisible: Boolean,
-    tool: Int,
-): Modifier {
-    if (sideDock || !toolOpen || quickPresetsVisible || tool != 6) return this
-    val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
-    val maxDockDp = (screenHeightDp * 0.60f - 53f).coerceAtLeast(220f)
-    return this.heightIn(max = maxDockDp.dp)
-}
-
 @Composable
 internal fun ToneCurveDockSection(
-    state: EditorState,
     edits: EditSettings,
     parameterEnabled: Boolean,
     sideDock: Boolean,
-    expanded: Boolean,
     hslTarget: HslTargetActions,
     histogram: RgbHistogram?,
     editParameter: (EditSettings, Boolean) -> Unit,
 ) {
-    val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat()
-    val fontScale = LocalDensity.current.fontScale
-    val viewportBudgetDp = if (sideDock) {
-        0f
-    } else {
-        val maxPortraitDock = (screenHeightDp * 0.60f - 53f).coerceAtLeast(220f)
-        val regularDock = editorDockLayout((screenHeightDp - 53f).coerceAtLeast(0f), fontScale, false, expanded).height
-        (minOf(regularDock, maxPortraitDock) - 49f).coerceAtLeast(168f)
-    }
     ToneCurveControls(
         settings = edits.editingCurve,
         legacy = edits.editingCurveStrength,
@@ -157,7 +132,6 @@ internal fun ToneCurveDockSection(
         hslTarget = hslTarget,
         histogram = histogram,
         sideDock = sideDock,
-        maxViewportHeightDp = viewportBudgetDp,
     )
 }
 
@@ -278,14 +252,22 @@ internal fun ToneCurveControls(
         else -> null
     }
 
+    val viewportMetrics = LocalEditorViewportMetrics.current
+    val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("tone-curve-panel")) {
+        val portraitMetrics = if (!sideDock && viewportMetrics.heightDp > 0f) {
+            editorToneCurvePortraitMetrics(maxWidth.value, viewportMetrics.heightDp, fontScale, usesExposureStops)
+        } else {
+            null
+        }
         val contentColumnWidth = (maxWidth.value - 24f).coerceAtLeast(160f).coerceAtMost(340f).dp
-        val graphSide = resolveToneCurveGraphSideDp(maxWidth.value, sideDock, maxViewportHeightDp, usesExposureStops).dp
+        val graphSide = (portraitMetrics?.graphSide ?: resolveToneCurveGraphSideDp(maxWidth.value, sideDock, maxViewportHeightDp, usesExposureStops)).dp
+        val itemSpacing = (portraitMetrics?.verticalSpacing ?: 6f).dp
         val canvasScope = "$scopeKey.${activeTab.name}"
         val effectiveLegacyForCanvas = if (activeTab == ToneCurveTab.RGB || activeTab.isParametric) legacyPercent else 0.0
         val owner = activeTab.channel
 
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(itemSpacing)) {
             ToneCurveHeaderBar(
                 activeTab = activeTab,
                 onSelectTab = { next ->

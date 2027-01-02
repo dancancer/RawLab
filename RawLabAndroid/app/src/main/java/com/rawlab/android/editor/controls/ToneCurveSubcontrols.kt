@@ -575,8 +575,15 @@ internal fun LocalMaskToneCurveEditor(
         onChange(nextMaskCurve, dragging)
     }
 
+    val viewportMetrics = LocalEditorViewportMetrics.current
+    val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("local-mask-curve-editor")) {
-        val graphSide = (maxWidth.value - 8f).coerceAtLeast(160f).coerceAtMost(340f).dp
+        val graphSide = editorLocalMaskCurveGraphSide(
+            availableWidth = maxWidth.value,
+            editorHeight = viewportMetrics.heightDp,
+            fontScale = fontScale,
+            sideDock = viewportMetrics.sideDock,
+        ).dp
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             CurveCanvas(
                 value = curveSettings,

@@ -73,7 +73,7 @@ internal fun ToneCurveTab.localizedTitle(): String = stringResource(
     },
 )
 
-/** 顶栏图标栏（每个可点区至少 48×48 dp；超窄 320 dp 屏放不下 7×48 dp 时自动分两行且不截断）。 */
+/** 顶栏图标栏（>=308 dp 保持单行，320 dp 下点按宽度缩至 44..48 dp、高度保持 48 dp、圆图标不变；<308 dp 才分两行）。 */
 @Composable
 internal fun ToneCurveHeaderBar(
     activeTab: ToneCurveTab,
@@ -90,37 +90,41 @@ internal fun ToneCurveHeaderBar(
     val currentModified = isTabModified(activeTab)
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val widthDp = maxWidth.value
-        if (widthDp >= 336f) {
-            val spare = (widthDp - 7f * 48f).coerceAtLeast(0f)
-            val tabSpacing = (spare / 8f).coerceAtMost(6f)
+        val buttonWidthDp = toneCurveHeaderButtonWidth(widthDp)
+        if (toneCurveHeaderRows(widthDp) == 1) {
+            val spare = (widthDp - 7f * buttonWidthDp).coerceAtLeast(0f)
+            val tabSpacing = if (widthDp >= 336f) (spare / 8f).coerceAtMost(6f) else 0f
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                ToneCurveTargetButton(targetEnabled = targetEnabled, enabled = enabled, onToggleTarget = onToggleTarget)
-                ToneCurveTabButtonsRow(activeTab = activeTab, spacingDp = tabSpacing, isTabModified = isTabModified, onSelectTab = onSelectTab)
+                ToneCurveTargetButton(targetEnabled = targetEnabled, enabled = enabled, buttonWidthDp = buttonWidthDp, onToggleTarget = onToggleTarget)
+                ToneCurveTabButtonsRow(activeTab = activeTab, spacingDp = tabSpacing, buttonWidthDp = buttonWidthDp, isTabModified = isTabModified, onSelectTab = onSelectTab)
                 ToneCurveResetButton(
                     currentModified = currentModified,
                     anyCurveModified = anyCurveModified,
                     enabled = enabled,
+                    buttonWidthDp = buttonWidthDp,
                     onResetActiveTab = onResetActiveTab,
                     onResetAllCurves = onResetAllCurves,
                 )
             }
         } else {
+            val rowTabWidth = ((widthDp - 8f) / 5f).coerceIn(36f, 48f)
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                ToneCurveTabButtonsRow(activeTab = activeTab, spacingDp = 2f, isTabModified = isTabModified, onSelectTab = onSelectTab)
+                ToneCurveTabButtonsRow(activeTab = activeTab, spacingDp = 2f, buttonWidthDp = rowTabWidth, isTabModified = isTabModified, onSelectTab = onSelectTab)
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    ToneCurveTargetButton(targetEnabled = targetEnabled, enabled = enabled, onToggleTarget = onToggleTarget)
+                    ToneCurveTargetButton(targetEnabled = targetEnabled, enabled = enabled, buttonWidthDp = 48f, onToggleTarget = onToggleTarget)
                     ToneCurveResetButton(
                         currentModified = currentModified,
                         anyCurveModified = anyCurveModified,
                         enabled = enabled,
+                        buttonWidthDp = 48f,
                         onResetActiveTab = onResetActiveTab,
                         onResetAllCurves = onResetAllCurves,
                     )
@@ -134,13 +138,14 @@ internal fun ToneCurveHeaderBar(
 private fun ToneCurveTargetButton(
     targetEnabled: Boolean,
     enabled: Boolean,
+    buttonWidthDp: Float,
     onToggleTarget: () -> Unit,
 ) {
     val targetTitle = stringResource(R.string.hsl_target)
     val targetState = stringResource(if (targetEnabled) R.string.message_on else R.string.message_close)
     Box(
         Modifier
-            .size(48.dp)
+            .size(width = buttonWidthDp.dp, height = 48.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onToggleTarget)
             .testTag("curve-target")
@@ -162,6 +167,7 @@ private fun ToneCurveTargetButton(
 private fun ToneCurveTabButtonsRow(
     activeTab: ToneCurveTab,
     spacingDp: Float,
+    buttonWidthDp: Float,
     isTabModified: (ToneCurveTab) -> Boolean,
     onSelectTab: (ToneCurveTab) -> Unit,
 ) {
@@ -175,7 +181,7 @@ private fun ToneCurveTabButtonsRow(
             val status = if (modified) adjustedLabel else unadjustedLabel
             Box(
                 Modifier
-                    .size(48.dp)
+                    .size(width = buttonWidthDp.dp, height = 48.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Tab) { onSelectTab(tab) }
                     .testTag(tab.testTagName())
@@ -200,6 +206,7 @@ private fun ToneCurveResetButton(
     currentModified: Boolean,
     anyCurveModified: Boolean,
     enabled: Boolean,
+    buttonWidthDp: Float,
     onResetActiveTab: () -> Unit,
     onResetAllCurves: () -> Unit,
 ) {
@@ -211,7 +218,7 @@ private fun ToneCurveResetButton(
     Box(contentAlignment = Alignment.Center) {
         Box(
             Modifier
-                .size(48.dp)
+                .size(width = buttonWidthDp.dp, height = 48.dp)
                 .clip(CircleShape)
                 .pointerInput(buttonActive) {
                     if (!buttonActive) return@pointerInput

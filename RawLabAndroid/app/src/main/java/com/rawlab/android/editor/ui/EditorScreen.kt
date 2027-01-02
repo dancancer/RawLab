@@ -63,17 +63,7 @@ import com.rawlab.android.editor.Operation
 import com.rawlab.android.editor.canvas.PhotoCanvasState
 import com.rawlab.android.editor.canvas.PhotoViewOptions
 import com.rawlab.android.editor.canvas.ComparisonMode
-import com.rawlab.android.editor.controls.AdjustmentHapticGate
-import com.rawlab.android.editor.controls.LocalAdjustmentCancellation
-import com.rawlab.android.editor.controls.LocalAdjustmentSession
-import com.rawlab.android.editor.controls.LocalAdjustmentFocus
-import com.rawlab.android.editor.controls.LocalAdjustmentHapticGate
-import com.rawlab.android.editor.controls.LocalEditorHaptics
-import com.rawlab.android.editor.controls.NumericControl
-import com.rawlab.android.editor.controls.EDITOR_BOTTOM_DOCK_VERTICAL_INSET
-import com.rawlab.android.editor.controls.EDITOR_SIDE_DOCK_VERTICAL_INSET
-import com.rawlab.android.editor.controls.editorUsesSideDock
-import com.rawlab.android.editor.controls.editorDockLayout
+import com.rawlab.android.editor.controls.*
 import com.rawlab.android.geometry.GeometryRatio
 import com.rawlab.android.camera.CameraOriginalsSummary
 import com.rawlab.android.photo.PhotoInfo
@@ -1091,7 +1081,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             val density = LocalDensity.current
             val wide = editorUsesSideDock(maxWidth.value, maxHeight.value, density.fontScale)
             val availableDockHeight = maxHeight.value - if (wide) EDITOR_SIDE_DOCK_VERTICAL_INSET else EDITOR_BOTTOM_DOCK_VERTICAL_INSET
-            val dockLayout = editorDockLayout(availableDockHeight, density.fontScale, wide, expanded)
+            val dockLayout = editorResolvedDockLayout(maxWidth.value, maxHeight.value, density.fontScale, wide, expanded, toolOpen, quickPresetsVisible, tool, state.visibleEdits.isHDREditing)
             val homeGroup = EditorAdjustmentRules.groupFor(tool) ?: EditorAdjustmentGroup.LOOKS
             val homeItemCount = mobileEditorTools(homeGroup).size + if (homeGroup == EditorAdjustmentGroup.LOOKS) 1 else 0
             val adaptiveHomeDockHeight by animateDpAsState(
@@ -1127,6 +1117,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
             } else {
                 64.dp
             }
+            CompositionLocalProvider(LocalEditorViewportMetrics provides EditorViewportMetrics(maxWidth.value, maxHeight.value, wide)) {
             Column(Modifier.fillMaxSize()) {
                 if (!view.purePreview) Spacer(Modifier.fillMaxWidth().height(4.dp))
                 if (wide && state.photo != null) {
@@ -1250,6 +1241,7 @@ fun EditorScreen(state: EditorState, onAlbum: () -> Unit, onFile: () -> Unit,
                         retainedDock(Modifier.hideForPurePreview(view.purePreview).fillMaxWidth().heightIn(max = dockHeight), false, dockLayout.compactNavigation)
                     }
                 }
+            }
             }
         }
     }

@@ -69,7 +69,6 @@ import com.rawlab.android.settings.ColorGradingZone
 import com.rawlab.android.editor.controls.ColorGradingControls
 import com.rawlab.android.editor.controls.ToneCurveDockSection
 import com.rawlab.android.editor.controls.rememberLatchedEditorHistogram
-import com.rawlab.android.editor.controls.toneCurvePortraitDockCap
 import com.rawlab.android.editor.controls.HslTargetControls
 import com.rawlab.android.editor.controls.HslTargetActions
 import com.rawlab.android.editor.controls.WbProbeActions
@@ -185,7 +184,6 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
     var perspective by rememberSaveable(state.photo?.identity) { mutableStateOf(false) }
     var rotation by rememberSaveable(state.photo?.identity) { mutableStateOf(false) }
     val latchedHistogram = rememberLatchedEditorHistogram(state)
-    val dockRootModifier = modifier.toneCurvePortraitDockCap(sideDock, toolOpen, quickPresetsVisible, tool)
     val groupList = rememberLazyListState()
     val parameterScroll = rememberScrollState()
     val parameterSession = listOf(state.photo?.identity, state.photo?.file?.absolutePath, tool, tool == 17 && perspective, tool == 17 && rotation,
@@ -199,7 +197,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
         EditorGroupStrip(state, expanded, if (quickPresetsVisible) 0 else tool, sideDock, groupList, navigationEnabled, true,
             onUnavailableClick = onToolUnavailable, select = selectGroup)
     }
-    Column(dockRootModifier.background(MaterialTheme.colorScheme.surface).testTag("adjustment-dock")) {
+    Column(modifier.background(MaterialTheme.colorScheme.surface).testTag("adjustment-dock")) {
         if (!toolOpen && !quickPresetsVisible) {
             val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
             val columns = com.rawlab.android.editor.controls.editorGridColumns(fontScale)
@@ -253,8 +251,8 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
             groupStrip()
             return@Column
         }
-        // 蒙版工具里的说明和下载进度时有时无，面板跟着变高变矮的话，照片会来回缩放，正在画的一笔也会断。
-        Box(Modifier.weight(1f, fill = sideDock || (tool == 33 && !subjectMask.objectSelect.state.isOpen)).fillMaxWidth().testTag("editor-parameters").verticalScroll(parameterScroll)) {
+        // 蒙版工具里的说明和下载进度时有时无，面板跟着变高变矮的话，照片会来回缩放，正在画的一笔也会断；曲线页切换同样锁定高度防照片跳动。
+        Box(Modifier.weight(1f, fill = sideDock || (tool == 6 && !quickPresetsVisible) || (tool == 33 && !subjectMask.objectSelect.state.isOpen)).fillMaxWidth().testTag("editor-parameters").verticalScroll(parameterScroll)) {
         CompositionLocalProvider(LocalAdjustmentSession provides parameterSession, LocalAdjustmentFine provides fine,
             com.rawlab.android.editor.controls.LocalCompactAdjustmentRows provides (tool in listOf(8, 9, 11, 12, 13, 14, 21, 29, 30, 31, 32, 35, 36))) {
         Column(Modifier.fillMaxWidth()) {
@@ -366,7 +364,7 @@ internal fun AdjustmentDock(state: EditorState, modifier: Modifier, tool: Int, s
                 { value, dragging -> editParameter(edits.copy(shadows = value / 100), dragging) }, { editParameter(edits.copy(shadows = 0f), false) })
             5 -> NumericControl(R.string.contrast, (edits.contrast - 1f) * 100, -100f..100f, "%", parameterEnabled,
                 { value, dragging -> editParameter(edits.copy(contrast = 1f + value / 100), dragging) }, { editParameter(edits.copy(contrast = 1f), false) })
-            6 -> ToneCurveDockSection(state, edits, parameterEnabled, sideDock, expanded, hslTarget, latchedHistogram, editParameter)
+            6 -> ToneCurveDockSection(edits, parameterEnabled, sideDock, hslTarget, latchedHistogram, editParameter)
             7 -> NumericControl(R.string.saturation, (edits.saturation - 1f) * 100, -100f..100f, "%", parameterEnabled,
                 { value, dragging -> editParameter(edits.copy(saturation = 1f + value / 100), dragging) }, { editParameter(edits.copy(saturation = 1f), false) })
             8 -> WhiteBalanceToolControls(

@@ -172,7 +172,26 @@ class ToneCurveControlsInstrumentedTest {
             }
         }
 
-        // 320 dp + 200% 字号下预设下拉与仅作用于明度均正常显示且可点
+        // 320 dp + 200% 字号下顶栏 7 个按钮仍保持单行（每个宽 >= 44 dp、高 >= 48 dp），预设下拉与仅作用于明度均正常显示且可点
+        val density = compose.density
+        val headerTags = listOf(
+            "curve-target",
+            "curve-mode-parametric",
+            "curve-channel-rgb",
+            "curve-channel-red",
+            "curve-channel-green",
+            "curve-channel-blue",
+            "curve-reset",
+        )
+        val headerBounds = headerTags.map { tag ->
+            compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        val firstTop = headerBounds.first().top
+        headerBounds.forEachIndexed { idx, rect ->
+            assertEquals("320dp header button ${headerTags[idx]} must stay on single row", firstTop, rect.top, 2f)
+            assertTrue("320dp header button ${headerTags[idx]} width < 44dp", with(density) { rect.width.toDp().value } >= 43.5f)
+            assertTrue("320dp header button ${headerTags[idx]} height < 48dp", with(density) { rect.height.toDp().value } >= 47.5f)
+        }
         compose.onNodeWithTag("curve-preset").assertIsDisplayed()
         compose.onNodeWithTag("curve-luminosity-only").assertIsDisplayed()
 
