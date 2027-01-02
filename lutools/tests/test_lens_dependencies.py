@@ -188,15 +188,18 @@ class LensDependencyContracts(unittest.TestCase):
                 '#define KEEP_ME "unchanged"\n',
                 encoding="utf-8",
             )
-            BUILDER.sanitize_config_macros(
-                header,
-                {"CONF_DATADIR": "share/lensfun", "GLIB_LOCALE_DIR": "share/locale"},
-            )
+            macros = {**BUILDER.GLIB_DATA_MACROS, **BUILDER.LENSFUN_DATA_MACROS}
+            BUILDER.sanitize_config_macros(header, macros)
             cleaned = header.read_text(encoding="utf-8")
-            self.assertIn('#define CONF_DATADIR "share/lensfun"', cleaned)
-            self.assertIn('#define GLIB_LOCALE_DIR "share/locale"', cleaned)
+            self.assertIn(f'#define CONF_DATADIR "{macros["CONF_DATADIR"]}"', cleaned)
+            self.assertIn(f'#define GLIB_LOCALE_DIR "{macros["GLIB_LOCALE_DIR"]}"', cleaned)
             self.assertIn('#define KEEP_ME "unchanged"', cleaned)
             self.assertNotIn("C:/Build/", cleaned)
+            # 相对路径会让程序去当前文件夹找镜头库和翻译；GLib 在 Windows 上还要求至少两个斜杠。
+            for name, value in macros.items():
+                with self.subTest(macro=name):
+                    self.assertTrue(value.startswith("/"), value)
+                    self.assertGreaterEqual(value.count("/"), 2, value)
 
     def test_macos_glib_build_is_shared_and_pins_shared_fallbacks(self):
         options = BUILDER.glib_options("macos")

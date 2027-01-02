@@ -132,6 +132,12 @@ def install_tools(tools, pins, sources, cache):
                 target.chmod(0o755)
 
 
+# 发布程序里代替编译机目录的中性路径。用户机器上没有这个目录，所以找不到东西。
+NEUTRAL_BASE = "/rawlab-build/lens"
+GLIB_DATA_MACROS = {"GLIB_LOCALE_DIR": NEUTRAL_BASE + "/share/locale", "GLIB_LOCALSTATEDIR": NEUTRAL_BASE + "/var"}
+LENSFUN_DATA_MACROS = {"CONF_DATADIR": NEUTRAL_BASE + "/share/lensfun"}
+
+
 def build_path_trim_flag(target, base):
     if base is None:
         return None
@@ -141,7 +147,7 @@ def build_path_trim_flag(target, base):
         return None
     if target == "windows":
         return "/d1trimfile:" + resolved.replace("/", "\\").rstrip("\\")
-    return "-ffile-prefix-map=" + resolved + "=/rawlab-build/lens"
+    return "-ffile-prefix-map=" + resolved + "=" + NEUTRAL_BASE
 
 
 def append_env_flag(env, keys, flag):
@@ -237,6 +243,8 @@ def glib_compile_env(env, target, base):
 
 def sanitize_config_macros(header, replacements):
     # 清理依赖库配置期写进 config.h 的编译机安装目录绝对路径，避免带进发布二进制。
+    # 值必须是绝对路径：相对路径会让 Lensfun 和 GLib 去当前文件夹找数据；
+    # GLib 在 Windows 上还会从末尾往前数两个斜杠，少于两个就会读到字符串之外。
     path = Path(header)
     if not path.is_file():
         return
@@ -347,7 +355,7 @@ def main():
     configure += glib_setup_flags(glib_build, setup_record, setup_inputs)
     run(configure, env)
     setup_record.write_text(setup_inputs, encoding="utf-8")
-    sanitize_config_macros(glib_build / "config.h", {"GLIB_LOCALE_DIR": "share/locale", "GLIB_LOCALSTATEDIR": "var"})
+    sanitize_config_macros(glib_build / "config.h", GLIB_DATA_MACROS)
     run([*meson, "compile", "-C", glib_build, "-j", args.jobs, "glib-2.0", "pcre2-8", "intl"],
         glib_compile_env(env, args.platform, base))
     if args.platform == "macos":
@@ -406,7 +414,7 @@ def main():
         configure += ["-DPLATFORM_WINDOWS=ON",
                       "-DCMAKE_INSTALL_DATAROOTDIR=" + str(prefix / "share")]
     run(configure, lensfun_configure_env(env, args.platform, base))
-    sanitize_config_macros(lens_build / "config.h", {"CONF_DATADIR": "share/lensfun"})
+    sanitize_config_macros(lens_build / "config.h", LENSFUN_DATA_MACROS)
     run([args.cmake, "--build", lens_build, "--parallel", args.jobs], env)
     run([args.cmake, "--install", lens_build], env)
     notices = prefix / "licenses/lensfun"

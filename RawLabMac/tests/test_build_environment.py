@@ -1217,7 +1217,7 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertIn("non-runtime development files", bad_hdr.stderr)
             shutil.rmtree(app / "Contents/Frameworks")
 
-            (app / "Contents/MacOS/RawLabMac").write_bytes(b"/Users/xupeng/mycode/rawtools/Shared/A.swift")
+            (app / "Contents/MacOS/RawLabMac").write_bytes(b"/" + b"Users/builder/rawlab/Shared/A.swift")
             bad_path = subprocess.run([sys.executable, "-c", snippet, str(app), str(ROOT), ""], capture_output=True, text=True)
             self.assertNotEqual(bad_path.returncode, 0)
             self.assertIn("embeds build-machine paths", bad_path.stderr)

@@ -67,7 +67,7 @@ class PackagedFilesTests(unittest.TestCase):
         (usr / "bin/sony2fuji").write_bytes(b"clean /rawlab/lutools/src/cli/main.cpp")
         (usr / "lib").mkdir(parents=True)
         # 第三方预编译库里的路径不应误报
-        (usr / "lib/libQt6Quick.so.6").write_bytes(b"/home/qt/work/qt/qquickdesignersupport.cpp")
+        (usr / "lib/libQt6Quick.so.6").write_bytes(b"/" + b"home/qt/work/qt/qquickdesignersupport.cpp")
         # 许可证目录里的文件不应误报
         lic = usr / "share/doc/rawlab/licenses/core"
         lic.mkdir(parents=True)
@@ -99,7 +99,7 @@ class PackagedFilesTests(unittest.TestCase):
             leaked_hdr.unlink()
 
             # 自编二进制里残留编译机路径必须被拒绝
-            (usr / "bin/sony2fuji").write_bytes(b"/home/ubuntu/rawlab-dev/wt/lutools/src/cli/main.cpp")
+            (usr / "bin/sony2fuji").write_bytes(b"/" + b"home/builder/rawlab/lutools/src/cli/main.cpp")
             with self.assertRaises(SystemExit) as ctx:
                 make_appdir.verify(appdir)
             self.assertIn("embeds build-machine path", str(ctx.exception))
