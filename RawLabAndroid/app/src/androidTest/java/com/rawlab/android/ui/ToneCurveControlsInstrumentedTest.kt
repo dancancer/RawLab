@@ -169,9 +169,7 @@ class ToneCurveControlsInstrumentedTest {
         compose.onNodeWithTag("curve-luminosity-only").assertIsDisplayed()
 
         // TalkBack 自定义动作：在最大空当处添加控制点 -> 选中中间点 -> 删除控制点
-        val globalCanvas = compose.onNodeWithTag("torque-missing").let {
-            compose.onAllNodes(androidx.compose.ui.test.hasTestTag("curve-canvas"))[0]
-        }
+        val globalCanvas = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("curve-canvas"))[0]
         val customActions = globalCanvas.fetchSemanticsNode().config[SemanticsProperties.CustomActions]
         assertTrue("Expected TalkBack custom actions on point curve canvas", customActions.size >= 3)
         val addAction = customActions.first { it.action.invoke().also { compose.waitForIdle() }; settings.points.size == 3 }

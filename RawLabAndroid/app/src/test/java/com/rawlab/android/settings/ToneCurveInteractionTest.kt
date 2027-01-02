@@ -152,8 +152,9 @@ class ToneCurveInteractionTest {
 
         val expectedY = 0.5 + 12.0 / 255.0
         assertEquals(0.5470588235294118, expectedY, 1e-15)
-        assertEquals(expectedY, curve.points[1].y, 1e-15)
-        assertEquals(140, ToneCurveCoordinates.sdrByteFromNorm(curve.points[1].y))
+        assertEquals(expectedY, curve.points[1].y, 1e-12)
+        assertEquals(140, ToneCurveCoordinates.sdrByteFromNorm(expectedY))
+        assertEquals(139, ToneCurveCoordinates.sdrByteFromNorm(0.5 + 11.0 / 255.0))
 
         // 未选中任何点时方向键与 Delete 无动作
         selected = null

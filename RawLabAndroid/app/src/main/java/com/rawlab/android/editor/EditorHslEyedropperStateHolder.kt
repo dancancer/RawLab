@@ -234,12 +234,16 @@ internal class EditorHslEyedropperStateHolder(
             if (curveInteraction.activeConvertedLegacy) {
                 nextEdits = nextEdits.withEditingCurveStrength(0f)
             }
-            changeTargetDraft(nextEdits, AdjustmentGroup.CURVE, true)
-            historyActive = mutable.value.draft?.interacting == true
-            if (!historyActive && nextEdits != current.visibleEdits) {
-                clear()
-                mutableTarget.value = target.copy(notice = HslTargetAvailability.FAILED)
-                return
+            if (nextEdits != current.visibleEdits) {
+                changeTargetDraft(nextEdits, AdjustmentGroup.CURVE, true)
+                historyActive = mutable.value.draft?.interacting == true
+                if (!historyActive) {
+                    clear()
+                    mutableTarget.value = target.copy(notice = HslTargetAvailability.FAILED)
+                    return
+                }
+            } else {
+                historyActive = false
             }
             if (!curveInteraction.dragging) end()
         } else {
@@ -264,13 +268,15 @@ internal class EditorHslEyedropperStateHolder(
     fun move(delta: Float) {
         if (activeGroup == AdjustmentGroup.CURVE) {
             val next = curveInteraction.move(delta) ?: return
-            if (!historyActive && mutable.value.draft?.group != AdjustmentGroup.CURVE) return
-            var nextEdits = mutable.value.visibleEdits.withEditingCurve(next)
+            val current = mutable.value
+            if (current.draft?.group != AdjustmentGroup.CURVE) return
+            var nextEdits = current.visibleEdits.withEditingCurve(next)
             if (curveInteraction.activeConvertedLegacy) {
                 nextEdits = nextEdits.withEditingCurveStrength(0f)
             }
+            if (!historyActive && nextEdits == current.visibleEdits) return
             changeTargetDraft(nextEdits, AdjustmentGroup.CURVE, true)
-            if (mutable.value.draft?.interacting == true) historyActive = true
+            historyActive = mutable.value.draft?.interacting == true
             return
         }
         val next = interaction.move(delta) ?: return

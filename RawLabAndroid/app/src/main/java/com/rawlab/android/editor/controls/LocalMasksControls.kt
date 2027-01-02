@@ -780,7 +780,7 @@ internal fun LocalMasksControls(
                     }
                     MaskAdjustmentSection.CURVE -> {
                         MaskToneCurveSection(
-                            layerId = layer.id,
+                            layerId = activeLayer.id,
                             curve = adj.toneCurve,
                             enabled = enabled,
                             histogram = histogram,
