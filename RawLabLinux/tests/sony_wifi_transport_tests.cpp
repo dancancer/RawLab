@@ -448,6 +448,7 @@ private slots:
     // 用 -DCMAKE_CXX_FLAGS=-fsanitize=address 构建时，这里还能发现连接用了已经释放的取消标志。
     void aRepeatedConnectLeavesTheConnectionUsable() {
         Rig rig;
+        rig.options.timing.stall = 30000ms;
         rig.addPhotos(1);
         const QString data = rig.dir.filePath(QStringLiteral("data"));
         QVERIFY(QDir().mkpath(data));
@@ -466,7 +467,10 @@ private slots:
         session.listCard();
         QTRY_COMPARE(listed.size(), 1);
         // 断开时仍能打断正在进行的请求。
-        rig.camera.set([](LoopbackSonyCamera& c) { c.fault = Fault::Stall; });
+        rig.camera.set([](LoopbackSonyCamera& c) {
+            c.fault = Fault::Stall;
+            c.faultyOperation = LoopbackSonyCamera::kPage;
+        });
         session.listCard();
         QTRY_COMPARE(session.status().phase, CameraPhase::Listing);
         session.disconnectCamera();
