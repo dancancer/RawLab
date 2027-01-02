@@ -636,6 +636,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/tone/photo_tone_controls.h` | `lutools/src/domain/tone/photo_tone_controls.h` | Layer 4 (`domain`) | Exposure/contrast/highlights/shadows/whites/blacks |
 | `lutools/src/domain/tone/photo_tone_curve.cpp` | `lutools/src/domain/tone/photo_tone_curve.cpp` | Layer 4 (`domain`) | Parametric & spline tone curve evaluator |
 | `lutools/src/domain/tone/photo_tone_curve.h` | `lutools/src/domain/tone/photo_tone_curve.h` | Layer 4 (`domain`) | Parametric & spline tone curve evaluator |
+| `lutools/src/domain/tone/photo_tone_curve_hue_preserving.h` | `lutools/src/domain/tone/photo_tone_curve_hue_preserving.h` | Layer 4 (`domain`) | ProPhoto working-space hue-preserving & saturation-refined tone curve operator |
 | `lutools/src/domain/tone/photo_tone_curve_math.h` | `lutools/src/domain/tone/photo_tone_curve_math.h` | Layer 4 (`domain`) | Sink 4: dual-target tone curve math (shared with photo_tone_curve_shader.h) |
 | `lutools/src/domain/tone/photo_tone_math.h` | `lutools/src/domain/tone/photo_tone_math.h` | Layer 4 (`domain`) | Sink 4: dual-target tone curve math (shared with photo_tone_shader.h) |
 | `lutools/src/ffi/auto_adjust_session.cpp` | `lutools/src/ffi/auto_adjust_session.cpp` | Layer 7 (`ffi`) | Session entry for `sony2fuji/auto_adjust.h` (C++ only, no C ABI symbol) |

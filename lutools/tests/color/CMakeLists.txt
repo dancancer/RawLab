@@ -111,6 +111,17 @@ if(NOT IOS AND NOT ANDROID)
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME tone_curve_hue_preserving
+        SOURCES tests/color/tone_curve_hue_preserving_tests.cpp src/domain/tone/photo_tone_curve.cpp
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
+        NAME tone_curve_new_default_compile_flag
+        SOURCES tests/color/tone_curve_hue_preserving_tests.cpp src/domain/tone/photo_tone_curve.cpp
+        DEFINES SONY2FUJI_DEFAULT_NEW_CURVE_HUE_PRESERVING=1 SONY2FUJI_EXPECT_COMPILED_HUE_PRESERVING_DEFAULT=1
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME tone_curve_api
         SOURCES tests/tone_curve_api_tests.cpp
         LIBRARIES sony2fuji_core
