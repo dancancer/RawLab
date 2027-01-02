@@ -116,6 +116,117 @@ internal sealed class ThreeTierButtonPanel : Panel
     }
 }
 
+/// <summary>
+/// 蒙版类型按钮的自适应网格：放得下时三列，放不下时降为两列；若个别长标签在两列里仍放不下，
+/// 该按钮独占一行，其余仍保持两列，保证所有语言在任意宽度下不截断且不浪费纵向空间。
+/// </summary>
+internal sealed class AdaptiveButtonGrid : Panel
+{
+    private const double HorizontalGap = 4;
+    private const double VerticalGap = 4;
+
+    internal int ResolvedColumns { get; private set; } = 3;
+
+    private List<List<UIElement>> BuildRows(double availableWidth, double maxChildWidth, out int columns)
+    {
+        var rows = new List<List<UIElement>>();
+        if (InternalChildren.Count == 0)
+        {
+            columns = 3;
+            return rows;
+        }
+        if (double.IsInfinity(availableWidth) || maxChildWidth <= 0 ||
+            3 * maxChildWidth + 2 * HorizontalGap <= availableWidth)
+        {
+            columns = 3;
+            for (var i = 0; i < InternalChildren.Count; i += 3)
+            {
+                var row = new List<UIElement>(3);
+                for (var j = 0; j < 3 && i + j < InternalChildren.Count; j++)
+                    row.Add(InternalChildren[i + j]);
+                rows.Add(row);
+            }
+            return rows;
+        }
+
+        columns = 2;
+        var col2W = (availableWidth - HorizontalGap) / 2.0;
+        List<UIElement>? pending = null;
+        foreach (UIElement child in InternalChildren)
+        {
+            if (child.DesiredSize.Width > col2W)
+            {
+                if (pending != null)
+                {
+                    rows.Add(pending);
+                    pending = null;
+                }
+                rows.Add([child]);
+            }
+            else
+            {
+                pending ??= new List<UIElement>(2);
+                pending.Add(child);
+                if (pending.Count == 2)
+                {
+                    rows.Add(pending);
+                    pending = null;
+                }
+            }
+        }
+        if (pending != null) rows.Add(pending);
+        return rows;
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (InternalChildren.Count == 0) return default;
+        var unconstrained = new Size(double.PositiveInfinity, double.PositiveInfinity);
+        double maxW = 0, maxH = 0;
+        foreach (UIElement child in InternalChildren)
+        {
+            child.Measure(unconstrained);
+            if (child.DesiredSize.Width > maxW) maxW = child.DesiredSize.Width;
+            if (child.DesiredSize.Height > maxH) maxH = child.DesiredSize.Height;
+        }
+        var rows = BuildRows(availableSize.Width, maxW, out var cols);
+        ResolvedColumns = cols;
+        var totalH = rows.Count * maxH + Math.Max(0, rows.Count - 1) * VerticalGap;
+        var minW = cols == 3 ? 3 * maxW + 2 * HorizontalGap : maxW;
+        var targetW = double.IsInfinity(availableSize.Width) ? minW : Math.Max(availableSize.Width, maxW);
+        return new Size(targetW, totalH);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (InternalChildren.Count == 0) return finalSize;
+        double maxW = 0, maxH = 0;
+        foreach (UIElement child in InternalChildren)
+        {
+            if (child.DesiredSize.Width > maxW) maxW = child.DesiredSize.Width;
+            if (child.DesiredSize.Height > maxH) maxH = child.DesiredSize.Height;
+        }
+        var rows = BuildRows(finalSize.Width, maxW, out var cols);
+        ResolvedColumns = cols;
+        var colW = (finalSize.Width - HorizontalGap * (cols - 1)) / cols;
+        var y = 0.0;
+        foreach (var row in rows)
+        {
+            if (row.Count == 1 && row[0].DesiredSize.Width > colW)
+            {
+                row[0].Arrange(new Rect(0, y, Math.Max(finalSize.Width, row[0].DesiredSize.Width), maxH));
+            }
+            else
+            {
+                for (var c = 0; c < row.Count; c++)
+                    row[c].Arrange(new Rect(c * (colW + HorizontalGap), y, Math.Max(colW, row[c].DesiredSize.Width), maxH));
+            }
+            y += maxH + VerticalGap;
+        }
+        return finalSize;
+    }
+}
+
 /// <summary>图层行“⋯”菜单、右键菜单以及“只看这一层”的横幅与行标记。</summary>
 public sealed partial class MaskPanel
 {

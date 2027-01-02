@@ -50,7 +50,6 @@ public partial class MainWindow
             if (inspectorController.QuickPreset.Phase == QuickPresetPhase.Preparing) CancelQuickPreset();
             if (workspaceController.PreservingUpdateNavigation || unsavedDeparturePromptActive || documentController.Closing) return;
             CancelAutoAdjust();
-            ExitMaskLayerIsolation(reschedule: true);
             if (!OwnedWindows.OfType<AdjustmentPresetLibraryDialog>().Any(window => window.IsVisible)) CancelParameterInputs();
             CancelEditGesture();
             EnqueueSaveEdits();

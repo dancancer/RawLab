@@ -512,8 +512,11 @@ public sealed class MaskLayerOperationsWpfTests
         window.AgentController.EndNativeAssistantSession();
         window.RefreshAgentUiState();
 
-        // 9. 最小化 / 切到后台。
+        // 9. 切到别的窗口失去焦点时保持“只看这一层”；最小化才退出。
         EnterIsolation();
+        typeof(Window).GetMethod("OnDeactivated", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(window, [EventArgs.Empty]);
+        Assert.Equal("l1", window.ActiveIsolatedMaskLayerId);
         window.WindowState = WindowState.Minimized;
         Assert.Null(window.ActiveIsolatedMaskLayerId);
         window.WindowState = WindowState.Normal;
@@ -577,17 +580,28 @@ public sealed class MaskLayerOperationsWpfTests
                     SavePng(RenderElementToBitmap(window.AdjustmentPanel), Path.Combine(outDir, "04-isolate-layer-zh.png"));
                 }
 
-                // 德文最窄栏宽。
+                // 德文最窄栏宽（带两个图层，确认 6 个新建按钮、3 个识别按钮与两个图层行均无截断且同屏可见）。
                 Loc.Initialize("de");
-                using (var editor = new Editor(useNativeRender: false, width: 920, height: 840))
+                using (var editor = new Editor(useNativeRender: false, width: 920, height: 1040))
                 {
                     var window = editor.Window;
                     window.RefreshCopyLabelsForTests();
                     window.InspectorColumn.Width = new GridLength(WorkspaceLayout.MinimumInspectorWidth);
                     window.SelectLocalCategory();
                     editor.Settle();
+                    var deSubject = new LocalMaskLayer(
+                        id: "de-subj", name: Loc.Text("主体"), enabled: true, inverted: false, amount: 100,
+                        components: [new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "de-c1", raster: LeftHalfRaster)],
+                        adjustments: new LocalMaskAdjustments(ExposureEv: 0.5));
+                    var deBg = new LocalMaskLayer(
+                        id: "de-bg", name: Loc.Text("背景"), enabled: true, inverted: true, amount: 100,
+                        components: [new LocalMaskComponent(LocalMaskComponentKind.Raster, id: "de-c2", raster: LeftHalfRaster)],
+                        adjustments: new LocalMaskAdjustments(ExposureEv: -0.5));
+                    window.ApplyMaskStackEditForTests(new LocalMaskStackSettings([deSubject, deBg]), commit: true);
+                    editor.Settle();
                     window.UpdateLayout();
-                    SavePng(RenderElementToBitmap(window.AdjustmentPanel), Path.Combine(outDir, "02-masks-narrow-de.png"));
+                    // 虚拟机桌面高度固定 768，直接渲染 MaskEditor 上半区以同屏呈现全部德文按钮与两层列表。
+                    SavePng(RenderElementToBitmap(window.MaskEditor, maxHeight: 620, pad: 8), Path.Combine(outDir, "02-masks-narrow-de.png"));
                 }
             }
             finally
@@ -597,17 +611,23 @@ public sealed class MaskLayerOperationsWpfTests
         });
     }
 
-    private static BitmapSource RenderElementToBitmap(FrameworkElement element)
+    private static BitmapSource RenderElementToBitmap(FrameworkElement element, int? maxHeight = null, int pad = 0)
     {
         element.UpdateLayout();
-        var w = Math.Max(1, (int)Math.Ceiling(element.ActualWidth));
-        var h = Math.Max(1, (int)Math.Ceiling(element.ActualHeight));
+        var contentW = Math.Max(1, (int)Math.Ceiling(element.ActualWidth));
+        var contentH = Math.Max(1, (int)Math.Ceiling(element.ActualHeight));
+        var viewH = maxHeight is { } cap ? Math.Min(contentH, cap) : contentH;
+        var w = contentW + pad * 2;
+        var h = viewH + pad * 2;
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())
         {
             var bg = element.TryFindResource("Surface") as Brush ?? new SolidColorBrush(Color.FromRgb(0x27, 0x27, 0x29));
             dc.DrawRectangle(bg, null, new Rect(0, 0, w, h));
-            dc.DrawRectangle(new VisualBrush(element), null, new Rect(0, 0, w, h));
+            dc.PushClip(new RectangleGeometry(new Rect(pad, pad, contentW, viewH)));
+            dc.DrawRectangle(new VisualBrush(element) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top },
+                null, new Rect(pad, pad, contentW, contentH));
+            dc.Pop();
         }
         var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
         rtb.Render(dv);

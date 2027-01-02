@@ -22,7 +22,7 @@ public sealed partial class MaskPanel : StackPanel
     private readonly Button resetAllButton = new() { Padding = new Thickness(8, 3, 8, 3) };
 
     private readonly TextBlock createLabel = new() { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 4) };
-    private readonly UniformGrid createGrid = new() { Columns = 3, Margin = new Thickness(0, 0, 0, 8) };
+    private readonly AdaptiveButtonGrid createGrid = new() { Margin = new Thickness(0, 0, 0, 8) };
     private readonly StackPanel layerList = new() { Margin = new Thickness(0, 0, 0, 8) };
     private readonly TextBlock emptyLabel = new() { Opacity = 0.7, FontSize = 12, Margin = new Thickness(0, 4, 0, 8) };
 
@@ -30,7 +30,7 @@ public sealed partial class MaskPanel : StackPanel
     private readonly ParameterRow amountRow = new();
 
     private readonly TextBlock componentsLabel = new() { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 4) };
-    private readonly UniformGrid addCompGrid = new() { Columns = 3, Margin = new Thickness(0, 0, 0, 6) };
+    private readonly AdaptiveButtonGrid addCompGrid = new() { Margin = new Thickness(0, 0, 0, 6) };
     private readonly StackPanel componentList = new() { Margin = new Thickness(0, 0, 0, 6) };
     private readonly StackPanel componentDetailHost = new();
     private readonly ParameterRow compOpacityRow = new();
@@ -547,7 +547,7 @@ public sealed partial class MaskPanel : StackPanel
             var createBtn = new Button
             {
                 Content = Loc.Text(KindLabelKey(kind)),
-                Margin = new Thickness(0, 2, 4, 2),
+                Margin = default,
                 Padding = new Thickness(4, 3, 4, 3),
                 IsEnabled = !isHdr && stack.Layers.Count < LocalMaskLimits.MaxLayers
             };
@@ -559,7 +559,7 @@ public sealed partial class MaskPanel : StackPanel
             var addBtn = new Button
             {
                 Content = Loc.Text(KindLabelKey(kind)),
-                Margin = new Thickness(0, 2, 4, 2),
+                Margin = default,
                 Padding = new Thickness(4, 3, 4, 3),
                 IsEnabled = !isHdr && CurrentLayer != null && CurrentLayer.Components.Count < LocalMaskLimits.MaxComponentsPerLayer
             };

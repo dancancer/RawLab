@@ -211,6 +211,7 @@
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="Separator"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Separator"><Border Height="1" Background="{DynamicResource Outline}" Margin="5,4"/></ControlTemplate></Setter.Value></Setter></Style>
+  <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator"><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Separator"><Border Height="1" Background="{DynamicResource Outline}" Margin="5,4"/></ControlTemplate></Setter.Value></Setter></Style>
   <Style TargetType="ToolTip"><Setter Property="Foreground" Value="{DynamicResource Foreground}"/><Setter Property="Background" Value="{DynamicResource RaisedSurface}"/><Setter Property="BorderBrush" Value="{DynamicResource Outline}"/><Setter Property="Padding" Value="9,6"/></Style>
   <Style TargetType="ProgressBar">
     <Setter Property="Foreground" Value="{DynamicResource Indicator}"/><Setter Property="Background" Value="{DynamicResource ProgressSurface}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="MinHeight" Value="2"/>

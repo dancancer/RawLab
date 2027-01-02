@@ -229,6 +229,71 @@ public sealed class SubjectMaskPanelTests
     }
 
     [StaFact]
+    public void CreateMaskGridAdaptsColumnsAcrossAllSixLocalesAndThreeWidthsWithoutTruncation()
+    {
+        var prevLang = Loc.Preference;
+        try
+        {
+            foreach (var locale in new[] { "zh-Hans", "en", "de", "fr", "ja", "es" })
+            {
+                Loc.Initialize(locale);
+                var host = new MaskPanel();
+                var grid = Logical(host).OfType<AdaptiveButtonGrid>().First();
+                var buttons = grid.Children.OfType<Button>().ToArray();
+                Assert.Equal(6, buttons.Length);
+
+                var naturalWidths = new double[buttons.Length];
+                for (var i = 0; i < buttons.Length; i++)
+                {
+                    buttons[i].Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    naturalWidths[i] = buttons[i].DesiredSize.Width;
+                    Assert.True(naturalWidths[i] > 20, $"{locale}[{i}] width={naturalWidths[i]}");
+                }
+
+                foreach (var width in new[] { 230.0, 290.0, 360.0 })
+                {
+                    grid.Measure(new Size(width, double.PositiveInfinity));
+                    grid.Arrange(new Rect(0, 0, width, grid.DesiredSize.Height));
+                    for (var i = 0; i < buttons.Length; i++)
+                    {
+                        var origin = buttons[i].TranslatePoint(new Point(), grid);
+                        Assert.True(buttons[i].ActualWidth >= naturalWidths[i] - 0.1,
+                            $"{locale}@{width} button[{i}] '{buttons[i].Content}' clipped: actual={buttons[i].ActualWidth}, natural={naturalWidths[i]}");
+                        Assert.True(origin.X + buttons[i].ActualWidth <= width + 0.5,
+                            $"{locale}@{width} button[{i}] overflows width: right={origin.X + buttons[i].ActualWidth}");
+                    }
+                    if (locale == "zh-Hans")
+                        Assert.Equal(3, grid.ResolvedColumns);
+                    if (locale == "en" && width >= 360.0)
+                        Assert.Equal(3, grid.ResolvedColumns);
+                    if (locale == "de" && width <= 230.0)
+                        Assert.Equal(2, grid.ResolvedColumns);
+                }
+            }
+        }
+        finally
+        {
+            Loc.Initialize(prevLang);
+        }
+    }
+
+    [StaFact]
+    public void MenuSeparatorStyleUsesOutlineAndRemainsVisibleInHighContrast()
+    {
+        var dict = new ResourceDictionary { Source = new Uri("pack://application:,,,/RawLab;component/App/Controls.xaml") };
+        var style = Assert.IsType<Style>(dict[MenuItem.SeparatorStyleKey]);
+        Assert.Equal(typeof(Separator), style.TargetType);
+
+        EditorAppearance.Apply(dict, high: false, new(System.Windows.Media.Brushes.Black, System.Windows.Media.Brushes.White, System.Windows.Media.Brushes.Yellow, System.Windows.Media.Brushes.Black), 1.0);
+        var darkOutline = Assert.IsType<System.Windows.Media.SolidColorBrush>(dict["Outline"]);
+        Assert.NotEqual(System.Windows.Media.Colors.White, darkOutline.Color);
+
+        EditorAppearance.Apply(dict, high: true, new(System.Windows.Media.Brushes.Black, System.Windows.Media.Brushes.White, System.Windows.Media.Brushes.Yellow, System.Windows.Media.Brushes.Black), 1.0);
+        var hcOutline = Assert.IsType<System.Windows.Media.SolidColorBrush>(dict["Outline"]);
+        Assert.Equal(System.Windows.Media.Colors.White, hcOutline.Color);
+    }
+
+    [StaFact]
     public void ALayerThatDoesNotFitIsNotAdded()
     {
         panel.StackChanged += (_, _) => Assert.Fail("nothing may change");
