@@ -12,11 +12,15 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <new>
+#include <stdexcept>
 #include <vector>
 
 namespace sony2fuji::xtrans {
 
 namespace {
+
+thread_local int gFailEstimateModeForTesting = 0;
 
 constexpr int kEstPatchW = 12;
 constexpr int kEstHalo = 6;
@@ -389,8 +393,14 @@ void evaluateCandidatePatches(
 
 } // namespace
 
+void setXTransFailEstimateForTesting(int mode) noexcept {
+    gFailEstimateModeForTesting = mode;
+}
+
 XTransRadialCaModel estimateXTransRadialCaFromRaw(const XTransRawMosaicView& view) {
     processingCancellation.check();
+    if (gFailEstimateModeForTesting == 1) throw std::bad_alloc();
+    if (gFailEstimateModeForTesting == 2) throw std::runtime_error("injected X-Trans CA estimate error");
     XTransRadialCaModel model{};
     const int margin = kEstHalo + kGreenRadius + 2;
     if (!view.rawImage || view.width < 2 * margin + 48 || view.height < 2 * margin + 48) {

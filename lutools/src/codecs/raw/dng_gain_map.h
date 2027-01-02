@@ -69,7 +69,7 @@ public:
         std::shared_ptr<const DngGainMap> fileGain, const std::array<float, 3>& wbUsed,
         bool mosaicRedTcaApplied = false, bool mosaicBlueTcaApplied = false);
 
-    bool hasGeometry() const { return lens_.hasGeometry(); }
+    bool hasGeometry() const { return hasGeometry_; }
     void map(int x, int y, int width, int height, float* coordinates) const;
     const LensCorrectionReport& report() const { return report_; }
     // 逐像素循环在外面先问一次有没有增益。两种增益不会同时出现。
@@ -96,7 +96,7 @@ private:
     LensCorrectionTransform lens_;
     LensCorrectionReport report_;
     std::shared_ptr<const DngGainMap> fileGain_;
-    bool lensVignetting_ = false, lensTca_ = false;
+    bool lensVignetting_ = false, lensTca_ = false, lensAppliedTca_ = false, hasGeometry_ = false;
     bool mosaicRedTcaApplied_ = false, mosaicBlueTcaApplied_ = false;
     float step_ = 1;
     float white_ = 1;

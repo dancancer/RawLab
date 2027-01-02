@@ -190,6 +190,10 @@ void RAWProcessor::Impl::tryPopulateCaptureCache(
     if (!image || !cameraMatrix || width <= 0 || height <= 0 || channels != 3 || !supportsCaptureSharpeningSource_) {
         return;
     }
+    if (lastXTransDemosaic_.fallbackReason == XTransFallbackReason::OutOfMemory ||
+        lastXTransDemosaic_.fallbackReason == XTransFallbackReason::InternalError) {
+        return;
+    }
     const uint64_t pixels = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
     if (pixels == 0 || pixels > kMaxPostDemosaicCachePixels) {
         return;

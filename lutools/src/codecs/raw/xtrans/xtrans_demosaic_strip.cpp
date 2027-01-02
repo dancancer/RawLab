@@ -1,5 +1,5 @@
-// 富士 X-Trans 128 行分带低内存（共享三缓冲，峰值远低于 8 B/px）单遍色差对齐与导向色差残差精修实现。
-// 公开论文依据：Dubois (IEEE SPL 2005)、Leung-Jeon-Dubois (IEEE TIP 2011)、Kiku 等 (IEEE TIP 2016)。
+// 富士 X-Trans 128 行分带低内存（共享三缓冲，峰值远低于 8 B/px）单遍色差对齐、最小二乘解调与绿引导双边色差平滑实现。
+// 公开论文依据：Dubois (IEEE SPL 2005)、Leung-Jeon-Dubois (IEEE TIP 2011)。
 
 #include "codecs/raw/xtrans/xtrans_demosaic.h"
 #include "codecs/raw/xtrans/xtrans_green_only.h"
@@ -11,16 +11,20 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 
 namespace sony2fuji::xtrans {
 
 namespace {
 
-// 每个阶段相对 128 行输出带的最大上下扩展行数（含 6x6 周期边界回卷安全余量）。
+// 每个阶段相对 128 行输出带的最大上下扩展行数（含 6x6 周期边界回卷与 4.5 px 位移 + 7x7 来源窗口安全余量）。
 constexpr int kMaxBuf0Rows = kXTransBandRows + 48; // rawBand，随后复用为 g1Band
 constexpr int kMaxBuf1Rows = kXTransBandRows + 36; // gPureBand，随后复用为 stage1 g0Band
 constexpr int kMaxBuf2Rows = kXTransBandRows + 26; // alignedBand
+constexpr int kSrcClampRadius = 3;                 // 7x7 来源位置同色原始采样范围窗口半径
+constexpr int kMaxSrcShiftCeil = 5;                // ceil(kMaxXTransCaShiftPx = 4.5)
+constexpr int kAlignRawHalo = kMaxSrcShiftCeil + kSrcClampRadius; // 8 行
 
 thread_local int gFailBandForTesting = -1;
 
@@ -48,22 +52,6 @@ struct ImageRollbackGuard {
         }
     }
 };
-
-inline int mirrorCoord(int idx, int limit) noexcept {
-    if (limit <= 1) return 0;
-    while (idx < 0 || idx >= limit) {
-        if (idx < 0) idx = -idx;
-        if (idx >= limit) idx = 2 * (limit - 1) - idx;
-    }
-    return idx;
-}
-
-inline int phaseSafeCoord(int idx, int limit) noexcept {
-    if (limit <= 6) return mirrorCoord(idx, limit);
-    while (idx < 0) idx += 6;
-    while (idx >= limit) idx -= 6;
-    return idx;
-}
 
 void expandMirrorInterval(int inLo, int inHi, int radius, int height, int& outLo, int& outHi) noexcept {
     int lo = inLo, hi = inHi - 1;
@@ -94,6 +82,7 @@ void expandPhaseSafeInterval(int inLo, int inHi, int radius, int height, int& ou
 void alignBandRows(
     const float* rawBuf,
     int rawLo,
+    int rawHi,
     const float* gPureBuf,
     int gpLo,
     int gpHi,
@@ -111,6 +100,8 @@ void alignBandRows(
     const float invRMax = 1.0f / std::max(1.0f, std::hypot(cx, cy));
     const float maxX = float(std::max(0, width - 1));
     const float maxY = float(std::max(0, height - 1));
+    const float noiseMargin = std::max(0.0015f, 2.5f * model.noiseSigmaG);
+    const float skipLookup = std::max(0.0008f, 1.5f * model.noiseSigmaG);
 
     parallelRowRanges(alHi - alLo, width, [&](int r0, int r1) {
         for (int ri = r0; ri < r1; ++ri) {
@@ -135,14 +126,16 @@ void alignBandRows(
                 }
                 const float dx = float(x) - cx;
                 const float r = std::hypot(dx, dy);
-                if (r < 1e-4f || width < 2 || height < 2) {
+                if (r < 1e-4f || width < 2 || height < 2 || gpHi - gpLo < 2) {
                     dstRow[x] = m;
                     continue;
                 }
                 const float rho = r * invRMax;
                 const float dRad = (ch == 0) ? model.evalRed(rho) : model.evalBlue(rho);
-                const float sx = std::clamp(float(x) - dRad * (dx / r), 0.0f, maxX);
-                const float sy = std::clamp(float(y) - dRad * (dy / r), float(gpLo), std::min(maxY, float(gpHi - 1)));
+                const float ex = dx / r;
+                const float ey = dy / r;
+                const float sx = std::clamp(float(x) - dRad * ex, 0.0f, maxX);
+                const float sy = std::clamp(float(y) - dRad * ey, float(gpLo), std::min(maxY, float(gpHi - 1)));
                 const int x0i = std::clamp(int(sx), 0, width - 2);
                 const int y0i = std::clamp(int(sy), gpLo, std::max(gpLo, gpHi - 2));
                 const float fx = std::clamp(sx - float(x0i), 0.0f, 1.0f);
@@ -166,7 +159,32 @@ void alignBandRows(
                     const float t = (u - 0.84f) / (0.96f - 0.84f);
                     wSat = 1.0f - t * t * (3.0f - 2.0f * t);
                 }
-                const float shifted = m + wSat * (gHere - gShift);
+                const float deltaG = gHere - gShift;
+                float shifted = m + wSat * deltaG;
+                // 来源位置在 p + dRad * (dx, dy) / r（与 gShift 取样方向相反）：对齐后值不能超出原来位置附近的同色原始采样范围。
+                if (std::abs(deltaG) > skipLookup) {
+                    const int srcX = std::clamp(int(std::lround(float(x) + dRad * ex)), 0, width - 1);
+                    const int srcY = std::clamp(int(std::lround(float(y) + dRad * ey)), rawLo, rawHi - 1);
+                    const int wx0 = std::max(0, srcX - kSrcClampRadius);
+                    const int wx1 = std::min(width - 1, srcX + kSrcClampRadius);
+                    const int wy0 = std::max(rawLo, srcY - kSrcClampRadius);
+                    const int wy1 = std::min(rawHi - 1, srcY + kSrcClampRadius);
+                    float cMin = 1e30f;
+                    float cMax = -1e30f;
+                    for (int wy = wy0; wy <= wy1; ++wy) {
+                        const uint8_t* patRow = xtrans[wy % 6];
+                        const float* srcRawRow = rawBuf + size_t(wy - rawLo) * size_t(width);
+                        for (int wx = wx0; wx <= wx1; ++wx) {
+                            if (patRow[wx % 6] != ch) continue;
+                            const float v = srcRawRow[wx];
+                            if (v < cMin) cMin = v;
+                            if (v > cMax) cMax = v;
+                        }
+                    }
+                    if (cMin <= cMax) {
+                        shifted = std::clamp(shifted, cMin - noiseMargin, cMax + noiseMargin);
+                    }
+                }
                 dstRow[x] = std::clamp(shifted, 0.0f, std::max(m, 0.98f * sat[ch]));
             }
         }
@@ -368,6 +386,77 @@ void finalizeStage2BImageBand(
     });
 }
 
+void ensureBandCapacity(const std::vector<float>& buf, int rows, int width) {
+    if (rows < 0 || size_t(rows) * size_t(width) > buf.size()) {
+        throw std::logic_error("X-Trans band buffer overflow");
+    }
+}
+
+void populateAlignedBandInput(
+    const uint16_t (*image)[4],
+    int alLo,
+    int alHi,
+    int width,
+    int height,
+    const uint8_t xtrans[6][6],
+    const XTransRadialCaModel& caModel,
+    const XTransGreenOnlyTables& greenTables,
+    const float sat[3],
+    std::vector<float>& buf0,
+    std::vector<float>& buf1,
+    std::vector<float>& buf2
+) {
+    constexpr float kInv65535 = 1.0f / 65535.0f;
+    if (!caModel.applied) {
+        ensureBandCapacity(buf2, alHi - alLo, width);
+        parallelRowRanges(alHi - alLo, width, [&](int r0, int r1) {
+            for (int ri = r0; ri < r1; ++ri) {
+                const int y = alLo + ri;
+                const uint16_t (*srcRow)[4] = image + size_t(y) * size_t(width);
+                float* dstRow = buf2.data() + size_t(ri) * size_t(width);
+                for (int x = 0; x < width; ++x) dstRow[x] = float(srcRow[x][3]) * kInv65535;
+            }
+        });
+        return;
+    }
+
+    const int gpLo = std::max(0, alLo - 6);
+    const int gpHi = std::min(height, alHi + 7);
+    int rawLo = 0, rawHi = 0;
+    expandPhaseSafeInterval(gpLo, gpHi, kGreenRadius, height, rawLo, rawHi);
+    rawLo = std::min({rawLo, alLo, std::max(0, alLo - kAlignRawHalo)});
+    rawHi = std::max({rawHi, alHi, std::min(height, alHi + kAlignRawHalo)});
+
+    ensureBandCapacity(buf0, rawHi - rawLo, width);
+    ensureBandCapacity(buf1, gpHi - gpLo, width);
+    ensureBandCapacity(buf2, alHi - alLo, width);
+
+    parallelRowRanges(rawHi - rawLo, width, [&](int r0, int r1) {
+        for (int ri = r0; ri < r1; ++ri) {
+            const int y = rawLo + ri;
+            const uint16_t (*srcRow)[4] = image + size_t(y) * size_t(width);
+            float* dstRow = buf0.data() + size_t(ri) * size_t(width);
+            for (int x = 0; x < width; ++x) dstRow[x] = float(srcRow[x][3]) * kInv65535;
+        }
+    });
+
+    parallelRowRanges(gpHi - gpLo, width, [&](int r0, int r1) {
+        const float* rawRowPtrs[kGreenWin]{};
+        for (int ri = r0; ri < r1; ++ri) {
+            const int y = gpLo + ri;
+            for (int ky = 0; ky < kGreenWin; ++ky) {
+                const int ry = phaseSafeCoord(y + ky - kGreenRadius, height);
+                rawRowPtrs[ky] = buf0.data() + size_t(ry - rawLo) * size_t(width);
+            }
+            evalXTransGreenOnlyRow(rawRowPtrs, width, y % 6, xtrans, greenTables,
+                                   buf1.data() + size_t(ri) * size_t(width));
+        }
+    });
+
+    alignBandRows(buf0.data(), rawLo, rawHi, buf1.data(), gpLo, gpHi, alLo, alHi,
+                  width, height, xtrans, caModel, sat, buf2.data());
+}
+
 } // namespace
 
 void setXTransFailBandForTesting(int bandIndex) noexcept {
@@ -392,6 +481,17 @@ void demosaicXTransAlignedIntoImage(
     const XTransProgressFn& onProgress
 ) {
     processingCancellation.check();
+    if (!image || !xtrans || width <= 0 || height <= 0 ||
+        uint64_t(width) * uint64_t(height) > uint64_t(SIZE_MAX / (4u * sizeof(uint16_t)))) {
+        throw std::invalid_argument("invalid X-Trans demosaic image arguments");
+    }
+    for (int r = 0; r < 6; ++r) {
+        for (int c = 0; c < 6; ++c) {
+            if (xtrans[r][c] >= 3) {
+                throw std::invalid_argument("invalid X-Trans CFA color index");
+            }
+        }
+    }
     float sat[3]{1.0f, 1.0f, 1.0f};
     if (channelSat) {
         for (int c = 0; c < 3; ++c) sat[c] = std::max(1e-4f, channelSat[c]);
@@ -420,7 +520,6 @@ void demosaicXTransAlignedIntoImage(
     }
     ImageRollbackGuard rollbackGuard{image, width, height, xtrans, false};
 
-    constexpr float kInv65535 = 1.0f / 65535.0f;
     const int numBands = (height + kXTransBandRows - 1) / kXTransBandRows;
     for (int band = 0; band < numBands; ++band) {
         if (onProgress) onProgress(band, numBands);
@@ -443,56 +542,10 @@ void demosaicXTransAlignedIntoImage(
         alLo = std::min(alLo, s0Lo);
         alHi = std::max(alHi, s0Hi);
 
-        if (caModel.applied) {
-            const int gpLo = std::max(0, alLo - 6);
-            const int gpHi = std::min(height, alHi + 7);
-            int rawLo = 0, rawHi = 0;
-            expandPhaseSafeInterval(gpLo, gpHi, kGreenRadius, height, rawLo, rawHi);
-            rawLo = std::min(rawLo, alLo);
-            rawHi = std::max(rawHi, alHi);
-
-            buf0.resize(std::max(buf0.size(), size_t(rawHi - rawLo) * size_t(width)));
-            buf1.resize(std::max(buf1.size(), size_t(gpHi - gpLo) * size_t(width)));
-            buf2.resize(std::max(buf2.size(), size_t(alHi - alLo) * size_t(width)));
-
-            parallelRowRanges(rawHi - rawLo, width, [&](int r0, int r1) {
-                for (int ri = r0; ri < r1; ++ri) {
-                    const int y = rawLo + ri;
-                    const uint16_t (*srcRow)[4] = image + size_t(y) * size_t(width);
-                    float* dstRow = buf0.data() + size_t(ri) * size_t(width);
-                    for (int x = 0; x < width; ++x) dstRow[x] = float(srcRow[x][3]) * kInv65535;
-                }
-            });
-
-            parallelRowRanges(gpHi - gpLo, width, [&](int r0, int r1) {
-                const float* rawRowPtrs[kGreenWin]{};
-                for (int ri = r0; ri < r1; ++ri) {
-                    const int y = gpLo + ri;
-                    for (int ky = 0; ky < kGreenWin; ++ky) {
-                        const int ry = phaseSafeCoord(y + ky - kGreenRadius, height);
-                        rawRowPtrs[ky] = buf0.data() + size_t(ry - rawLo) * size_t(width);
-                    }
-                    evalXTransGreenOnlyRow(rawRowPtrs, width, y % 6, xtrans, greenTables,
-                                           buf1.data() + size_t(ri) * size_t(width));
-                }
-            });
-
-            alignBandRows(buf0.data(), rawLo, buf1.data(), gpLo, gpHi, alLo, alHi,
-                          width, height, xtrans, caModel, sat, buf2.data());
-        } else {
-            buf2.resize(std::max(buf2.size(), size_t(alHi - alLo) * size_t(width)));
-            parallelRowRanges(alHi - alLo, width, [&](int r0, int r1) {
-                for (int ri = r0; ri < r1; ++ri) {
-                    const int y = alLo + ri;
-                    const uint16_t (*srcRow)[4] = image + size_t(y) * size_t(width);
-                    float* dstRow = buf2.data() + size_t(ri) * size_t(width);
-                    for (int x = 0; x < width; ++x) dstRow[x] = float(srcRow[x][3]) * kInv65535;
-                }
-            });
-        }
+        populateAlignedBandInput(image, alLo, alHi, width, height, xtrans, caModel, greenTables, sat, buf0, buf1, buf2);
 
         // 复用 buf1 存放阶段 1 的 g0Band，复用 buf0 存放阶段 2A 的 g1Band。
-        buf1.resize(std::max(buf1.size(), size_t(s0Hi - s0Lo) * size_t(width)));
+        ensureBandCapacity(buf1, s0Hi - s0Lo, width);
         parallelRowRanges(s0Hi - s0Lo, width, [&](int r0, int r1) {
             const float* alRowPtrs[kLslcWin]{};
             for (int ri = r0; ri < r1; ++ri) {
@@ -506,7 +559,7 @@ void demosaicXTransAlignedIntoImage(
             }
         });
 
-        buf0.resize(std::max(buf0.size(), size_t(s1Hi - s1Lo) * size_t(width)));
+        ensureBandCapacity(buf0, s1Hi - s1Lo, width);
         refineStage2AGreenBand(buf2.data(), alLo, buf1.data(), s0Lo, s1Lo, s1Hi,
                                width, height, xtrans, lslcTables, caModel.noiseSigmaG, buf0.data());
 

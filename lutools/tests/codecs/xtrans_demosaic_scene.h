@@ -1,8 +1,7 @@
 #pragma once
 
 // 富士 X-Trans 6x6 合成 DNG 场景与沿线锯齿度量辅助。
-// 公开论文依据：Dubois (IEEE SPL 2005)、Leung-Jeon-Dubois (IEEE TIP 2011)、
-// Kiku 等 (IEEE TIP 2016)、Keys (IEEE ASSP 1981)。
+// 公开论文依据：Dubois (IEEE SPL 2005)、Leung-Jeon-Dubois (IEEE TIP 2011)、Keys (IEEE ASSP 1981)。
 
 #include "dng_gain_scene.h"
 #include "codecs/raw/xtrans/xtrans_demosaic.h"
@@ -88,6 +87,9 @@ inline void writeXTransDng(
     q::detail::writeDng(std::filesystem::u8path(path), width, height, 1, 32803, samples, tags);
 }
 
+// 写出带 6x6 非全同黑位网格 (Tag 50713={6,6}, Tag 50714=36 shorts) 的合成 X-Trans DNG（cfaMetadataReady_ 为 false）。
+inline void writeNonUniformCblackXTransDng(const std::string& path, int width = 600, int height = 540);
+
 inline constexpr float kTrueRedA1 = 0.90f;
 inline constexpr float kTrueRedA3 = 0.20f;
 inline constexpr float kTrueBlueA1 = -0.45f;
@@ -146,6 +148,62 @@ inline void writeMisalignedSlantedXTransDng(
             return double(evalSlantedRingChannel(sx, sy, width, height, ch));
         },
         withLensTags);
+}
+
+inline void writeNonUniformCblackXTransDng(const std::string& path, int width, int height) {
+    uint8_t pat[6][6]{};
+    fillCanonicalPattern(pat);
+    uint16_t blackGrid[36]{};
+    for (int i = 0; i < 36; ++i) blackGrid[i] = static_cast<uint16_t>(1024 + (i % 3));
+
+    const float cx = 0.5f * float(width - 1);
+    const float cy = 0.5f * float(height - 1);
+    const float rMax = std::hypot(cx, cy);
+    std::vector<uint16_t> samples(size_t(width) * size_t(height));
+    for (int y = 0; y < height; ++y) {
+        const int py = y % 6;
+        for (int x = 0; x < width; ++x) {
+            const int px = x % 6;
+            const int ch = pat[py][px];
+            const uint16_t bl = blackGrid[py * 6 + px];
+            const double span = double(65535u - bl);
+            double sig = 0.0;
+            if (ch == 1) {
+                sig = double(evalSlantedRingChannel(float(x), float(y), width, height, 1));
+            } else {
+                const float dx = float(x) - cx;
+                const float dy = float(y) - cy;
+                const float r = std::hypot(dx, dy);
+                const float rho = r / rMax;
+                const float dRad = (ch == 0)
+                    ? (kTrueRedA1 * rho + kTrueRedA3 * rho * rho * rho)
+                    : (kTrueBlueA1 * rho + kTrueBlueA3 * rho * rho * rho);
+                const float sx = (r > 1e-4f) ? (float(x) - dRad * (dx / r)) : float(x);
+                const float sy = (r > 1e-4f) ? (float(y) - dRad * (dy / r)) : float(y);
+                sig = double(evalSlantedRingChannel(sx, sy, width, height, ch));
+            }
+            const double rawNorm = std::clamp(sig * q::kAsShotNeutral[size_t(ch)], 0.0, 1.0);
+            const long code = std::lround(double(bl) + rawNorm * span);
+            samples[size_t(y) * size_t(width) + size_t(x)] = uint16_t(std::clamp<long>(code, 0L, 65535L));
+        }
+    }
+
+    std::vector<uint8_t> flatPattern;
+    flatPattern.reserve(36);
+    for (int r = 0; r < 6; ++r) {
+        for (int c = 0; c < 6; ++c) flatPattern.push_back(pat[r][c]);
+    }
+    q::detail::TiffTag blTag{50714, 3, 36, {}};
+    for (int i = 0; i < 36; ++i) q::detail::put16(blTag.data, blackGrid[i]);
+    std::vector<q::detail::TiffTag> tags{
+        q::detail::shorts(33421, {6, 6}),
+        {33422, 1, 36, flatPattern},
+        q::detail::shorts(50713, {6, 6}),
+        std::move(blTag),
+        q::detail::perSample(50717, 65535, 1),
+    };
+    for (auto& lt : testLensTags()) tags.push_back(std::move(lt));
+    q::detail::writeDng(std::filesystem::u8path(path), width, height, 1, 32803, samples, tags);
 }
 
 inline void writeSmoothBokehXTransDng(const std::string& path, int width = 540, int height = 540, bool withLensTags = true) {

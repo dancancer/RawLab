@@ -15,7 +15,6 @@ inline constexpr int kLslcTotalDirs = 9;              // 8 个方向 + 1 个全�
 
 // 单个 R/B 相位（16/36 相位）的 8 方向 SIMD + 1 全向预计算最小二乘解调表。
 struct alignas(32) XTransLslcPhaseKernel {
-    bool isGreen = true;
     // 8 个各向异性方向按 8 路对齐排布，供 AVX2 (1x8) 或 NEON/SSE (2x4) 零溢出寄存器累加。
     alignas(32) float weight[kLslcTaps][kLslcOctDirs]{};
     alignas(32) float dw[6][kLslcTaps][kLslcOctDirs]{};

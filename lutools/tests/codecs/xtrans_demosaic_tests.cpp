@@ -1,5 +1,6 @@
 #include "xtrans_demosaic_scene.h"
 #include "xtrans_demosaic_photo_inspect.h"
+#include "xtrans_demosaic_review4_tests.h"
 #include "codecs/raw/dng_gain_map.h"
 #include "base/cpu_executor.h"
 #include "base/processing_cancellation.h"
@@ -725,6 +726,7 @@ int main(int argc, char** argv) {
         testWhiteBalanceAndAiOverrideInvariance(dir);
         testFallbacksCancellationAndThreads(dir);
         testQuinticZonalCurveAndFiveGuards();
+        rawlab::test::xtrans_review4::runReview4RegressionSuite(dir);
         return rawlab::test::exitCode();
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';

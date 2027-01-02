@@ -11,6 +11,22 @@ inline constexpr int kGreenDirs = 9;       // 8 个方向（每 22.5°）+ 1 个
 inline constexpr int kGreenSimdDirs = 16;  // 补齐到 16 通道，供 AVX2 (2x8) 与 NEON/SSE (4x4) 零尾块并行计算
 inline constexpr int kMaxGreenTaps = 28;   // 7x7 窗口内 X-Trans 绿采样点最多 28 个
 
+inline int mirrorCoord(int idx, int limit) noexcept {
+    if (limit <= 1) return 0;
+    while (idx < 0 || idx >= limit) {
+        if (idx < 0) idx = -idx;
+        if (idx >= limit) idx = 2 * (limit - 1) - idx;
+    }
+    return idx;
+}
+
+inline int phaseSafeCoord(int idx, int limit) noexcept {
+    if (limit <= 6) return mirrorCoord(idx, limit);
+    while (idx < 0) idx += 6;
+    while (idx >= limit) idx -= 6;
+    return idx;
+}
+
 // 单个 6x6 相位上的纯绿多方向局部二次最小二乘预计算核（所有 9 个方向共享同一组绿采样点坐标）。
 struct alignas(32) XTransGreenPhaseKernel {
     int tapCount = 0;

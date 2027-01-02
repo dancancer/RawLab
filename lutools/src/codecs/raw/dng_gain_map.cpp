@@ -297,8 +297,14 @@ LensCorrectionOptions effectiveCameraLensOptions(
     bool mosaicBlueTcaApplied,
     int channels
 ) noexcept {
+    // 红蓝均已马赛克对齐时：若无畸变校正仍保留 tca=true 以照常查询镜头库、填充 profile 并校验手动 profileID，但关掉 autoCrop 免去无谓边界搜索；
+    // 若同时开启畸变校正则只需向 lensfun 请求畸变/暗角，照样会完成镜头库查询与手动 profileID 校验。
     if (channels == 3 && mosaicRedTcaApplied && mosaicBlueTcaApplied) {
-        options.tca = false;
+        if (options.distortion) {
+            options.tca = false;
+        } else {
+            options.autoCrop = false;
+        }
     }
     return options;
 }
@@ -312,23 +318,33 @@ CameraCorrection::CameraCorrection(std::shared_ptr<const LensCorrectionDatabase>
             effectiveCameraLensOptions(options, mosaicRedTcaApplied, mosaicBlueTcaApplied, channels),
             width, height, channels),
       report_(lens_.report()), fileGain_(std::move(fileGain)),
-      lensVignetting_(report_.appliedVignetting && !fileGain_), lensTca_(report_.appliedTCA),
+      lensVignetting_(report_.appliedVignetting && !fileGain_),
+      lensAppliedTca_(report_.appliedTCA),
       mosaicRedTcaApplied_(channels == 3 && mosaicRedTcaApplied),
       mosaicBlueTcaApplied_(channels == 3 && mosaicBlueTcaApplied) {
-    const bool lensAppliedTca = report_.appliedTCA;
-    const bool tcaCovered = options.tca && channels == 3 &&
-        (mosaicRedTcaApplied_ || lensAppliedTca) && (mosaicBlueTcaApplied_ || lensAppliedTca);
+    const bool bothMosaicTca = mosaicRedTcaApplied_ && mosaicBlueTcaApplied_;
+    lensTca_ = lensAppliedTca_ && !bothMosaicTca;
+    hasGeometry_ = report_.appliedDistortion || lensTca_;
+    if (!report_.appliedDistortion && bothMosaicTca) {
+        report_.cropScale = 1.0f;
+    }
+    const bool invalidManualProfile = !options.profileID.empty() && report_.profile.id.empty();
+    const bool hardFailure = invalidManualProfile ||
+        report_.state == LensCorrectionState::UnsupportedInput ||
+        report_.state == LensCorrectionState::EmbeddedGeometry;
+    const bool tcaCovered = !hardFailure && options.tca && channels == 3 &&
+        (mosaicRedTcaApplied_ || lensAppliedTca_) && (mosaicBlueTcaApplied_ || lensAppliedTca_);
     report_.appliedTCA = tcaCovered;
     if (fileGain_) {
         // 半尺寸解码的一个像素是全尺寸的 2x2。
         step_ = width == fileGain_->width() ? 1.f : 2.f;
         white_ = *std::min_element(wbUsed.begin(), wbUsed.end());
-        if (options.vignetting) {
-            // 用户要的暗角校正已由文件完成，镜头库里有没有这支镜头都算成功。
+        if (options.vignetting && !hardFailure) {
+            // 用户要的暗角校正已由文件完成，自动匹配时镜头库里有没有这支镜头都算成功。
             report_.appliedVignetting = true;
         }
     }
-    if ((fileGain_ && options.vignetting) || tcaCovered) {
+    if (!hardFailure && ((fileGain_ && options.vignetting) || tcaCovered)) {
         const bool distortionOk = !options.distortion || report_.appliedDistortion;
         const bool tcaOk = !options.tca || report_.appliedTCA;
         const bool vignettingOk = !options.vignetting || report_.appliedVignetting;
@@ -339,8 +355,19 @@ CameraCorrection::CameraCorrection(std::shared_ptr<const LensCorrectionDatabase>
 }
 
 void CameraCorrection::map(int x, int y, int width, int height, float* coordinates) const {
+    if (!hasGeometry_) {
+        for (int row = 0; row < height; ++row) {
+            for (int col = 0; col < width; ++col) {
+                for (int c = 0; c < 3; ++c) {
+                    *coordinates++ = float(x + col);
+                    *coordinates++ = float(y + row);
+                }
+            }
+        }
+        return;
+    }
     lens_.map(x, y, width, height, coordinates);
-    if (!lensTca_ || (!mosaicRedTcaApplied_ && !mosaicBlueTcaApplied_)) return;
+    if (!lensAppliedTca_ || (!mosaicRedTcaApplied_ && !mosaicBlueTcaApplied_)) return;
     const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
     for (size_t i = 0; i < pixels; ++i) {
         float* c = coordinates + i * 6;

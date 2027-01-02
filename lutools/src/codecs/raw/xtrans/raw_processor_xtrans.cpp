@@ -123,7 +123,8 @@ bool RAWProcessor::Impl::xTransAlignedDemosaicApplies(
         effectiveHalfSize || fastAhdDemosaic || !xTransSource_ || fujiRotate_ || sdkStage3_) {
         return false;
     }
-    const auto& sizes = rawProcessor_->imgdata.sizes;
+    const auto& rawSizes = rawProcessor_->imgdata.rawdata.sizes;
+    const auto& sizes = rawSizes.raw_width > 0 ? rawSizes : rawProcessor_->imgdata.sizes;
     const bool nonSquarePixel = std::isfinite(sizes.pixel_aspect) &&
         sizes.pixel_aspect > 0.0 && std::abs(sizes.pixel_aspect - 1.0) > 0.005;
     return !nonSquarePixel;
@@ -168,19 +169,22 @@ void RAWProcessor::Impl::prepareXTransDemosaicRun(
         return;
     }
 
-    const auto& data = rawProcessor_->imgdata;
-    const auto& sizes = data.sizes;
-    const auto& rcol = data.rawdata.color;
+    // 在 dcraw_process() 恢复 imgdata.{sizes,idata,color} 之前只读 rawdata.* 原始快照，避免半尺寸预览后残留的 filters=0 冲掉排列与估计。
+    const auto& rawdata = rawProcessor_->imgdata.rawdata;
+    const auto& sizes = rawdata.sizes;
+    const auto& iparams = rawdata.iparams;
+    const auto& rcol = rawdata.color;
     const int fullW = width_ > 0 ? width_ : sizes.width;
     const int fullH = height_ > 0 ? height_ : sizes.height;
     xtrans::XTransRawMosaicView view;
-    if (data.rawdata.raw_image && fullW > 0 && fullH > 0 &&
+    if (rawdata.raw_image && fullW > 0 && fullH > 0 &&
+        iparams.colors == 3 && iparams.filters == 9 &&
         sizes.raw_pitch % sizeof(uint16_t) == 0 &&
         sizes.raw_pitch / sizeof(uint16_t) >= sizes.raw_width &&
         uint64_t(sizes.left_margin) + uint64_t(fullW) <= sizes.raw_width &&
         uint64_t(sizes.top_margin) + uint64_t(fullH) <= sizes.raw_height &&
         rcol.maximum > 0) {
-        view.rawImage = data.rawdata.raw_image;
+        view.rawImage = rawdata.raw_image;
         view.rawPitch = sizes.raw_pitch / sizeof(uint16_t);
         view.leftMargin = sizes.left_margin;
         view.topMargin = sizes.top_margin;
@@ -197,17 +201,11 @@ void RAWProcessor::Impl::prepareXTransDemosaicRun(
         view.whiteMax = static_cast<int>(rcol.maximum);
 
         bool patternOk = true;
-        if (cfaMetadataReady_ && cfaMetadata_.isXTrans()) {
-            for (int r = 0; r < 6; ++r) {
-                for (int c = 0; c < 6; ++c) view.xtrans[r][c] = cfaMetadata_.xtransPattern[size_t(r * 6 + c)];
-            }
-        } else {
-            for (int r = 0; r < 6 && patternOk; ++r) {
-                for (int c = 0; c < 6; ++c) {
-                    const int fc = rawProcessor_->COLOR(r, c);
-                    if (fc < 0 || fc > 2) { patternOk = false; break; }
-                    view.xtrans[r][c] = static_cast<uint8_t>(fc);
-                }
+        for (int r = 0; r < 6 && patternOk; ++r) {
+            for (int c = 0; c < 6; ++c) {
+                const int fc = static_cast<int>(iparams.xtrans[(r + 6) % 6][(c + 6) % 6]);
+                if (fc < 0 || fc > 2) { patternOk = false; break; }
+                view.xtrans[r][c] = static_cast<uint8_t>(fc);
             }
         }
 
@@ -226,13 +224,32 @@ void RAWProcessor::Impl::prepareXTransDemosaicRun(
         for (int c = 0; c < 3; ++c) view.fixedScale[c] = std::clamp(mul[c] / maxMul, 0.05f, 1.0f);
 
         if (patternOk && xtrans::isRecognizedCanonicalXTrans(view.xtrans)) {
-            const auto t0 = std::chrono::steady_clock::now();
-            cachedXTransCa_ = xtrans::estimateXTransRadialCaFromRaw(view);
-            const auto t1 = std::chrono::steady_clock::now();
-            cachedXTransCa_.estimateMs =
-                static_cast<float>(std::chrono::duration<double, std::milli>(t1 - t0).count());
-            cachedXTransCaGreenScale_ = view.fixedScale[1];
-            cachedXTransCaReady_ = true;
+            try {
+                const auto t0 = std::chrono::steady_clock::now();
+                xtrans::XTransRadialCaModel estimated = xtrans::estimateXTransRadialCaFromRaw(view);
+                const auto t1 = std::chrono::steady_clock::now();
+                estimated.estimateMs =
+                    static_cast<float>(std::chrono::duration<double, std::milli>(t1 - t0).count());
+                cachedXTransCa_ = estimated;
+                cachedXTransCaGreenScale_ = view.fixedScale[1];
+                cachedXTransCaReady_ = true;
+            } catch (const ProcessingCancelled&) {
+                throw;
+            } catch (const std::bad_alloc&) {
+                outRun = {};
+                outRun.ran = true;
+                outRun.applied = false;
+                outRun.fallbackReason = XTransFallbackReason::OutOfMemory;
+                outEnableCallback = false;
+                return;
+            } catch (...) {
+                outRun = {};
+                outRun.ran = true;
+                outRun.applied = false;
+                outRun.fallbackReason = XTransFallbackReason::InternalError;
+                outEnableCallback = false;
+                return;
+            }
         }
     }
 

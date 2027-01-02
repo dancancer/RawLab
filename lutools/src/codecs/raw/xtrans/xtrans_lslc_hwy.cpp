@@ -16,20 +16,6 @@ HWY_BEFORE_NAMESPACE();
 namespace sony2fuji::xtrans::HWY_NAMESPACE {
 namespace hn = hwy::HWY_NAMESPACE;
 
-inline int phaseSafeX(int idx, int limit) noexcept {
-    if (limit <= 6) {
-        if (limit <= 1) return 0;
-        while (idx < 0 || idx >= limit) {
-            if (idx < 0) idx = -idx;
-            if (idx >= limit) idx = 2 * (limit - 1) - idx;
-        }
-        return idx;
-    }
-    while (idx < 0) idx += 6;
-    while (idx >= limit) idx -= 6;
-    return idx;
-}
-
 void evalGreenOnlyRowImpl(
     const float* const* rawRows,
     int width,
@@ -57,7 +43,7 @@ void evalGreenOnlyRowImpl(
             }
         } else {
             for (int t = 0; t < pk.tapCount; ++t) {
-                samples[t] = rawRows[pk.dy[t] + kGreenRadius][phaseSafeX(x + pk.dx[t], width)];
+                samples[t] = rawRows[pk.dy[t] + kGreenRadius][phaseSafeCoord(x + pk.dx[t], width)];
             }
         }
 
@@ -154,7 +140,7 @@ void evalStage1LslcRowImpl(
             for (int ky = 0; ky < kLslcWin; ++ky) {
                 const float* rPtr = alignedRows[ky];
                 for (int dx = -kLslcRadius; dx <= kLslcRadius; ++dx) {
-                    patch[t++] = rPtr[phaseSafeX(x + dx, width)];
+                    patch[t++] = rPtr[phaseSafeCoord(x + dx, width)];
                 }
             }
         }
@@ -318,9 +304,13 @@ void buildChromaTapTable(const uint8_t xtrans[6][6], float sigma, std::array<Chr
                     if (ch == 1) continue;
                     const float w = std::exp(-float(dx * dx + dy * dy) * inv2S2);
                     if (ch == 0) {
-                        list.redTaps[size_t(list.redCount++)] = {int8_t(dy), int8_t(dx), w};
-                    } else {
-                        list.blueTaps[size_t(list.blueCount++)] = {int8_t(dy), int8_t(dx), w};
+                        if (list.redCount < static_cast<int>(list.redTaps.size())) {
+                            list.redTaps[size_t(list.redCount++)] = {int8_t(dy), int8_t(dx), w};
+                        }
+                    } else if (ch == 2) {
+                        if (list.blueCount < static_cast<int>(list.blueTaps.size())) {
+                            list.blueTaps[size_t(list.blueCount++)] = {int8_t(dy), int8_t(dx), w};
+                        }
                     }
                 }
             }
@@ -353,10 +343,8 @@ void buildXTransRefinedLslcTables(
         for (int px = 0; px < 6; ++px) {
             XTransLslcPhaseKernel& pk = tables.phases[size_t(py * 6 + px)];
             if (xtrans[py][px] == 1) {
-                pk.isGreen = true;
                 continue;
             }
-            pk.isGreen = false;
             for (int d = 0; d < kLslcTotalDirs; ++d) {
                 const bool isIso = (d == 8);
                 const double angle = isIso ? 0.0 : (double(d) * (kPi / 8.0));

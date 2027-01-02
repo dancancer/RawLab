@@ -1,10 +1,9 @@
 #pragma once
 
-// 富士 X-Trans 6x6 盲估径向横向色差预对齐 + 频域/局部最小二乘亮度-双色差解调去马赛克。
+// 富士 X-Trans 6x6 盲估径向横向色差预对齐 + 频域/局部最小二乘亮度-双色差解调 + 绿通道梯度门控双边色差平滑去马赛克。
 // 公开论文依据（无任何 GPL 代码参考）：
 // - E. Dubois, "Frequency-domain methods for demosaicking of Bayer-sampled color images," IEEE SPL, 2005.
 // - B. Leung, G. Jeon, E. Dubois, "Least-squares luma-chroma demultiplexing algorithm for Bayer demosaicking," IEEE TIP, 2011.
-// - D. Kiku, Y. Monno, M. Tanaka, M. Okutomi, "Beyond color difference: Residual interpolation for color image demosaicking," IEEE TIP, 2016.
 // - R. G. Keys, "Cubic convolution interpolation for digital image processing," IEEE Trans. ASSP, 1981.
 
 #include <algorithm>
@@ -105,13 +104,13 @@ struct XTransRawMosaicView {
 
     float sample(int row, int col) const noexcept {
         const uint8_t ch = xtrans[row % 6][col % 6] < 3 ? xtrans[row % 6][col % 6] : 1;
-        int black = blackBase + cblack[ch];
+        int64_t black = int64_t(blackBase) + int64_t(cblack[ch]);
         if (cblackRows && cblackCols && cblackGrid) {
-            black += static_cast<int>(cblackGrid[(unsigned(row) % cblackRows) * cblackCols + (unsigned(col) % cblackCols)]);
+            black += int64_t(cblackGrid[(unsigned(row) % cblackRows) * cblackCols + (unsigned(col) % cblackCols)]);
         }
-        const float denom = std::max(1.0f, float(whiteMax - black));
+        const float denom = std::max(1.0f, float(int64_t(whiteMax) - black));
         const uint16_t raw = rawImage[(size_t(row) + size_t(topMargin)) * rawPitch + size_t(col) + size_t(leftMargin)];
-        const float norm = std::clamp((float(int(raw) - black)) / denom, 0.0f, 1.0f);
+        const float norm = std::clamp(float(int64_t(raw) - black) / denom, 0.0f, 1.0f);
         return norm * fixedScale[ch];
     }
 };
@@ -124,10 +123,13 @@ uint64_t estimateXTransAlignedDemosaicWorkBytes(int width, int height) noexcept;
 
 using XTransProgressFn = std::function<void(int step, int steps)>;
 
+// 仅用于故障注入测试：mode=1 在色差盲估阶段抛出 std::bad_alloc，mode=2 抛出内部异常，0 关闭。
+void setXTransFailEstimateForTesting(int mode) noexcept;
+
 // 仅用于故障注入测试：在指定行带号（>=0）抛出 std::bad_alloc，验证中途失败时的精确还原与回退。
 void setXTransFailBandForTesting(int bandIndex) noexcept;
 
-// 在 LibRaw imgdata.image (uint16_t[4]) 上按 128 行带执行单遍红蓝对齐 + 精修候选一去马赛克并原位写回；
+// 在 LibRaw imgdata.image (uint16_t[4]) 上按 128 行带执行单遍红蓝对齐 + 阶段 1 解调与阶段 2 绿引导双边色差平滑并原位写回；
 // 若中途因取消或异常退出，函数内部无条件将 image 精确还原为进入时的单通道马赛克状态。
 void demosaicXTransAlignedIntoImage(
     uint16_t (*image)[4],
