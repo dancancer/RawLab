@@ -230,7 +230,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         if (touched("highlights")) vals[5] = -adj.highlightsPct / 100.0;
         if (touched("shadows")) vals[6] = adj.shadowsPct / 100.0;
         if (touched("s_curve") ||
-            (adj.toneCurveConfig.has_value() && adj.toneCurveConfig->value("mode", "") == "custom")) {
+            (adj.toneCurveConfig.has_value() && toneCurveClearsLegacySCurve(*adj.toneCurveConfig))) {
             vals[7] = adj.sCurvePct / 100.0;
         }
         if (touched("saturation")) vals[8] = 1.0 + adj.saturationPct / 100.0;

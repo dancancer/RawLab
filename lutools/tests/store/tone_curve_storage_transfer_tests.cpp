@@ -450,6 +450,102 @@ void testStoreSwitchRulesAndSnapshots() {
         REQUIRE(!fs::exists(badDir / "Edits" / "edits.db"));
     }
 
+    // 2c. N1: from_original=true 视为整块曲线回到默认，按总开关选算法；不带则保留原算法；显式 algorithm 优先
+    {
+        const fs::path foDir = tmp.path / "from-original-mac";
+        const std::string foPhoto = "/Volumes/TestDisk/Photos/from_orig.arw";
+        const std::string foSCurvePhoto = "/Volumes/TestDisk/Photos/from_orig_scurve.arw";
+        Json seedOldCurve = {
+            {"data_dir", foDir.u8string()},
+            {"photo_path", foPhoto},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {{"tone_curve", {
+                {"mode", "custom"},
+                {"points", {{0.0, 0.0}, {0.5, 0.62}, {1.0, 1.0}}},
+            }}}},
+        };
+        Json seedOldSCurve = {
+            {"data_dir", foDir.u8string()},
+            {"photo_path", foSCurvePhoto},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {{"s_curve", 30.0}}},
+        };
+        {
+            ScopedNewToneCurveAlgorithmForTesting guard(ToneCurveAlgorithm::PerChannel);
+            REQUIRE(gui_store::syncPhotoEditFromRequestJson(seedOldCurve.dump(), macOpts).ok);
+            REQUIRE(gui_store::syncPhotoEditFromRequestJson(seedOldSCurve.dump(), macOpts).ok);
+
+            // 开关关着：不带与带 from_original=true 都是老算法，结果里没有 algorithm
+            Json updNoFo = seedOldCurve;
+            updNoFo["adjustments"]["tone_curve"]["points"] = {{0.0, 0.0}, {0.5, 0.68}, {1.0, 1.0}};
+            REQUIRE(gui_store::syncPhotoEditFromRequestJson(updNoFo.dump(), macOpts).ok);
+            auto st = store::EditStoreSqlite::openEditsOnly(foDir, store::StorePlatform::MacOS);
+            store::EditRecordEntry ent;
+            REQUIRE(st->getEdit(foPhoto, false, ent));
+            REQUIRE(!Json::parse(ent.canonicalStateJson)["settings"]["toneCurveConfig"].contains("algorithm"));
+
+            Json updWithFoOff = updNoFo;
+            updWithFoOff["from_original"] = true;
+            updWithFoOff["adjustments"]["tone_curve"]["points"] = {{0.0, 0.0}, {0.5, 0.70}, {1.0, 1.0}};
+            REQUIRE(gui_store::syncPhotoEditFromRequestJson(updWithFoOff.dump(), macOpts).ok);
+            REQUIRE(st->getEdit(foPhoto, false, ent));
+            REQUIRE(!Json::parse(ent.canonicalStateJson)["settings"]["toneCurveConfig"].contains("algorithm"));
+        }
+        {
+            ScopedNewToneCurveAlgorithmForTesting guard(ToneCurveAlgorithm::HuePreserving);
+            auto st = store::EditStoreSqlite::openEditsOnly(foDir, store::StorePlatform::MacOS);
+            store::EditRecordEntry ent;
+
+            // 开关打开、不带 from_original：保持老算法（无 algorithm）
+            Json updKeepOld = seedOldCurve;
+            updKeepOld["adjustments"]["tone_curve"]["points"] = {{0.0, 0.0}, {0.5, 0.72}, {1.0, 1.0}};
+            REQUIRE(gui_store::syncPhotoEditFromRequestJson(updKeepOld.dump(), macOpts).ok);
+            REQUIRE(st->getEdit(foPhoto, false, ent));
+            REQUIRE(!Json::parse(ent.canonicalStateJson)["settings"]["toneCurveConfig"].contains("algorithm"));
+
+            // 开关打开、from_original=true 加新点：按总开关得到新算法 hue_preserving
+            Json updFoNew = seedOldCurve;
+            updFoNew["from_original"] = true;
+            updFoNew["adjustments"]["tone_curve"]["points"] = {{0.0, 0.0}, {0.35, 0.78}, {0.65, 0.25}, {1.0, 1.0}};
+            REQUIRE(gui_store::syncPhotoEditFromRequestJson(updFoNew.dump(), macOpts).ok);
+            REQUIRE(st->getEdit(foPhoto, false, ent));
+            REQUIRE(Json::parse(ent.canonicalStateJson)["settings"]["toneCurveConfig"].value("algorithm", "") == "hue_preserving");
+
+            // 旧记录原本有 s_curve!=0，from_original=true 只设参数曲线：也算新曲线并清零旧 toneCurve
+            Json updFoParamOverSCurve = {
+                {"data_dir", foDir.u8string()},
+                {"photo_path", foSCurvePhoto},
+                {"is_raster", false},
+                {"auto_snapshot", false},
+                {"from_original", true},
+                {"adjustments", {{"tone_curve", {
+                    {"mode", "legacy"},
+                    {"points", Json::array()},
+                    {"parametric", {
+                        {"highlights", 25.0}, {"lights", 0.0}, {"darks", 0.0}, {"shadows", 0.0},
+                        {"split_shadow", 0.25}, {"split_midtone", 0.5}, {"split_highlight", 0.75},
+                    }},
+                }}}},
+            };
+            REQUIRE(gui_store::syncPhotoEditFromRequestJson(updFoParamOverSCurve.dump(), macOpts).ok);
+            REQUIRE(st->getEdit(foSCurvePhoto, false, ent));
+            const Json scCanon = Json::parse(ent.canonicalStateJson);
+            REQUIRE(scCanon["settings"]["toneCurve"].get<double>() == 0.0);
+            REQUIRE(scCanon["settings"]["toneCurveConfig"].value("algorithm", "") == "hue_preserving");
+
+            // 显式写了 algorithm 的照旧听请求的
+            Json updFoExplicitPc = seedOldCurve;
+            updFoExplicitPc["from_original"] = true;
+            updFoExplicitPc["adjustments"]["tone_curve"]["algorithm"] = "per_channel";
+            updFoExplicitPc["adjustments"]["tone_curve"]["points"] = {{0.0, 0.0}, {0.5, 0.64}, {1.0, 1.0}};
+            REQUIRE(gui_store::syncPhotoEditFromRequestJson(updFoExplicitPc.dump(), macOpts).ok);
+            REQUIRE(st->getEdit(foPhoto, false, ent));
+            REQUIRE(!Json::parse(ent.canonicalStateJson)["settings"]["toneCurveConfig"].contains("algorithm"));
+        }
+    }
+
     // 3. 预设保存与读取
     const fs::path presetDir = tmp.path / "presets";
     Json presetReq = {

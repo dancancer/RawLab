@@ -87,6 +87,12 @@ inline bool isDefaultStoreCurveShapeJson(const Json& s) noexcept {
     return !s.contains("points") || !s.at("points").is_array() || s.at("points").empty();
 }
 
+inline bool toneCurveClearsLegacySCurve(const Json& tc) noexcept {
+    return tc.is_object() &&
+           (tc.value("mode", std::string()) == "custom" ||
+            tc.value("algorithm", std::string()) == "hue_preserving");
+}
+
 inline bool isDefaultStoreToneCurveJson(const Json& tc) noexcept {
     if (tc.is_null() || !tc.is_object()) return true;
     if (!isDefaultStoreCurveShapeJson(tc)) return false;

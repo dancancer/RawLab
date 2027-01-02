@@ -247,7 +247,7 @@ std::pair<Json, std::unordered_set<std::string>> buildMacEditState(
         explicitKeys.insert("atmosphere");
     }
     if (explicitKeys.count("toneCurveConfig") && settings.contains("toneCurveConfig") &&
-        settings.at("toneCurveConfig").value("mode", "") == "custom") {
+        toneCurveClearsLegacySCurve(settings.at("toneCurveConfig"))) {
         explicitKeys.insert("toneCurve");
     }
     if (adj.masterRecipeId.has_value()) {

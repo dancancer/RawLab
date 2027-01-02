@@ -380,8 +380,8 @@ GuiStoreResult syncPhotoEditFromRequestJson(const std::string& requestJson, cons
                 store::fillRasterMaskData(adjustments.at("local_masks"), ctx.existingRecordJson.value_or(""));
             if (filledMasks || parsedAdj.needsInLockToneCurveResolution) {
                 ToneCurveAlgorithm existingCurveAlgo = ToneCurveAlgorithm::PerChannel;
-                const bool existingCurveWasDefault = inspectExistingStoreToneCurve(
-                    ctx.existingRecordJson, isWindows, existingCurveAlgo);
+                const bool existingCurveWasDefault = fromOriginal ||
+                    inspectExistingStoreToneCurve(ctx.existingRecordJson, isWindows, existingCurveAlgo);
                 parsedAdj = parseAndValidateAdjustments(
                     adjustments,
                     isRaster,
