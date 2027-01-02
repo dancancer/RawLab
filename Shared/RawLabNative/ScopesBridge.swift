@@ -222,24 +222,17 @@ public enum ScopesBridge {
         b: Float,
         normX: Float = 0.5,
         toneCurve: ToneCurveSettings? = nil,
+        legacySCurve: Float = 0,
         sampleMode: ScopeToneCurveSampleMode = .sampleIsOutput
     ) -> ScopeProbeLocus? {
         guard r.isFinite, g.isFinite, b.isFinite, normX.isFinite else { return nil }
         let clampedX = min(1.0, max(0.0, normX))
         var outProbe = sony2fuji_scope_probe_result_v1()
-        let status: sony2fuji_status
-        if let toneCurve, toneCurve.isValid {
-            var nativeCurve = toneCurve.nativeSetV2Config
-            status = withUnsafePointer(to: &nativeCurve) { curvePtr in
-                sony2fuji_scopes_project_rgb(
-                    r, g, b, clampedX, curvePtr, sampleMode.nativeMode, &outProbe
-                )
+        let status: sony2fuji_status = (toneCurve?.isValid == true)
+            ? toneCurve!.withNativeSetV3BasePointer(legacySCurve: legacySCurve) {
+                sony2fuji_scopes_project_rgb(r, g, b, clampedX, $0, sampleMode.nativeMode, &outProbe)
             }
-        } else {
-            status = sony2fuji_scopes_project_rgb(
-                r, g, b, clampedX, nil, sampleMode.nativeMode, &outProbe
-            )
-        }
+            : sony2fuji_scopes_project_rgb(r, g, b, clampedX, nil, sampleMode.nativeMode, &outProbe)
         guard status == SONY2FUJI_STATUS_OK else { return nil }
         return convertProbe(outProbe)
     }
@@ -248,6 +241,7 @@ public enum ScopesBridge {
         from image: CGImage,
         options: ScopesComputeOptions = ScopesComputeOptions(),
         toneCurve: ToneCurveSettings? = nil,
+        legacySCurve: Float = 0,
         toneCurveSampleMode: ScopeToneCurveSampleMode = .sampleIsOutput,
         anchors: [ScopeProbeQuery] = [],
         liveProbe: ScopeProbeQuery? = nil,
@@ -258,6 +252,7 @@ public enum ScopesBridge {
             pixelBuffer: pixelBuffer,
             options: options,
             toneCurve: toneCurve,
+            legacySCurve: legacySCurve,
             toneCurveSampleMode: toneCurveSampleMode,
             anchors: anchors,
             liveProbe: liveProbe,
@@ -269,6 +264,7 @@ public enum ScopesBridge {
         pixelBuffer: ScopesPixelBuffer,
         options: ScopesComputeOptions = ScopesComputeOptions(),
         toneCurve: ToneCurveSettings? = nil,
+        legacySCurve: Float = 0,
         toneCurveSampleMode: ScopeToneCurveSampleMode = .sampleIsOutput,
         anchors: [ScopeProbeQuery] = [],
         liveProbe: ScopeProbeQuery? = nil,
@@ -323,7 +319,7 @@ public enum ScopesBridge {
         result.reserved1 = 0
         result.reserved2 = 0
 
-        let nativeCurve = (toneCurve != nil && toneCurve!.isValid) ? toneCurve!.nativeSetV2Config : nil
+        let validCurve = (toneCurve?.isValid == true) ? toneCurve : nil
 
         let status: sony2fuji_status = pixelBuffer.data.withUnsafeBytes { rawData in
             guard let basePtr = rawData.baseAddress else { return SONY2FUJI_STATUS_INVALID_ARGUMENT }
@@ -353,15 +349,14 @@ public enum ScopesBridge {
                                     result.waveform_col_stats = options.includeWaveformStats ? statsPtr.baseAddress : nil
                                     result.waveform_col_stats_capacity = UInt32(statsPtr.count)
 
-                                    if var curveVal = nativeCurve {
-                                        return withUnsafePointer(to: &curveVal) { curvePtr in
-                                            config.tone_curve = curvePtr
+                                    if let validCurve {
+                                        return validCurve.withNativeSetV3BasePointer(legacySCurve: legacySCurve) {
+                                            config.tone_curve = $0
                                             return sony2fuji_compute_scopes(&imageBuf, &config, &result)
                                         }
-                                    } else {
-                                        config.tone_curve = nil
-                                        return sony2fuji_compute_scopes(&imageBuf, &config, &result)
                                     }
+                                    config.tone_curve = nil
+                                    return sony2fuji_compute_scopes(&imageBuf, &config, &result)
                                 }
                             }
                         }
@@ -637,6 +632,7 @@ public final class ScopesComputeCoordinator: @unchecked Sendable {
         public let image: CGImage
         public let options: ScopesComputeOptions
         public let toneCurve: ToneCurveSettings?
+        public let legacySCurve: Float
         public let toneCurveSampleMode: ScopeToneCurveSampleMode
         public let anchors: [ScopeProbeQuery]
         public let liveProbe: ScopeProbeQuery?
@@ -645,6 +641,7 @@ public final class ScopesComputeCoordinator: @unchecked Sendable {
             image: CGImage,
             options: ScopesComputeOptions,
             toneCurve: ToneCurveSettings?,
+            legacySCurve: Float = 0,
             toneCurveSampleMode: ScopeToneCurveSampleMode = .sampleIsOutput,
             anchors: [ScopeProbeQuery],
             liveProbe: ScopeProbeQuery?
@@ -652,6 +649,7 @@ public final class ScopesComputeCoordinator: @unchecked Sendable {
             self.image = image
             self.options = options
             self.toneCurve = toneCurve
+            self.legacySCurve = legacySCurve
             self.toneCurveSampleMode = toneCurveSampleMode
             self.anchors = anchors
             self.liveProbe = liveProbe
@@ -796,6 +794,7 @@ public final class ScopesComputeCoordinator: @unchecked Sendable {
                     pixelBuffer: pixelBuffer,
                     options: job.request.options,
                     toneCurve: job.request.toneCurve,
+                    legacySCurve: job.request.legacySCurve,
                     toneCurveSampleMode: job.request.toneCurveSampleMode,
                     anchors: job.request.anchors,
                     liveProbe: job.request.liveProbe,

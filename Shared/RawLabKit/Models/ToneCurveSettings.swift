@@ -2,6 +2,12 @@ import Foundation
 
 public enum ToneCurveMode: String, Codable, Sendable { case legacy, custom }
 
+/// 影调曲线色彩计算方式（与核心 `sony2fuji_tone_curve_algorithm` 一致）。
+public enum ToneCurveAlgorithm: String, Codable, Equatable, Hashable, Sendable, CaseIterable {
+    case perChannel = "per_channel"
+    case huePreserving = "hue_preserving"
+}
+
 public struct ToneCurvePoint: Equatable, Hashable, Codable, Sendable {
     public var x: Double
     public var y: Double
@@ -34,7 +40,8 @@ public struct ToneCurveShape: Equatable, Hashable, Codable, Sendable {
     public var hasFreeEndpointX: Bool {
         mode == .custom && points.count >= 2 && (points[0].x != 0 || points[points.count - 1].x != 1)
     }
-    public var isValid: Bool {
+    public var isValid: Bool { isValid(algorithm: .perChannel) }
+    public func isValid(algorithm: ToneCurveAlgorithm) -> Bool {
         let sub = AdjustmentFieldSpec.SubFields.LightCurve.self
         if mode == .legacy { return points.count == sub.legacyPointsCount }
         guard (sub.customMinPoints...sub.customMaxPoints).contains(points.count),
@@ -44,7 +51,10 @@ public struct ToneCurveShape: Equatable, Hashable, Codable, Sendable {
         for (index, point) in points.enumerated() {
             guard point.x.isFinite, point.y.isFinite,
                   sub.coordRange.contains(point.x), sub.coordRange.contains(point.y) else { return false }
-            if index > 0 && (point.x <= points[index - 1].x || point.y < points[index - 1].y) { return false }
+            if index > 0 {
+                if point.x <= points[index - 1].x { return false }
+                if algorithm == .perChannel && point.y < points[index - 1].y { return false }
+            }
         }
         return true
     }
@@ -52,9 +62,10 @@ public struct ToneCurveShape: Equatable, Hashable, Codable, Sendable {
         guard mode == .custom, let first = points.first, let last = points.last else { return 0 }
         return max(points.map { abs($0.y - $0.x) }.max() ?? 0, first.y, 1 - last.y)
     }
-    public func scaled(by strength: Double) -> Self {
+    public func scaled(by strength: Double, algorithm: ToneCurveAlgorithm = .perChannel) -> Self {
         guard mode == .custom, strength != 1 else { return self }
         guard strength != 0 else { return .identity }
+        let allowDecreasingY = (algorithm == .huePreserving)
         var result = self
         let last = result.points.count - 1
         if result.points.count == 2 {
@@ -70,7 +81,8 @@ public struct ToneCurveShape: Equatable, Hashable, Codable, Sendable {
                 result.points[0].x = (1.0).nextDown
                 result.points[1].x = 1.0
             } else {
-                let mid = points[0].x / (points[0].x + (1.0 - points[1].x))
+                let denom = points[0].x + (1.0 - points[1].x)
+                let mid = denom > 0.0 ? points[0].x / denom : 0.5
                 result.points[0].x = mid.nextDown
                 result.points[1].x = mid.nextUp
             }
@@ -89,7 +101,7 @@ public struct ToneCurveShape: Equatable, Hashable, Codable, Sendable {
             } else {
                 rawY = point.x + (point.y - point.x) * strength
             }
-            let y = min(1, max(previous, rawY))
+            let y = allowDecreasingY ? min(1.0, max(0.0, rawY)) : min(1.0, max(previous, rawY))
             result.points[index].y = y
             previous = y
         }
@@ -102,29 +114,29 @@ public struct ToneCurveShape: Equatable, Hashable, Codable, Sendable {
             (AdjustmentFieldSpec.SubFields.LightCurve.endpointsXUnpinned || isInterior(index))
     }
     public func canMoveY(_ index: Int) -> Bool { mode == .custom && points.indices.contains(index) }
-    public func inserting(x: Double, y: Double) -> Self {
-        guard mode == .custom, isValid, points.count < 33, x.isFinite, y.isFinite, x >= 0, x <= 1,
+    public func inserting(x: Double, y: Double, algorithm: ToneCurveAlgorithm = .perChannel) -> Self {
+        guard mode == .custom, isValid(algorithm: algorithm), points.count < 33, x.isFinite, y.isFinite, x >= 0, x <= 1,
               !points.contains(where: { $0.x == x }) else { return self }
         let next = points.firstIndex(where: { $0.x > x }) ?? points.count
-        let minY = next > 0 ? points[next - 1].y : 0.0
-        let maxY = next < points.count ? points[next].y : 1.0
+        let minY = (algorithm == .huePreserving || next <= 0) ? 0.0 : points[next - 1].y
+        let maxY = (algorithm == .huePreserving || next >= points.count) ? 1.0 : points[next].y
         var result = self
         result.points.insert(.init(x: x, y: min(maxY, max(minY, y))), at: next)
         return result
     }
-    public func moving(index: Int, x: Double, y: Double) -> Self {
-        guard isValid, canMoveY(index), x.isFinite, y.isFinite else { return self }
+    public func moving(index: Int, x: Double, y: Double, algorithm: ToneCurveAlgorithm = .perChannel) -> Self {
+        guard isValid(algorithm: algorithm), canMoveY(index), x.isFinite, y.isFinite else { return self }
         let allowX = AdjustmentFieldSpec.SubFields.LightCurve.endpointsXUnpinned
         if index == 0 {
             let highX = points.count > 1 ? points[1].x.nextDown : 1.0
-            let maxY = points.count > 1 ? points[1].y : 1.0
+            let maxY = (algorithm == .huePreserving || points.count <= 1) ? 1.0 : points[1].y
             var result = self
             result.points[0] = .init(x: allowX ? min(highX, max(0.0, x)) : 0.0, y: min(maxY, max(0.0, y)))
             return result
         }
         if index == points.count - 1 {
             let lowX = points.count > 1 ? points[index - 1].x.nextUp : 0.0
-            let minY = points.count > 1 ? points[index - 1].y : 0.0
+            let minY = (algorithm == .huePreserving || points.count <= 1) ? 0.0 : points[index - 1].y
             var result = self
             result.points[index] = .init(x: allowX ? min(1.0, max(lowX, x)) : 1.0, y: min(1.0, max(minY, y)))
             return result
@@ -132,8 +144,10 @@ public struct ToneCurveShape: Equatable, Hashable, Codable, Sendable {
         let previous = points[index - 1], next = points[index + 1]
         let low = previous.x.nextUp, high = next.x.nextDown
         guard low <= high else { return self }
+        let minY = algorithm == .huePreserving ? 0.0 : previous.y
+        let maxY = algorithm == .huePreserving ? 1.0 : next.y
         var result = self
-        result.points[index] = .init(x: min(high, max(low, x)), y: min(next.y, max(previous.y, y)))
+        result.points[index] = .init(x: min(high, max(low, x)), y: min(maxY, max(minY, y)))
         return result
     }
     public func removing(index: Int) -> Self {
@@ -142,15 +156,21 @@ public struct ToneCurveShape: Equatable, Hashable, Codable, Sendable {
     }
     public init(mode: ToneCurveMode = .legacy, points: [ToneCurvePoint] = []) { self.mode = mode; self.points = points }
     public enum CodingKeys: String, CodingKey { case mode, points }
-    public init(from decoder: Decoder) throws {
+    internal static func decodeUnchecked(from decoder: Decoder) throws -> Self {
         let keys = try decoder.container(keyedBy: CurveCodingKey.self)
         guard Set(keys.allKeys.map(\.stringValue)) == ["mode", "points"] else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid curve fields"))
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        mode = try values.decode(ToneCurveMode.self, forKey: .mode)
-        points = try values.decode([ToneCurvePoint].self, forKey: .points)
-        guard isValid else {
+        return Self(
+            mode: try values.decode(ToneCurveMode.self, forKey: .mode),
+            points: try values.decode([ToneCurvePoint].self, forKey: .points)
+        )
+    }
+    public init(from decoder: Decoder) throws {
+        self = try Self.decodeUnchecked(from: decoder)
+        guard isValid(algorithm: .perChannel) else {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
             throw DecodingError.dataCorruptedError(forKey: .points, in: values, debugDescription: "Invalid curve points")
         }
     }
@@ -278,11 +298,22 @@ public extension ToneCurveShape {
 public enum ToneCurveParametricBand: String, CaseIterable, Identifiable, Sendable {
     case shadows, darks, lights, highlights
     public var id: String { rawValue }
-    /// 对应核心 `kNominal` 峰值位移比例，使画布上下拖动与曲线弯曲幅度一致。
-    public var nominalAmplitude: Double {
-        switch self {
-        case .shadows, .highlights: return 0.12
-        case .darks, .lights: return 0.15
+    /// 对应核心在 ±100 时的峰值位移比例，使画布上下拖动与当前算法真实弯曲幅度跟手一致。
+    public var nominalAmplitude: Double { nominalAmplitude(for: .perChannel) }
+    public func nominalAmplitude(for algorithm: ToneCurveAlgorithm) -> Double {
+        switch algorithm {
+        case .perChannel:
+            switch self {
+            case .shadows, .highlights: return 0.12
+            case .darks, .lights: return 0.15
+            }
+        case .huePreserving:
+            switch self {
+            case .shadows: return 0.125
+            case .darks: return 0.23
+            case .lights: return 0.25
+            case .highlights: return 0.14
+            }
         }
     }
 }
@@ -306,28 +337,47 @@ public struct ToneCurveChannels: Equatable, Hashable, Codable, Sendable {
     public var blue = ToneCurveShape()
     public var isDefault: Bool { red.isDefault && green.isDefault && blue.isDefault }
     public var isIdentity: Bool { red.isIdentity && green.isIdentity && blue.isIdentity }
-    public var isValid: Bool { red.isValid && green.isValid && blue.isValid }
+    public var isValid: Bool { isValid(algorithm: .perChannel) }
+    public func isValid(algorithm: ToneCurveAlgorithm) -> Bool {
+        red.isValid(algorithm: algorithm) && green.isValid(algorithm: algorithm) && blue.isValid(algorithm: algorithm)
+    }
     public var hasUnpinnedEndpoints: Bool {
         red.hasUnpinnedEndpoints || green.hasUnpinnedEndpoints || blue.hasUnpinnedEndpoints
     }
     public var hasFreeEndpointX: Bool { red.hasFreeEndpointX || green.hasFreeEndpointX || blue.hasFreeEndpointX }
     public var progress: Double { max(red.progress, green.progress, blue.progress) }
-    public func scaled(by strength: Double) -> Self {
-        Self(red: red.scaled(by: strength), green: green.scaled(by: strength), blue: blue.scaled(by: strength))
+    public func scaled(by strength: Double, algorithm: ToneCurveAlgorithm = .perChannel) -> Self {
+        Self(
+            red: red.scaled(by: strength, algorithm: algorithm),
+            green: green.scaled(by: strength, algorithm: algorithm),
+            blue: blue.scaled(by: strength, algorithm: algorithm)
+        )
     }
     public init(red: ToneCurveShape = .init(), green: ToneCurveShape = .init(), blue: ToneCurveShape = .init()) {
         self.red = red; self.green = green; self.blue = blue
     }
     public enum CodingKeys: String, CodingKey { case red, green, blue }
-    public init(from decoder: Decoder) throws {
+    private struct UncheckedShape: Decodable {
+        let shape: ToneCurveShape
+        init(from decoder: Decoder) throws { shape = try ToneCurveShape.decodeUnchecked(from: decoder) }
+    }
+    internal static func decodeUnchecked(from decoder: Decoder) throws -> Self {
         let keys = try decoder.container(keyedBy: CurveCodingKey.self)
         guard Set(keys.allKeys.map(\.stringValue)).isSubset(of: ["red", "green", "blue"]) else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid curve channels"))
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        red = values.contains(.red) ? try values.decode(ToneCurveShape.self, forKey: .red) : .init()
-        green = values.contains(.green) ? try values.decode(ToneCurveShape.self, forKey: .green) : .init()
-        blue = values.contains(.blue) ? try values.decode(ToneCurveShape.self, forKey: .blue) : .init()
+        return Self(
+            red: values.contains(.red) ? try values.decode(UncheckedShape.self, forKey: .red).shape : .init(),
+            green: values.contains(.green) ? try values.decode(UncheckedShape.self, forKey: .green).shape : .init(),
+            blue: values.contains(.blue) ? try values.decode(UncheckedShape.self, forKey: .blue).shape : .init()
+        )
+    }
+    public init(from decoder: Decoder) throws {
+        self = try Self.decodeUnchecked(from: decoder)
+        guard isValid(algorithm: .perChannel) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid curve channels"))
+        }
     }
 }
 
@@ -516,16 +566,80 @@ public struct ToneCurveParametric: Equatable, Hashable, Codable, Sendable {
 
 public struct ToneCurveSettings: Equatable, Hashable, Codable, Sendable {
     public static let hdrExposureRange = ToneCurveShape.hdrExposureRange
+    public static let defaultRefineSaturation: Double = 100.0
+    public static let refineSaturationRange: ClosedRange<Double> = 0.0...100.0
+
     public var master: ToneCurveShape
     public var channels: ToneCurveChannels
     public var applyToLuminosity: Bool
     public var parametric: ToneCurveParametric
+    public var algorithm: ToneCurveAlgorithm
+    public var refineSaturation: Double
+
     public var mode: ToneCurveMode { get { master.mode } set { master.mode = newValue } }
     public var points: [ToneCurvePoint] { get { master.points } set { master.points = newValue } }
     public static let identity = Self(mode: .custom, points: ToneCurveShape.identity.points)
-    public var isDefault: Bool { master.isDefault && channels.isDefault && !applyToLuminosity && parametric.isDefault }
+
+    /// 除 `algorithm` / `refineSaturation` / 旧 S 曲线以外，四条点曲线、参数曲线与“仅作用于明度”是否全部处于默认状态。
+    public var hasDefaultCurves: Bool {
+        master.isDefault && channels.isDefault && !applyToLuminosity && parametric.isDefault
+    }
+
+    /// 整块曲线（含旧 S 曲线滑杆）是否全部处于默认状态。
+    public func isBlockDefault(legacySCurve: Double = 0) -> Bool {
+        hasDefaultCurves && abs(legacySCurve) <= 1e-12
+    }
+
+    /// 整块曲线回到默认时自动清掉 `algorithm` 与 `refineSaturation`（全局唯一清理点）。
+    public func normalized(legacySCurve: Double = 0) -> Self {
+        guard isBlockDefault(legacySCurve: legacySCurve) else { return self }
+        guard algorithm != .perChannel || refineSaturation != Self.defaultRefineSaturation else { return self }
+        var clean = self
+        clean.algorithm = .perChannel
+        clean.refineSaturation = Self.defaultRefineSaturation
+        return clean
+    }
+
+    /// 查询核心总开关 `sony2fuji_default_new_tone_curve_algorithm()`。
+    public static func defaultNewCurveAlgorithm() -> ToneCurveAlgorithm {
+        RawLabCoreBackends.defaultNewToneCurveAlgorithm
+    }
+
+    /// 判断一次曲线编辑开始时应使用的算法（共用层唯一判断函数）：
+    /// - HDR 编辑或局部蒙版曲线：固定返回 `.perChannel`。
+    /// - 操作前整块曲线（含旧 S 曲线）全为默认：视为新曲线，询问核心总开关。
+    /// - 操作前整块曲线已有任意非默认项：沿用原有 `before.algorithm`。
+    public static func resolveAlgorithmForInteraction(
+        before: ToneCurveSettings,
+        legacySCurve: Double = 0,
+        isHDR: Bool = false,
+        isLocalMask: Bool = false
+    ) -> ToneCurveAlgorithm {
+        if isHDR || isLocalMask { return .perChannel }
+        if before.isBlockDefault(legacySCurve: legacySCurve) {
+            return defaultNewCurveAlgorithm()
+        }
+        return before.algorithm
+    }
+
+    public var usesHuePreserving: Bool { algorithm == .huePreserving && !hasDefaultCurves }
+    public var isDefault: Bool {
+        hasDefaultCurves && algorithm == .perChannel && refineSaturation == Self.defaultRefineSaturation
+    }
     public var isIdentity: Bool { master.isIdentity && channels.isIdentity && parametric.isIdentity }
-    public var isValid: Bool { master.isValid && channels.isValid && parametric.isValid }
+    public var isValid: Bool {
+        guard master.isValid(algorithm: algorithm),
+              channels.isValid(algorithm: algorithm),
+              parametric.isValid,
+              refineSaturation.isFinite,
+              Self.refineSaturationRange.contains(refineSaturation) else { return false }
+        switch algorithm {
+        case .perChannel:
+            return refineSaturation == Self.defaultRefineSaturation
+        case .huePreserving:
+            return !applyToLuminosity
+        }
+    }
     public var progress: Double { max(master.progress, channels.progress, parametric.progress) }
     public var hasChannelCurves: Bool { !channels.isDefault }
     public var hasV2Extensions: Bool {
@@ -539,11 +653,15 @@ public struct ToneCurveSettings: Equatable, Hashable, Codable, Sendable {
                 points: [ToneCurvePoint] = [],
                 channels: ToneCurveChannels = .init(),
                 applyToLuminosity: Bool = false,
-                parametric: ToneCurveParametric = .init()) {
+                parametric: ToneCurveParametric = .init(),
+                algorithm: ToneCurveAlgorithm = .perChannel,
+                refineSaturation: Double = ToneCurveSettings.defaultRefineSaturation) {
         master = .init(mode: mode, points: points)
         self.channels = channels
         self.applyToLuminosity = applyToLuminosity
         self.parametric = parametric
+        self.algorithm = algorithm
+        self.refineSaturation = refineSaturation == 0 ? 0 : refineSaturation
     }
     public func shape(_ channel: ToneCurveChannel) -> ToneCurveShape {
         switch channel { case .rgb: return master; case .red: return channels.red; case .green: return channels.green; case .blue: return channels.blue }
@@ -555,8 +673,8 @@ public struct ToneCurveSettings: Equatable, Hashable, Codable, Sendable {
     }
     public func scaled(by strength: Double) -> Self {
         var result = self
-        result.master = master.scaled(by: strength)
-        result.channels = channels.scaled(by: strength)
+        result.master = master.scaled(by: strength, algorithm: algorithm)
+        result.channels = channels.scaled(by: strength, algorithm: algorithm)
         result.parametric = parametric.scaled(by: strength)
         return result
     }
@@ -564,34 +682,62 @@ public struct ToneCurveSettings: Equatable, Hashable, Codable, Sendable {
     public func isEndpoint(_ index: Int) -> Bool { master.isEndpoint(index) }
     public func canMoveX(_ index: Int) -> Bool { master.canMoveX(index) }
     public func canMoveY(_ index: Int) -> Bool { master.canMoveY(index) }
-    public func inserting(x: Double, y: Double) -> Self { replacing(.rgb, with: master.inserting(x: x, y: y)) }
-    public func moving(index: Int, x: Double, y: Double) -> Self { replacing(.rgb, with: master.moving(index: index, x: x, y: y)) }
+    public func inserting(x: Double, y: Double) -> Self {
+        replacing(.rgb, with: master.inserting(x: x, y: y, algorithm: algorithm))
+    }
+    public func moving(index: Int, x: Double, y: Double) -> Self {
+        replacing(.rgb, with: master.moving(index: index, x: x, y: y, algorithm: algorithm))
+    }
     public func removing(index: Int) -> Self { replacing(.rgb, with: master.removing(index: index)) }
     public enum CodingKeys: String, CodingKey {
         case mode, points, channels
         case applyToLuminosity = "apply_to_luminosity"
         case parametric
+        case algorithm
+        case refineSaturation = "refine_saturation"
+    }
+    private struct UncheckedChannels: Decodable {
+        let channels: ToneCurveChannels
+        init(from decoder: Decoder) throws { channels = try ToneCurveChannels.decodeUnchecked(from: decoder) }
     }
     public init(from decoder: Decoder) throws {
         let keys = try decoder.container(keyedBy: CurveCodingKey.self)
         let names = Set(keys.allKeys.map(\.stringValue))
         guard names.isSuperset(of: ["mode", "points"]),
-              names.isSubset(of: ["mode", "points", "channels", "apply_to_luminosity", "parametric"]) else {
+              names.isSubset(of: ["mode", "points", "channels", "apply_to_luminosity", "parametric", "algorithm", "refine_saturation"]) else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid curve fields"))
         }
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        algorithm = values.contains(.algorithm) ? try values.decode(ToneCurveAlgorithm.self, forKey: .algorithm) : .perChannel
+        if values.contains(.refineSaturation) {
+            guard algorithm == .huePreserving else {
+                throw DecodingError.dataCorruptedError(forKey: .refineSaturation, in: values, debugDescription: "refine_saturation requires hue_preserving")
+            }
+            let rawSat = try values.decode(Double.self, forKey: .refineSaturation)
+            refineSaturation = rawSat == 0 ? 0 : rawSat
+        } else {
+            refineSaturation = Self.defaultRefineSaturation
+        }
         master = .init(mode: try values.decode(ToneCurveMode.self, forKey: .mode), points: try values.decode([ToneCurvePoint].self, forKey: .points))
-        channels = values.contains(.channels) ? try values.decode(ToneCurveChannels.self, forKey: .channels) : .init()
+        channels = values.contains(.channels) ? try values.decode(UncheckedChannels.self, forKey: .channels).channels : .init()
         applyToLuminosity = values.contains(.applyToLuminosity) ? try values.decode(Bool.self, forKey: .applyToLuminosity) : false
         parametric = values.contains(.parametric) ? try values.decode(ToneCurveParametric.self, forKey: .parametric) : .init()
         guard isValid else { throw DecodingError.dataCorruptedError(forKey: .points, in: values, debugDescription: "Invalid curve points") }
+        self = self.normalized()
     }
     public func encode(to encoder: Encoder) throws {
+        let clean = normalized()
         var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(mode, forKey: .mode); try values.encode(points, forKey: .points)
-        if !channels.isDefault { try values.encode(channels, forKey: .channels) }
-        if applyToLuminosity { try values.encode(applyToLuminosity, forKey: .applyToLuminosity) }
-        if !parametric.isDefault { try values.encode(parametric, forKey: .parametric) }
+        try values.encode(clean.mode, forKey: .mode); try values.encode(clean.points, forKey: .points)
+        if !clean.channels.isDefault { try values.encode(clean.channels, forKey: .channels) }
+        if clean.applyToLuminosity { try values.encode(clean.applyToLuminosity, forKey: .applyToLuminosity) }
+        if !clean.parametric.isDefault { try values.encode(clean.parametric, forKey: .parametric) }
+        if clean.usesHuePreserving {
+            try values.encode(ToneCurveAlgorithm.huePreserving, forKey: .algorithm)
+            if clean.refineSaturation != Self.defaultRefineSaturation {
+                try values.encode(clean.refineSaturation, forKey: .refineSaturation)
+            }
+        }
     }
 }
 

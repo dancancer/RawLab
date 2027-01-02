@@ -28,9 +28,28 @@ public enum AdjustmentTransferValue: Codable, Equatable {
         var value = HDRCameraDevelopmentSettings(); value.whiteBalance = mode; value.temperature = temperature; value.tint = tint
         value.exposureReference = exposure; value.fbddLevel = Int(level); return value.isValid ? value : nil
     }
+    public var transferCurveAlgorithm: ToneCurveAlgorithm {
+        object?["algorithm"]?.string == ToneCurveAlgorithm.huePreserving.rawValue ? .huePreserving : .perChannel
+    }
     public var curve: ToneCurveSettings? {
         guard let object, Set(object.keys).isSuperset(of: ["mode", "points"]),
-              Set(object.keys).isSubset(of: ["mode", "points", "channels"]) else { return nil }
+              Set(object.keys).isSubset(of: ["mode", "points", "channels", "algorithm", "refine_saturation"]) else { return nil }
+        let algorithm: ToneCurveAlgorithm
+        if let algVal = object["algorithm"] {
+            guard let algStr = algVal.string, let parsed = ToneCurveAlgorithm(rawValue: algStr) else { return nil }
+            algorithm = parsed
+        } else {
+            algorithm = .perChannel
+        }
+        let refineSaturation: Double
+        if let rsVal = object["refine_saturation"] {
+            guard algorithm == .huePreserving,
+                  let rs = rsVal.number, rs.isFinite,
+                  ToneCurveSettings.refineSaturationRange.contains(rs) else { return nil }
+            refineSaturation = rs == 0 ? 0 : rs
+        } else {
+            refineSaturation = ToneCurveSettings.defaultRefineSaturation
+        }
         func shape(_ object: [String: Self]) -> ToneCurveShape? {
             guard Set(object.keys) == ["mode", "points"],
                   let mode = object["mode"]?.string.flatMap(ToneCurveMode.init(rawValue:)),
@@ -41,10 +60,15 @@ public enum AdjustmentTransferValue: Codable, Equatable {
                 points.append(.init(x: x, y: y))
             }
             let curve = ToneCurveShape(mode: mode, points: points)
-            return curve.isValid ? curve : nil
+            return curve.isValid(algorithm: algorithm) ? curve : nil
         }
-        guard let master = shape(object.filter { $0.key != "channels" }) else { return nil }
-        var result = ToneCurveSettings(mode: master.mode, points: master.points)
+        guard let master = shape(["mode": object["mode"]!, "points": object["points"]!]) else { return nil }
+        var result = ToneCurveSettings(
+            mode: master.mode,
+            points: master.points,
+            algorithm: algorithm,
+            refineSaturation: refineSaturation
+        )
         if let value = object["channels"] {
             guard let channels = value.object, Set(channels.keys).isSubset(of: ["red", "green", "blue"]) else { return nil }
             for channel in ToneCurveChannel.allCases where channel != .rgb {
@@ -58,11 +82,15 @@ public enum AdjustmentTransferValue: Codable, Equatable {
     }
     public var parametricCurve: ToneCurveParametric? {
         let expected = Set(AdjustmentFieldSpec.Fields.lightCurveParametric.protocolSpec.objectKeys)
-        guard let object, Set(object.keys) == expected,
+        guard let object, Set(object.keys).isSuperset(of: expected),
+              Set(object.keys).isSubset(of: expected.union(["algorithm"])),
               let highlights = object["highlights"]?.number, let lights = object["lights"]?.number,
               let darks = object["darks"]?.number, let shadows = object["shadows"]?.number,
               let splitShadow = object["split_shadow"]?.number, let splitMidtone = object["split_midtone"]?.number,
               let splitHighlight = object["split_highlight"]?.number else { return nil }
+        if let algVal = object["algorithm"] {
+            guard let algStr = algVal.string, ToneCurveAlgorithm(rawValue: algStr) != nil else { return nil }
+        }
         let value = ToneCurveParametric(highlights: highlights, lights: lights, darks: darks, shadows: shadows,
                                         splitShadow: splitShadow, splitMidtone: splitMidtone, splitHighlight: splitHighlight)
         return value.isValid ? value : nil
@@ -103,14 +131,35 @@ public extension ToneCurveShape {
 public extension ToneCurveSettings {
     var transferValue: AdjustmentTransferValue {
         var value = master.transferValue.object!
-        if hasChannelCurves { value["channels"] = .object(["red": channels.red.transferValue, "green": channels.green.transferValue, "blue": channels.blue.transferValue]) }
+        if hasChannelCurves {
+            value["channels"] = .object([
+                "red": channels.red.transferValue,
+                "green": channels.green.transferValue,
+                "blue": channels.blue.transferValue
+            ])
+        }
+        if algorithm == .huePreserving {
+            value["algorithm"] = .string(ToneCurveAlgorithm.huePreserving.rawValue)
+            if abs(refineSaturation - Self.defaultRefineSaturation) > 1e-12 {
+                value["refine_saturation"] = .number(refineSaturation)
+            }
+        }
         return .object(value)
     }
 }
 public extension ToneCurveParametric {
-    var transferValue: AdjustmentTransferValue {
-        .object(["highlights": .number(highlights), "lights": .number(lights), "darks": .number(darks), "shadows": .number(shadows),
-                 "split_shadow": .number(splitShadow), "split_midtone": .number(splitMidtone), "split_highlight": .number(splitHighlight)])
+    var transferValue: AdjustmentTransferValue { transferValue(algorithm: .perChannel) }
+    func transferValue(algorithm: ToneCurveAlgorithm) -> AdjustmentTransferValue {
+        var obj: [String: AdjustmentTransferValue] = [
+            "highlights": .number(highlights), "lights": .number(lights),
+            "darks": .number(darks), "shadows": .number(shadows),
+            "split_shadow": .number(splitShadow), "split_midtone": .number(splitMidtone),
+            "split_highlight": .number(splitHighlight)
+        ]
+        if algorithm == .huePreserving {
+            obj["algorithm"] = .string(ToneCurveAlgorithm.huePreserving.rawValue)
+        }
+        return .object(obj)
     }
 }
 public extension ColorGradingWheel {
@@ -449,7 +498,9 @@ public enum AdjustmentTransferRefinement {
 
     public static func values(curve: ToneCurveSettings, grading: ColorGradingSettings,
                               selectiveColor: SelectiveColorSettings = SelectiveColorSettings()) -> [Field: Value] {
-        var result: [Field: Value] = [.curve: curve.transferValue, .curveParametric: curve.parametric.transferValue,
+        let cleanCurve = curve.usesHuePreserving ? curve : curve.normalized()
+        let paramAlgo: ToneCurveAlgorithm = cleanCurve.usesHuePreserving ? .huePreserving : .perChannel
+        var result: [Field: Value] = [.curve: cleanCurve.transferValue, .curveParametric: cleanCurve.parametric.transferValue(algorithm: paramAlgo),
                                       .gradingGlobal: grading.global.transferValue, .selectiveColor: selectiveColor.transferValue]
         for field in Field.refinementObjects { if let zone = field.gradingZone { result[field] = grading[zone].transferValue } }
         return result
@@ -482,7 +533,9 @@ public enum AdjustmentTransferRefinement {
 
     public static func scaled(_ value: Value, field: Field, by strength: Double) throws -> Value {
         if field == .curve, let curve = value.curve { return curve.scaled(by: strength).transferValue }
-        if field == .curveParametric, let parametric = value.parametricCurve { return parametric.scaled(by: strength).transferValue }
+        if field == .curveParametric, let parametric = value.parametricCurve {
+            return parametric.scaled(by: strength).transferValue(algorithm: value.transferCurveAlgorithm)
+        }
         if field == .selectiveColor, let sc = value.selectiveColorSettings { return sc.scaled(by: strength).transferValue }
         guard (field.gradingZone != nil || field == .gradingGlobal), let wheel = value.gradingWheel else { throw AdjustmentTransferError.invalidPayload(field.rawValue) }
         return ColorGradingWheel(hue: wheel.hue, saturation: min(100, max(0, wheel.saturation * strength)), luminance: min(100, max(-100, wheel.luminance * strength))).transferValue
@@ -492,7 +545,7 @@ public enum AdjustmentTransferRefinement {
         if equivalent(try scaled(current, field: field, by: strength), effective, field: field) { return current }
         let result: Value
         if field == .curve, let curve = effective.curve {
-            if curve.isDefault || strength == 0 && curve.isIdentity { return effective }
+            if curve.master.isIdentity && curve.channels.isIdentity { return effective }
             guard strength != 0 else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
             var inverse = curve
             for channel in ToneCurveChannel.allCases {
@@ -518,7 +571,7 @@ public enum AdjustmentTransferRefinement {
                                               darks: clampBand(p.darks / strength), shadows: clampBand(p.shadows / strength),
                                               splitShadow: p.splitShadow, splitMidtone: p.splitMidtone, splitHighlight: p.splitHighlight)
             guard inverse.isValid else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
-            result = inverse.transferValue
+            result = inverse.transferValue(algorithm: effective.transferCurveAlgorithm)
         } else if (field.gradingZone != nil || field == .gradingGlobal), let wheel = effective.gradingWheel {
             guard strength != 0 || (wheel.saturation == 0 && wheel.luminance == 0) else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
             let sat = strength == 0 ? 0 : min(100, max(0, wheel.saturation / strength))
@@ -556,6 +609,8 @@ public enum AdjustmentTransferRefinement {
             }
         }
         if field == .curve, let first = a.curve, let second = b.curve {
+            guard first.algorithm == second.algorithm,
+                  abs(first.refineSaturation - second.refineSaturation) <= 1e-12 else { return false }
             return ToneCurveChannel.allCases.allSatisfy { channel in
                 let a = first.shape(channel), b = second.shape(channel)
                 guard a.mode == b.mode else { return false }
@@ -564,6 +619,7 @@ public enum AdjustmentTransferRefinement {
             }
         }
         if field == .curveParametric, let first = a.parametricCurve, let second = b.parametricCurve {
+            guard a.transferCurveAlgorithm == b.transferCurveAlgorithm else { return false }
             return first.splitShadow == second.splitShadow && first.splitMidtone == second.splitMidtone && first.splitHighlight == second.splitHighlight &&
                 [abs(first.highlights - second.highlights), abs(first.lights - second.lights), abs(first.darks - second.darks), abs(first.shadows - second.shadows)].allSatisfy { $0 <= 1e-12 }
         }

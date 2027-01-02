@@ -7,6 +7,8 @@ public struct ToneCurveInputConfiguration {
     public let fine: Bool
     public let enabled: Bool
     public let isHDR: Bool
+    public let isLocalMask: Bool
+    public let readBlockSettings: (() -> ToneCurveSettings)?
     public let readLegacyPercent: () -> Double
     public let clearLegacy: () -> Void
     public let evaluateY: ((ToneCurveSettings, Double) -> Double)?
@@ -25,6 +27,8 @@ public struct ToneCurveInputConfiguration {
         fine: Bool,
         enabled: Bool,
         isHDR: Bool = false,
+        isLocalMask: Bool = false,
+        readBlockSettings: (() -> ToneCurveSettings)? = nil,
         readLegacyPercent: @escaping () -> Double = { 0 },
         clearLegacy: @escaping () -> Void = {},
         evaluateY: ((ToneCurveSettings, Double) -> Double)? = nil,
@@ -42,6 +46,8 @@ public struct ToneCurveInputConfiguration {
         self.fine = fine
         self.enabled = enabled
         self.isHDR = isHDR
+        self.isLocalMask = isLocalMask
+        self.readBlockSettings = readBlockSettings
         self.readLegacyPercent = readLegacyPercent
         self.clearLegacy = clearLegacy
         self.evaluateY = evaluateY
@@ -98,7 +104,7 @@ public final class ToneCurveInputSession {
         return x < -m || x > 1.0 + m || y < -m || y > 1.0 + m
     }
 
-    /// 纯 Swift 分段线性兜底求值（未注入原生样条求值器时供单测使用）。
+    /// 纯 Swift 分段线性兜底求值（未注入原生样条求值器时供单测使用，兼容非单调下降段）。
     public static func fallbackEvaluateY(_ curve: ToneCurveSettings, at x: Double) -> Double {
         let clampedX = min(1.0, max(0.0, x))
         let pts = curve.mode == .custom ? curve.points : ToneCurveShape.identity.points
@@ -110,7 +116,8 @@ public final class ToneCurveInputSession {
             if clampedX <= b.x {
                 let span = b.x - a.x
                 guard span > 1e-12 else { return a.y }
-                return min(b.y, max(a.y, a.y + (b.y - a.y) * ((clampedX - a.x) / span)))
+                let lo = min(a.y, b.y), hi = max(a.y, b.y)
+                return min(hi, max(lo, a.y + (b.y - a.y) * ((clampedX - a.x) / span)))
             }
         }
         return clampedX
@@ -213,10 +220,17 @@ public final class ToneCurveInputSession {
         armedDelete = nil
 
         let rawOriginal = config.read()
+        let legacyPct = config.readLegacyPercent()
+        let blockBefore = config.readBlockSettings?() ?? rawOriginal
+        let resolvedAlgorithm = ToneCurveSettings.resolveAlgorithmForInteraction(
+            before: blockBefore,
+            legacySCurve: legacyPct,
+            isHDR: config.isHDR,
+            isLocalMask: config.isLocalMask
+        )
         let convertedLegacy: Bool
-        let original: ToneCurveSettings
+        var original: ToneCurveSettings
         if rawOriginal.mode == .legacy {
-            let legacyPct = config.readLegacyPercent()
             let shape = abs(legacyPct) > 1e-6
                 ? ToneCurveShape.fromLegacySCurve(percent: legacyPct, isHDR: config.isHDR)
                 : .identity
@@ -226,6 +240,7 @@ public final class ToneCurveInputSession {
             original = rawOriginal
             convertedLegacy = false
         }
+        original.algorithm = resolvedAlgorithm
 
         if !convertedLegacy,
            let armed, armed.scope == config.scope,
@@ -446,13 +461,22 @@ public final class ToneCurveInputSession {
               let selected = config.selected,
               config.prepare() else { return }
         let rawOriginal = config.read()
-        let original: ToneCurveSettings
+        let legacyPct = config.readLegacyPercent()
+        let blockBefore = config.readBlockSettings?() ?? rawOriginal
+        let resolvedAlgorithm = ToneCurveSettings.resolveAlgorithmForInteraction(
+            before: blockBefore,
+            legacySCurve: legacyPct,
+            isHDR: config.isHDR,
+            isLocalMask: config.isLocalMask
+        )
+        var original: ToneCurveSettings
         if rawOriginal.mode == .legacy {
-            guard abs(config.readLegacyPercent()) <= 1e-6 else { return }
+            guard abs(legacyPct) <= 1e-6 else { return }
             original = rawOriginal.replacing(.rgb, with: .identity)
         } else {
             original = rawOriginal
         }
+        original.algorithm = resolvedAlgorithm
         guard original.mode == .custom, original.points.indices.contains(selected) else { return }
         if remove {
             guard original.isInterior(selected) else { return }
@@ -514,18 +538,26 @@ public struct CurveTargetDrag {
     }
 
     public static func invertSampledCurve(_ yOut: Double, samples: [ToneCurvePoint]) -> Double {
-        guard samples.count >= 2 else { return min(1.0, max(0.0, yOut)) }
-        if yOut <= samples[0].y { return samples[0].x }
-        if yOut >= samples[samples.count - 1].y { return samples[samples.count - 1].x }
+        guard samples.count >= 2, yOut.isFinite else { return min(1.0, max(0.0, yOut)) }
         for i in 0..<(samples.count - 1) {
             let a = samples[i], b = samples[i + 1]
-            if yOut >= a.y && yOut <= b.y {
+            let lo = min(a.y, b.y), hi = max(a.y, b.y)
+            if yOut >= lo && yOut <= hi {
                 let spanY = b.y - a.y
-                if spanY <= 1e-12 { return (a.x + b.x) * 0.5 }
+                if abs(spanY) <= 1e-12 { return a.x }
                 return a.x + (b.x - a.x) * ((yOut - a.y) / spanY)
             }
         }
-        return min(1.0, max(0.0, yOut))
+        var bestX = samples[0].x
+        var bestDist = abs(samples[0].y - yOut)
+        for sample in samples.dropFirst() {
+            let dist = abs(sample.y - yOut)
+            if dist < bestDist {
+                bestDist = dist
+                bestX = sample.x
+            }
+        }
+        return bestX
     }
 
     public init?(
@@ -548,18 +580,27 @@ public struct CurveTargetDrag {
         self.isParametric = isParametric
         self.sample = sample
 
+        let resolvedAlgorithm = ToneCurveSettings.resolveAlgorithmForInteraction(
+            before: before,
+            legacySCurve: legacyPercent,
+            isHDR: isHDR,
+            isLocalMask: false
+        )
+        var resolvedBase = before
+        resolvedBase.algorithm = resolvedAlgorithm
+
         let xIn = Self.invertSampledCurve(yOut, samples: sampledCurve)
         if isParametric {
             self.convertedFromLegacy = false
             self.insertedNewPoint = false
-            self.initial = before
+            self.initial = resolvedBase
             self.pointIndex = 0
             self.parametricBand = before.parametric.band(at: xIn)
             return
         }
 
         self.parametricBand = nil
-        let existingShape = before.shape(effectiveChannel)
+        let existingShape = resolvedBase.shape(effectiveChannel)
         let didConvertLegacy = effectiveChannel == .rgb && existingShape.mode == .legacy && abs(legacyPercent) > 1e-6
         self.convertedFromLegacy = didConvertLegacy
         let workingShape: ToneCurveShape
@@ -582,7 +623,7 @@ public struct CurveTargetDrag {
            abs(nearest.element.x - targetX) <= toleranceX {
             self.pointIndex = nearest.offset
             self.insertedNewPoint = false
-            self.initial = before.replacing(effectiveChannel, with: workingShape)
+            self.initial = resolvedBase.replacing(effectiveChannel, with: workingShape)
         } else if targetX > 0.0 && targetX < 1.0 && workingShape.points.count < 33 {
             let yAtX: Double
             if let pointEval = pointCurveEvaluator {
@@ -590,24 +631,24 @@ public struct CurveTargetDrag {
             } else if existingShape.mode == .legacy && !didConvertLegacy {
                 yAtX = targetX
             } else {
-                yAtX = ToneCurveInputSession.fallbackEvaluateY(before.replacing(.rgb, with: workingShape), at: targetX)
+                yAtX = ToneCurveInputSession.fallbackEvaluateY(resolvedBase.replacing(.rgb, with: workingShape), at: targetX)
             }
-            let inserted = workingShape.inserting(x: targetX, y: yAtX)
+            let inserted = workingShape.inserting(x: targetX, y: yAtX, algorithm: resolvedAlgorithm)
             if let idx = inserted.points.firstIndex(where: { $0.x == targetX }) {
                 self.pointIndex = idx
                 self.insertedNewPoint = true
-                self.initial = before.replacing(effectiveChannel, with: inserted)
+                self.initial = resolvedBase.replacing(effectiveChannel, with: inserted)
             } else if let nearest = workingShape.points.enumerated().min(by: { abs($0.element.x - targetX) < abs($1.element.x - targetX) }) {
                 self.pointIndex = nearest.offset
                 self.insertedNewPoint = false
-                self.initial = before.replacing(effectiveChannel, with: workingShape)
+                self.initial = resolvedBase.replacing(effectiveChannel, with: workingShape)
             } else {
                 return nil
             }
         } else if let nearest = workingShape.points.enumerated().min(by: { abs($0.element.x - targetX) < abs($1.element.x - targetX) }) {
             self.pointIndex = nearest.offset
             self.insertedNewPoint = false
-            self.initial = before.replacing(effectiveChannel, with: workingShape)
+            self.initial = resolvedBase.replacing(effectiveChannel, with: workingShape)
         } else {
             return nil
         }
@@ -623,7 +664,7 @@ public struct CurveTargetDrag {
             var next = initial
             let base = initial.parametric.value(for: band)
             next.parametric = initial.parametric.settingBand(band, to: base + delta * 0.5)
-            return next
+            return next.normalized()
         }
         if convertedFromLegacy && !insertedNewPoint && !keepConvertedLegacy && abs(delta) <= 1e-12 {
             return before
@@ -631,7 +672,7 @@ public struct CurveTargetDrag {
         let shape = initial.shape(channel)
         guard shape.points.indices.contains(pointIndex) else { return before }
         let p = shape.points[pointIndex]
-        let nextShape = shape.moving(index: pointIndex, x: p.x, y: p.y + delta / 200.0)
+        let nextShape = shape.moving(index: pointIndex, x: p.x, y: p.y + delta / 200.0, algorithm: initial.algorithm)
         return initial.replacing(channel, with: nextShape)
     }
 }

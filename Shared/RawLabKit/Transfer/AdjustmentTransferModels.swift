@@ -16,6 +16,7 @@ public enum AdjustmentTransferNotice: Equatable, Hashable {
     case ignoredTargetDenoise
     case ignoredRelativeWhiteBalance
     case retainedTargetProcessingVersion
+    case replacedTargetCurveAlgorithm
 
     public var fixtureId: String {
         switch self {
@@ -24,6 +25,7 @@ public enum AdjustmentTransferNotice: Equatable, Hashable {
         case .ignoredTargetDenoise: return "ignored_target_denoise"
         case .ignoredRelativeWhiteBalance: return "ignored_relative_white_balance"
         case .retainedTargetProcessingVersion: return "retained_target_processing_version"
+        case .replacedTargetCurveAlgorithm: return "replaced_target_curve_algorithm"
         }
     }
 
@@ -34,6 +36,7 @@ public enum AdjustmentTransferNotice: Equatable, Hashable {
         case .ignoredTargetDenoise: return "已忽略目标不支持的普通降噪设置"
         case .ignoredRelativeWhiteBalance: return "已忽略非 RAW 相对白平衡"
         case .retainedTargetProcessingVersion: return "处理版本与来源不同，已沿用当前照片的处理版本"
+        case .replacedTargetCurveAlgorithm: return "两边曲线的算法不同，已整块换成来源的曲线。"
         }
     }
 

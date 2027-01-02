@@ -75,6 +75,7 @@ public enum AdjustmentTransfer {
                    (a == "preview" || a == "preview_display") && (b == "preview" || b == "preview_display") {
                     return false
                 }
+                if field == .curve || field == .curveParametric { return isModifiedSDRCurveField(field, value: cur) }
                 return cur != def
             })
         }
@@ -105,9 +106,12 @@ public enum AdjustmentTransfer {
                 recipeOverlay: s.hasActiveRecipeOverlay ? s.recipeOverlay : nil
             )
         }
+        var capturedValues = original.filter { selected.contains(Field(rawValue: $0.key)!) }
+        let srcAlgo: ToneCurveAlgorithm = s.curveSettings.normalized(legacySCurve: s.toneCurve).usesHuePreserving ? .huePreserving : .perChannel
+        normalizeCapturedCurveValues(&capturedValues, sourceAlgorithm: srcAlgo)
         return try AdjustmentTransferPayload(source: .init(identifier: context.identifier, isRaw: context.isRaw,
                                                            processingVersion: s.processing.version, recipe: recipe),
-                                             values: original.filter { selected.contains(Field(rawValue: $0.key)!) },
+                                             values: capturedValues,
                                              localMasks: capturedMasks,
                                              spotHeal: capturedHeal,
                                              captureSharpening: capturedCaptureSharpening)
@@ -126,8 +130,12 @@ public enum AdjustmentTransfer {
         if !context.storesLookOnSettings {
             guard target.masterRecipeID == target.settings.masterRecipeID else { throw AdjustmentTransferError.invalidPayload("target recipe identity") }
         }
-        var resultSettings = target.settings, filmID = target.filmID, masterRecipeID = target.masterRecipeID
-        let selected = payload.fields, before = effectiveNumbers(target.settings, context: context)
+        let curvePrepass = resolveSDRCurvePrepass(payload: payload, target: target.settings)
+        if curvePrepass.emitNotice { context.transferNotices?(.replacedTargetCurveAlgorithm) }
+        var effectiveTargetSettings = target.settings
+        if curvePrepass.replacedBlock { effectiveTargetSettings.toneCurve = 0; effectiveTargetSettings.curveSettings = ToneCurveSettings() }
+        var resultSettings = effectiveTargetSettings, filmID = target.filmID, masterRecipeID = target.masterRecipeID
+        let selected = payload.fields, before = effectiveNumbers(effectiveTargetSettings, context: context)
         var fullRecipe = false
         if let look = payload[.look]?.object {
             let kind = look["kind"]!.string!, id = look["id"]!.string
@@ -220,15 +228,13 @@ public enum AdjustmentTransfer {
         }
         let refinements = try AdjustmentTransferRefinement.applying(
             payload, original: AdjustmentTransferRefinement.values(
-                curve: target.settings.curveSettings, grading: target.settings.gradingSettings,
+                curve: effectiveTargetSettings.curveSettings, grading: target.settings.gradingSettings,
                 selectiveColor: target.settings.selectiveColorSettings
             ),
             previousScale: target.settings.refinementScale, targetScale: resultSettings.refinementScale, fullRecipe: fullRecipe,
             previousV5Scale: target.settings.v5RefinementScale, targetV5Scale: resultSettings.v5RefinementScale
         )
-        if let c = refinements[.curve]?.curve { resultSettings.curveSettings.master = c.master; resultSettings.curveSettings.channels = c.channels }
-        if let lum = payload[.curveApplyToLuminosity]?.boolean { resultSettings.curveSettings.applyToLuminosity = lum }
-        if let p = refinements[.curveParametric]?.parametricCurve { resultSettings.curveSettings.parametric = p }
+        applyPreparedSDRCurve(payload: payload, refinements: refinements, prepass: curvePrepass, to: &resultSettings)
         for field in Field.refinementObjects { if let z = field.gradingZone, let w = refinements[field]?.gradingWheel { resultSettings.gradingSettings[z] = w } }
         if let g = refinements[.gradingGlobal]?.gradingWheel { resultSettings.gradingSettings.global = g }
         if let b = payload[.gradingBlending]?.number { resultSettings.gradingSettings.blending = b }
@@ -463,9 +469,11 @@ public enum AdjustmentTransfer {
     public static func values(_ snapshot: PhotoEditState, context: AdjustmentTransferContext) -> [String: Value] {
         let s = snapshot.settings, isRaw = context.isRaw
         var result = [String: Value]()
-        result[Field.curve.rawValue] = s.curveSettings.transferValue
-        result[Field.curveApplyToLuminosity.rawValue] = .boolean(s.curveSettings.applyToLuminosity)
-        result[Field.curveParametric.rawValue] = s.curveSettings.parametric.transferValue
+        let cleanCurve = s.curveSettings.normalized(legacySCurve: s.toneCurve)
+        let curveAlgo: ToneCurveAlgorithm = cleanCurve.usesHuePreserving ? .huePreserving : .perChannel
+        result[Field.curve.rawValue] = cleanCurve.transferValue
+        result[Field.curveApplyToLuminosity.rawValue] = .boolean(cleanCurve.applyToLuminosity)
+        result[Field.curveParametric.rawValue] = cleanCurve.parametric.transferValue(algorithm: curveAlgo)
         for (field, key) in scalarKeys { result[field.rawValue] = .number(s[keyPath: key]) }
         if context.storesLookOnSettings { result[Field.strength.rawValue] = .number(s.masterRecipeID != nil ? s.recipeScale : Double(s.clampedLUTStrength)) }
         let look: [String: Value]

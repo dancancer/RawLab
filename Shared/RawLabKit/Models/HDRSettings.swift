@@ -11,7 +11,12 @@ public struct HDRToneSettings: Equatable, Codable {
     public var isIdentity: Bool {
         blackPoint == 0 && whitePoint == 0 && (curve.mode == .custom ? curve.master.isIdentity : curveStrength == 0) && curve.channels.isIdentity && curve.parametric.isIdentity
     }
-    public var isValid: Bool { [blackPoint, whitePoint, curveStrength].allSatisfy { (-100...100).contains($0) } && curve.isValid }
+    public var isValid: Bool {
+        [blackPoint, whitePoint, curveStrength].allSatisfy { (-100...100).contains($0) } &&
+            curve.isValid &&
+            curve.algorithm == .perChannel &&
+            curve.refineSaturation == ToneCurveSettings.defaultRefineSaturation
+    }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
         case blackPoint = "black_point", whitePoint = "white_point", curveStrength = "curve_strength", curve

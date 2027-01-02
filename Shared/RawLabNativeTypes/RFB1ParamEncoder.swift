@@ -87,6 +87,8 @@ internal enum RFB1Tag: UInt16 {
     case toneBlackPoint = 0x020D
     case toneWhitePoint = 0x020E
     case colorVibrance = 0x020F
+    case curveAlgorithm = 0x0210
+    case curveRefineSaturation = 0x0211
     case wbMode = 0x0300
     case wbTempKelvin = 0x0301
     case wbTint = 0x0302
@@ -356,6 +358,8 @@ public struct RFB1Snapshot: Equatable {
     public var toneCurveBlue: RFB1CurveShape
     public var curveApplyToLuminosity: Bool
     public var parametricCurve: RFB1ParametricCurve
+    public var curveAlgorithm: UInt32 = 0
+    public var curveRefineSaturation: Float = 100
     public var toneBlackPoint: Float
     public var toneWhitePoint: Float
     public var colorVibrance: Float
@@ -529,6 +533,7 @@ public struct RFB1Snapshot: Equatable {
         guard (0...2).contains(state.rawNoiseReduction) else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidRawNoiseReduction) }
 
         let resolved = settings.resolvedRenderValues()
+        guard !(state.toneCurve.algorithm == .huePreserving && resolved.toneCurve != 0) else { throw RFB1ParamEncoderError.invalidSnapshot(.invalidToneCurve) }
         let mr = try RFB1MasterRecipeCodec.resolveSDR(settings, state: state, resolved: resolved, isRaster: isRaster)
         let expModeCode: UInt32 = isRaster ? 2 : UInt32(settings.exposureMode.core.rawValue)
 
@@ -541,7 +546,8 @@ public struct RFB1Snapshot: Equatable {
             effectiveBlend = nil
         }
 
-        let schemaVer: UInt32 = state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)))))
+        let usesHP = state.toneCurve.usesHuePreserving
+        let schemaVer: UInt32 = usesHP ? 30 : (state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))))))
         let outputFormatCode: UInt32 = {
             switch outputFormat {
             case .png: return 1
@@ -619,6 +625,7 @@ public struct RFB1Snapshot: Equatable {
             toneCurveBlue: RFB1CurveShape(ch?.blue ?? emptyCurve),
             curveApplyToLuminosity: state.toneCurve.applyToLuminosity,
             parametricCurve: RFB1ParametricCurve(state.toneCurve.parametric),
+            curveAlgorithm: usesHP ? 1 : 0, curveRefineSaturation: usesHP ? normalize0(Float(state.toneCurve.refineSaturation)) : 100,
             toneBlackPoint: normalize0(Float(state.toneControls.blackPoint / 100.0)),
             toneWhitePoint: normalize0(Float(state.toneControls.whitePoint / 100.0)),
             colorVibrance: normalize0(Float(state.toneControls.vibrance / 100.0)),
@@ -952,6 +959,7 @@ public enum RFB1ParamEncoder {
         b.addToneCurve(.toneCurveBlue, s.toneCurveBlue)
         b.addBool(.curveApplyToLuminosity, s.curveApplyToLuminosity)
         b.addParametricCurve(s.parametricCurve)
+        Self.appendToneCurveV30Full(to: &b, s)
         b.addF32(.toneBlackPoint, s.toneBlackPoint)
         b.addF32(.toneWhitePoint, s.toneWhitePoint)
         b.addF32(.colorVibrance, s.colorVibrance)
@@ -1150,6 +1158,7 @@ public enum RFB1ParamEncoder {
         if prev.toneCurveBlue != next.toneCurveBlue { b.addToneCurve(.toneCurveBlue, next.toneCurveBlue) }
         if prev.curveApplyToLuminosity != next.curveApplyToLuminosity { b.addBool(.curveApplyToLuminosity, next.curveApplyToLuminosity) }
         if prev.parametricCurve != next.parametricCurve { b.addParametricCurve(next.parametricCurve) }
+        Self.appendToneCurveV30Patch(to: &b, from: prev, to: next)
         if prev.toneBlackPoint != next.toneBlackPoint { b.addF32(.toneBlackPoint, next.toneBlackPoint) }
         if prev.toneWhitePoint != next.toneWhitePoint { b.addF32(.toneWhitePoint, next.toneWhitePoint) }
         if prev.colorVibrance != next.colorVibrance { b.addF32(.colorVibrance, next.colorVibrance) }
@@ -1311,6 +1320,26 @@ public enum RFB1ParamEncoder {
             }
         }
         return b.recordCount > 0 ? b.build() : nil
+    }
+
+    private static func appendToneCurveV30Full(to b: inout FrameWriter, _ s: RFB1Snapshot) {
+        guard s.mode == .sdr, s.curveAlgorithm == 1 else { return }
+        b.addU32(.curveAlgorithm, 1)
+        if s.curveRefineSaturation != 100 {
+            b.addF32(.curveRefineSaturation, s.curveRefineSaturation)
+        }
+    }
+
+    private static func appendToneCurveV30Patch(to b: inout FrameWriter, from prev: RFB1Snapshot, to next: RFB1Snapshot) {
+        guard next.mode == .sdr else { return }
+        if prev.curveAlgorithm != next.curveAlgorithm {
+            b.addU32(.curveAlgorithm, next.curveAlgorithm)
+            if next.curveAlgorithm == 1 && next.curveRefineSaturation != 100 {
+                b.addF32(.curveRefineSaturation, next.curveRefineSaturation)
+            }
+        } else if next.curveAlgorithm == 1 && prev.curveRefineSaturation != next.curveRefineSaturation {
+            b.addF32(.curveRefineSaturation, next.curveRefineSaturation)
+        }
     }
 
     private static func addHdrCamDev(_ b: inout FrameWriter, _ s: RFB1Snapshot) {

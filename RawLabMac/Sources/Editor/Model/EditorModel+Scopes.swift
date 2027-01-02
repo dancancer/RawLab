@@ -210,12 +210,14 @@ extension EditorModel {
         }()
 
         let curveForProjection: ToneCurveSettings? = activeSide == .after ? settings.editingCurveSettings : nil
+        let legacyForProjection: Float = (activeSide == .after && !settings.isHDREditing) ? Float(settings.toneCurve) : 0
         let expectedRevision = sourceRevision
 
         let request = ScopesComputeCoordinator.Request(
             image: image,
             options: options,
             toneCurve: curveForProjection,
+            legacySCurve: legacyForProjection,
             toneCurveSampleMode: .sampleIsOutput,
             anchors: anchorQueries,
             liveProbe: liveQuery

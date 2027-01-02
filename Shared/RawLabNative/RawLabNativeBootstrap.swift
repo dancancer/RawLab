@@ -21,5 +21,10 @@ public enum RawLabNativeBootstrap {
         RawLabCoreBackends.xmpImport = CoreXmpImportBackendImpl()
         RawLabCoreBackends.fileDetect = CoreFileDetectBackendImpl()
         RawLabCoreBackends.waveletDenoiseAvailableProvider = { sony2fuji_wavelet_denoise_available() != 0 }
+        RawLabCoreBackends.defaultNewToneCurveAlgorithmProvider = {
+            sony2fuji_default_new_tone_curve_algorithm() == SONY2FUJI_CURVE_ALGORITHM_HUE_PRESERVING
+                ? .huePreserving
+                : .perChannel
+        }
     }
 }
