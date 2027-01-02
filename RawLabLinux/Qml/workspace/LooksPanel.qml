@@ -251,11 +251,12 @@ ColumnLayout {
         property string fallbackIconKind: "Film"
         property string tooltipText: ""
 
-        Layout.fillWidth: true
+        Layout.fillWidth: false
         Layout.preferredWidth: root.tileWidth
+        Layout.maximumWidth: root.tileWidth
         Layout.minimumWidth: 0
         Layout.fillHeight: true
-        Layout.alignment: Qt.AlignTop
+        Layout.alignment: Qt.AlignLeft | Qt.AlignTop
         padding: root.previewMetrics.cardPadding
         leftPadding: root.previewMetrics.cardPadding
         rightPadding: root.previewMetrics.cardPadding
