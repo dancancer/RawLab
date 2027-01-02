@@ -40,7 +40,7 @@ flowchart LR
 | **下一个版本** | 开发中 | [#1180](https://github.com/dancancer/RawLab/issues/1180)、[#1183](https://github.com/dancancer/RawLab/issues/1183)、[#67](https://github.com/dancancer/RawLab/issues/67) | **编辑跟着照片走**：macOS、Windows 和 Linux 改为按照片内容认编辑，照片移动、改名、复制或从备份恢复后，编辑和命名快照自动接回，旧编辑不再被覆盖；编辑库自动备份；Linux 补上调整 JSON 的导入与导出。**配套**：各平台的自动调整按钮、胶片外观实时预览（`#67`）和 Linux 的大师配方预览，另有六项小修，并为插件机制做准备；有余力时加上蒙版图层的复制与单独查看。天空、人脸检测与光照蒙版在本版只做试验，用来选定下一版主题。规则、任务与验收见第 3 节 |
 | **后续版本** | 规划中 | [#1159](https://github.com/dancancer/RawLab/issues/1159)，其余待建 | 主题按下一个版本期间的试验结果选定。**场景、人像与深度蒙版**（`#1159`），以及一个蒙版供多个图层使用；**光照蒙版**（预研完成，两道关通过后再排，见第 3 节）；**人像暗房精修、末尾融合液化、语义暗房助手与场景线性光学救片**（原 `v0.20.0` 规划）：`Mask Stack` `Intersect` 紧致包围盒裁剪 + **三频段 `OkLab` 解耦保边磨皮算子**（降采样快速导向中频瑕疵场 + 全尺寸 `r <= 5 px` 毛孔微纹理保留 + 亮度引导 `(a, b)` 色斑匀肤）；**`< 48 B/layer` 白盒 `OkLCh` 局部点色彩与人脸中位数自适应通透肤色算子**（替代局部 3D LUT）及人像智能蒙版配方生成器；**融合进末尾 `photo_geometry` 的单次重采样人脸 2D UV 液化**（MediaPipe 3D 标准人脸 PnP 姿态合成 + 紧支撑 Wendland $\phi_{3,2}$ RBF + 每脸 `64×64` `FP32` SSBO + $\det(J) \ge 0.25$ 雅可比防折叠 + $2\times 2$ 极值钳位 Catmull-Rom）；语义分区 `B→S→H` 遥测与 VLM 暗房助手联动 + CLI/MCP 批处理；桌面硬件 GPU **双射 HDR 有理压缩 `NAFNet-TLC`（`MIT` / `RealBlur-R`）快门微抖动修复**（含散景保护与 Capture Sharpening 互斥联锁）；**Stage 5.5 无界场景线性 2.5 层抗溢色物理散景**（4 级焦平面锚定回退链 + 视差地平线阻尼去雾联动） |
 | **旗舰收官** | 规划中 | [#786](https://github.com/dancancer/RawLab/issues/786) | **Stage 9 导出流式分块（+ 1:1 放大镜试看）** 硬件 GPU 专用判别式 AI `2×` 超分（FP16 安全纯卷积 `PLKSR` `MIT` / `SPAN` `Apache-2.0`，基于 `Lanczos3 2×` 仅预测高频残差保证 `ΔE = 0.00`，严禁 GAN 感知损失与扩散重绘）；HDR 管线齐平（目标色域映射 `#821` + `Mask Stack` + `v0.14` 色彩/光学算子 + 统一 HDR Clarity/Dehaze）；择优落地经 200% 对比胜出的处理版本 6 候选白盒算子（`2048 px` 代理流式 Fast LLF / 3D 双边网格、Haze-Lines 场景线性解耦去雾等）；多品牌相机同场景定量 `ΔE` 校准门禁 |
-| **并行轨道 · Linux 桌面端** | 测试版已随 `v0.19.0` 首发 | — | `RawLabLinux/`（Qt 6.11.3 Quick + C++17，详见 [linux-desktop-plan.md](../design/linux-desktop-plan.md) 与 [RawLabLinux/README.md](../../RawLabLinux/README.md)）：核心与桌面功能、「选择主体」「选择物体」、AppImage 打包、第三方源码包与发布手册均已合入 `development`；实体显卡上的窗口、AMD/Intel 显卡、双显卡电脑与真实相机尚未实测，与其他桌面端的功能差距见 [用户手册](../guides/user-manual.zh-CN.md) |
+| **并行轨道 · Linux 桌面端** | 测试版已随 `v0.19.0` 首发 | — | `RawLabLinux/`（Qt 6.11.3 Quick + C++17，详见 [linux-desktop-plan.md](../design/linux-desktop-plan.md) 与 [RawLabLinux/README.md](../../RawLabLinux/README.md)）：核心与桌面功能、「选择主体」「选择背景」「选择物体」、自动调整、编辑跟着照片走与每日备份、调整 JSON 导入导出、AppImage 打包、第三方源码包与发布手册均已合入 `development`；后续结合 Linux 摄影社区痛点，按第 3 节推进免终端桌面集成、GPU 崩溃自救、Wayland/X11 显示色彩管理、多卡与 KDE/GNOME 真机验证以及日常功能齐平，达标后摘除测试版标签 |
 | **并行轨道 · Analog** | O1/A0–A6 已并仓 | — | `lutools/src/analog/`（`GPL-3.0-only`）、[tools/film-data/](../../tools/film-data/README.md) 自行数字化、`Shared/AnalogAssets/` 洁净资产、A2 逐层空间光扩散、A3 负片扫描（`v26`）与 A4 颗粒物理锚点均已合入；后续与人像及光学阶段协同评估 Stage 5.5 深度联动场景线性 2.5 层弥散圆（CoC）物理散景，并按需评估扫描仪/扫描软件风格模拟 |
 | **并行轨道 · 插件与外部应用** | 规划中，尚未开工 | [#1182](https://github.com/dancancer/RawLab/issues/1182) | 让用户和其他应用自己给 RawLab 添加主线以外的功能。插件是独立程序，用什么语言写都可以，不改画面处理。先支持菜单命令、导出后处理和从其他应用送照片进来，再支持外部图库；[RawLab Photos](https://github.com/dancancer/rawlab-photos) 的联动作为第一个正式插件，三个桌面端共用。准备工作随下一个版本完成，规则与分步见第 3 节 |
 
@@ -124,7 +124,7 @@ flowchart LR
     3. Windows 与 Linux 接入；
     4. 三个桌面端的自动备份与损坏恢复；
     5. Linux 调整 JSON 的导入与导出，格式与 macOS、Windows 相同。
-  - **验收**：三个桌面端都实际走一遍文件夹改名、搬到另一块硬盘、复制、从备份恢复、硬盘未接上、同名但不同的照片、大小相同的未压缩 RAW，以及用 `v0.20.0` 打开新版写过的库，编辑与快照一条不丢。打开 1000 张照片的文件夹不比现在慢，需要读照片内容的部分放在后台。
+  - **验收**：三个桌面端都实际走一遍文件夹改名、搬到另一块硬盘、复制、从备份恢复、相机卡拷贝导致的修改时间偏移、硬盘未接上、同名但不同的照片、大小相同的未压缩 RAW，以及用 `v0.20.0` 打开新版写过的库，编辑与快照一条不丢。打开 1000 张照片的文件夹不比现在慢，需要读照片内容的部分放在后台。
 - **下一个版本的配套功能与小修（开发中，[#1183](https://github.com/dancancer/RawLab/issues/1183)）**：
   - **自动调整按钮**：场景自动调整（`#1176`）目前只有命令行和 MCP 能用，客户端只有自动曝光（Linux 连自动曝光也没有）。增加 C 接口并接入各平台；结果写进普通滑杆，可以接着改，一步撤销。
   - **胶片外观实时预览（`#67`）**：外观列表用当前照片的小图显示每款效果，沿用大师配方预览的做法（[MasterRecipePreviewPlan.swift](../../Shared/RawLabKit/Models/MasterRecipePreviewPlan.swift)）；同时补上 Linux 缺的大师配方预览。
@@ -179,6 +179,19 @@ flowchart LR
   - HDR 管线（[sony2fuji_hdr.h](../../lutools/include/sony2fuji/ffi/sony2fuji_hdr.h)、[hdr-color-contract.md](../../lutools/docs/hdr-color-contract.md)）对齐目标色域映射（`#821`），补齐 `Mask Stack`、统一 `0`-留边引导场 HDR Clarity/Dehaze 与择优 `v0.14` 色彩/光学算子；
   - 将第 4 节经 200% 对比胜出的核心白盒算子（`2048 px` 代理流式 Fast LLF / 3D 双边网格清晰度、Haze-Lines 场景线性解耦去雾等）择优纳入处理版本 6；
   - 完成多品牌相机同场景定量 `ΔE` 校准门禁验证。
+- **并行轨道 · Linux 桌面端演进（从测试版走向正式版）**：结合 Linux 摄影师社区（如 PIXLS.US）反复提到的痛点——打包沙箱割裂、Wayland 色彩管理困惑、显卡驱动碎片、终端操作门槛与跨软件工作流——按以下四个方向收口，达标后摘除测试版标签：
+  - **分发与免终端桌面集成**：长期保留 **AppImage 为官方主力分发格式**（避免 Flatpak 沙箱阻断跨软件协作与 `#1182` 外部插件，不引入 Snap）；应用内增加一键「添加到应用程序菜单 / 移除快捷方式」（基于 `$APPIMAGE` 自动写入 `.desktop` 与图标），消除普通用户手动跑 `sed` 等终端命令的门槛；在 [build-appimage.sh](../../RawLabLinux/Packaging/build-appimage.sh) 评估嵌入标准 AppImage 更新元数据，兼容 `Gear Lever`、`AM-GUI` 等社区管理工具；继续保持 Linux 包不含使用统计 SDK。
+  - **显卡稳定性与排错兜底**：
+    - 落地单点启动级 GPU 崩溃哨兵：在初始化离屏 EGL / DMA-BUF / Vulkan 前落盘轻标记，首帧完成后清除；若驱动层直接段错误崩溃，下次启动自动回退 CPU 兼容模式并在顶部给出提示与「重试 GPU」入口（遵循单点总兜底原则，不靠逐卡堆补丁）；
+    - 补齐物理硬件验证矩阵：优先覆盖 **KDE Plasma 6（Wayland）** 与 **GNOME（Wayland / X11）**，在实体 **AMD（RADV）、Intel（ANV）、NVIDIA 闭源驱动** 与 **双显卡笔记本** 上完成签收，同步实测 Wayland 下的「选择物体」与分数缩放（`125%` / `150%`）；
+    - 消除双显卡电脑必须手动在终端设置 `VK_LOADER_DRIVERS_SELECT` 才能启用 AI 的门槛：界面清楚列出检测到的显卡与不可用原因，并探索界面选卡或配套启动配置；
+    - 菜单增加「帮助 → 复制系统诊断信息」（汇总发行版、桌面/窗口协议、GPU/驱动/Vulkan、glibc、渲染模式，不含照片路径），降低用户反馈与排错成本。
+  - **Wayland 与 X11 显示色彩管理**：
+    - 补齐 [LinuxColorMonitor.cpp](../../RawLabLinux/Viewport/LinuxColorMonitor.cpp) 缺口：Wayland 下经 Qt 6.11 接入 `wp-color-management-v1` 表面色彩空间声明，让广色域显示器在 KDE Plasma 6 / GNOME 50 下直接准确显示且不与合成器叠加二次校色；X11 下补齐 `colord` 查询、多屏 `_ICC_PROFILE` 与 `QWindow::screenChanged` 跨屏刷新；
+    - 在 [DisplayColorPopup.qml](../../RawLabLinux/Qml/loupe/DisplayColorPopup.qml) 展示一句话状态说明，告知用户当前由谁负责显示器色彩转换（合成器托管 vs 应用内 ICC 转换），避免二次校色困惑。
+  - **日常修图齐平与外部生态协作**：
+    - 在已合入 `development` 的自动调整、编辑跟着照片走、每日备份、调整 JSON 与外观/配方预览之外，按日常高频程度优先补齐：**白平衡吸管（`W`）、统一设置窗口、命名快照与操作历史、`.cube`/`.xmp`/`.dcp` 导入、PNG/DNG 导出**，再推进示波器、暗房助手与 HDR；
+    - 主程序继续不内置 CUPS/打印驱动；借助 `#1182` 第一版插件提供 Linux 开箱示例（如「发送到 GIMP 往返编辑」「导出后交给自定义打印/Hugin 脚本」），配合第 4 节自定义输出 ICC 导出候选打通 Linux 多工具链。
 - **并行轨道 · Analog 后续演进（`A2`–`A4`）**：
   - **A2 逐层空间效果**：拆分为逐点曝光 → 逐层光扩散与光晕 → 两步显影抑制 → `65³` 印片表，多端 GPU 与 CPU 参照并存并复用 ROI 光晕留边。
   - **A3 负片扫描输出**与 **A4 颗粒物理标定**：补齐扫描光谱输出与 RMS/PGI 颗粒锚点标定；每次像素改动须出 200% 并排对比图逐款目视签字；并与人像及光学阶段协同评估 Stage 5.5 深度联动物理散景及未来扫描仪风格模拟。
@@ -231,6 +244,7 @@ flowchart LR
 | 局部调整算子补齐（白盒 `OkLCh` 局部点色彩/肤色流形与三频段 `OkLab` 磨皮） | `Mask Stack` 后续 | 每项中等 | 不引入节点式调色图与局部 3D LUT；按需补齐并严格守卫 GLES 3.1 `4` SSBO 与 D3D11 着色器体积上限 |
 | 编辑历史存盘 | 不限版本 | 中 | 若立项则采用有限长度线性历史写入 `edits.db`，不做复杂版本树 |
 | 照片旁边的编辑文件（默认关闭的选项） | 下一个版本之后 | 中 | 换电脑时编辑能随照片带走。使用 RawLab 自己的格式，照片文件夹只读时不影响编辑；立项前先定好库和文件都改过时以哪份为准。仍不默认写 `.xmp` sidecar |
+| 导出转换至自定义输出 ICC（纸张/打印与特定设备交付） | 下一个版本之后 | 小到中 | 复用 Linux 软打样已有的自定义 `.icc` 加载能力，支持在导出 `16-bit` TIFF/JPEG 时按指定输出配置文件转换并嵌入，配合 `#1182` 导出后插件服务打印工作流，主程序仍不内置打印驱动 |
 | 翻拍黑白负片转正 | 下一个版本有余力时，否则后续版本 | 中 | 把翻拍的真实底片转成正片，与现有的负片扫描效果（模拟底片外观）不是一回事。先出 200% 对比图，确认后再立项 |
 | Analog 肤色误差测试 | 并行轨道 · Analog | 小到中 | [spectral_prior.py](../../tools/film-data/film_data/spectral_prior.py) 由颜色推算反射光谱，还没有用实测肤色检验过。在 `tools/film-data/` 里离线算出肤色和标准色卡在各感光层的曝光误差。肤色用 ISSA 皮肤光谱（`CC BY 4.0`，需署名，见 [许可审计](film-simulation-data-survey-2026-12-16.md)），只用来检验，不参与拟合；不使用 Athanor 的成品表（`CC BY-SA 4.0`）。误差大才改，改动画面前出 200% 对比图 |
 | 鸿蒙（HarmonyOS）版（[#66](https://github.com/dancancer/RawLab/issues/66)） | 未排期 | 大 | 已记录用户需求；立项前先评估核心库移植、显卡接口与界面的工作量 |
