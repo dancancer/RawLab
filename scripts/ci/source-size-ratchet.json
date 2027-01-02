@@ -18,7 +18,7 @@
     "RawLab/RawLab/UI/Editor/ContentView+Panels.swift": 1110,
     "RawLab/RawLab/UI/Editor/ContentView.swift": 1207,
     "RawLab/RawLab/UI/EditorState/EditorCoordinator.swift": 1080,
-    "RawLab/RawLab/UI/Panels/IOSLocalMasksWorkspaceView.swift": 1239,
+    "RawLab/RawLab/UI/Panels/IOSLocalMasksWorkspaceView.swift": 1107,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/about/SettingsDialog.kt": 863,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/adjustments/AdjustmentFieldSpec.kt": 909,
     "RawLabAndroid/app/src/main/java/com/rawlab/android/batch/BatchExportModel.kt": 849,

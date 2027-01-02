@@ -69,5 +69,56 @@ extension ProcessorExportTests {
         check(fxRgb[0].y == 0.0 && fxRgb[255].y == 1.0 && abs(fxRed[0].y - 0.05) < 1e-5 && abs(fxRed[255].y - 0.95) < 1e-5,
             "iOS free-X sampling clamps flat outside [x0, x1]")
         check(try render(freeX) != baseline, "iOS free-X curve reaches native pixels")
+
+        // 未动曲线的旧 S 曲线照片：序列化存档与渲染像素逐字节不变；换算后撤销恢复亦逐字节一致
+        let deterministicEncoder = JSONEncoder()
+        deterministicEncoder.outputFormatting = [.sortedKeys]
+        var untouchedLegacy = RawSettings.default
+        untouchedLegacy.toneCurve = 0.45
+        let untouchedJSONBefore = try deterministicEncoder.encode(untouchedLegacy)
+        let untouchedDecoded = try JSONDecoder().decode(RawSettings.self, from: untouchedJSONBefore)
+        let untouchedJSONAfter = try deterministicEncoder.encode(untouchedDecoded)
+        check(untouchedDecoded == untouchedLegacy && untouchedJSONAfter == untouchedJSONBefore &&
+              untouchedDecoded.curveSettings.mode == .legacy && untouchedDecoded.curveSettings.points.isEmpty,
+              "Untouched legacy S-curve photo preserves exact serialized bytes")
+        let untouchedPixels = try render(untouchedLegacy)
+
+        var convertedLegacy = untouchedLegacy
+        convertedLegacy.toneCurve = 0
+        convertedLegacy.curveSettings = ToneCurveSettings().replacing(
+            .rgb,
+            with: ToneCurveShape.fromLegacySCurve(percent: 45, isHDR: false).moving(index: 1, x: 0.25, y: 0.14)
+        )
+        let convertedPixels = try render(convertedLegacy)
+        check(convertedPixels != untouchedPixels, "Edited 5-point curve updates rendered pixels")
+        convertedLegacy.toneCurve = 0.45
+        convertedLegacy.curveSettings = ToneCurveSettings()
+        check(try render(convertedLegacy) == untouchedPixels,
+              "Undoing back to legacy S-curve reproduces rendered pixels byte-for-byte")
+
+        // Lightroom 对齐预设（中对比度 / 强对比度）采样与原生像素逐通道一致
+        for preset in [ToneCurvePointPreset.mediumContrast, .strongContrast] {
+            var presetSettings = RawSettings.default
+            presetSettings.curveSettings = ToneCurveSettings().replacing(.rgb, with: preset.shape!)
+            let presetCurve = presetSettings.curveSettings.sampledDisplayPoints(channel: .rgb, includeParametric: false, count: 256)
+            let presetProbe = try processor.sampleHSL(
+                url: nil, buffer: buffer, settings: presetSettings, previewLongEdge: CGFloat(width),
+                lutURL: nil, interactive: false, revision: .init(source: 2, request: 2), point: .zero
+            )
+            check(presetCurve.count == 256 && presetProbe.isUsable, "iOS preset \(preset.rawValue) native sampling succeeds")
+            for (ch, input) in [24, 16, 31].enumerated() {
+                check(abs(presetProbe.rgb[ch] - presetCurve[input].y) < 1e-5,
+                      "iOS preset \(preset.rawValue) display curve matches native pixels")
+            }
+        }
+
+        // UIKit 曲线面板、触控防滚、长按菜单、外接键盘/悬停与读屏测试
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { ToneCurveUIChecks.run() }
+        } else {
+            DispatchQueue.main.sync {
+                MainActor.assumeIsolated { ToneCurveUIChecks.run() }
+            }
+        }
     }
 }

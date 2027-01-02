@@ -1,14 +1,81 @@
 import RawLabKit
+import RawLabNative
 import SwiftUI
 
-private enum IOSCurveSubMode: String, CaseIterable, Identifiable {
-    case point, parametric
+private struct EditorPanelAvailableWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+private struct EditorPanelMaxHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var editorPanelAvailableWidth: CGFloat {
+        get { self[EditorPanelAvailableWidthKey.self] }
+        set { self[EditorPanelAvailableWidthKey.self] = newValue }
+    }
+    var editorPanelMaxHeight: CGFloat {
+        get { self[EditorPanelMaxHeightKey.self] }
+        set { self[EditorPanelMaxHeightKey.self] = newValue }
+    }
+}
+
+enum IOSToneCurveTab: String, CaseIterable, Identifiable {
+    case parametric
+    case rgb
+    case red
+    case green
+    case blue
+
     var id: String { rawValue }
+
+    var channel: ToneCurveChannel {
+        switch self {
+        case .parametric, .rgb: return .rgb
+        case .red: return .red
+        case .green: return .green
+        case .blue: return .blue
+        }
+    }
+
+    var isParametric: Bool { self == .parametric }
+
+    var iconKind: ToneCurveHeaderIconKind {
+        switch self {
+        case .parametric: return .parametric
+        case .rgb: return .pointRGB
+        case .red: return .channelRed
+        case .green: return .channelGreen
+        case .blue: return .channelBlue
+        }
+    }
+
     var title: String {
         switch self {
-        case .point: return L10n.text("点曲线")
         case .parametric: return L10n.text("参数曲线")
+        case .rgb: return L10n.text("点曲线")
+        case .red: return L10n.text("红")
+        case .green: return L10n.text("绿")
+        case .blue: return L10n.text("蓝")
         }
+    }
+
+    var accessibilityIdentifier: String {
+        switch self {
+        case .parametric: return "curve.tab.parametric"
+        case .rgb: return "curve.channel.rgb"
+        case .red: return "curve.channel.red"
+        case .green: return "curve.channel.green"
+        case .blue: return "curve.channel.blue"
+        }
+    }
+}
+
+private struct ToneCurveButtonFramePreferenceKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
 }
 
@@ -16,256 +83,572 @@ struct IOSToneCurveControls: View {
     @Binding var settings: ToneCurveSettings
     @Binding var legacy: Double
     var usesExposureStops = false
+    var sourceIdentity: AnyHashable = 0
+    var histogramCurves: HistogramCurves = .empty
     let onEditingChanged: (Bool) -> Void
     let onCancelled: () -> Void
     var activeChannel: Binding<ToneCurveChannel>? = nil
+    var activeParametric: Binding<Bool>? = nil
     var targetEnabled: Binding<Bool>? = nil
+    var targetSelectedPoint: Int? = nil
+    var targetActiveBand: ToneCurveParametricBand? = nil
     var targetWaiting = false
     var targetNotice: HSLTargetAvailability? = nil
     var onCancelTarget: () -> Void = {}
+    var initialTabOverride: IOSToneCurveTab? = nil
+    var initialSelectedPointOverride: Int? = nil
+    var initialActiveBandOverride: ToneCurveParametricBand? = nil
+    var onHeaderFrames: (([String: CGRect]) -> Void)? = nil
+
     @Environment(\.adjustmentInputContext) private var inputContext
     @Environment(\.adjustmentFine) private var fine
-    @State private var localChannel = ToneCurveChannel.rgb
-    @State private var subMode = IOSCurveSubMode.point
-    @State private var selected = 0
-    @State private var showPointEditor = false
-    @State private var showLegacy = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.editorPanelAvailableWidth) private var envPanelWidth
+    @Environment(\.editorPanelMaxHeight) private var envPanelMaxHeight
 
-    private var channel: ToneCurveChannel { activeChannel?.wrappedValue ?? localChannel }
-    private func setChannel(_ next: ToneCurveChannel) {
-        if let activeChannel { activeChannel.wrappedValue = next }
-        else { localChannel = next }
-    }
+    @State private var activeTab: IOSToneCurveTab = .rgb
+    @State private var selectedPoint: Int? = nil
+    @State private var selectedSplit: ToneCurveParametricSplit? = nil
+    @State private var hoverX: Double? = nil
+    @State private var activeBand: ToneCurveParametricBand? = nil
+    @State private var measuredWidth: CGFloat = 0
 
-    private var scope: String { "\(inputContext.id).\(channel.rawValue)" }
-    private var selectedCurve: ToneCurveSettings {
-        let shape = settings.shape(channel)
-        let effective = shape.mode == .legacy ? ToneCurveShape.identity : shape
-        return .init(
-            mode: effective.mode,
-            points: effective.points,
-            channels: settings.channels,
-            applyToLuminosity: settings.applyToLuminosity,
-            parametric: settings.parametric
-        )
-    }
-    private var curveBinding: Binding<ToneCurveSettings> {
-        let owner = channel, context = inputContext
-        return Binding(get: { selectedCurve }, set: { next in
-            guard owner == channel, context.isCurrent(), context.canChange(), next.isValid else { return }
-            settings = settings.replacing(owner, with: next.master)
-        })
-    }
-    private var point: ToneCurvePoint { selectedCurve.points[min(selected, selectedCurve.points.count - 1)] }
-    private var legacyActive: Bool { channel == .rgb && settings.mode == .legacy && legacy != 0 && subMode == .point }
-    private var isParametricSubMode: Bool { channel == .rgb && subMode == .parametric }
     private var pointCurveIsModified: Bool {
         !settings.shape(.rgb).isIdentity || (settings.mode == .legacy && abs(legacy) > 1e-6)
     }
-    private var parametricIsModified: Bool { !settings.parametric.isDefault }
-    private var preferredInitialSubMode: IOSCurveSubMode {
-        parametricIsModified && !pointCurveIsModified ? .parametric : .point
+
+    private var parametricIsModified: Bool {
+        !settings.parametric.isDefault
     }
-    private func channelIsModified(_ item: ToneCurveChannel) -> Bool {
-        item == .rgb ? (pointCurveIsModified || parametricIsModified) : !settings.shape(item).isIdentity
+
+    private var anyCurveModified: Bool {
+        pointCurveIsModified || parametricIsModified || !settings.channels.isDefault || settings.applyToLuminosity
     }
-    private func subModeLabel(_ mode: IOSCurveSubMode) -> String {
-        let modified = mode == .point ? pointCurveIsModified : parametricIsModified
-        return modified ? "\(mode.title) •" : mode.title
+
+    private var preferredInitialTab: IOSToneCurveTab {
+        parametricIsModified && !pointCurveIsModified && settings.channels.isDefault ? .parametric : .rgb
+    }
+
+    private func isTabModified(_ tab: IOSToneCurveTab) -> Bool {
+        switch tab {
+        case .parametric: return parametricIsModified
+        case .rgb: return pointCurveIsModified
+        case .red: return !settings.shape(.red).isIdentity
+        case .green: return !settings.shape(.green).isIdentity
+        case .blue: return !settings.shape(.blue).isIdentity
+        }
+    }
+
+    private var effectivePanelWidth: CGFloat {
+        if measuredWidth > 0 { return measuredWidth }
+        if envPanelWidth > 0 { return envPanelWidth }
+        return 375
+    }
+
+    private var contentColumnWidth: CGFloat {
+        min(340, max(180, floor(effectivePanelWidth - 28)))
+    }
+
+    /// 正方形曲线图尺寸：在面板高度预算内尽量放大，同时保证 iPhone SE 等矮屏无需滚动即可看全整张图。
+    var resolvedGraphSide: CGFloat {
+        let maxByWidth = contentColumnWidth
+        guard envPanelMaxHeight > 0 else { return maxByWidth }
+        let nonGraphChrome: CGFloat = usesExposureStops ? 86 : 62
+        let hardMax = max(176, floor(envPanelMaxHeight - nonGraphChrome))
+        if hardMax - 48 >= 272 {
+            return min(maxByWidth, max(272, hardMax - 48))
+        }
+        return min(maxByWidth, hardMax)
+    }
+
+    private var scopeKey: String {
+        "\(sourceIdentity).\(inputContext.id).\(activeTab.rawValue)"
+    }
+
+    private var displayedSelectedPoint: Int? {
+        selectedPoint ?? targetSelectedPoint
+    }
+
+    private var displayedActiveBand: ToneCurveParametricBand? {
+        activeBand ?? targetActiveBand
+    }
+
+    private func selectTab(_ next: IOSToneCurveTab) {
+        onCancelled()
+        onCancelTarget()
+        activeTab = next
+        selectedPoint = nil
+        selectedSplit = nil
+        hoverX = nil
+        activeBand = nil
+        activeChannel?.wrappedValue = next.channel
+        activeParametric?.wrappedValue = next.isParametric
+    }
+
+    private var activeChannelBinding: Binding<ToneCurveSettings> {
+        let owner = activeTab.channel
+        let context = inputContext
+        return Binding(
+            get: {
+                let s = settings.shape(owner)
+                return ToneCurveSettings(
+                    mode: s.mode,
+                    points: s.points,
+                    channels: settings.channels,
+                    applyToLuminosity: settings.applyToLuminosity,
+                    parametric: settings.parametric
+                )
+            },
+            set: { next in
+                guard owner == activeTab.channel, context.isCurrent(), context.canChange(), next.isValid else { return }
+                var nextSettings = settings
+                nextSettings.parametric = next.parametric
+                let incoming = next.master
+                if incoming.mode == .custom && incoming.points.count == 2 && incoming.isIdentity &&
+                    (owner != .rgb || abs(legacy) <= 1e-6) {
+                    nextSettings = nextSettings.replacing(owner, with: ToneCurveShape())
+                } else {
+                    nextSettings = nextSettings.replacing(owner, with: incoming)
+                }
+                settings = nextSettings
+            }
+        )
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let targetEnabled, targetEnabled.wrappedValue, !isParametricSubMode {
-                VStack(alignment: .leading, spacing: 4) {
-                    Button {
-                        onCancelTarget(); targetEnabled.wrappedValue.toggle()
-                    } label: { Label(L10n.text("目标调整"), systemImage: "scope") }
-                        .buttonStyle(.bordered).tint(.yellow)
-                        .accessibilityIdentifier("curve.target")
-                    Text(targetStatus)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("curve.target.status")
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 18).padding(.bottom, 4)
+        VStack(spacing: 6) {
+            topIconToolbar
+            if let status = targetNoticeStatusText {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: contentColumnWidth, alignment: .leading)
+                    .accessibilityIdentifier("curve.target.status")
             }
-            HStack(spacing: 0) {
-                ForEach(ToneCurveChannel.allCases) { item in
-                    let modified = channelIsModified(item)
-                    Button {
-                        onCancelled(); onCancelTarget(); setChannel(item); selected = 0; showPointEditor = false; showLegacy = false
-                    } label: {
-                        HStack(spacing: 3) {
-                            Text(label(item)).font(.subheadline.weight(item == channel ? .semibold : .regular))
-                                .foregroundStyle(item == channel ? Color.yellow : Color.secondary)
-                            if modified {
-                                Circle().fill(Color.yellow).frame(width: 4, height: 4).accessibilityHidden(true)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                    }.buttonStyle(.plain).accessibilityIdentifier("curve.channel.\(item.rawValue)")
-                        .accessibilityAddTraits(item == channel ? .isSelected : [])
-                        .accessibilityValue(L10n.text(modified ? "已调整" : "未调整"))
-                }
-            }
-            if channel == .rgb {
-                Picker(L10n.text("参数曲线"), selection: $subMode) {
-                    ForEach(IOSCurveSubMode.allCases) { mode in
-                        Text(subModeLabel(mode)).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented).labelsHidden()
-                .padding(.horizontal, 18).padding(.bottom, 6)
-                .accessibilityIdentifier("curve.submode")
-            }
-            if legacyActive {
-                VStack(spacing: 12) {
-                    Text(L10n.text("S 曲线")).font(.subheadline)
-                    Text(String(format: "%.1f%%", locale: L10n.locale, legacy)).monospacedDigit()
-                    Button(L10n.text("多点曲线")) { commit(.identity) }.accessibilityIdentifier("curve.switch")
-                }.frame(height: 170)
+            curvePlotSection
+            if activeTab.isParametric {
+                parametricReadoutRow
+                    .frame(width: contentColumnWidth)
+                parametricSliders
+                    .frame(width: contentColumnWidth)
             } else {
-                ToneCurveCanvas(value: curveBinding, selected: $selected, scope: scope,
-                    channel: channel, showSplitMarkers: isParametricSubMode,
-                    allowsPointEditing: !isParametricSubMode, fine: fine,
-                    isCurrent: inputContext.isCurrent, canChange: inputContext.canChange,
+                IOSToneCurveCoordinateBar(
+                    shape: settings.shape(activeTab.channel),
+                    selectedPoint: Binding(
+                        get: { displayedSelectedPoint },
+                        set: { selectedPoint = $0 }
+                    ),
+                    hoverX: hoverX,
+                    sampledCurve: activeChannelBinding.wrappedValue.sampledDisplayPoints(
+                        channel: .rgb,
+                        includeParametric: false,
+                        legacyPercent: activeTab == .rgb ? legacy : 0,
+                        isHDR: usesExposureStops
+                    ),
+                    usesExposureStops: usesExposureStops,
+                    hasActiveLegacySCurve: activeTab == .rgb && settings.mode == .legacy && abs(legacy) > 1e-6,
+                    scope: scopeKey,
                     onEditingChanged: { editing in
                         if editing { onCancelTarget() }
                         onEditingChanged(editing)
-                    }, onCancelled: onCancelled)
-                    .frame(width: 194, height: 194)
-                if usesExposureStops {
-                    HStack { Text("−8 EV"); Spacer(); Text("0 EV"); Spacer(); Text("+8 EV") }
-                        .font(.caption2).foregroundStyle(.secondary).frame(width: 170)
-                        .accessibilityIdentifier("curve.hdr.ev-axis")
+                    },
+                    onUpdateShape: { updated in
+                        guard inputContext.isCurrent(), inputContext.canChange() else { return }
+                        if updated.mode == .custom && updated.points.count == 2 && updated.isIdentity &&
+                            (activeTab != .rgb || abs(legacy) <= 1e-6) {
+                            settings = settings.replacing(activeTab.channel, with: ToneCurveShape())
+                        } else if updated.isValid {
+                            settings = settings.replacing(activeTab.channel, with: updated)
+                        }
+                    }
+                )
+                .frame(width: contentColumnWidth)
+
+                if activeTab == .rgb {
+                    rgbPointExtraControls
+                        .frame(width: contentColumnWidth)
                 }
             }
-            Toggle(L10n.text("仅作用于明度"), isOn: Binding(
-                get: { settings.applyToLuminosity },
-                set: { next in
-                    onCancelled(); onCancelTarget()
-                    guard inputContext.isCurrent(), inputContext.canChange() else { return }
-                    onEditingChanged(true)
-                    settings.applyToLuminosity = next
-                    onEditingChanged(false)
+        }
+        .frame(maxWidth: .infinity)
+        .coordinateSpace(name: "ios.tonecurve.panel")
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if width > 0 { measuredWidth = width }
+        }
+        .onPreferenceChange(ToneCurveButtonFramePreferenceKey.self) { frames in
+            onHeaderFrames?(frames)
+        }
+        .onAppear {
+            let initial = initialTabOverride ?? preferredInitialTab
+            activeTab = initial
+            if let pt = initialSelectedPointOverride { selectedPoint = pt }
+            if let band = initialActiveBandOverride { activeBand = band }
+            activeChannel?.wrappedValue = initial.channel
+            activeParametric?.wrappedValue = initial.isParametric
+        }
+        .onChange(of: sourceIdentity) { _, _ in
+            let initial = preferredInitialTab
+            activeTab = initial
+            selectedPoint = nil
+            selectedSplit = nil
+            hoverX = nil
+            activeBand = nil
+            activeChannel?.wrappedValue = initial.channel
+            activeParametric?.wrappedValue = initial.isParametric
+        }
+        .onChange(of: settings.shape(activeTab.channel)) { oldShape, shape in
+            if (shape.mode == .legacy || (shape.points.count <= 2 && shape.isIdentity)) && oldShape != shape {
+                if shape.isIdentity { selectedPoint = nil }
+            } else if let sel = selectedPoint, !(shape.mode == .custom ? shape : .identity).points.indices.contains(sel) {
+                selectedPoint = nil
+            }
+        }
+    }
+
+    private var topIconToolbar: some View {
+        let iconCount: CGFloat = targetEnabled != nil ? 7 : 6
+        let availableForIcons = max(iconCount * 44, effectivePanelWidth - 12)
+        let spare = max(0, availableForIcons - iconCount * 44)
+        let tabSpacing = min(6, floor(spare / 8))
+
+        return HStack(spacing: 0) {
+            if let targetEnabled {
+                let on = targetEnabled.wrappedValue
+                Button {
+                    onCancelled()
+                    onCancelTarget()
+                    targetEnabled.wrappedValue.toggle()
+                } label: {
+                    Image(systemName: "scope")
+                        .font(.system(size: 15, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? Color.yellow : Color.primary)
+                        .frame(width: 30, height: 30)
+                        .background {
+                            Circle().fill(on ? Color.yellow.opacity(0.16) : Color.white.opacity(0.04))
+                        }
+                        .overlay {
+                            Circle()
+                                .inset(by: 0.75)
+                                .stroke(on ? Color.yellow : Color.white.opacity(0.10), lineWidth: on ? 1.6 : 1.0)
+                        }
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-            ))
-            .padding(.horizontal, 18).padding(.vertical, 4)
-            .accessibilityIdentifier("curve.luminosity")
-            if isParametricSubMode {
-                parametricControls
-            } else {
-                HStack(spacing: 8) {
-                    Text("\(L10n.text("输入坐标")) \(coordinateText(point.x)) · \(L10n.text("输出坐标")) \(coordinateText(point.y))")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
-                    Spacer(minLength: 4)
+                .buttonStyle(.plain)
+                .background(buttonFrameRecorder("target"))
+                .accessibilityLabel(L10n.text("目标调整"))
+                .accessibilityValue(L10n.text(on ? "开启" : "关闭"))
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("curve.target")
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: tabSpacing) {
+                ForEach(IOSToneCurveTab.allCases) { tab in
+                    let selected = activeTab == tab
+                    let modified = isTabModified(tab)
                     Button {
-                        commit(selectedCurve.removing(index: selected))
+                        selectTab(tab)
                     } label: {
-                        Image(systemName: "trash")
-                            .font(.subheadline)
-                            .frame(minWidth: 44, minHeight: 44)
+                        ToneCurveHeaderIconGlyph(kind: tab.iconKind, isSelected: selected)
+                            .frame(width: 30, height: 30)
+                            .background {
+                                Circle().fill(selected ? Color.yellow.opacity(0.16) : Color.white.opacity(0.04))
+                            }
+                            .overlay {
+                                Circle()
+                                    .inset(by: 0.75)
+                                    .stroke(
+                                        selected ? Color.yellow : Color.white.opacity(0.10),
+                                        lineWidth: selected ? 1.6 : 1.0
+                                    )
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                if modified {
+                                    Circle()
+                                        .fill(Color.yellow)
+                                        .frame(width: 5.5, height: 5.5)
+                                        .overlay(Circle().stroke(Color.black.opacity(0.85), lineWidth: 0.8))
+                                        .offset(x: 0.5, y: 0.5)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .frame(width: 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(selectedCurve.isInterior(selected) ? Color.red : Color.secondary.opacity(0.35))
-                    .disabled(!selectedCurve.isInterior(selected))
-                    .accessibilityLabel(L10n.text("删除控制点"))
-                    .accessibilityIdentifier("curve.quick-remove")
-                    Button(L10n.text("编辑控制点")) { showPointEditor = true }
-                        .font(.subheadline).foregroundStyle(.yellow).frame(minHeight: 48)
-                        .accessibilityIdentifier("curve.edit-point")
-                }.padding(.horizontal, 18)
-            }
-        }
-        .sheet(isPresented: $showPointEditor) { pointEditor }
-        .onAppear {
-            subMode = preferredInitialSubMode
-        }
-        .onChange(of: subMode) { _, next in
-            if next == .parametric {
-                onCancelTarget()
-                if targetEnabled?.wrappedValue == true {
-                    targetEnabled?.wrappedValue = false
+                    .background(buttonFrameRecorder(tab.rawValue))
+                    .accessibilityLabel(tab.title)
+                    .accessibilityValue(L10n.text(modified ? "已调整" : "未调整"))
+                    .accessibilityIdentifier(tab.accessibilityIdentifier)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-        }
-        .onChange(of: targetEnabled?.wrappedValue ?? false) { _, enabled in
-            if enabled && isParametricSubMode {
-                subMode = .point
+
+            Spacer(minLength: 0)
+
+            let currentModified = isTabModified(activeTab)
+            Button {
+                if currentModified { resetActiveTab() }
+            } label: {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(currentModified && isEnabled ? Color.primary : Color.secondary.opacity(0.42))
+                    .frame(width: 30, height: 30)
+                    .background {
+                        Circle().fill(Color.white.opacity(0.04))
+                    }
+                    .overlay {
+                        Circle().inset(by: 0.75).stroke(Color.white.opacity(0.10), lineWidth: 1.0)
+                    }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled || (!currentModified && !anyCurveModified))
+            .contextMenu {
+                Button(L10n.text("重置这条曲线")) { resetActiveTab() }
+                    .disabled(!currentModified || !isEnabled)
+                Button(L10n.text("重置全部曲线")) { resetAllCurves() }
+                    .disabled(!anyCurveModified || !isEnabled)
+            }
+            .background(buttonFrameRecorder("reset"))
+            .accessibilityLabel(L10n.text("重置这条曲线"))
+            .accessibilityIdentifier("curve.reset")
+            .modifier(OptionalResetAllAXAction(
+                enabled: anyCurveModified && isEnabled,
+                action: resetAllCurves
+            ))
         }
-        .onChange(of: String(describing: inputContext.id)) { _, _ in
-            setChannel(.rgb); subMode = preferredInitialSubMode
-            selected = 0; showPointEditor = false; showLegacy = false
-        }
-        .onChange(of: selectedCurve.points.count) { _, count in selected = min(selected, max(0, count - 1)) }
+        .padding(.horizontal, 6)
     }
 
-    private var targetStatus: String {
+    private func buttonFrameRecorder(_ key: String) -> some View {
+        GeometryReader { geo in
+            Color.clear.preference(
+                key: ToneCurveButtonFramePreferenceKey.self,
+                value: [key: geo.frame(in: .named("ios.tonecurve.panel"))]
+            )
+        }
+    }
+
+    private var targetNoticeStatusText: String? {
+        guard targetEnabled?.wrappedValue == true else { return nil }
         if targetWaiting { return L10n.text("正在取色…") }
         switch targetNotice {
         case .outside: return L10n.text("请在调整后的照片区域取色。")
         case .stale: return L10n.text("预览已变化，请重新取色。")
         case .nonfinite: return L10n.text("此像素不可取样。")
         case .failed: return L10n.text("取色失败，请重试。")
-        default: return L10n.text("在照片上取色并上下拖动")
+        default: return nil
         }
     }
 
-    private var parametricControls: some View {
-        let sub = AdjustmentFieldSpec.SubFields.LightCurveParametric.self
-        let minGap = sub.splitMinGap
-        let shadowMax = min(sub.splitShadowRange.upperBound, settings.parametric.splitMidtone - minGap)
-        let midMin = max(sub.splitMidtoneRange.lowerBound, settings.parametric.splitShadow + minGap)
-        let midMax = min(sub.splitMidtoneRange.upperBound, settings.parametric.splitHighlight - minGap)
-        let highMin = max(sub.splitHighlightRange.lowerBound, settings.parametric.splitMidtone + minGap)
-        return VStack(spacing: 6) {
-            AdjustmentControl(title: L10n.text("高光"), value: parametricBinding(\.highlights, in: sub.bandRange),
-                range: sub.bandRange, step: 1, defaultValue: sub.bandDefault, unit: "",
-                formatter: { String(format: "%.0f", locale: L10n.locale, $0) }, identifier: "curve.parametric.highlights",
-                compactNumber: true, compactDecimals: nil, onEditingChanged: onEditingChanged)
-            AdjustmentControl(title: L10n.text("亮部"), value: parametricBinding(\.lights, in: sub.bandRange),
-                range: sub.bandRange, step: 1, defaultValue: sub.bandDefault, unit: "",
-                formatter: { String(format: "%.0f", locale: L10n.locale, $0) }, identifier: "curve.parametric.lights",
-                compactNumber: true, compactDecimals: nil, onEditingChanged: onEditingChanged)
-            AdjustmentControl(title: L10n.text("暗部"), value: parametricBinding(\.darks, in: sub.bandRange),
-                range: sub.bandRange, step: 1, defaultValue: sub.bandDefault, unit: "",
-                formatter: { String(format: "%.0f", locale: L10n.locale, $0) }, identifier: "curve.parametric.darks",
-                compactNumber: true, compactDecimals: nil, onEditingChanged: onEditingChanged)
-            AdjustmentControl(title: L10n.text("阴影"), value: parametricBinding(\.shadows, in: sub.bandRange),
-                range: sub.bandRange, step: 1, defaultValue: sub.bandDefault, unit: "",
-                formatter: { String(format: "%.0f", locale: L10n.locale, $0) }, identifier: "curve.parametric.shadows",
-                compactNumber: true, compactDecimals: nil, onEditingChanged: onEditingChanged)
-            Text(L10n.text("拆分点")).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-            AdjustmentControl(title: L10n.text("阴影"), value: parametricBinding(\.splitShadow, in: sub.splitShadowRange.lowerBound...shadowMax),
-                range: sub.splitShadowRange.lowerBound...shadowMax, step: 0.01, defaultValue: sub.splitShadowDefault, unit: "",
-                formatter: { String(format: "%.2f", locale: L10n.locale, $0) }, identifier: "curve.parametric.splitShadow",
-                compactNumber: true, compactDecimals: nil, onEditingChanged: onEditingChanged)
-            AdjustmentControl(title: L10n.text("中间调"), value: parametricBinding(\.splitMidtone, in: midMin...midMax),
-                range: midMin...midMax, step: 0.01, defaultValue: sub.splitMidtoneDefault, unit: "",
-                formatter: { String(format: "%.2f", locale: L10n.locale, $0) }, identifier: "curve.parametric.splitMidtone",
-                compactNumber: true, compactDecimals: nil, onEditingChanged: onEditingChanged)
-            AdjustmentControl(title: L10n.text("高光"), value: parametricBinding(\.splitHighlight, in: highMin...sub.splitHighlightRange.upperBound),
-                range: highMin...sub.splitHighlightRange.upperBound, step: 0.01, defaultValue: sub.splitHighlightDefault, unit: "",
-                formatter: { String(format: "%.2f", locale: L10n.locale, $0) }, identifier: "curve.parametric.splitHighlight",
-                compactNumber: true, compactDecimals: nil, onEditingChanged: onEditingChanged)
-            Button(L10n.text("重置参数曲线")) {
-                onCancelled(); onCancelTarget()
-                guard inputContext.isCurrent(), inputContext.canChange(), !settings.parametric.isDefault else { return }
+    private var curvePlotSection: some View {
+        let side = resolvedGraphSide
+        return VStack(spacing: 2) {
+            ToneCurveCanvas(
+                value: activeChannelBinding,
+                selectedPoint: Binding(
+                    get: { displayedSelectedPoint },
+                    set: { selectedPoint = $0 }
+                ),
+                scope: scopeKey,
+                channel: activeTab.channel,
+                showSplitMarkers: activeTab.isParametric,
+                allowsPointEditing: !activeTab.isParametric,
+                allowsParametricEditing: activeTab.isParametric,
+                fine: fine,
+                usesExposureStops: usesExposureStops,
+                legacyPercent: activeTab == .rgb || activeTab.isParametric ? legacy : 0,
+                clearLegacy: {
+                    if inputContext.isCurrent(), inputContext.canChange() {
+                        legacy = 0
+                    }
+                },
+                histogramCurves: histogramCurves,
+                selectedSplit: $selectedSplit,
+                hoverNormalizedX: $hoverX,
+                activeParametricBand: Binding(
+                    get: { displayedActiveBand },
+                    set: { activeBand = $0 }
+                ),
+                accessibilityStrings: .iosDefault,
+                canResetChannel: { isTabModified(activeTab) },
+                onResetChannel: { resetActiveTab() },
+                canResetAll: { anyCurveModified },
+                onResetAll: { resetAllCurves() },
+                onResetParametricBands: { resetParametricBands() },
+                onResetParametricSplits: { resetParametricSplits() },
+                isCurrent: inputContext.isCurrent,
+                canChange: inputContext.canChange,
+                onEditingChanged: { editing in
+                    if editing { onCancelTarget() }
+                    onEditingChanged(editing)
+                },
+                onCancelled: onCancelled
+            )
+            .frame(width: side, height: side)
+
+            if usesExposureStops {
+                ToneCurveHDRExposureAxis()
+                    .frame(width: side)
+            }
+        }
+    }
+
+    private var parametricReadoutRow: some View {
+        HStack(spacing: 6) {
+            if let band = displayedActiveBand {
+                let val = settings.parametric.value(for: band)
+                let rounded = val.rounded() == 0 ? 0 : val.rounded()
+                let sign = rounded > 0 ? "+" : ""
+                Text(bandTitle(band))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                Text(sign + String(format: "%.0f", locale: Locale(identifier: "en_US_POSIX"), rounded))
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(rounded == 0 ? Color.secondary : Color.yellow)
+            } else if let split = selectedSplit {
+                let pct = (settings.parametric.value(for: split) * 100.0).rounded()
+                Text(splitTitle(split))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                Text(String(format: "%.0f%%", locale: Locale(identifier: "en_US_POSIX"), pct))
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(L10n.text("参数曲线"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary.opacity(0.65))
+                Spacer(minLength: 4)
+                Text("—")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary.opacity(0.5))
+            }
+        }
+        .frame(minHeight: 24)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("curve.parametric.readout")
+    }
+
+    private var rgbPointExtraControls: some View {
+        let detected = ToneCurvePointPreset.detect(shape: settings.shape(.rgb), legacyPercent: legacy)
+        return Group {
+            if usesExposureStops {
+                luminosityToggle
+                    .frame(minHeight: 44)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    if !dynamicTypeSize.isAccessibilitySize {
+                        HStack(spacing: 12) {
+                            pointPresetMenu(detected: detected)
+                                .fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 6)
+                            luminosityToggle
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text(L10n.text("点曲线"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            Spacer(minLength: 6)
+                            pointPresetMenu(detected: detected)
+                        }
+                        luminosityToggle
+                            .frame(minHeight: 44)
+                    }
+                }
+            }
+        }
+    }
+
+    private func pointPresetMenu(detected: ToneCurvePointPreset) -> some View {
+        Menu {
+            ForEach(ToneCurvePointPreset.selectableCases) { preset in
+                Button {
+                    applyPointPreset(preset)
+                } label: {
+                    if detected == preset {
+                        Label(pointPresetTitle(preset), systemImage: "checkmark")
+                    } else {
+                        Text(pointPresetTitle(preset))
+                    }
+                }
+            }
+            if detected == .custom {
+                Divider()
+                Label(pointPresetTitle(.custom), systemImage: "checkmark")
+                    .disabled(true)
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text(pointPresetTitle(detected))
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(L10n.text("点曲线"))
+        .accessibilityValue(pointPresetTitle(detected))
+        .accessibilityIdentifier("curve.preset")
+    }
+
+    private var luminosityToggle: some View {
+        Toggle(L10n.text("仅作用于明度"), isOn: Binding(
+            get: { settings.applyToLuminosity },
+            set: { next in
+                onCancelled()
+                onCancelTarget()
+                guard inputContext.isCurrent(), inputContext.canChange() else { return }
                 onEditingChanged(true)
-                settings.parametric = ToneCurveParametric()
+                settings.applyToLuminosity = next
                 onEditingChanged(false)
             }
-            .disabled(settings.parametric.isDefault)
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("curve.parametric.reset")
-        }
-        .padding(.horizontal, 18)
+        ))
+        .font(.subheadline)
+        .frame(minHeight: 44)
+        .accessibilityIdentifier("curve.luminosity")
     }
 
-    private func parametricBinding(_ keyPath: WritableKeyPath<ToneCurveParametric, Double>, in range: ClosedRange<Double>) -> Binding<Double> {
+    private var parametricSliders: some View {
+        let sub = AdjustmentFieldSpec.SubFields.LightCurveParametric.self
+        let fmt: (Double) -> String = { String(format: "%.0f", locale: L10n.locale, $0) }
+        return VStack(spacing: 6) {
+            AdjustmentControl(title: L10n.text("高光"), value: parametricBinding(\.highlights, in: sub.bandRange),
+                range: sub.bandRange, step: 1, defaultValue: sub.bandDefault, unit: "", formatter: fmt,
+                identifier: "curve.parametric.highlights", onEditingChanged: onEditingChanged)
+            AdjustmentControl(title: L10n.text("亮部"), value: parametricBinding(\.lights, in: sub.bandRange),
+                range: sub.bandRange, step: 1, defaultValue: sub.bandDefault, unit: "", formatter: fmt,
+                identifier: "curve.parametric.lights", onEditingChanged: onEditingChanged)
+            AdjustmentControl(title: L10n.text("暗部"), value: parametricBinding(\.darks, in: sub.bandRange),
+                range: sub.bandRange, step: 1, defaultValue: sub.bandDefault, unit: "", formatter: fmt,
+                identifier: "curve.parametric.darks", onEditingChanged: onEditingChanged)
+            AdjustmentControl(title: L10n.text("阴影"), value: parametricBinding(\.shadows, in: sub.bandRange),
+                range: sub.bandRange, step: 1, defaultValue: sub.bandDefault, unit: "", formatter: fmt,
+                identifier: "curve.parametric.shadows", onEditingChanged: onEditingChanged)
+        }
+    }
+
+    private func parametricBinding(
+        _ keyPath: WritableKeyPath<ToneCurveParametric, Double>,
+        in range: ClosedRange<Double>
+    ) -> Binding<Double> {
         Binding(
             get: { settings.parametric[keyPath: keyPath] },
             set: { next in
@@ -278,92 +661,110 @@ struct IOSToneCurveControls: View {
         )
     }
 
-    private var pointEditor: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 12) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            ForEach(selectedCurve.points.indices, id: \.self) { index in
-                                Button("\(index + 1)") { onCancelled(); selected = index }
-                                    .frame(minWidth: 44, minHeight: 44)
-                                    .foregroundStyle(index == selected ? Color.yellow : Color.primary)
-                                    .accessibilityIdentifier("curve.point.\(index)")
-                            }
-                        }
-                    }
-                    coordinate(horizontal: true)
-                    coordinate(horizontal: false)
-                    HStack {
-                        Button { addPoint() } label: { Label(L10n.text("添加控制点"), systemImage: "plus") }
-                            .disabled(selectedCurve.points.count >= 33).accessibilityIdentifier("curve.add")
-                        Spacer()
-                        Button { commit(selectedCurve.removing(index: selected)) } label: {
-                            Label(L10n.text("删除控制点"), systemImage: "minus")
-                        }.disabled(!selectedCurve.isInterior(selected)).accessibilityIdentifier("curve.remove")
-                    }.frame(minHeight: 44)
-                    Button(L10n.text("重置为直线")) { commit(.identity); selected = 0 }
-                        .frame(minHeight: 44).accessibilityIdentifier("curve.reset")
-                    if channel == .rgb {
-                        Button(L10n.text("S 曲线")) { showLegacy.toggle() }.frame(minHeight: 44)
-                        if showLegacy {
-                            AdjustmentControl(title: L10n.text("S 曲线"), value: Binding(get: { legacy }, set: { next in
-                                guard inputContext.isCurrent(), inputContext.canChange() else { return }
-                                settings = settings.replacing(.rgb, with: .init()); legacy = next
-                            }), range: -100...100, step: 0.1, defaultValue: 0, unit: "%",
-                                formatter: { String(format: "%.1f", locale: L10n.locale, $0) }, identifier: "curve.legacy",
-                                onEditingChanged: onEditingChanged)
-                        }
-                    }
-                }.padding(20)
-            }
-            .navigationTitle(L10n.text("编辑控制点"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.text("完成")) { showPointEditor = false } } }
-        }.presentationDetents([.medium, .large])
+    private func applyPointPreset(_ preset: ToneCurvePointPreset) {
+        onCancelled()
+        onCancelTarget()
+        guard inputContext.isCurrent(), inputContext.canChange(),
+              let targetShape = preset.shape else { return }
+        let currentShape = settings.shape(.rgb)
+        guard currentShape != targetShape || abs(legacy) > 1e-6 else { return }
+        onEditingChanged(true)
+        legacy = 0
+        settings = settings.replacing(.rgb, with: targetShape)
+        selectedPoint = nil
+        onEditingChanged(false)
     }
 
-    private func label(_ value: ToneCurveChannel) -> String {
-        switch value { case .rgb: return "RGB"; case .red: return L10n.text("红"); case .green: return L10n.text("绿"); case .blue: return L10n.text("蓝") }
-    }
-    private func coordinateText(_ value: Double) -> String {
-        usesExposureStops ? String(format: "%.2f", locale: L10n.locale, value * 16 - 8) : String(format: "%.0f", locale: L10n.locale, value * 255)
-    }
-    private func coordinate(horizontal: Bool) -> some View {
-        let range = usesExposureStops ? ToneCurveSettings.hdrExposureRange : 0...1
-        let span = range.upperBound - range.lowerBound
-        let owner = channel, index = selected
-        let binding = Binding<Double>(get: {
-            let p = selectedCurve.points[min(index, selectedCurve.points.count - 1)]
-            return range.lowerBound + (horizontal ? p.x : p.y) * span
-        }, set: { next in
-            guard channel == owner, inputContext.isCurrent(), inputContext.canChange() else { return }
-            if horizontal { guard selectedCurve.canMoveX(index) else { return } }
-            else { guard selectedCurve.canMoveY(index) else { return } }
-            let p = selectedCurve.points[index], value = (next - range.lowerBound) / span
-            curveBinding.wrappedValue = selectedCurve.moving(index: index, x: horizontal ? value : p.x, y: horizontal ? p.y : value)
-        })
-        let allowed = horizontal ? selectedCurve.canMoveX(selected) : selectedCurve.canMoveY(selected)
-        let defaultCoord = horizontal
-            ? (selected == 0 ? 0.0 : (selected == selectedCurve.points.count - 1 ? 1.0 : point.x))
-            : point.x
-        return AdjustmentControl(title: L10n.text(horizontal ? "输入坐标" : "输出坐标"), value: binding,
-            range: range, step: usesExposureStops ? 0.01 : 0.001, defaultValue: range.lowerBound + defaultCoord * span,
-            unit: usesExposureStops ? "EV" : "", formatter: { String(format: "%.2f", locale: L10n.locale, $0) },
-            identifier: horizontal ? "curve.x" : "curve.y", compactNumber: true, compactDecimals: nil,
-            onEditingChanged: onEditingChanged).disabled(!allowed)
-    }
-    private func commit(_ next: ToneCurveSettings) {
+    private func resetActiveTab() {
         onCancelled()
-        guard inputContext.isCurrent(), inputContext.canChange(), next.master != settings.shape(channel) else { return }
-        onEditingChanged(true); curveBinding.wrappedValue = next; onEditingChanged(false)
+        onCancelTarget()
+        guard inputContext.isCurrent(), inputContext.canChange(), isTabModified(activeTab) else { return }
+        onEditingChanged(true)
+        switch activeTab {
+        case .parametric:
+            settings.parametric = ToneCurveParametric()
+            selectedSplit = nil
+            activeBand = nil
+        case .rgb:
+            legacy = 0
+            settings = settings.replacing(.rgb, with: ToneCurveShape())
+            selectedPoint = nil
+        case .red, .green, .blue:
+            settings = settings.replacing(activeTab.channel, with: ToneCurveShape())
+            selectedPoint = nil
+        }
+        onEditingChanged(false)
     }
-    private func addPoint() {
-        let curve = selectedCurve
-        guard let index = curve.points.indices.dropFirst().max(by: {
-            curve.points[$0].x - curve.points[$0 - 1].x < curve.points[$1].x - curve.points[$1 - 1].x
-        }) else { return }
-        let a = curve.points[index - 1], b = curve.points[index]
-        commit(curve.inserting(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)); selected = index
+
+    private func resetParametricBands() {
+        onCancelled()
+        onCancelTarget()
+        guard inputContext.isCurrent(), inputContext.canChange(), !settings.parametric.isIdentity else { return }
+        onEditingChanged(true)
+        settings.parametric = settings.parametric.resettingBands()
+        onEditingChanged(false)
+    }
+
+    private func resetParametricSplits() {
+        onCancelled()
+        onCancelTarget()
+        guard inputContext.isCurrent(), inputContext.canChange(), !settings.parametric.areSplitsDefault else { return }
+        onEditingChanged(true)
+        settings.parametric = settings.parametric.resettingSplits()
+        selectedSplit = nil
+        onEditingChanged(false)
+    }
+
+    private func resetAllCurves() {
+        onCancelled()
+        onCancelTarget()
+        guard inputContext.isCurrent(), inputContext.canChange(), anyCurveModified else { return }
+        onEditingChanged(true)
+        legacy = 0
+        settings = ToneCurveSettings()
+        selectedPoint = nil
+        selectedSplit = nil
+        activeBand = nil
+        onEditingChanged(false)
+    }
+
+    private func pointPresetTitle(_ preset: ToneCurvePointPreset) -> String {
+        switch preset {
+        case .linear: return L10n.text("线性")
+        case .mediumContrast: return L10n.text("中对比度")
+        case .strongContrast: return L10n.text("强对比度")
+        case .custom: return L10n.text("自定义")
+        }
+    }
+
+    private func bandTitle(_ band: ToneCurveParametricBand) -> String {
+        switch band {
+        case .shadows: return L10n.text("阴影")
+        case .darks: return L10n.text("暗部")
+        case .lights: return L10n.text("亮部")
+        case .highlights: return L10n.text("高光")
+        }
+    }
+
+    private func splitTitle(_ split: ToneCurveParametricSplit) -> String {
+        switch split {
+        case .shadow: return L10n.text("阴影拆分")
+        case .midtone: return L10n.text("中间调拆分")
+        case .highlight: return L10n.text("高光拆分")
+        }
+    }
+}
+
+private struct OptionalResetAllAXAction: ViewModifier {
+    let enabled: Bool
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityAction(named: L10n.text("重置全部曲线"), action)
+        } else {
+            content
+        }
     }
 }
