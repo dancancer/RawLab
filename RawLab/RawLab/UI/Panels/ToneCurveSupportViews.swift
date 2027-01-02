@@ -114,6 +114,7 @@ struct IOSToneCurveCoordinateBar: View {
                 identifier: id,
                 compactNumber: true,
                 compactDecimals: usesExposureStops ? 2 : 0,
+                reservesUnitSpace: false,
                 onEditingChanged: onEditingChanged
             )
             .disabled(!canEdit)
