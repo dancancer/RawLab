@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.rawlab.android.RawLabTheme
+import com.rawlab.android.editor.controls.EditorViewportMetrics
+import com.rawlab.android.editor.controls.LocalEditorViewportMetrics
 import com.rawlab.android.editor.controls.LocalMaskToneCurveEditor
 import com.rawlab.android.editor.controls.ToneCurveControls
 import com.rawlab.android.settings.LocalMaskToneCurve
@@ -143,10 +145,15 @@ class ToneCurveControlsInstrumentedTest {
         var settings by mutableStateOf(ToneCurveSettings())
         var legacy by mutableFloatStateOf(0f)
         var maskCurve by mutableStateOf(LocalMaskToneCurve())
+        var fontScaleState by mutableFloatStateOf(2.0f)
+        var viewportState by mutableStateOf(EditorViewportMetrics())
 
         compose.setContent {
             val baseDensity = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = fontScaleState),
+                LocalEditorViewportMetrics provides viewportState,
+            ) {
                 RawLabTheme {
                     androidx.compose.foundation.layout.Column(
                         Modifier.width(320.dp).verticalScroll(rememberScrollState()),
@@ -221,5 +228,26 @@ class ToneCurveControlsInstrumentedTest {
         maskCanvas.performTouchInput { doubleClick(center) }
         compose.waitForIdle()
         assertTrue("Deleting sole interior point on mask curve collapses back to default", maskCurve.isDefault)
+
+        // 大字号（2.0 >= 1.45）下蒙版输入/输出仍上下排列
+        val largeMaskX = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("curve-x"))[1]
+        val largeMaskY = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("curve-y"))[1]
+        largeMaskY.performScrollTo()
+        val largeXTop = largeMaskX.fetchSemanticsNode().positionInRoot.y
+        val largeYTop = largeMaskY.fetchSemanticsNode().positionInRoot.y
+        assertTrue("Large font >= 1.45 must stack curve-x and curve-y vertically", largeYTop > largeXTop + 4f)
+
+        // 手机竖屏（1.0x 字号，图缩至 227 dp）下，蒙版输入/输出按面板可用宽度并排显示（顶边相同）
+        compose.runOnUiThread {
+            fontScaleState = 1.0f
+            viewportState = EditorViewportMetrics(widthDp = 320f, heightDp = 702f, sideDock = false)
+        }
+        compose.waitForIdle()
+        val phoneMaskX = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("curve-x"))[1]
+        val phoneMaskY = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("curve-y"))[1]
+        phoneMaskX.performScrollTo()
+        val xBounds = phoneMaskX.fetchSemanticsNode().boundsInRoot
+        val yBounds = phoneMaskY.fetchSemanticsNode().boundsInRoot
+        assertEquals("Phone portrait mask curve-x and curve-y must be side-by-side (same top)", xBounds.top, yBounds.top, 2f)
     }
 }
