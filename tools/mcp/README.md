@@ -56,10 +56,17 @@ uv sync --project tools/mcp --frozen
 
 ### 桌面窗口接管工具（需显式开启 `--enable-takeover`，8 个）
 
-经本地 UDS（macOS）或 Named Pipe（Windows）JSON-RPC 2.0（详见 [agent-ipc-v1.md](../../docs/design/agent-ipc-v1.md)）接入运行中的桌面编辑器：
+经本机换行分隔 JSON-RPC 2.0（详见 [agent-ipc-v1.md](../../docs/design/agent-ipc-v1.md)）接入运行中的桌面编辑器，支持三端桌面平台（均可用 `RAWLAB_AGENT_IPC_DIR` 覆盖发现目录）：
+
+- **macOS**：本地 Unix 域套接字（UDS），默认发现目录 `~/Library/Application Support/RawLab/Agent/`。
+- **Windows**：本地 Named Pipe（`\\.\pipe\RawLab-Agent-v1-...`），默认发现目录 `%LOCALAPPDATA%\RawLab\Agent\`。
+- **Linux 测试版**：本地 Unix 域套接字（UDS），默认发现目录 `~/.local/share/RawLab/Agent/`（设了 `XDG_DATA_HOME` 时为 `$XDG_DATA_HOME/RawLab/Agent/`），在窗口内通过 **查看 → Agent 窗口接管…** 启用。
+
+工具列表与降噪支持：
 
 - 会话控制：`takeover_capabilities`、`takeover_get_state`、`takeover_apply_edits`、`takeover_render_preview`、`takeover_get_scopes`、`takeover_release`、`takeover_stop`。
 - 编排闭环：`darkroom_assist`（强制四重安全护栏与有界自检收敛）。
+- 小波降噪字段：`takeover_get_state`、`takeover_apply_edits`、`takeover_render_preview` 与 `darkroom_assist` 均支持读写四项小波降噪单项字段：`detail.denoise.enabled`（布尔开关）、`detail.denoise.luma`（`0–100`）、`detail.denoise.chroma`（`0–100`）与 `detail.denoise.coarse`（`0–100`）；仅适用于 SDR 模式，HDR 模式下传入会被忽略并记入裁剪/忽略字段列表。
 
 不开窗口也能对单张照片运行同一套编排：`rawlab_mcp.headless_backend.run_headless_darkroom(cli=…, photo_path=…, vlm_client=…, intent=…, session_id=…)`。它从 `--auto-adjust` 的结果出发，用命令行渲染预览和读取指标，返回会话结果与最终配方，不写照片和编辑记录。目前支持曝光、影调、白平衡、饱和度、HSL 与清晰度类参数；蒙版、曲线、分级、几何和 HDR 仍需编辑窗口；模型提出这些调整时会被忽略，并列在 `clamped_or_scrubbed_fields` 里。照片打不开（文件不存在、HDR 图像、几乎全黑）时抛 `AdapterError`，会话开始后的失败写在结果里。
 

@@ -63,6 +63,8 @@ RawLab edits your photos completely offline and never touches the original files
 | Capability | Mac (Apple Silicon) | Mac (Intel) | Windows (x64) | Android | iPhone / iPad |
 | --- | --- | --- | --- | --- | --- |
 | Rebuilt basic sliders, curves, color tools & DCP camera profiles | Yes | Yes | Yes | Yes | Yes |
+| **Magic wand Auto Adjust** (SDR, Processing v3+) | Yes | Yes | Yes | Yes | Yes |
+| **Live photo previews for film looks & master recipes** (toggleable) | Yes | Yes | Yes | Yes | Yes |
 | Analog Darkroom (20 film stocks, 22 diffusion filters, Negative Scan) | Yes | Yes | Yes | Yes | Yes |
 | Local masks & Spot Heal / Clone (SDR) | Yes | Yes | Yes | Yes | Yes |
 | **Select Subject / Select Background** (creates an editable mask, hardware graphics required) | Yes | Not tested | Yes (~82 MB model) | Yes (ARM64 only, ~82 MB model) | Yes |
@@ -75,14 +77,15 @@ RawLab edits your photos completely offline and never touches the original files
 | Wide-gamut export (`sRGB`/`P3`/`Adobe RGB`/`ProPhoto`), 16-bit TIFF, privacy toggles & JPEG size estimate | Yes | Yes | Yes | Yes | Yes |
 | HDR editing & compatible export | macOS 15+ (HDR JPEG / HEIF) | macOS 15+ (HDR JPEG / HEIF) | Yes (HDR JPEG) | Yes (HDR JPEG) | iOS 18+ (HDR JPEG / HEIF) |
 | Sony Wi-Fi import & live tethering | Command line (experimental) | Command line (experimental) | Not included | **Supported** | **Preview** |
+| **Edits follow photos & daily edit library backups** | Yes | Yes | Yes | Not included | Not included |
 | In-app automatic updates | Automatic | Automatic | Installer auto-update | Manual APK | Manual re-signed IPA |
 
 ### Linux Beta Differences
 
-The Linux beta was introduced in 0.19.0 and is not included in the table above. For installation steps and untested hardware, see [Section 3](#3-download-installation--first-launch-approval).
+The Linux beta was introduced in 0.19.0 and is not included in the table above. Its layout and sections now match Mac and Windows, and it includes magic wand Auto Adjust, live photo previews for looks and master recipes, edits following photos with daily edit library backups, and external window takeover (**View → Agent Window Takeover…**). For installation steps and untested hardware, see [Section 3](#3-download-installation--first-launch-approval).
 
 - **Phone HDR photos**: Photos with a gain map open, edit, and export as ordinary SDR photos, and the status bar shows `HDR → SDR`. PQ and HLG HEIF files do not open yet.
-- **Not available yet**: HDR editing and HDR export; White Balance eyedropper, Camera Calibration, Point Color, Selective Color, and B&W Mixer; dragging directly on the photo to adjust HSL or the tone curve; DCP camera profiles; desktop scopes, color sampling, Side-by-Side, Reference Split View, and visual overlays; named snapshots and Session History; Darkroom Assistant; importing `.cube` / `.rlook` / `.dcp` / `.xmp` files; PNG and DNG export; resuming a batch export or retrying single photos; diagnostic logging; and the Settings window. The Linux client collects no usage statistics.
+- **Not available yet**: HDR editing and HDR export; White Balance eyedropper, Camera Calibration, Point Color, Selective Color, and B&W Mixer; dragging directly on the photo to adjust HSL or the tone curve; DCP camera profiles; a separate film format picker in Analog Darkroom; desktop scopes, color sampling, Side-by-Side, Reference Split View, and visual overlays; named snapshots and Session History; the built-in Darkroom Assistant (external window takeover is supported via **View → Agent Window Takeover…**); importing `.cube` / `.rlook` / `.dcp` / `.xmp` files; PNG and DNG export; Batch Edit, resuming a batch export, or retrying single photos; Sony wireless live-view tethering (USB and Sony Wi-Fi import only); diagnostic logging; and a Settings window (language follows your system and rendering mode switches from the status bar). The Linux client collects no usage statistics.
 - **Select Subject, Select Background, and Select Object**: Included (see [Section 8.2](#82-select-subject--select-object-automatic-masks)); requires a graphics card with a Vulkan driver.
 - **Star ratings**: Press `Alt+0` to `Alt+5`. `1` zooms to 100%, just like Mac and Windows. Press `?` anytime to view all shortcuts.
 - **Where your data lives**: Edits, presets, and marks (stars, pick/reject flags, color labels) are stored in `~/.local/share/RawLab/` (or `$XDG_DATA_HOME/RawLab/`). Marks are kept in its `Marks` folder.
@@ -238,7 +241,7 @@ Pick a film look, a master recipe, or a physical film stock early in your edit t
 Master recipes now preserve your own basic adjustments, so you can fix exposure and white balance first — or tweak them afterward — and try different recipes freely without wiping out your work.
 
 1. Open **Looks** in the right inspector (or the **Looks** tab on mobile).
-2. Browse the **24 bundled film looks** or the **13 selectable Master Recipes**, or narrow the list by category, search, or **Recently Used**.
+2. Browse the **24 bundled film looks** or the **13 selectable Master Recipes**, or narrow the list by category, search, or **Recently Used**. By default, every card renders a live thumbnail of your current photo so you can judge each look before clicking. To switch back to the static film-box or recipe icons — or save work on an older device — click the photo-icon **Live Preview** toggle at the top of either **Film Looks** or **Master Recipes** (both buttons stay in sync, and RawLab remembers your choice across launches).
 3. Click a **Master Recipe** to apply it. Your **Exposure**, **Temperature**, **Tint**, **Highlights**, and **Shadows** sliders stay exactly where you put them, while the recipe layers its own tonal lift and replaces style settings (such as curves, HSL, color grading, grain, or optical diffusion).
 4. **Switch recipes or dial back strength**: Click another recipe to compare — changes never pile up across switches. Drag **Strength** down to `0%` and the picture matches your base adjustments alone; push above `100%` (up to `200%`) for stronger character. Any Optical Diffusion or Film Emulsion included in a recipe scales smoothly with strength too.
 5. **Start fresh with Apply from Original**: Want to see a recipe directly on the untouched photo? Click **Apply from Original** at the top of the Master Recipes section. It resets your five base sliders (Exposure, Temperature, Tint, Highlights, Shadows) and applies the current recipe in a single undo step — press `Cmd/Ctrl+Z` to go right back. The button stays disabled when no recipe is active, when a retired recipe is active, or when those five sliders are already at original values.
@@ -293,14 +296,14 @@ In RawLab 0.20, the basic sliders have been rebuilt so your muscle memory from L
 - **Familiar numbers, closer results**: **Contrast**, **Highlights**, **Shadows**, **Dehaze**, **Vibrance**, **Texture**, and **Clarity** respond much closer to Lightroom at the same numbers, both globally and inside local masks. **Whites** and **Blacks** stay unchanged because they were already close. (Strong **Highlights** pulls on some bright skies or sunsets, and **Clarity** on certain scenes, can still differ slightly.)
 - **Camera-matched opening brightness**: New RAW photos match the brightness of your camera's embedded preview after the tone curve, so dark and night photos no longer open dimmer than expected. Previously edited RAWs keep their original baseline — visible in the exposure baseline menu as **Match embedded preview (legacy)** — and never shift unexpectedly.
 - **Built-in DNG corner correction & mild default color denoise**: Supported drone, phone, and compact-camera DNGs open with brighter, cleaner corners automatically. New RAW photos (except Sigma X3F) start with mild color noise reduction (matching the **Light** preset under **Detail → Denoise**), and downscaled exports look cleaner with less grain.
-- **Ordinary photos (JPEG / TIFF)**: **Exposure**, **Tint**, and **Temperature** (now on a `-100` to `100` scale) are updated as well. Previously edited photos keep their saved processing version and look unchanged; Mac and Linux also offer a processing-version switcher if you want to upgrade an older JPEG or TIFF, while iPhone, iPad, Android, and Windows keep already-edited JPEGs and TIFFs on their saved version.
+- **Ordinary photos (JPEG / TIFF)**: **Exposure**, **Tint**, and **Temperature** (now on a `-100` to `100` scale) are updated as well. Previously edited photos keep their saved processing version so their look never shifts unexpectedly, and you can now switch **Processing Version** manually on any platform — Mac, Windows, Linux beta, iPhone, iPad, and Android — whenever you want to upgrade an older JPEG or TIFF.
 
 ![Before and after on the same RAW photo using the rebuilt 0.20 basic sliders](../images/readme/slider-before-after-en.jpg)
 *Figure 6-1: Same RAW photo before (left, untouched) and after (right: Exposure +0.65 EV, Contrast +16, Highlights -35, Shadows +60, Whites +24, Blacks -4, Vibrance +18, Clarity +14, Dehaze +8, Texture +10).*
 
 ### Light Controls & Tone Curve
 
-1. **Exposure & tone**: Drag **Exposure** (`±5 EV` in SDR, `±4 EV` in HDR). For a quick starting point, click the magic wand for **Auto Adjust** (at the top of the inspector on Mac, Windows, and Linux, `Cmd+U` / `Ctrl+U`; next to Reset on iPhone, iPad, and Android). It sets exposure, white balance, contrast, highlights, shadows, whites, blacks, and vibrance together and is not yet available in HDR mode. Pull **Highlights** down to hold sky and cloud detail, lift **Shadows** to open dark foregrounds, and set **Whites**, **Blacks**, and **Contrast**.
+1. **Exposure & tone**: Drag **Exposure** (`±5 EV` in SDR, `±4 EV` in HDR). For a quick starting point, click the magic wand for **Auto Adjust** (at the top of the inspector on Mac, Windows, and Linux, `Cmd+U` / `Ctrl+U`; next to Reset on iPhone, iPad, and Android). It sets exposure, white balance, contrast, highlights, shadows, whites, blacks, and vibrance together and is not yet available in HDR mode. Pull **Highlights** down to hold sky and cloud detail, lift **Shadows** to open dark foregrounds, and set **Whites**, **Blacks**, and **Contrast**. Watch the smooth filled RGB histogram — shared across every platform — to spot clipped shadows, highlights, or color channels at a glance.
 2. **Tone Curve**: Switch between **RGB**, individual **Red / Green / Blue** channels, **Luminosity** (adjusts brightness without shifting saturation), and **4-band Parametric** sliders. Drag black or white endpoints freely along either edge to create matte blacks or soft film highlights, or click the target button and drag directly up or down on the photo. Press `Cmd/Ctrl+Z` to step back, or double-click any slider to reset it.
 
 ![RawLab for Mac Light panel and Tone Curve interactive graph](../images/manual/mac-light-curve-en.jpg)
@@ -501,7 +504,7 @@ Judge exposure, color balance, and alternative looks accurately without touching
 | **Clipping Warnings** | `J` | Highlight pure clipped whites and crushed blacks |
 | **50% Neutral Gray Rest** | `Shift+G` | Rest your eyes on neutral gray for a few seconds during long color sessions |
 | **Photo Info Overlay** | `I` | Cycle camera, lens, exposure settings, and image size |
-| **Histogram & Color Sampling** | View → Histogram / Canvas Probe | Read live RGB/HSB numbers and pin up to 4 anchors that follow crops |
+| **Histogram & Color Sampling** | View → Histogram / Canvas Probe | Read exposure and channel distribution on the smooth filled RGB histogram, check live RGB/HSB numbers, and pin up to 4 anchors that follow crops |
 | **Desktop Scopes (Mac & Windows)** | Pro Scopes panel | View live Waveform, RGB Parade, and Vectorscope synced with up to 4 curve probes |
 | **Visual Overlays** | Inspection Menu | Value Sketch, Warm/Cool B&W Contrast, Oversaturation Heatmap, Skin Hue Amplifier, and 50% Neutral Gray |
 
@@ -597,7 +600,7 @@ Eight practical walkthroughs showing how RawLab's tools fit together from quick 
 **Goal**: Balance a high-contrast travel RAW first, then try master recipes without losing your base light and color.
 
 1. Press `D` to open the photo. Notice that new RAWs open close to your camera preview brightness with mild color noise reduction already active.
-2. Under **Light**, tweak **Exposure**, pull **Highlights** to `-35`, lift **Shadows** to `+25`, and press `W` to click neutral pavement if the color leans warm or cool.
+2. Click the magic wand at the top of the inspector for **Auto Adjust** (`Cmd/Ctrl+U`; next to Reset on mobile) for a balanced starting point, then expand **Light** to fine-tune **Exposure**, pull **Highlights** to `-35`, and lift **Shadows** to `+25`. Press `W` and click neutral pavement if a color cast remains.
 3. Open **Looks → Master Recipes** and click through a few recipes (for example, *Hideaki Hamada* or *Takashi Yasui*). Your five base sliders stay untouched while each recipe layers its style on top. Dial **Strength** to `75%` if you want a lighter touch.
 4. Hold `\` to compare against the original, then press `Cmd/Ctrl+Shift+E` to export.
 
@@ -615,8 +618,9 @@ Eight practical walkthroughs showing how RawLab's tools fit together from quick 
 
 1. **Remove distractions**: Press `Q` (**Spot Heal**, **Heal** mode), resize with `[` / `]`, and drag a stroke over the crane. Drag the dashed source ring to clean sky if needed.
 2. **Isolate the subject**: Open **Local Masks** and click **Select Subject**. Once the **Subject** layer appears, lift local **Exposure** by `+0.3 EV` and add `+10` **Texture**.
-3. **Shape the sky**: Press `M` to add a **Linear Gradient** down from the top, press `O` to verify the magenta mask, subtract any tall spire with the **Auto Mask** brush (`K`), and set `-0.6 EV` and `+15` **Dehaze**.
-4. Press `Shift+Y` to sweep the split line across the frame before exporting.
+3. **Subdue the background**: To make the subject stand out more, click **⋯** on the **Subject** layer and choose **Duplicate and Invert** (which inverts the mask and zeroes the local sliders) — or click **Select Background** at the top of the panel to create a **Background** layer — then lower local **Exposure** by `-0.3 EV`.
+4. **Shape the sky**: Press `M` to add a **Linear Gradient** down from the top, press `O` to verify the magenta mask, subtract any tall spire with the **Auto Mask** brush (`K`), and set `-0.6 EV` and `+15` **Dehaze**.
+5. Press `Shift+Y` to sweep the split line across the frame before exporting.
 
 ![Local Masks before and after real photo comparison](../images/manual/workflow-mask-en.jpg)
 *Figure 13-1: Local masking separates subject brightness and contrast cleanly from the background without global clipping.*
@@ -676,9 +680,9 @@ Eight practical walkthroughs showing how RawLab's tools fit together from quick 
   3. Switch between **Darkroom Print** (for deeper contrast) and **Negative Scan** (try one of the 8 starting presets, then nudge **Scan Exposure**, **Contrast**, or **CMY** filtration). Check **Pro Scopes** on desktop to verify highlight roll-off.
 - **Desktop Darkroom Assistant (Mac & Windows)**:
   1. Open a photo, pin 2–4 canvas sample points on key areas (sky, subject, shadows) if helpful, and open **Darkroom Assistant** (configured under **Settings → Smart Assistant** using a local Ollama/LM Studio server by default).
-  2. Describe the look you want and click **Generate Plan**. RawLab automatically saves a baseline snapshot before touching any slider.
-  3. Watch each suggested step in live preview — large exposure or shadow jumps ask for your confirmation, and clicking **Stop** returns immediate control at any moment.
-  4. Compare with the split view, then click **Apply** (one `Cmd/Ctrl+Z` still takes you all the way back to the baseline).
+  2. Describe the look you want (for example, recovering highlights, keeping skin tones natural, or turning on and dialing Wavelet Denoise for a high-ISO shot) and click **Suggest Edits** (**Run Assistant** on Windows). RawLab automatically saves a baseline snapshot before touching any slider.
+  3. Watch each suggested light, color, and Wavelet Denoise (luminance, chroma, and coarse noise) step in live preview — large exposure or shadow jumps ask for your confirmation, and clicking **Stop** returns immediate control at any moment.
+  4. Compare with the split view, then click **Apply** (**Apply Proposal** on Windows); one `Cmd/Ctrl+Z` still takes you all the way back to the baseline.
 
 ---
 
@@ -714,7 +718,7 @@ Your edits, named snapshots, and presets are saved locally on your device:
 - **Linux beta**: `~/.local/share/RawLab/`
 - **iPhone / iPad / Android**: Private app storage
 
-**Daily Automatic Backups & Corruption Recovery**: RawLab creates up to one background daily backup of your edit and preset libraries inside each store's `Backups/` folder (`Edits/Backups/edits-YYYY-MM-DD.db` and `Presets/Backups/presets-YYYY-MM-DD.db`). Empty libraries and libraries unchanged since the previous backup are skipped, and the 10 most recent distinct backups are kept per library (older ones are pruned automatically). If `edits.db` is damaged or missing when opened, RawLab preserves the damaged file, if there is one, as `edits.db.corrupt-*` in the same folder, restores from the newest verified backup without modifying the original backup file, and shows a notice; if no usable backup is found, it creates a fresh empty library and notifies you.
+**Daily Automatic Backups & Corruption Recovery**: On desktop (Mac, Windows, and the Linux beta), RawLab creates up to one background daily backup of your edit and preset libraries inside each store's `Backups/` folder (`Edits/Backups/edits-YYYY-MM-DD.db` and `Presets/Backups/presets-YYYY-MM-DD.db`). Empty libraries and libraries unchanged since the previous backup are skipped, and the 10 most recent distinct backups are kept per library (older ones are pruned automatically). If `edits.db` is damaged or missing when opened, RawLab preserves the damaged file, if there is one, as `edits.db.corrupt-*` in the same folder, restores from the newest verified backup without modifying the original backup file, and shows a notice; if no usable backup is found, it creates a fresh empty library and notifies you. (Not included on iPhone, iPad, or Android.)
 
 **Edits Follow Your Photos**: On desktop, your saved adjustments and named snapshots stay with the photo even if you rename it, move it to another folder, copy it, move it to a different drive, or restore it from a backup. A copied photo starts with the same adjustments, and edits made afterward remain independent for each copy. On Linux, star ratings, pick/reject flags, and color labels follow along as well. If the file contents at an existing path change (for example, after another app rewrites the file or you replace it with a different photo), RawLab asks once before opening, batch exporting, or batch synchronizing whether to keep the previous adjustments.
 
@@ -742,6 +746,9 @@ Your edits, named snapshots, and presets are saved locally on your device:
 | Sigma X3F at `-2 EV` looks brighter and softer than Sigma Photo Pro | RawLab applies exact linear exposure scaling after caching the base decode, keeping extra highlight headroom | Expected behavior; add slight Contrast or pull Exposure a little further with Highlights/Shadows to match SPP contrast |
 | Negative Scan preset label changes to **Custom** | A scan slider was nudged manually | Expected behavior; pick any of the 8 presets again to return to its defaults |
 | Very large photo (`100–200 MP`) renders in strips or switches down | Automatic graphics-memory protection prevented out-of-memory failure | Expected under **GPU Auto**; leave **GPU Auto** enabled |
+| “Adjustments Not Saved” appears when closing or switching photos (“The photo may have been moved or deleted, or the drive may have been disconnected.”) | On Mac or Windows, the original photo was moved or deleted, or its external drive disconnected, before pending edits could be saved | Reconnect the drive or put the file back and try again; to discard those unsaved changes and leave cleanly, click **Close Without Saving** (or **Continue Without Saving**) — previously saved library records stay intact |
+| A slightly damaged RAW fails to open, or diagnostic logs / CLI report `RAW decoder reported ... minor data error(s)` or `White balance "..." has no calibration in this file; rendered with "..."` | The RAW file contains minor data errors (up to 64 are tolerated so the photo still opens; more are rejected to prevent garbled pixels), or a Sigma X3F (including Classic bodies) uses a white balance without calibration in the file and was rendered with `Auto`, `Sunlight`, or `Daylight` instead | If the photo opens cleanly, adjust white balance and edit as usual. If it still fails with a corruption error or `missing white-balance calibration`, copy a fresh file from your card or backup (on Mac, you can also try the legacy X3F retry) |
+| Desktop launch shows “Edit Library Restored”, or “The edit library was damaged and restored from the … backup” / “The edit library was missing and restored from the … backup” | `edits.db` was damaged or missing (for example after a power loss, sync conflict, or accidental deletion), so RawLab restored the newest verified daily backup from `Edits/Backups/` (or created a fresh empty library if none was usable) | Click **Close** to continue; edits made after that backup date may need to be redone. Any damaged file is preserved alongside it as `edits.db.corrupt-*` for inspection; avoid storing the edit library in a folder synced concurrently by cloud tools |
 
 ---
 
@@ -810,6 +817,9 @@ Copy-paste example on Mac:
 "/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji" input.ARW --no-lut -o output/neutral.png
 ```
 
+- `sony2fuji --version` prints the matching RawLab app version and build number.
+- Direct `<input> -o <output>` mode is for RAW development only; passing a JPEG, PNG, HEIF, or `.tif` / `.tiff` file directly triggers early guidance to use `--recipe recipe.json` with a minimal example. For ordinary raster SDR recipes (`input.type == "raster"`), `edits.exposure` can be omitted and defaults to neutral exposure.
+
 To type `sony2fuji` directly without administrator privileges, symlink it into your own `~/.local/bin` directory (make sure `~/.local/bin` is in your `PATH`):
 
 ```bash
@@ -857,7 +867,7 @@ sony2fuji --recipe recipe.json --analyze --sample 0.50,0.22,sky --sample 0.45,0.
 
 - **10 default read & sandboxed render tools**: `capabilities`, `validate_recipe`, `image_info`, `render_preview`, `export_photo`, `diagnose_image`, `list_catalog_looks`, `inspect_xmp`, `probe_camera_input_profile`, `list_dng_embedded_profiles`.
 - **8 GUI sync tools (`--enable-gui-sync`)**: `save_preset`, `sync_photo_edit`, 5 named snapshot tools, and `import_xmp_preset`.
-- **8 desktop takeover tools (`--enable-takeover`)**: `takeover_*` IPC session controls plus `darkroom_assist`.
+- **8 desktop takeover tools (`--enable-takeover`)**: `takeover_*` IPC session controls plus `darkroom_assist`, supporting **macOS** (local UDS), **Windows** (Named Pipe), and the **Linux beta** (local UDS, enabled via **View → Agent Window Takeover…**). Both desktop takeover and the built-in Darkroom Assistant read and write the four wavelet denoise parameters (`detail.denoise.enabled`, `luma`, `chroma`, `coarse`; SDR only).
 
 - Core & CLI reference: [Core & CLI Guide](../../lutools/README.md)
 - Edit JSON schema specification (`v1`–`v29`): [Edit JSON & Agent Interface](../../lutools/docs/edit-json.md)
