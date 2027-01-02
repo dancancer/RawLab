@@ -168,7 +168,8 @@ struct PreviewPerformanceTests {
             _ = try run("manual-final", mode: name, processor: makeProcessor(mode), settings: manual, lut: lut, final: true)
             try check(try pixels(name, "release-final") == pixels(name, "manual-final"),
                       "\(name): FINAL after interactive matches independent manually expanded recipe")
-            var earlierManual = manual; earlierManual.exposure -= 0.2 * (settings.hasActiveRecipeOverlay ? 1.0 : settings.recipeScale)
+            var earlierSettings = settings; earlierSettings.exposure -= 0.2
+            let earlierManual = manuallyRenderedRecipe(earlierSettings, camera: camera)
             _ = try run("manual-source-switch", mode: name, processor: makeProcessor(mode), settings: earlierManual, lut: lut)
             try check(try pixels(name, "recipe-other-url") == pixels(name, "manual-source-switch") &&
                       pixels(name, "recipe-return-url") == pixels(name, "manual-source-switch"),
@@ -190,14 +191,18 @@ struct PreviewPerformanceTests {
             manual.masterRecipeID = nil
             manual.recipeOverlay = nil
             if let ov = settings.recipeOverlay, settings.hasActiveRecipeOverlay {
-                manual.exposure = settings.exposure + ov.exposure * scale
-                manual.shadows = min(1, max(-1, settings.shadows + ov.shadows * scale))
-                manual.highlights = min(1, max(-1, settings.highlights + ov.highlights * scale))
+                // 按核心库 applyMasterRecipeOverlayToRenderParams / resolveRecipeWhiteBalance 的 Float FMA 精度展开叠加值，避免 1 ULP 舍入差。
+                let sf = Float(scale)
+                manual.exposure = Double(min(20, max(-20, Float(settings.exposure).addingProduct(Float(ov.exposure), sf))))
+                manual.shadows = Double(min(1, max(-1, Float(settings.shadows).addingProduct(Float(ov.shadows), sf))))
+                manual.highlights = Double(min(1, max(-1, Float(settings.highlights).addingProduct(Float(ov.highlights), sf))))
                 manual.contrast = 1 + (settings.contrast - 1) * scale
                 manual.saturation = 1 + (settings.saturation - 1) * scale
                 manual.hslSettings = settings.hslSettings.scaled(by: scale)
-                manual.toneSettings = settings.renderToneSettings
-                manual.atmosphereSettings = settings.renderAtmosphereSettings
+                let renderedTone = settings.renderToneSettings
+                manual.toneControls = renderedTone.isIdentity ? nil : renderedTone
+                let renderedAtmosphere = settings.renderAtmosphereSettings
+                manual.atmosphere = renderedAtmosphere.isIdentity ? nil : renderedAtmosphere
                 manual.gradingSettings = settings.renderGradingSettings
                 manual.curveSettings = settings.renderCurveSettings
                 manual.calibrationSettings = settings.renderCalibrationSettings
@@ -208,7 +213,7 @@ struct PreviewPerformanceTests {
                 manual.filmEmulsionSettings = settings.renderFilmEmulsionSettings
                 let baseTint = settings.whiteBalanceMode == .camera ? camera.tint : settings.tint
                 if settings.whiteBalanceMode == .camera { manual.temperature = camera.temperature }
-                manual.tint = min(150, max(-150, baseTint + ov.tint * scale))
+                manual.tint = Double(min(150, max(-150, Float(baseTint).addingProduct(Float(ov.tint), sf))))
                 if settings.whiteBalanceMode == .custom || ov.tint * scale != 0 { manual.whiteBalanceMode = .custom }
                 return manual
             }
