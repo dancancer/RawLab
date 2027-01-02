@@ -610,6 +610,7 @@ public enum AgentV25ParameterMapper {
             params["light.contrast"] = .number(hdr.contrast)
             params["light.highlights"] = .number(hdr.highlights)
             params["light.shadows"] = .number(hdr.shadows)
+            params["light.s_curve"] = .number(hdr.toneSettings.curveStrength)
             params["color.saturation"] = .number(hdr.saturation)
             params["hdr.sdr_exposure_ev"] = .number(hdr.renditionSettings.sdrExposureEV)
             params["hdr.sdr_contrast"] = .number(hdr.renditionSettings.sdrContrast)
@@ -698,7 +699,7 @@ public enum AgentV25ParameterMapper {
             if let resolved = clampReport.nextUIState[fieldID] { normalizedChanges[fieldID] = resolved.foundationObject }
         }
         var curveNotes: [String] = []
-        try AgentV25AdvancedMapper.applyCurveBatch(from: uiDeltaOrValueChanges, normalizedChanges: normalizedChanges, to: &settings, notes: &curveNotes)
+        try AgentV25AdvancedMapper.applyCurveBatch(from: uiDeltaOrValueChanges, normalizedChanges: normalizedChanges, to: &settings, leftOut: &leftOut, notes: &curveNotes)
         if !curveNotes.isEmpty { notesOut?.pointee.append(contentsOf: curveNotes) }
 
         let hslChannels = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"]

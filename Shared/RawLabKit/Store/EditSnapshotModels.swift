@@ -77,6 +77,17 @@ public struct EditSnapshotEntry: Identifiable, Equatable, Sendable {
         copy = copy.withUpdatedAt(Date(timeIntervalSince1970: 0))
         return try EditRecordCodec.encoder(legacyV1: false).encode(copy)
     }
+
+    public static func recommendedSchemaVersion(
+        for state: PhotoEditState,
+        rendition: EditSnapshotRendition,
+        defaultVersion: Int = 23
+    ) -> Int {
+        if rendition == .sdr && state.settings.curveSettings.usesHuePreserving {
+            return 30
+        }
+        return defaultVersion
+    }
 }
 
 public struct QuarantinedEditSnapshot: Identifiable, Equatable, Sendable {

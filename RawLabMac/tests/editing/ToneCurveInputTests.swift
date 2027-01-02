@@ -406,5 +406,356 @@ import SwiftUI
             }
         }
         print("PASS: Agent s_curve default per_channel & existing hue_preserving apply_to_luminosity conversion")
+
+        // 6. Mac 面板显示规则、单页重置（向量 #13）、局部蒙版隔离与助手完整契约（向量 #14）
+        func collectAllViews(_ root: NSView) -> [NSView] {
+            [root] + root.subviews.flatMap(collectAllViews)
+        }
+
+        RawLabCoreBackends.withDefaultNewToneCurveAlgorithm(.perChannel) {
+            guard !MacToneCurveControls.showsRefineSaturation(settings: ToneCurveSettings(), legacyPercent: 0, isHDR: false),
+                  MacToneCurveControls.legacyLuminosityTooltip(
+                      settings: ToneCurveSettings(mode: .custom, points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.6), .init(x: 1, y: 1)]),
+                      legacyPercent: 0,
+                      isHDR: false
+                  ) == nil else {
+                fatalError("Switch=0 must hide Refine Saturation on default curves and omit legacy tooltip")
+            }
+            let explicitHP = ToneCurveSettings(
+                mode: .custom,
+                points: [.init(x: 0, y: 0), .init(x: 0.4, y: 0.8), .init(x: 0.7, y: 0.2), .init(x: 1, y: 1)],
+                algorithm: .huePreserving,
+                refineSaturation: 60
+            )
+            guard MacToneCurveControls.showsRefineSaturation(settings: explicitHP, legacyPercent: 0, isHDR: false),
+                  MacToneCurveControls.isRefineSaturationEnabled(settings: explicitHP, legacyPercent: 0) else {
+                fatalError("Explicit hue_preserving photo must show enabled Refine Saturation even when switch=0")
+            }
+        }
+
+        do {
+            let savedProvider = RawLabCoreBackends.defaultNewToneCurveAlgorithmProvider
+            RawLabCoreBackends.defaultNewToneCurveAlgorithmProvider = { .huePreserving }
+            defer { RawLabCoreBackends.defaultNewToneCurveAlgorithmProvider = savedProvider }
+
+            // 直线默认态：显示优化饱和度滑杆，但整条变灰禁用
+            guard MacToneCurveControls.showsRefineSaturation(settings: ToneCurveSettings(), legacyPercent: 0, isHDR: false),
+                  !MacToneCurveControls.isRefineSaturationEnabled(settings: ToneCurveSettings(), legacyPercent: 0),
+                  !MacToneCurveControls.showsRefineSaturation(settings: ToneCurveSettings(), legacyPercent: 0, isHDR: true),
+                  !MacToneCurveControls.showsRefineSaturation(settings: ToneCurveSettings(), legacyPercent: 0, isHDR: false, isLocalMask: true) else {
+                fatalError("Switch=1 visibility/enabled matrix for Refine Saturation mismatch")
+            }
+            // 老曲线勾选框悬停提示仅在非默认老曲线且非 HDR/非蒙版时出现
+            let legacyCurve = ToneCurveSettings(
+                mode: .custom,
+                points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.65), .init(x: 1, y: 1)],
+                algorithm: .perChannel
+            )
+            guard !MacToneCurveControls.showsRefineSaturation(settings: legacyCurve, legacyPercent: 0, isHDR: false),
+                  let tip = MacToneCurveControls.legacyLuminosityTooltip(settings: legacyCurve, legacyPercent: 0, isHDR: false),
+                  !tip.isEmpty,
+                  MacToneCurveControls.legacyLuminosityTooltip(settings: legacyCurve, legacyPercent: 0, isHDR: true) == nil,
+                  MacToneCurveControls.legacyLuminosityTooltip(settings: legacyCurve, legacyPercent: 0, isHDR: false, isLocalMask: true) == nil else {
+                fatalError("Legacy luminosity checkbox tooltip matrix mismatch")
+            }
+
+            // 挂载真实 MacToneCurveControls：验证直线时滑杆禁用 + 悬停说明“先调整点曲线”，以及向量 #13 单页重置
+            var panelCurve = ToneCurveSettings()
+            var panelLegacy = 0.0
+            func makePanelHost() -> NSHostingView<AnyView> {
+                NSHostingView(rootView: AnyView(
+                    MacToneCurveControls(
+                        settings: Binding(get: { panelCurve }, set: { panelCurve = $0 }),
+                        legacy: Binding(get: { panelLegacy }, set: { panelLegacy = $0 }),
+                        source: "panel-test",
+                        isCurrent: { true },
+                        onEditingChanged: { _ in },
+                        onCancelled: {}
+                    )
+                    .frame(width: 300)
+                ))
+            }
+            let panelHost = makePanelHost()
+            panelHost.frame = NSRect(x: 0, y: 0, width: 300, height: 460)
+            window.contentView = panelHost
+            panelHost.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            let slidersLinear = collectAllViews(panelHost).compactMap { $0 as? NativeParameterSlider }
+            guard slidersLinear.count == 1, !slidersLinear[0].isEnabled else {
+                fatalError("Linear white point tab under switch=1 must mount 1 disabled Refine Saturation slider")
+            }
+
+            // 向量 #13：既有红通道曲线又有白色下降点曲线且 refineSaturation = 45，点顶栏“重置这条曲线”只重置白点曲线并将优化饱和度恢复 100，保留红通道与 hue_preserving
+            panelCurve = ToneCurveSettings(
+                mode: .custom,
+                points: [.init(x: 0, y: 0), .init(x: 0.35, y: 0.8), .init(x: 0.65, y: 0.25), .init(x: 1, y: 1)],
+                channels: ToneCurveChannels(
+                    red: ToneCurveShape(mode: .custom, points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.65), .init(x: 1, y: 1)])
+                ),
+                algorithm: .huePreserving,
+                refineSaturation: 45
+            )
+            panelHost.rootView = makePanelHost().rootView
+            panelHost.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            let slidersActive = collectAllViews(panelHost).compactMap { $0 as? NativeParameterSlider }
+            guard slidersActive.count == 1, slidersActive[0].isEnabled else {
+                fatalError("Non-linear hue_preserving white curve must enable Refine Saturation slider")
+            }
+            guard let ptView = findPointInputViews(panelHost).first else {
+                fatalError("Expected mounted ToneCurveInputView with reset menuActions")
+            }
+            let resetAction = ptView.menuActions
+            resetAction.onResetChannel?()
+            guard panelCurve.master.isDefault,
+                  panelCurve.refineSaturation == 100,
+                  !panelCurve.channels.red.isDefault,
+                  panelCurve.algorithm == .huePreserving else {
+                fatalError("Resetting RGB tab must clear white curve and restore refineSaturation=100 while preserving red channel & hue_preserving")
+            }
+            resetAction.onResetAll?()
+            guard panelCurve.isDefault, panelCurve.algorithm == .perChannel else {
+                fatalError("Resetting all curves must clear algorithm back to per_channel")
+            }
+
+            // 局部蒙版曲线（isLocalMask = true）即使在开关 = 1 下拖点也必须固定走 per_channel 并禁止下降点
+            var maskCurve = ToneCurveSettings()
+            var maskSel: Int? = nil
+            let maskHost = NSHostingView(rootView: ToneCurveCanvas(
+                value: Binding(get: { maskCurve }, set: { maskCurve = $0 }),
+                selectedPoint: Binding(get: { maskSel }, set: { maskSel = $0 }),
+                scope: "mask.curve",
+                channel: .rgb,
+                showSplitMarkers: false,
+                allowsPointEditing: true,
+                isLocalMask: true
+            ).frame(width: 220, height: 220))
+            maskHost.frame = NSRect(x: 0, y: 0, width: 220, height: 220)
+            window.contentView = maskHost
+            maskHost.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.04))
+            guard let maskInput = findPointInputViews(maskHost).first else {
+                fatalError("Local mask canvas must mount ToneCurveInputView")
+            }
+            maskInput.mouseDown(with: NSEvent.mouseEvent(
+                with: .leftMouseDown, location: viewLocation(in: maskInput, x: 0.3, y: 0.3), modifierFlags: [],
+                timestamp: 4.0, windowNumber: window.windowNumber, context: nil, eventNumber: 10, clickCount: 1, pressure: 1
+            )!)
+            maskInput.mouseDragged(with: NSEvent.mouseEvent(
+                with: .leftMouseDragged, location: viewLocation(in: maskInput, x: 0.3, y: 0.8), modifierFlags: [],
+                timestamp: 4.1, windowNumber: window.windowNumber, context: nil, eventNumber: 10, clickCount: 1, pressure: 1
+            )!)
+            maskInput.mouseUp(with: NSEvent.mouseEvent(
+                with: .leftMouseUp, location: viewLocation(in: maskInput, x: 0.3, y: 0.8), modifierFlags: [],
+                timestamp: 4.2, windowNumber: window.windowNumber, context: nil, eventNumber: 10, clickCount: 1, pressure: 0
+            )!)
+            guard maskCurve.algorithm == .perChannel else {
+                fatalError("Local mask curve must remain per_channel even when switch=1")
+            }
+
+            // 向量 #14：全新照片收到助手局部修改 apply_to_luminosity: true（未传 algorithm）-> 转 refine_saturation=0 + notes
+            do {
+                var freshAgent = Adjustments()
+                var film = ""
+                var leftOut: [String] = []
+                var notes: [String] = []
+                _ = try AgentV25ParameterMapper.applyChanges(
+                    ["tone_curve": [
+                        "mode": "custom",
+                        "points": [[0.0, 0.0], [0.4, 0.7], [1.0, 1.0]],
+                        "apply_to_luminosity": true,
+                    ]],
+                    to: &freshAgent,
+                    filmID: &film,
+                    films: [],
+                    mode: "absolute",
+                    units: "ui",
+                    leftOut: &leftOut,
+                    notesOut: &notes
+                )
+                guard freshAgent.curveSettings.algorithm == .huePreserving,
+                      !freshAgent.curveSettings.applyToLuminosity,
+                      freshAgent.curveSettings.refineSaturation == 0,
+                      notes == [AgentV25AdvancedMapper.luminosityConvertedNote] else {
+                    fatalError("Vector #14 default photo apply_to_luminosity conversion failed")
+                }
+            } catch {
+                fatalError("Vector #14 threw unexpected error: \(error)")
+            }
+        }
+        print("PASS: MacToneCurveControls visibility, disabled tooltip, single-tab reset, local mask guard, and Agent vector #14")
+
+        // 7. 第二批总控复核五项回归（A / B / C / E；D 在 ToneCurveV30TransferTests）：
+        var batch2Failures: [String] = []
+
+        // A. 助手写 light.curve 必须是整块替换（没写的 parametric / channels / apply_to_luminosity / refine_saturation 全回默认）
+        do {
+            var oldPhoto = Adjustments()
+            oldPhoto.curveSettings = ToneCurveSettings(
+                channels: ToneCurveChannels(red: ToneCurveShape(mode: .custom, points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.65), .init(x: 1, y: 1)])),
+                applyToLuminosity: true,
+                parametric: ToneCurveParametric(highlights: -20, shadows: 30),
+                algorithm: .perChannel
+            )
+            var film = "", leftOut: [String] = []
+            _ = try AgentV25ParameterMapper.applyChanges(
+                ["light.curve": ["mode": "custom", "points": [[0.0, 0.0], [0.5, 0.62], [1.0, 1.0]]]],
+                to: &oldPhoto, filmID: &film, films: [], mode: "absolute", units: "ui", leftOut: &leftOut
+            )
+            if !(oldPhoto.curveSettings.parametric.isDefault &&
+                 oldPhoto.curveSettings.channels.isDefault &&
+                 !oldPhoto.curveSettings.applyToLuminosity &&
+                 oldPhoto.curveSettings.algorithm == .perChannel) {
+                batch2Failures.append("A.old: expected parametric/channels/applyToLuminosity reset to default")
+            }
+
+            var newPhoto = Adjustments()
+            newPhoto.curveSettings = ToneCurveSettings(
+                mode: .custom,
+                points: [.init(x: 0, y: 0), .init(x: 0.35, y: 0.78), .init(x: 0.65, y: 0.25), .init(x: 1, y: 1)],
+                channels: ToneCurveChannels(blue: ToneCurveShape(mode: .custom, points: [.init(x: 0, y: 0.8), .init(x: 1, y: 0.2)])),
+                parametric: ToneCurveParametric(darks: -25),
+                algorithm: .huePreserving,
+                refineSaturation: 40
+            )
+            _ = try AgentV25ParameterMapper.applyChanges(
+                ["light.curve": ["mode": "custom", "points": [[0.0, 0.0], [0.4, 0.75], [0.7, 0.22], [1.0, 1.0]]]],
+                to: &newPhoto, filmID: &film, films: [], mode: "absolute", units: "ui", leftOut: &leftOut
+            )
+            if !(newPhoto.curveSettings.algorithm == .huePreserving &&
+                 newPhoto.curveSettings.refineSaturation == 100.0 &&
+                 newPhoto.curveSettings.parametric.isDefault &&
+                 newPhoto.curveSettings.channels.isDefault) {
+                batch2Failures.append("A.new: expected refineSaturation=100 and parametric/channels reset on light.curve whole-block replace")
+            }
+        } catch {
+            batch2Failures.append("A.throw: \(error)")
+        }
+
+        // B. HDR 编辑时 snapshotUIState 与 diff 必须读写同一条 HDR 曲线，SDR 曲线丝毫不动
+        do {
+            var hdrPhoto = Adjustments()
+            hdrPhoto.toneCurve = 0.15
+            hdrPhoto.curveSettings = ToneCurveSettings(
+                mode: .custom,
+                points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.75), .init(x: 1, y: 1)]
+            )
+            var hdr = HDRSettings()
+            hdr.mode = .hdr
+            hdr.toneSettings.curveStrength = 30.0
+            hdr.toneSettings.curve = ToneCurveSettings(
+                mode: .custom,
+                points: [.init(x: 0, y: 0), .init(x: 0.25, y: 0.35), .init(x: 1, y: 1)],
+                applyToLuminosity: true,
+                parametric: ToneCurveParametric(shadows: 18)
+            )
+            hdrPhoto.hdr = hdr
+            let savedSDRCurve = hdrPhoto.curveSettings
+            var film = "", leftOut: [String] = []
+            _ = try AgentV25ParameterMapper.applyChanges(
+                ["light.s_curve": 10.0],
+                to: &hdrPhoto, filmID: &film, films: [], mode: "diff", units: "ui", leftOut: &leftOut
+            )
+            let snap = AgentV25ParameterMapper.snapshotUIState(from: hdrPhoto, filmID: nil, activePhotoPath: nil, windowID: "w", isRaw: true)
+            let ui = snap["state_ui"]?.objectValue ?? [:]
+            let snapPointsCount = ui["light.curve"]?.objectValue?["points"]?.arrayValue?.count
+            let snapLum = ui["light.curve.apply_to_luminosity"]?.boolValue
+            let snapShadows = ui["light.curve.parametric"]?.objectValue?["shadows"]?.numberValue
+            if !(abs((hdrPhoto.hdr?.toneSettings.curveStrength ?? 0) - 40.0) < 1e-6 &&
+                 abs((ui["light.s_curve"]?.numberValue ?? 0) - 40.0) < 1e-6 &&
+                 snapPointsCount == 3 &&
+                 snapLum == true &&
+                 abs((snapShadows ?? 0) - 18.0) < 1e-6 &&
+                 abs(hdrPhoto.toneCurve - 0.15) < 1e-9 &&
+                 hdrPhoto.curveSettings == savedSDRCurve) {
+                batch2Failures.append("B.hdr: expected HDR s_curve 30+10=40 and HDR curve in snapshot without touching SDR")
+            }
+        } catch {
+            batch2Failures.append("B.throw: \(error)")
+        }
+
+        // C. 格式坏的 light.curve（点越界、顺序错、缺键）不许让整包请求作废：坏曲线进 leftOut，同请求的曝光与饱和度照常生效
+        for (badLabel, badCurve) in [
+            ("out_of_bounds", ["mode": "custom", "points": [[0.0, 0.0], [0.5, 1.8], [1.0, 1.0]]] as Any),
+            ("wrong_order", ["mode": "custom", "points": [[0.0, 0.0], [0.7, 0.6], [0.3, 0.8], [1.0, 1.0]]] as Any),
+            ("missing_points", ["mode": "custom"] as Any),
+        ] {
+            do {
+                var s = Adjustments()
+                let beforeCurve = ToneCurveSettings(
+                    mode: .custom,
+                    points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.55), .init(x: 1, y: 1)]
+                )
+                s.curveSettings = beforeCurve
+                var film = "", leftOut: [String] = []
+                let clamped = try AgentV25ParameterMapper.applyChanges(
+                    ["light.exposure": 0.65, "color.saturation": 15.0, "light.curve": badCurve],
+                    to: &s, filmID: &film, films: [], mode: "absolute", units: "ui", leftOut: &leftOut
+                )
+                if !(abs(s.exposure - 0.65) < 1e-6 &&
+                     abs(s.saturation - 1.15) < 1e-6 &&
+                     s.curveSettings == beforeCurve &&
+                     leftOut.contains("light.curve") &&
+                     clamped.contains("light.curve")) {
+                    batch2Failures.append("C.\(badLabel): expected exposure/saturation applied, curve untouched, light.curve in leftOut")
+                }
+            } catch {
+                batch2Failures.append("C.\(badLabel).throw: \(error)")
+            }
+        }
+
+        // E. ParameterRow 在 disabledHelp == nil 时不加外层变暗（0.45 透明度）与空悬停提示，保持其他 120 处滑杆原貌
+        func maxPixelAlphaOrLuma(_ view: NSView) -> Double {
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+            guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return 0 }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            var peak = 0.0
+            for y in 0..<rep.pixelsHigh {
+                for x in 0..<min(110, rep.pixelsWide) {
+                    if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) {
+                        peak = max(peak, Double(max(c.redComponent, c.greenComponent, c.blueComponent)) * Double(c.alphaComponent))
+                    }
+                }
+            }
+            return peak
+        }
+        var dummyVal = 50.0
+        let normalEnabledHost = NSHostingView(rootView: ParameterRow(
+            title: "曝光", value: Binding(get: { dummyVal }, set: { dummyVal = $0 }),
+            range: 0...100, defaultValue: 50, identifier: "value.test.normal.on", compact: true
+        ).environment(\.colorScheme, .dark).frame(width: 260, height: 48))
+        normalEnabledHost.frame = NSRect(x: 0, y: 0, width: 260, height: 48)
+        let normalDisabledHost = NSHostingView(rootView: ParameterRow(
+            title: "曝光", value: Binding(get: { dummyVal }, set: { dummyVal = $0 }),
+            range: 0...100, defaultValue: 50, identifier: "value.test.normal.off", compact: true
+        ).disabled(true).environment(\.colorScheme, .dark).frame(width: 260, height: 48))
+        normalDisabledHost.frame = NSRect(x: 0, y: 0, width: 260, height: 48)
+        let refineDisabledHost = NSHostingView(rootView: ParameterRow(
+            title: "优化饱和度", value: Binding(get: { dummyVal }, set: { dummyVal = $0 }),
+            range: 0...100, defaultValue: 100, identifier: "value.test.refine.off",
+            disabledHelp: "先调整点曲线", compact: true
+        ).disabled(true).environment(\.colorScheme, .dark).frame(width: 260, height: 48))
+        refineDisabledHost.frame = NSRect(x: 0, y: 0, width: 260, height: 48)
+
+        window.contentView = normalEnabledHost
+        let peakEnabled = maxPixelAlphaOrLuma(normalEnabledHost)
+        window.contentView = normalDisabledHost
+        let peakNormalDisabled = maxPixelAlphaOrLuma(normalDisabledHost)
+        window.contentView = refineDisabledHost
+        let peakRefineDisabled = maxPixelAlphaOrLuma(refineDisabledHost)
+        if !(abs(peakNormalDisabled - peakEnabled) < 0.08 && peakRefineDisabled < peakEnabled * 0.70) {
+            batch2Failures.append("E.opacity: peakEnabled=\(peakEnabled) peakNormalDisabled=\(peakNormalDisabled) peakRefineDisabled=\(peakRefineDisabled)")
+        }
+        let normalDisabledSliders = collectAllViews(normalDisabledHost).compactMap { $0 as? NativeParameterSlider }
+        let refineDisabledSliders = collectAllViews(refineDisabledHost).compactMap { $0 as? NativeParameterSlider }
+        if !(normalDisabledSliders.first?.toolTip == nil && refineDisabledSliders.first?.toolTip == "先调整点曲线") {
+            batch2Failures.append("E.tooltip: normal=\(String(describing: normalDisabledSliders.first?.toolTip)) refine=\(String(describing: refineDisabledSliders.first?.toolTip))")
+        }
+
+        if !batch2Failures.isEmpty {
+            fatalError("Review batch 2 regressions failed: \(batch2Failures.joined(separator: " || "))")
+        }
+        print("PASS: Review batch 2 items A (whole-block light.curve), B (HDR read/write parity), C (malformed curve leftOut), E (scoped ParameterRow dimming)")
     }
 }

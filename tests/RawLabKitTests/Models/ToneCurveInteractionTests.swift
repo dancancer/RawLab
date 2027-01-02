@@ -522,4 +522,267 @@ final class ToneCurveInteractionTests: XCTestCase {
         XCTAssertEqual(preMovedBackToZero.points, expectedShape.points)
         target.end()
     }
+
+    func testResolveAlgorithmSwitchMatrixAndResetRequery() {
+        // 向量 #1：开关 = 0 时默认新画走 per_channel。
+        RawLabCoreBackends.withDefaultNewToneCurveAlgorithm(.perChannel) {
+            XCTAssertEqual(
+                ToneCurveSettings.resolveAlgorithmForInteraction(before: ToneCurveSettings()),
+                .perChannel
+            )
+        }
+
+        // 向量 #2–#5：开关 = 1 时默认新画走 hue_preserving；已有任何老曲线/旧 S 曲线/HDR/局部蒙版保持 per_channel；重置后再画重查开关。
+        RawLabCoreBackends.withDefaultNewToneCurveAlgorithm(.huePreserving) {
+            XCTAssertEqual(
+                ToneCurveSettings.resolveAlgorithmForInteraction(before: ToneCurveSettings()),
+                .huePreserving
+            )
+            XCTAssertEqual(
+                ToneCurveSettings.resolveAlgorithmForInteraction(before: ToneCurveSettings(), legacySCurve: 0.25),
+                .perChannel
+            )
+            let legacyRed = ToneCurveSettings(
+                channels: ToneCurveChannels(red: ToneCurveShape(mode: .custom, points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.6), .init(x: 1, y: 1)]))
+            )
+            XCTAssertEqual(
+                ToneCurveSettings.resolveAlgorithmForInteraction(before: legacyRed),
+                .perChannel
+            )
+            let legacyParam = ToneCurveSettings(parametric: ToneCurveParametric(shadows: 15))
+            XCTAssertEqual(
+                ToneCurveSettings.resolveAlgorithmForInteraction(before: legacyParam),
+                .perChannel
+            )
+            let legacyLum = ToneCurveSettings(applyToLuminosity: true)
+            XCTAssertEqual(
+                ToneCurveSettings.resolveAlgorithmForInteraction(before: legacyLum),
+                .perChannel
+            )
+            XCTAssertEqual(
+                ToneCurveSettings.resolveAlgorithmForInteraction(before: ToneCurveSettings(), isHDR: true),
+                .perChannel
+            )
+            XCTAssertEqual(
+                ToneCurveSettings.resolveAlgorithmForInteraction(before: ToneCurveSettings(), isLocalMask: true),
+                .perChannel
+            )
+
+            // 老曲线重置回默认后 normalized 清掉新字段，再次编辑重新查总开关得 hue_preserving。
+            var curve = ToneCurveSettings(
+                mode: .custom,
+                points: [.init(x: 0, y: 0), .init(x: 0.4, y: 0.8), .init(x: 0.7, y: 0.2), .init(x: 1, y: 1)],
+                algorithm: .huePreserving,
+                refineSaturation: 45
+            )
+            curve.master = ToneCurveShape()
+            let resetClean = curve.normalized()
+            XCTAssertTrue(resetClean.isDefault)
+            XCTAssertEqual(resetClean.algorithm, .perChannel)
+            XCTAssertEqual(resetClean.refineSaturation, 100)
+            XCTAssertEqual(
+                ToneCurveSettings.resolveAlgorithmForInteraction(before: resetClean),
+                .huePreserving
+            )
+        }
+    }
+
+    func testHuePreservingDecreasingPointDragMidDragLinearReturnAndParametricAmplitudes() {
+        // 向量 #7：下降点移动与方向键越过邻点 y，hue_preserving 原样保留，per_channel 夹住邻点 y。
+        let basePoints: [ToneCurvePoint] = [
+            .init(x: 0, y: 0), .init(x: 0.30, y: 0.80), .init(x: 0.70, y: 0.50), .init(x: 1, y: 1),
+        ]
+        let hpShape = ToneCurveShape(mode: .custom, points: basePoints)
+        XCTAssertTrue(hpShape.isValid(algorithm: .huePreserving))
+        XCTAssertFalse(hpShape.isValid(algorithm: .perChannel))
+        let hpMoved = hpShape.moving(index: 2, x: 0.70, y: 0.20, algorithm: .huePreserving)
+        XCTAssertEqual(hpMoved.points[2], ToneCurvePoint(x: 0.70, y: 0.20))
+
+        let pcBase = ToneCurveShape(mode: .custom, points: [
+            .init(x: 0, y: 0), .init(x: 0.30, y: 0.80), .init(x: 0.70, y: 0.85), .init(x: 1, y: 1),
+        ])
+        let pcMoved = pcBase.moving(index: 2, x: 0.70, y: 0.20, algorithm: .perChannel)
+        XCTAssertEqual(pcMoved.points[2].y, 0.80, accuracy: 1e-12)
+
+        RawLabCoreBackends.withDefaultNewToneCurveAlgorithm(.huePreserving) {
+            // 点曲线一次拖动中途回到直线 (0.5, 0.5) 又拉到下降位置 (0.5, 0.15)：结果与直接拉到 (0.5, 0.15) 完全一致。
+            func runPointDrag(viaLinearMidpoint: Bool) -> ToneCurveSettings {
+                let session = ToneCurveInputSession()
+                var value = ToneCurveSettings()
+                var selected: Int? = nil
+                session.configure(.init(
+                    read: { value },
+                    selected: selected,
+                    scope: "hp-point-drag",
+                    fine: false,
+                    enabled: true,
+                    isCurrent: { true },
+                    prepare: { true },
+                    begin: { true },
+                    select: { selected = $0 },
+                    change: { value = $0.normalized() },
+                    end: {},
+                    cancel: {}
+                ))
+                XCTAssertTrue(session.begin(x: 0.5, y: 0.5, toleranceX: 0.04, toleranceY: 0.04))
+                if viaLinearMidpoint {
+                    session.move(x: 0.5, y: 0.8)
+                    session.move(x: 0.5, y: 0.5)
+                }
+                session.move(x: 0.5, y: 0.15)
+                session.end()
+                return value
+            }
+            let viaLinear = runPointDrag(viaLinearMidpoint: true)
+            let direct = runPointDrag(viaLinearMidpoint: false)
+            XCTAssertEqual(viaLinear, direct)
+            XCTAssertEqual(viaLinear.algorithm, .huePreserving)
+            XCTAssertEqual(viaLinear.points[1].y, 0.15, accuracy: 1e-12)
+
+            // 方向键把第 2 点拉低到比第 1 点（端点抬高到 0.30）更低的位置。
+            let keySession = ToneCurveInputSession()
+            var keyCurve = ToneCurveSettings(
+                mode: .custom,
+                points: [.init(x: 0, y: 0.30), .init(x: 0.5, y: 0.31), .init(x: 1, y: 1)],
+                algorithm: .huePreserving
+            )
+            keySession.configure(.init(
+                read: { keyCurve },
+                selected: 1,
+                scope: "hp-key",
+                fine: false,
+                enabled: true,
+                isCurrent: { true },
+                prepare: { true },
+                begin: { true },
+                select: { _ in },
+                change: { keyCurve = $0 },
+                end: {},
+                cancel: {}
+            ))
+            keySession.key(vertical: -1, coarse: true)
+            XCTAssertLessThan(keyCurve.points[1].y, keyCurve.points[0].y)
+
+            // 向量 #6 & #9：参数曲线新跟手常数 0.125 / 0.23 / 0.25 / 0.14，且中途 0 -> +30 -> 0 -> -30 保持新算法。
+            XCTAssertEqual(ToneCurveParametricBand.shadows.nominalAmplitude(for: .huePreserving), 0.125, accuracy: 1e-12)
+            XCTAssertEqual(ToneCurveParametricBand.darks.nominalAmplitude(for: .huePreserving), 0.23, accuracy: 1e-12)
+            XCTAssertEqual(ToneCurveParametricBand.lights.nominalAmplitude(for: .huePreserving), 0.25, accuracy: 1e-12)
+            XCTAssertEqual(ToneCurveParametricBand.highlights.nominalAmplitude(for: .huePreserving), 0.14, accuracy: 1e-12)
+
+            var blockCurve = ToneCurveSettings()
+            let pSession = ToneCurveParametricSession()
+            func configParam() {
+                pSession.configure(.init(
+                    read: { blockCurve.parametric },
+                    selectedSplit: nil,
+                    scope: "hp-param",
+                    fine: false,
+                    enabled: true,
+                    readBlockSettings: { blockCurve },
+                    isCurrent: { true },
+                    prepare: { true },
+                    begin: { true },
+                    selectSplit: { _ in },
+                    activeBandChanged: { _ in },
+                    change: { blockCurve.parametric = $0 },
+                    changeWithAlgorithm: { nextParam, algo in
+                        blockCurve.algorithm = algo
+                        blockCurve.parametric = nextParam
+                        blockCurve = blockCurve.normalized()
+                    },
+                    end: {},
+                    cancel: {}
+                ))
+            }
+            configParam()
+            XCTAssertTrue(pSession.begin(x: 0.35, y: 0.40, toleranceX: 0.05, splitHitMaxY: 0.06))
+            pSession.move(x: 0.35, y: 0.40 + 0.23 * 0.30)
+            XCTAssertEqual(blockCurve.parametric.darks, 30.0, accuracy: 1e-9)
+            XCTAssertEqual(blockCurve.algorithm, .huePreserving)
+            // 拖回 0（整块曲线短暂回到默认 normalized），未松手继续往下拉到 -30：必须维持 hue_preserving 与 A = 0.23！
+            pSession.move(x: 0.35, y: 0.40)
+            XCTAssertTrue(blockCurve.isDefault)
+            pSession.move(x: 0.35, y: 0.40 - 0.23 * 0.30)
+            pSession.end()
+            XCTAssertEqual(blockCurve.parametric.darks, -30.0, accuracy: 1e-9)
+            XCTAssertEqual(blockCurve.algorithm, .huePreserving)
+
+            // 核对四段位移公式向量 #9。
+            let vector9: [(Double, Double, KeyPath<ToneCurveParametric, Double>, Double)] = [
+                (0.10, -0.0625, \.shadows, -50.0),
+                (0.35, +0.1150, \.darks, +50.0),
+                (0.60, -0.1000, \.lights, -40.0),
+                (0.85, +0.0700, \.highlights, +50.0),
+            ]
+            for (px, dy, kp, expected) in vector9 {
+                blockCurve = ToneCurveSettings()
+                configParam()
+                XCTAssertTrue(pSession.begin(x: px, y: 0.50, toleranceX: 0.05, splitHitMaxY: 0.06))
+                pSession.move(x: px, y: 0.50 + dy)
+                pSession.end()
+                XCTAssertEqual(blockCurve.parametric[keyPath: kp], expected, accuracy: 1e-9)
+                XCTAssertEqual(blockCurve.algorithm, .huePreserving)
+            }
+        }
+    }
+
+    func testTargetToolLeftmostRootOnNonMonotoneCurveAndSwitchResolution() {
+        // 向量 #10：非单调采样折线 [(0,0),(0.30,0.75),(0.60,0.25),(1,1)] 在 yOut = 0.50 处有 3 个解 [0.20, 0.45, 0.7333]，必须取最左解 0.20。
+        let nonMonoSamples: [ToneCurvePoint] = [
+            .init(x: 0.00, y: 0.00),
+            .init(x: 0.30, y: 0.75),
+            .init(x: 0.60, y: 0.25),
+            .init(x: 1.00, y: 1.00),
+        ]
+        let rev = HSLTargetRevision(source: 11, request: 2)
+        let midGray = HSLTargetSample(
+            revision: rev,
+            availability: .nearGray,
+            rgb: [0.50, 0.50, 0.50],
+            weights: Array(repeating: 0, count: 8),
+            preview: false
+        )
+        let beforeHP = ToneCurveSettings(
+            mode: .custom,
+            points: nonMonoSamples,
+            algorithm: .huePreserving
+        )
+        var target = CurveTargetInteraction()
+        let tok = target.begin(before: beforeHP, channel: .rgb, revision: rev, sampledCurve: nonMonoSamples)
+        guard let accepted = target.accept(midGray, token: tok, currentRevision: rev),
+              let selIdx = target.selectedPointIndex else {
+            return XCTFail("Non-monotone target sample must succeed")
+        }
+        XCTAssertEqual(accepted.points[selIdx].x, 0.20, accuracy: 1e-9)
+        XCTAssertEqual(accepted.algorithm, .huePreserving)
+        // 可往下拖低到比右边点甚至左边点更低（不夹邻点 y）
+        guard let draggedLow = target.move(delta: -120) else {
+            return XCTFail("Target drag on hue_preserving curve must succeed")
+        }
+        XCTAssertEqual(draggedLow.points[selIdx].y, 0.0, accuracy: 1e-9)
+        target.end()
+
+        // 开关 = 1 时，全新照片用目标工具拖点自动采用 hue_preserving；带旧 S 曲线的照片保持 per_channel。
+        RawLabCoreBackends.withDefaultNewToneCurveAlgorithm(.huePreserving) {
+            let linearSamples = [ToneCurvePoint(x: 0, y: 0), ToneCurvePoint(x: 1, y: 1)]
+            var freshTarget = CurveTargetInteraction()
+            let freshTok = freshTarget.begin(before: ToneCurveSettings(), channel: .rgb, revision: rev, sampledCurve: linearSamples)
+            let freshAccepted = freshTarget.accept(midGray, token: freshTok, currentRevision: rev)
+            XCTAssertEqual(freshAccepted?.algorithm, .huePreserving)
+            freshTarget.end()
+
+            var legacySTarget = CurveTargetInteraction()
+            let sTok = legacySTarget.begin(
+                before: ToneCurveSettings(),
+                channel: .rgb,
+                revision: rev,
+                sampledCurve: linearSamples,
+                legacyPercent: 25
+            )
+            _ = legacySTarget.accept(midGray, token: sTok, currentRevision: rev)
+            let sMoved = legacySTarget.move(delta: 10)
+            XCTAssertEqual(sMoved?.algorithm, .perChannel)
+            legacySTarget.end()
+        }
+    }
 }

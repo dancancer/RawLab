@@ -88,7 +88,7 @@ public enum AgentV25AdvancedMapper {
         params["color.grading.blending"] = .number(grading.blending)
         params["color.grading.balance"] = .number(grading.balance)
 
-        let curve = settings.curveSettings
+        let curve = settings.editingCurveSettings
         if let curveJSON = encodeJSONValue(curve) {
             params["light.curve"] = curveJSON
         }

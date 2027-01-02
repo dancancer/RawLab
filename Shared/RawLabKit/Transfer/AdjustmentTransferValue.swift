@@ -546,6 +546,10 @@ public enum AdjustmentTransferRefinement {
         let result: Value
         if field == .curve, let curve = effective.curve {
             if curve.master.isIdentity && curve.channels.isIdentity { return effective }
+            if strength == 1 {
+                guard curve.isValid else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
+                return effective
+            }
             guard strength != 0 else { throw AdjustmentTransferError.unrepresentable(field.rawValue) }
             var inverse = curve
             for channel in ToneCurveChannel.allCases {

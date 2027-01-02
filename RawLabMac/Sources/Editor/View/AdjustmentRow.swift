@@ -12,6 +12,7 @@ struct RoundParameterSlider: NSViewRepresentable {
     let colors: [Color]
     let onEditingChanged: (Bool) -> Void
     var onOptionDraggingChanged: ((Bool) -> Void)? = nil
+    var disabledToolTip: String? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> NativeParameterSlider {
@@ -31,6 +32,9 @@ struct RoundParameterSlider: NSViewRepresentable {
     func updateNSView(_ slider: NativeParameterSlider, context: Context) {
         context.coordinator.parent = self
         slider.isEnabled = isEnabled
+        if disabledToolTip != nil || slider.toolTip != nil {
+            slider.toolTip = disabledToolTip
+        }
         slider.doubleValue = mapping.position(for: value, in: range)
         if let cell = slider.cell as? RoundParameterSliderCell {
             cell.defaultPosition = mapping.position(for: defaultValue, in: range)
@@ -194,7 +198,7 @@ struct ParameterRow: View {
     }
     private var name: some View {
         Text(title).font(.system(size: textSize)).fixedSize(horizontal: false, vertical: true)
-            .modifier(ParameterResetGesture(action: reset))
+            .modifier(ParameterResetGesture(action: reset, guardsDisabled: disabledHelp != nil))
             .help(resolveHelp(metadata + " " + pointerHelp))
     }
     private var number: some View {
@@ -214,9 +218,10 @@ struct ParameterRow: View {
     private var track: some View {
         RoundParameterSlider(value: $value, range: range, defaultValue: defaultValue,
                              precision: precision, mapping: sliderMapping, colors: trackColors,
-                             onEditingChanged: onEditingChanged, onOptionDraggingChanged: onOptionDraggingChanged)
+                             onEditingChanged: onEditingChanged, onOptionDraggingChanged: onOptionDraggingChanged,
+                             disabledToolTip: !isEnabled ? disabledHelp : nil)
             .frame(maxWidth: .infinity, minHeight: 22)
-            .modifier(ParameterResetGesture(action: reset))
+            .modifier(ParameterResetGesture(action: reset, guardsDisabled: disabledHelp != nil))
             .accessibilityLabel(accessibilityTitle ?? title)
             .accessibilityIdentifier(controlIdentifier("slider"))
             .accessibilityValue((precision.text(value, signed: range.lowerBound < 0) + (unit.isEmpty ? "" : " " + unit)) + " · " + L10n.text(value == defaultValue ? "未调整" : "已调整"))
@@ -237,8 +242,8 @@ struct ParameterRow: View {
         .alignmentGuide(VerticalAlignment.center) { showsTicks ? $0[VerticalAlignment.bottom] - 11 : $0[VerticalAlignment.center] }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+    @ViewBuilder var body: some View {
+        let rowContent = VStack(alignment: .leading, spacing: 3) {
             ViewThatFits(in: .horizontal) {
                 if !compact && !dynamicTypeSize.isAccessibilitySize {
                     HStack(spacing: 10) {
@@ -258,18 +263,26 @@ struct ParameterRow: View {
                     .accessibilityIdentifier(identifier + ".error")
             }
         }
-        .opacity(isEnabled ? 1 : 0.45)
         .frame(minHeight: max(32, textSize + 16)).frame(maxWidth: 720)
-        .help(!isEnabled ? (disabledHelp ?? "") : "")
-        .contextMenu { Button(L10n.format("重置%@", title), action: reset).disabled(!isEnabled) }
+
+        if let disabledHelp {
+            rowContent
+                .opacity(isEnabled ? 1 : 0.45)
+                .help(!isEnabled ? disabledHelp : "")
+                .contextMenu { Button(L10n.format("重置%@", title), action: reset).disabled(!isEnabled) }
+        } else {
+            rowContent
+                .contextMenu { Button(L10n.format("重置%@", title), action: reset) }
+        }
     }
 }
 
 struct ParameterResetGesture: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     let action: () -> Void
+    var guardsDisabled = false
     @ViewBuilder func body(content: Content) -> some View {
-        if NSWorkspace.shared.isVoiceOverEnabled || !isEnabled { content }
+        if NSWorkspace.shared.isVoiceOverEnabled || (guardsDisabled && !isEnabled) { content }
         else { content.simultaneousGesture(TapGesture(count: 2).onEnded(action)) }
     }
 

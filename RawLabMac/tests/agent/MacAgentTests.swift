@@ -135,7 +135,7 @@ struct MacAgentTests {
     @MainActor
     static func runAllTests() async throws {
         try await testAgentRasterWhiteBalanceRealRender()
-        try await testAgentWaveletDenoiseCrossPlatformAndUndo()
+        try await testAgentWaveletDenoiseCrossPlatformAndUndo(); try await testAgentToneCurveV30()
         try testAgentReplaceClearsActiveV6RecipeEffectsAndKeepsUserAnalog()
         try await testUnknownLookIsNamedAsLeftOut()
         try await testAgentEditsLandOnTheirPhoto()

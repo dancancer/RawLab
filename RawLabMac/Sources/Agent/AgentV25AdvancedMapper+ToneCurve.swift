@@ -6,23 +6,36 @@ extension AgentV25AdvancedMapper {
         "light.s_curve", "light.curve", "light.curve.apply_to_luminosity", "light.curve.parametric",
     ]
 
-    private struct ResolvedAgentCurveOptions {
-        let algorithm: ToneCurveAlgorithm
-        let applyLuminosity: Bool
-        let refineSaturation: Double
-        let nextSCurve: Double
-        let convertedApplyLum: Bool
+    private static let allowedLightCurveKeys: Set<String> = [
+        "mode", "points", "channels", "apply_to_luminosity", "parametric", "algorithm", "refine_saturation",
+    ]
+
+    private static let allowedParametricKeys: Set<String> = [
+        "highlights", "lights", "darks", "shadows",
+        "split_shadow", "split_midtone", "split_highlight", "algorithm",
+    ]
+
+    private struct ParsedWholeLightCurve {
+        var curve: ToneCurveSettings
+        var explicitRefineSat: Double?
+        var nestedApplyLum: Bool?
     }
 
-    private static func resolveAgentCurveOptions(
-        curveDict: [String: Any]?,
-        paramDict: [String: Any]?,
+    private struct ValidatedCurveHeader {
+        let explicitAlgo: ToneCurveAlgorithm?
+        let resolvedAlgo: ToneCurveAlgorithm
+        let validSCurve: Double?
+    }
+
+    private static func validateAndResolveCurveHeader(
         canonicalRaw: [String: Any],
         normalizedChanges: [String: Any],
         beforeCurve: ToneCurveSettings,
         beforeLegacySCurve: Double,
         isHDR: Bool
-    ) throws -> ResolvedAgentCurveOptions {
+    ) throws -> ValidatedCurveHeader {
+        let curveDict = canonicalRaw["light.curve"] as? [String: Any]
+        let paramDict = canonicalRaw["light.curve.parametric"] as? [String: Any]
         var curveExplicitAlgo: ToneCurveAlgorithm? = nil
         if let rawAlg = curveDict?["algorithm"] {
             guard let s = rawAlg as? String, let parsed = ToneCurveAlgorithm(rawValue: s) else {
@@ -41,99 +54,54 @@ extension AgentV25AdvancedMapper {
             throw AgentRpcError(code: .invalidParams, message: "Conflicting algorithm between light.curve and light.curve.parametric")
         }
         let explicitAlgo = curveExplicitAlgo ?? paramExplicitAlgo
-        if isHDR && (explicitAlgo == .huePreserving || curveDict?["refine_saturation"] != nil) {
+        let hasRefineSatKey = curveDict?["refine_saturation"] != nil && !(curveDict?["refine_saturation"] is NSNull)
+        if isHDR && (explicitAlgo == .huePreserving || hasRefineSatKey) {
             throw AgentRpcError(code: .invalidParams, message: "HDR tone curve does not support hue_preserving or refine_saturation")
         }
-
-        let wasBlockDefault = !isHDR && beforeCurve.isBlockDefault(legacySCurve: beforeLegacySCurve)
-        var nextSCurve = beforeLegacySCurve
-        let hasExplicitSCurve = normalizedChanges["light.s_curve"] != nil || canonicalRaw["light.s_curve"] != nil
+        var validSCurve: Double? = nil
         if let rawS = normalizedChanges["light.s_curve"], let sPct = AgentV25ParameterMapper.numericValue(rawS) {
-            nextSCurve = min(max(sPct / 100.0, -1.0), 1.0)
+            validSCurve = min(max(sPct / 100.0, -1.0), 1.0)
         }
-
+        let wasBlockDefault = !isHDR && beforeCurve.isBlockDefault(legacySCurve: beforeLegacySCurve)
         let resolvedAlgo: ToneCurveAlgorithm
         if let explicitAlgo {
             resolvedAlgo = explicitAlgo
-        } else if wasBlockDefault && hasExplicitSCurve && abs(nextSCurve) > 1e-12 {
+        } else if wasBlockDefault, let sVal = validSCurve, abs(sVal) > 1e-12 {
             resolvedAlgo = .perChannel
         } else {
             resolvedAlgo = ToneCurveSettings.resolveAlgorithmForInteraction(
-                before: beforeCurve,
-                legacySCurve: beforeLegacySCurve,
-                isHDR: isHDR
+                before: beforeCurve, legacySCurve: beforeLegacySCurve, isHDR: isHDR
             )
         }
-
-        var explicitRefineSat: Double? = nil
-        if let rawRS = curveDict?["refine_saturation"] {
-            guard !AgentV25ParameterMapper.isNonFiniteInput(rawRS),
-                  let rs = AgentV25ParameterMapper.numericValue(rawRS),
-                  rs.isFinite,
-                  ToneCurveSettings.refineSaturationRange.contains(rs) else {
-                throw AgentRpcError(code: .invalidParams, message: "light.curve.refine_saturation must be in [0, 100]")
-            }
-            explicitRefineSat = rs == 0 ? 0 : rs
+        let prelimNestedLum = curveDict?["apply_to_luminosity"].flatMap(AgentV25ParameterMapper.boolValue)
+        let prelimTopLum = canonicalRaw["light.curve.apply_to_luminosity"].flatMap(AgentV25ParameterMapper.boolValue)
+        let prelimRequestedLum = prelimTopLum ?? prelimNestedLum
+        if resolvedAlgo == .perChannel && hasRefineSatKey {
+            throw AgentRpcError(code: .invalidParams, message: "refine_saturation is not allowed when algorithm is per_channel")
         }
-
-        var requestedApplyLum: Bool? = nil
-        if let rawNestedLum = curveDict?["apply_to_luminosity"] {
-            guard let b = AgentV25ParameterMapper.boolValue(rawNestedLum) else {
-                throw AgentRpcError(code: .invalidParams, message: "light.curve.apply_to_luminosity must be boolean")
-            }
-            requestedApplyLum = b
+        if resolvedAlgo == .huePreserving, let sVal = validSCurve, abs(sVal) > 1e-12 {
+            throw AgentRpcError(code: .invalidParams, message: "light.s_curve must be 0 when algorithm is hue_preserving")
         }
-        if let rawTopLum = normalizedChanges["light.curve.apply_to_luminosity"] ?? canonicalRaw["light.curve.apply_to_luminosity"] {
-            guard let b = AgentV25ParameterMapper.boolValue(rawTopLum) else {
-                throw AgentRpcError(code: .invalidParams, message: "light.curve.apply_to_luminosity must be boolean")
-            }
-            requestedApplyLum = b
-        }
-
-        var didConvertApplyLum = false
-        var effectiveApplyLum = requestedApplyLum ?? beforeCurve.applyToLuminosity
-        var effectiveRefineSat = explicitRefineSat ?? (resolvedAlgo == .huePreserving ? beforeCurve.refineSaturation : ToneCurveSettings.defaultRefineSaturation)
-
-        if explicitAlgo == nil && resolvedAlgo == .huePreserving && requestedApplyLum == true {
-            if explicitRefineSat != nil {
+        if resolvedAlgo == .huePreserving && prelimRequestedLum == true {
+            if hasRefineSatKey {
                 throw AgentRpcError(code: .invalidParams, message: "tone_curve cannot combine apply_to_luminosity=true with refine_saturation")
             }
-            effectiveApplyLum = false
-            effectiveRefineSat = 0.0
-            didConvertApplyLum = true
-        } else if resolvedAlgo == .perChannel {
-            if explicitRefineSat != nil {
-                throw AgentRpcError(code: .invalidParams, message: "refine_saturation is not allowed when algorithm is per_channel")
-            }
-            effectiveRefineSat = ToneCurveSettings.defaultRefineSaturation
-        } else {
-            if requestedApplyLum == true {
+            if explicitAlgo != nil {
                 throw AgentRpcError(code: .invalidParams, message: "apply_to_luminosity cannot be true when algorithm is hue_preserving")
             }
-            effectiveApplyLum = false
         }
-
-        if resolvedAlgo == .huePreserving {
-            if hasExplicitSCurve && abs(nextSCurve) > 1e-12 {
-                throw AgentRpcError(code: .invalidParams, message: "light.s_curve must be 0 when algorithm is hue_preserving")
-            }
-            nextSCurve = 0
-        }
-
-        return ResolvedAgentCurveOptions(
-            algorithm: resolvedAlgo,
-            applyLuminosity: effectiveApplyLum,
-            refineSaturation: effectiveRefineSat,
-            nextSCurve: nextSCurve,
-            convertedApplyLum: didConvertApplyLum
-        )
+        return ValidatedCurveHeader(explicitAlgo: explicitAlgo, resolvedAlgo: resolvedAlgo, validSCurve: validSCurve)
     }
 
-    /// 统一处理曲线相关字段：按共用判断函数决定未写 `algorithm` 时的算法，处理新曲线明度转换说明并校验非法组合。
+    /// 统一处理曲线相关字段：
+    /// - 自相矛盾的算法组合（两处 algorithm 冲突、HDR 带新曲线字段、hue_preserving 配明度或非零 s_curve、per_channel 配 refine_saturation）抛错；
+    /// - 格式损坏的单项曲线字段（点越界、顺序错、缺键、类型错）仅记入 `leftOut` 跳过，不作废同请求的其他调整；
+    /// - `light.curve` 为整块替换（未写子项回默认），单独的 `light.curve.parametric` / `light.curve.apply_to_luminosity` 只改各自子项。
     public static func applyCurveBatch(
         from rawInputChanges: [String: Any],
         normalizedChanges: [String: Any],
         to settings: inout Adjustments,
+        leftOut: inout [String],
         notes: inout [String]
     ) throws {
         var canonicalRaw: [String: Any] = [:]
@@ -146,80 +114,98 @@ extension AgentV25AdvancedMapper {
         let isHDR = settings.isHDREditing
         let beforeCurve = settings.editingCurveSettings
         let beforeLegacySCurve = isHDR ? ((settings.hdr?.toneSettings.curveStrength ?? 0) / 100.0) : settings.toneCurve
-        let curveDict = (canonicalRaw["light.curve"] as? [String: Any]) ?? (normalizedChanges["light.curve"] as? [String: Any])
-        if canonicalRaw["light.curve"] != nil && curveDict == nil {
-            throw AgentRpcError(code: .invalidParams, message: "light.curve must be an object")
-        }
-        let paramDict = (canonicalRaw["light.curve.parametric"] as? [String: Any]) ?? (normalizedChanges["light.curve.parametric"] as? [String: Any])
-        if canonicalRaw["light.curve.parametric"] != nil && paramDict == nil {
-            throw AgentRpcError(code: .invalidParams, message: "light.curve.parametric must be an object")
-        }
-
-        let opts = try resolveAgentCurveOptions(
-            curveDict: curveDict,
-            paramDict: paramDict,
+        let header = try validateAndResolveCurveHeader(
             canonicalRaw: canonicalRaw,
             normalizedChanges: normalizedChanges,
             beforeCurve: beforeCurve,
             beforeLegacySCurve: beforeLegacySCurve,
             isHDR: isHDR
         )
+        let explicitAlgo = header.explicitAlgo
+        let resolvedAlgo = header.resolvedAlgo
+        let validSCurve = header.validSCurve
 
-        var nextCurve = beforeCurve
-        var nextSCurve = opts.nextSCurve
-        if let curveDict {
-            let allowedKeys: Set<String> = [
-                "mode", "points", "channels", "apply_to_luminosity", "parametric", "algorithm", "refine_saturation",
-            ]
-            guard Set(curveDict.keys).isSubset(of: allowedKeys) else {
-                throw AgentRpcError(code: .invalidParams, message: "light.curve contains unexpected keys")
-            }
-            let master = try parseShapeDict(
-                ["mode": curveDict["mode"] ?? "legacy", "points": curveDict["points"] ?? [Any]()],
-                algorithm: opts.algorithm,
-                field: "light.curve"
-            )
-            nextCurve.master = master
-            if master.mode == .custom { nextSCurve = 0 }
-            if let chRaw = curveDict["channels"], !(chRaw is NSNull) {
-                guard let chDict = chRaw as? [String: Any],
-                      Set(chDict.keys).isSubset(of: ["red", "green", "blue"]) else {
-                    throw AgentRpcError(code: .invalidParams, message: "Invalid light.curve.channels")
-                }
-                var channels = ToneCurveChannels()
-                if let r = chDict["red"] { channels.red = try parseShapeDict(r, algorithm: opts.algorithm, field: "light.curve.channels.red") }
-                if let g = chDict["green"] { channels.green = try parseShapeDict(g, algorithm: opts.algorithm, field: "light.curve.channels.green") }
-                if let b = chDict["blue"] { channels.blue = try parseShapeDict(b, algorithm: opts.algorithm, field: "light.curve.channels.blue") }
-                nextCurve.channels = channels
+        var validWholeCurve: ParsedWholeLightCurve? = nil
+        if let rawCurveVal = canonicalRaw["light.curve"] {
+            if let parsed = parseWholeLightCurve(rawCurveVal, algorithm: resolvedAlgo) {
+                validWholeCurve = parsed
             } else {
-                nextCurve.channels = ToneCurveChannels()
-            }
-            if let nestedParam = curveDict["parametric"], !(nestedParam is NSNull) {
-                guard let p = parseParametricCurve(nestedParam) else {
-                    throw AgentRpcError(code: .invalidParams, message: "Invalid light.curve.parametric")
-                }
-                nextCurve.parametric = p.parametric
+                leftOut.append("light.curve")
             }
         }
 
-        if let paramDict {
-            let allowedParamKeys: Set<String> = [
-                "highlights", "lights", "darks", "shadows",
-                "split_shadow", "split_midtone", "split_highlight", "algorithm",
-            ]
-            guard Set(paramDict.keys).isSubset(of: allowedParamKeys),
-                  let p = parseParametricCurve(paramDict) else {
-                throw AgentRpcError(code: .invalidParams, message: "Invalid light.curve.parametric")
+        var validStandaloneParam: ToneCurveParametric? = nil
+        if let rawParamVal = canonicalRaw["light.curve.parametric"] {
+            if let pDict = rawParamVal as? [String: Any],
+               Set(pDict.keys).isSubset(of: allowedParametricKeys),
+               let p = parseParametricCurve(pDict) {
+                validStandaloneParam = p.parametric
+            } else {
+                leftOut.append("light.curve.parametric")
             }
-            nextCurve.parametric = p.parametric
         }
 
-        nextCurve.algorithm = opts.algorithm
-        nextCurve.applyToLuminosity = opts.applyLuminosity
-        nextCurve.refineSaturation = opts.refineSaturation
+        var validStandaloneLum: Bool? = nil
+        if let rawTopLum = canonicalRaw["light.curve.apply_to_luminosity"] {
+            if let b = AgentV25ParameterMapper.boolValue(rawTopLum) {
+                validStandaloneLum = b
+            } else {
+                leftOut.append("light.curve.apply_to_luminosity")
+            }
+        }
+
+        let appliedAny = (validWholeCurve != nil) || (validStandaloneParam != nil) || (validStandaloneLum != nil) || (validSCurve != nil)
+        guard appliedAny else { return }
+
+        var nextSCurve = validSCurve ?? beforeLegacySCurve
+        var nextCurve: ToneCurveSettings
+        var didConvertApplyLum = false
+
+        if let whole = validWholeCurve {
+            nextCurve = whole.curve
+            if whole.curve.master.mode == .custom {
+                nextSCurve = 0
+            }
+            let reqLum = validStandaloneLum ?? whole.nestedApplyLum
+            var effLum = reqLum ?? false
+            var effRS = whole.explicitRefineSat ?? ToneCurveSettings.defaultRefineSaturation
+            if explicitAlgo == nil && resolvedAlgo == .huePreserving && reqLum == true {
+                effLum = false
+                effRS = 0.0
+                didConvertApplyLum = true
+            } else if resolvedAlgo == .perChannel {
+                effRS = ToneCurveSettings.defaultRefineSaturation
+            } else {
+                effLum = false
+            }
+            nextCurve.applyToLuminosity = effLum
+            nextCurve.refineSaturation = effRS
+        } else {
+            nextCurve = beforeCurve
+            var effLum = validStandaloneLum ?? beforeCurve.applyToLuminosity
+            var effRS = (resolvedAlgo == .huePreserving) ? beforeCurve.refineSaturation : ToneCurveSettings.defaultRefineSaturation
+            if explicitAlgo == nil && resolvedAlgo == .huePreserving && validStandaloneLum == true {
+                effLum = false
+                effRS = 0.0
+                didConvertApplyLum = true
+            } else if resolvedAlgo == .huePreserving {
+                effLum = false
+            }
+            nextCurve.applyToLuminosity = effLum
+            nextCurve.refineSaturation = effRS
+        }
+
+        if let standaloneParam = validStandaloneParam {
+            nextCurve.parametric = standaloneParam
+        }
+        if resolvedAlgo == .huePreserving {
+            nextSCurve = 0
+        }
+        nextCurve.algorithm = resolvedAlgo
         let normalizedCurve = nextCurve.normalized(legacySCurve: nextSCurve)
         guard normalizedCurve.isValid else {
-            throw AgentRpcError(code: .invalidParams, message: "Invalid tone curve configuration")
+            leftOut.append("light.curve")
+            return
         }
 
         if isHDR {
@@ -228,19 +214,75 @@ extension AgentV25AdvancedMapper {
         } else {
             settings.toneCurve = nextSCurve
             settings.curveSettings = normalizedCurve
-            if opts.convertedApplyLum && normalizedCurve.usesHuePreserving {
+            if didConvertApplyLum && normalizedCurve.usesHuePreserving {
                 notes.append(luminosityConvertedNote)
             }
         }
     }
 
-    private static func parseShapeDict(_ raw: Any, algorithm: ToneCurveAlgorithm, field: String) throws -> ToneCurveShape {
+    private static func parseWholeLightCurve(_ raw: Any, algorithm: ToneCurveAlgorithm) -> ParsedWholeLightCurve? {
+        guard let d = raw as? [String: Any],
+              Set(d.keys).isSubset(of: allowedLightCurveKeys),
+              let rawMode = d["mode"],
+              let rawPoints = d["points"],
+              let master = parseShapeDictOptional(["mode": rawMode, "points": rawPoints], algorithm: algorithm) else {
+            return nil
+        }
+        var curve = ToneCurveSettings()
+        curve.master = master
+        if let chRaw = d["channels"], !(chRaw is NSNull) {
+            guard let chDict = chRaw as? [String: Any],
+                  Set(chDict.keys).isSubset(of: ["red", "green", "blue"]) else {
+                return nil
+            }
+            var channels = ToneCurveChannels()
+            if let r = chDict["red"], !(r is NSNull) {
+                guard let parsed = parseShapeDictOptional(r, algorithm: algorithm) else { return nil }
+                channels.red = parsed
+            }
+            if let g = chDict["green"], !(g is NSNull) {
+                guard let parsed = parseShapeDictOptional(g, algorithm: algorithm) else { return nil }
+                channels.green = parsed
+            }
+            if let b = chDict["blue"], !(b is NSNull) {
+                guard let parsed = parseShapeDictOptional(b, algorithm: algorithm) else { return nil }
+                channels.blue = parsed
+            }
+            curve.channels = channels
+        }
+        if let nestedParam = d["parametric"], !(nestedParam is NSNull) {
+            guard let npDict = nestedParam as? [String: Any],
+                  Set(npDict.keys).isSubset(of: allowedParametricKeys),
+                  let p = parseParametricCurve(npDict) else {
+                return nil
+            }
+            curve.parametric = p.parametric
+        }
+        var explicitRefineSat: Double? = nil
+        if let rawRS = d["refine_saturation"], !(rawRS is NSNull) {
+            guard !AgentV25ParameterMapper.isNonFiniteInput(rawRS),
+                  let rs = AgentV25ParameterMapper.numericValue(rawRS),
+                  rs.isFinite,
+                  ToneCurveSettings.refineSaturationRange.contains(rs) else {
+                return nil
+            }
+            explicitRefineSat = rs == 0 ? 0 : rs
+        }
+        var nestedApplyLum: Bool? = nil
+        if let rawNL = d["apply_to_luminosity"], !(rawNL is NSNull) {
+            guard let b = AgentV25ParameterMapper.boolValue(rawNL) else { return nil }
+            nestedApplyLum = b
+        }
+        return ParsedWholeLightCurve(curve: curve, explicitRefineSat: explicitRefineSat, nestedApplyLum: nestedApplyLum)
+    }
+
+    private static func parseShapeDictOptional(_ raw: Any, algorithm: ToneCurveAlgorithm) -> ToneCurveShape? {
         guard let d = raw as? [String: Any],
               Set(d.keys) == ["mode", "points"],
               let modeStr = d["mode"] as? String,
               let mode = ToneCurveMode(rawValue: modeStr),
               let rawPts = d["points"] as? [Any] else {
-            throw AgentRpcError(code: .invalidParams, message: "Invalid \(field)")
+            return nil
         }
         var points: [ToneCurvePoint] = []
         points.reserveCapacity(rawPts.count)
@@ -250,14 +292,11 @@ extension AgentV25AdvancedMapper {
                   !AgentV25ParameterMapper.isNonFiniteInput(pair[1]),
                   let x = AgentV25ParameterMapper.numericValue(pair[0]),
                   let y = AgentV25ParameterMapper.numericValue(pair[1]) else {
-                throw AgentRpcError(code: .invalidParams, message: "Invalid point in \(field)")
+                return nil
             }
             points.append(ToneCurvePoint(x: x, y: y))
         }
         let shape = ToneCurveShape(mode: mode, points: points)
-        guard shape.isValid(algorithm: algorithm) else {
-            throw AgentRpcError(code: .invalidParams, message: "Curve points out of bounds or invalid ordering in \(field)")
-        }
-        return shape
+        return shape.isValid(algorithm: algorithm) ? shape : nil
     }
 }

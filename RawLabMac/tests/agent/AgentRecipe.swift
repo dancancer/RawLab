@@ -55,13 +55,14 @@ extension RenderEngine {
             (state.hasActiveRecipeOverlay && abs((state.recipeOverlay?.tint ?? 0) * state.recipeScale) > 1e-6))
         let hasV12Features = canonicalState.toneCurve.hasV2Extensions || canonicalState.colorGrading.hasV2Extensions ||
             canonicalState.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = (!raster && state.exposureMode == .previewDisplay) ? 29 :
+        let schemaVersion = canonicalState.toneCurve.usesHuePreserving ? 30 :
+            ((!raster && state.exposureMode == .previewDisplay) ? 29 :
             (exportFormat == .tiff ? 24 :
             (canonicalState.hasV22Features ? 22 :
             (canonicalState.hasV21Features ? 21 :
             (canonicalState.hasV14Features ? 20 :
                 (canonicalState.toneCurve.hasFreeEndpointX ? 18 :
-                    (hasV12Features ? 17 : (isX3f ? 7 : 5)))))))
+                    (hasV12Features ? 17 : (isX3f ? 7 : 5))))))))
         document["schema_version"] = schemaVersion
         document["input"] = ["path": url.standardizedFileURL.path, "type": raster ? "raster" : "raw"]
         document["output"] = ["path": output.standardizedFileURL.path, "format": format, "jpeg_quality": 95, "size": size]
