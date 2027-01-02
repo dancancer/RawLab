@@ -255,6 +255,7 @@
    bash RawLabLinux/Packaging/build-ubuntu22-appimage.sh "$OUT"
    ```
    - 脚本自动下载并按固定 SHA-256 校验官方 `ubuntu-base-22.04.5` 与构建工具，在私有挂载命名空间内拉取 `jammy-security` 最新安全补丁并写出 `$OUT/RawLab-Linux-$VERSION-ubuntu22-packages.tsv` 清单；从固定官方源码编译 `libgphoto2 2.5.31` 与 `lensfun 0.3.4`，构建带 AI 降噪的核心库与客户端并跑完全套核心与客户端测试。
+   - Ubuntu 22.04 的免费安全更新到 2027 年 5 月为止（[发行周期](https://ubuntu.com/about/release-cycle)）。之后发版前先定好随包的 OpenSSL、GLib、libxml2、krb5 从哪里取修复版，不能继续打包没有修复的版本。
    - **严禁直接在 Ubuntu 24.04 宿主上调用 `build-appimage.sh` 发版**：`make_appdir.py` 默认强制校验全部 ELF 的 `GLIBC <= 2.35`、`GLIBCXX <= 3.4.30`、`CXXABI <= 1.3.13`，超限即报错拒绝。
    - **门禁判断**：命令退出 `0`，产出 `$APPIMAGE`、`$OUT/RawLab-Linux-$VERSION-third-party-sources.tar`（由 `collect_sources.py` 自动校验并生成，含 `ubuntu/`、`built/`、`qt/`、`core/`、`onnxruntime/`、`appimage-launcher/`）及软件包清单；记下 AppImage 与源码包的 SHA-256。
 2. **在干净系统里启动**（需要 `podman`，不用 root；打包机没有时，把同一份源码目录和 AppImage 复制到有的机器上运行，或在私有挂载空间对各官方基础镜像逐一执行同等校验）：

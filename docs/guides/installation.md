@@ -11,7 +11,7 @@ Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/re
 | macOS Intel | [0.20.0 x86_64 ZIP](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Mac-0.20.0-x86_64.zip) | macOS 14+ (HDR requires macOS 15+); no AI denoise |
 | Android | [0.20.0 signed APK](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Android-0.20.0.apk) | Android 8+, ARM64 or x86_64 |
 | iOS | [0.20.0 unsigned IPA](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-iOS-0.20.0-unsigned.ipa) | iOS 18+; user signing/provisioning required |
-| Linux beta | [0.20.0 AppImage](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Linux-0.20.0-x86_64.AppImage) | x86_64, glibc 2.39+: Ubuntu 24.04, Debian 13, Fedora 43 or later (from the next release: glibc 2.35+, adding Ubuntu 22.04, Linux Mint 21, and Debian 12); see [what is untested](#linux-beta) |
+| Linux beta | [0.20.0 AppImage](https://github.com/dancancer/RawLab/releases/download/v0.20.0/RawLab-Linux-0.20.0-x86_64.AppImage) | x86_64, glibc 2.39+: Ubuntu 24.04, Debian 13, Fedora 43 or later; see [what is untested](#linux-beta) |
 
 ## Windows
 
@@ -42,7 +42,7 @@ Download packages and [SHA-256 checksums](https://github.com/dancancer/RawLab/re
 
 The Linux beta is first published with 0.19.0. Earlier releases have no Linux download.
 
-- **Systems**: x86_64 only, with glibc 2.39 or newer. It has been started on Ubuntu 24.04 and 26.04, Debian 13, and Fedora 43. From the next release on, packages require glibc 2.35 or newer (also started on Ubuntu 22.04 and Debian 12, covering Linux Mint 21+).
+- **Systems**: x86_64 only, with glibc 2.39 or newer. It has been started on Ubuntu 24.04 and 26.04, Debian 13, and Fedora 43.
 - **Not tested**: the app window has been tried only with software rendering, not yet on a real graphics card. AI denoise, Select Subject, and Select Object have been tested only on one NVIDIA card (Tesla T10). Select Object has not been tried on a Wayland desktop. AMD graphics, Intel graphics, and computers with two graphics cards have not been tested. Camera import and tethering, over USB or Sony Wi-Fi, have not been tried with a real camera. Some features of the other desktop versions are missing; see the [list in the user manual](user-manual.md#linux-beta-differences).
 - **Check the download**: put `SHA256SUMS.txt` from the same release next to the AppImage and run `sha256sum --check --ignore-missing SHA256SUMS.txt`. The AppImage line must end in `OK`.
 - **Start**: run `chmod +x RawLab-Linux-*-x86_64.AppImage` once, then `./RawLab-Linux-*-x86_64.AppImage`.
