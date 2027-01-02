@@ -40,6 +40,7 @@ Rectangle {
     }
 
     onEditingModeActiveChanged: syncLocalToolForActiveGroup()
+    onVisibleChanged: if (!visible && controller && controller.localTools) controller.localTools.exitMaskLayerIsolation()
     onTakeoverLockedChanged: {
         if (takeoverLocked && processingPopup.opened) processingPopup.close()
         syncLocalToolForActiveGroup()

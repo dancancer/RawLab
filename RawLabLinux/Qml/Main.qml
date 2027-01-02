@@ -55,7 +55,7 @@ Window {
     onCompactLayoutChanged: libraryDrawerOpen = false
     onClosing: function(close) {
         const allow = cameraLayer.allowClose()
-        if (allow) developController.autoAdjust.cancel()
+        if (allow) { developController.autoAdjust.cancel(); developController.localTools.exitMaskLayerIsolation(false) }
         close.accepted = allow
     }
 
@@ -107,6 +107,7 @@ Window {
         }
         if (mode !== "editing") {
             developController.autoAdjust.cancel()
+            developController.localTools.exitMaskLayerIsolation()
             if (developController.cropToolActive) developController.setCropToolActive(false)
             if (developController.localTools.activeTool !== 0) developController.localTools.deactivateTools()
         }
@@ -214,7 +215,7 @@ Window {
         fileMode: FileDialog.OpenFile
         title: developController.trKey("导入调整参数 JSON…")
         nameFilters: ["JSON (*.json)", "All Files (*)"]
-        onVisibleChanged: if (visible) developController.autoAdjust.cancel()
+        onVisibleChanged: if (visible) { developController.autoAdjust.cancel(); developController.localTools.exitMaskLayerIsolation() }
         onAccepted: developController.workflow.importTransferJsonFromUrl(selectedFile)
     }
 
@@ -1016,7 +1017,7 @@ Window {
         strings: developController
         canOpenPhotos: !root.takeoverLocked
         editorBusy: root.dialogOpen || developController.cropToolActive || developController.localTools.activeTool !== 0 || developController.ai.phase === AiDenoiseController.Preparing
-        onOpenedChanged: if (opened) developController.autoAdjust.cancel()
+        onOpenedChanged: if (opened) { developController.autoAdjust.cancel(); developController.localTools.exitMaskLayerIsolation() }
         onOpenPhotoRequested: function(path) { root.setWorkspaceMode("editing"); developController.openFile(path) }
         onClosed: keyScope.forceActiveFocus()
     }

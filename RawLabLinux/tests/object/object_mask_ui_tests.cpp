@@ -423,7 +423,8 @@ private slots:
         ObjectWindow w;
         QVERIFY(w.ready);
         const auto checkRow = [&](const char* shotName) {
-            QQuickItem* row = w.item("objectSelectRow");
+            const char* targetName = (std::strcmp(shotName, "idle") == 0) ? "subjectSelectRow" : "objectSelectRow";
+            QQuickItem* row = w.item(targetName);
             QVERIFY(row != nullptr);
             w.reveal(row);
             QList<QQuickItem*> texts;

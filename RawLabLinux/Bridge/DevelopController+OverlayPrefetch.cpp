@@ -385,7 +385,7 @@ void DevelopController::requestDetailRoiNow() {
     job.paramEpoch = paramEpoch_;
     job.overlayEpoch = ++overlayEpoch_;
     job.photoPath = currentPath_.toStdString();
-    DarkroomState roiState = state_;
+    DarkroomState roiState = localTools_ ? localTools_->canvasPreviewState(state_) : state_;
     roiState.params.x3fInput = isX3fPhoto_;
     roiState.params.rasterInput = isRasterPhoto_;
     roiState.params.exportColorSpace = colorCfg.lutoolsExportColorSpace;

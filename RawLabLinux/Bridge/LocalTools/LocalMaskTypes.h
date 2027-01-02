@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -267,14 +268,36 @@ struct LocalMaskLayerState {
     bool operator!=(const LocalMaskLayerState& other) const noexcept { return !(*this == other); }
 };
 
+enum class MaskDuplicateFailure {
+    None = 0,
+    LayerNotFound,
+    LayerLimitReached,
+    StackBudgetExceeded
+};
+
 struct LocalMaskStackState {
     std::vector<LocalMaskLayerState> layers;
 
     bool isDefault() const noexcept { return layers.empty(); }
     size_t totalBrushPoints() const noexcept;
+    bool brushPointsFitBudget() const noexcept { return totalBrushPoints() <= kLocalMaskMaxTotalBrushPoints; }
     bool hasRaster() const noexcept;
     bool rastersFitBudget() const noexcept;
     bool rastersValid() const noexcept;
+    bool fitsBudget() const noexcept {
+        return layers.size() <= kLocalMaskMaxLayers && rastersFitBudget() && brushPointsFitBudget();
+    }
+    // 生成“只看这一层”的临时蒙版栈（强制启用该层）；找不到时返回空。
+    std::optional<LocalMaskStackState> isolatingLayer(std::string_view layerId) const;
+    // 复制指定图层并紧跟原图层插入；invert 为真时反转取反、局部调整清零、数量重置为 100%。
+    MaskDuplicateFailure duplicateLayer(
+        size_t index,
+        bool invert,
+        std::string_view copySuffix,
+        std::string_view fallbackName,
+        LocalMaskStackState& outStack,
+        size_t& outInsertedIndex
+    ) const;
     // 两叠蒙版渲染出的照片是否必然相同。
     bool rendersSamePixels(const LocalMaskStackState& other) const;
     LocalMaskStackState normalized() const;
@@ -292,6 +315,7 @@ struct ProjectedPoint {
 };
 
 std::string sanitizeLocalEditUtf8(std::string_view raw, size_t maxBytes);
+std::string duplicatedMaskLayerName(std::string_view baseName, std::string_view suffix, size_t maxBytes = kLocalMaskMaxNameBytes);
 std::string generateLocalEditId(std::string_view prefix);
 
 std::pair<uint32_t, uint32_t> inferSourceSizeForGeometry(

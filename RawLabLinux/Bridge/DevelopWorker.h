@@ -42,6 +42,7 @@ struct RenderedFrame {
     bool isSplitBeforeCompare = false;
     uint64_t compareToken = 0u;
     bool isUncroppedFramingPreview = false;
+    bool isIsolatedMaskPreview = false;
     QImage gamutImage;
     QImage clippingMaskImage;
     bool hasClippingMask = false;
@@ -134,6 +135,7 @@ struct DevelopJob {
     uint64_t compareToken = 0u;
     bool computeClippingMask = false;
     bool isUncroppedFramingPreview = false;
+    bool isIsolatedMaskPreview = false;
     QImage analyzeSourceImage;
     sony2fuji_gpu_mode gpuMode = SONY2FUJI_GPU_AUTO;
     AiSessionConfig ai{};
