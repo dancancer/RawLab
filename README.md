@@ -24,6 +24,7 @@
   <a href="https://github.com/dancancer/RawLab/releases/latest"><b>Download</b></a> ·
   <a href="docs/guides/user-manual.md">User Manual</a> ·
   <a href="docs/releases/v0.20/v0.20.0.md">0.20.0 Release Notes</a> ·
+  <a href="docs/releases/v0.20/v0.20.1.md">0.20.1 for Windows</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="docs/README.zh-CN.md">简体中文</a>
 </p>
@@ -98,11 +99,11 @@ Earlier releases added **Select Subject**, **Select Object**, and the **Linux be
 
 | Platform | Requirements | Download |
 | --- | --- | --- |
-| macOS | macOS 14+ (HDR needs macOS 15+), Apple Silicon or Intel | [Releases](https://github.com/dancancer/RawLab/releases/latest) · auto-updates |
-| Windows | Windows 10 / 11, x64 | [Releases](https://github.com/dancancer/RawLab/releases/latest) · installer auto-updates |
-| Android | Android 8.0+, ARM64 or x86_64 | [Releases](https://github.com/dancancer/RawLab/releases/latest) (APK) |
-| iPhone / iPad | iOS 18+ | [Releases](https://github.com/dancancer/RawLab/releases/latest) (unsigned IPA, [sign it yourself](docs/guides/ios-installation.md)) |
-| Linux beta | x86_64, glibc 2.39+ (Ubuntu 24.04, Debian 13, Fedora 43 or later) | [Releases](https://github.com/dancancer/RawLab/releases/latest) (AppImage) · [known limits](docs/guides/installation.md#linux-beta) |
+| macOS | macOS 14+ (HDR needs macOS 15+), Apple Silicon or Intel | [0.20.0](https://github.com/dancancer/RawLab/releases/tag/v0.20.0) · auto-updates |
+| Windows | Windows 10 / 11, x64 | [0.20.1](https://github.com/dancancer/RawLab/releases/latest) · installer auto-updates |
+| Android | Android 8.0+, ARM64 or x86_64 | [0.20.0](https://github.com/dancancer/RawLab/releases/tag/v0.20.0) (APK) |
+| iPhone / iPad | iOS 18+ | [0.20.0](https://github.com/dancancer/RawLab/releases/tag/v0.20.0) (unsigned IPA, [sign it yourself](docs/guides/ios-installation.md)) |
+| Linux beta | x86_64, glibc 2.39+ (Ubuntu 24.04, Debian 13, Fedora 43 or later) | [0.20.0](https://github.com/dancancer/RawLab/releases/tag/v0.20.0) (AppImage) · [known limits](docs/guides/installation.md#linux-beta) |
 
 Mac builds use a self-signed certificate without Apple notarization, so macOS may ask you to allow the app once in **System Settings → Privacy & Security → Open Anyway**. AI Denoise, Select Subject (on Windows/Linux/Android), and Select Object download models on demand and require supported hardware graphics — see the [installation guide](docs/guides/installation.md) and [AI model installation guide](docs/guides/ai-model-installation.md) ([简体中文](docs/guides/ai-model-installation.zh-CN.md)).
 

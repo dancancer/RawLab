@@ -5,8 +5,8 @@
 
 namespace sony2fuji::cli_version {
 
-inline constexpr std::string_view kRawLabVersion = "0.20.0";
-inline constexpr std::string_view kRawLabBuild = "44";
-inline constexpr std::string_view kRawLabVersionLine = "RawLab 0.20.0 (build 44)";
+inline constexpr std::string_view kRawLabVersion = "0.20.1";
+inline constexpr std::string_view kRawLabBuild = "45";
+inline constexpr std::string_view kRawLabVersionLine = "RawLab 0.20.1 (build 45)";
 
 } // namespace sony2fuji::cli_version
