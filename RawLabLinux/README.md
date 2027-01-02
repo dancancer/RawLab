@@ -6,7 +6,7 @@ Linux 桌面客户端（Qt 6.11 Quick + C++17），与其他客户端一样只�
 
 ## 构建
 
-依赖：Ubuntu 24.04（x86_64 或 arm64）、CMake 3.21+、Ninja、GCC 13、`uv`（用来运行 `aqtinstall`）、OpenGL 与 zlib 开发包（`libgl-dev`、`zlib1g-dev`）、USB 联机的头文件（`libgphoto2-dev`，可选，见下文）。Ubuntu 24.04 软件源只有 Qt 6.4，`build.sh` 会用 `aqtinstall 3.3.0` 安装官方 Qt 6.11.3。
+日常开发依赖：Ubuntu 22.04 或 24.04（x86_64 或 arm64）、CMake 3.21+、Ninja、GCC 12 或 13、`uv`（用来运行 `aqtinstall`）、OpenGL 与 zlib 开发包（`libgl-dev`、`zlib1g-dev`）、USB 联机的头文件（`libgphoto2-dev`，可选，见下文）。发行版软件源里的 Qt 版本较旧，`build.sh` 会用 `aqtinstall 3.3.0` 安装官方 Qt 6.11.3。
 
 先构建核心库（同时跑完核心测试），再构建应用：
 
@@ -28,35 +28,39 @@ bash RawLabLinux/build.sh
 
 ## 打包
 
+正式发布包统一在隔离的 Ubuntu 22.04.5（`jammy-security`、`g++-12`）环境里构建和打包，确保二进制符号不超过 `GLIBC_2.35`、`GLIBCXX_3.4.30`、`CXXABI_1.3.13`。任何装有 `sudo`、`unshare`、`chroot`、`findmnt`、`curl`、`rsync` 的 x86_64 Linux 机器都可以用一条命令从头建好该环境并跑完编译、全套测试、AppImage 打包和第三方源码归档（不改动宿主机任何软件包）：
+
+```bash
+bash RawLabLinux/Packaging/build-ubuntu22-appimage.sh .cache/tmp/appimage
+```
+
+该脚本会核对官方 `ubuntu-base-22.04.5` 与各工具包 SHA-256，拉取 `jammy-security` 最新安全补丁并输出软件包清单 `RawLab-Linux-<版本>-ubuntu22-packages.tsv`；为避免因系统库变旧损失新相机支持，还会从上游固定源码编译 `libgphoto2 2.5.31`（同样剔除 `UNUSED_CAMERA_DRIVERS`）和 `lensfun 0.3.4`。
+
+若已经在 Ubuntu 22.04 环境里编译好核心与应用，也可以继续用原有的分步脚本打包（`make_appdir.py` 默认同样强制检查 `GLIBC <= 2.35`、`GLIBCXX <= 3.4.30`、`CXXABI <= 1.3.13`，在 Ubuntu 24.04 上直接运行会因符号超限报错停下）：
+
 ```bash
 python3 scripts/assets/prepare.py --group luts   # 外观文件不在版本库里，缺了会拒绝打包
+export RAWLAB_ONNXRUNTIME_ROOT="$PWD/.cache/shared/linux-ai-runtime"
+bash RawLabLinux/Packaging/fetch-ai-runtime.sh "$RAWLAB_ONNXRUNTIME_ROOT"
+bash lutools/platform/linux/verify-headless.sh   # 构建带 AI 降噪的核心并跑测试
 RAWLAB_GPHOTO2=ON bash RawLabLinux/build.sh
 bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
 ```
 
-要带 AI 降噪，先取运行库，再让核心和打包都用它：
+输出 `.cache/tmp/appimage/RawLab-Linux-<版本>-x86_64.AppImage`，包内有 Qt、核心库、AI 推理运行时、libgphoto2 2.5.31、lensfun 0.3.4 和全部外观与胶片数据；模型不在包内，由用户在应用里下载。打出的包需要 glibc 2.35 或更新（Ubuntu 22.04、Linux Mint 21、Debian 12、Ubuntu 24.04、Debian 13、Fedora 43 及之后的系统；已发布的 0.20.0 旧包仍需 glibc 2.39+）。`RawLab-Linux-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
 
-```bash
-export RAWLAB_ONNXRUNTIME_ROOT="$PWD/.cache/shared/linux-ai-runtime"
-bash RawLabLinux/Packaging/fetch-ai-runtime.sh "$RAWLAB_ONNXRUNTIME_ROOT"
-bash lutools/platform/linux/verify-headless.sh   # 重新构建核心并跑测试
-bash RawLabLinux/Packaging/build-appimage.sh .cache/tmp/appimage
-```
-
-输出 `.cache/tmp/appimage/RawLab-Linux-<版本>-x86_64.AppImage`，包内有 Qt、核心库、libgphoto2 和全部外观与胶片数据；模型不在包内，由用户在应用里下载。需要 glibc 2.39 或更新，即 Ubuntu 24.04、Debian 13、Fedora 43 及之后的系统。`RawLab-Linux-*.AppImage --cli ...` 运行包内的 `sony2fuji`。
-
-正式发布从 0.19.0 开始，叫“Linux 测试版”。发布前还要收集第三方源码，并在干净的系统里检查能否启动：
+正式发布从 0.19.0 开始，叫“Linux 测试版”。`build-ubuntu22-appimage.sh` 已自动调用 `collect_sources.py`；分步打包时需单独运行源码收集，并在干净的各发行版里检查能否启动：
 
 ```bash
 python3 RawLabLinux/Packaging/collect_sources.py <AppImage> <输出目录>   # 生成 RawLab-Linux-<版本>-third-party-sources.tar
-bash RawLabLinux/scripts/check-package.sh <AppImage> [照片]
+bash RawLabLinux/scripts/check-package.sh <AppImage> [照片]              # 在干净的 Ubuntu 22.04/24.04/26.04、Debian 12/13、Fedora 43 中验证
 ```
 
 - AppImage 不会自己登记到桌面。校验、启动、添加到应用菜单和卸载的步骤见[用户操作手册](../docs/guides/user-manual.zh-CN.md#linux-测试版x86_64)。
 - 提示缺少 FUSE 时，安装 `fuse3`，或在命令后加 `--appimage-extract-and-run`；后者退出后会在临时目录留下约 450 MB 的解包文件，下次启动接着用。
 - 桌面的 portal 服务没有响应时，启动最多多等 3 秒，这次运行改用 Qt 自带的文件对话框，并在终端输出一行说明。自己设了 `QT_QPA_PLATFORMTHEME` 就不做这项检查。
 - 除 CMake 和 Qt 外还需要 `mksquashfs`（`squashfs-tools`）、`uvx`，以及 Qt 的 Wayland 与 xcb 插件依赖的系统库（例如 `libwayland-cursor0`、`libwayland-egl1`）；缺库时脚本会列出名字。
-- 包内 `usr/share/doc/rawlab/licenses/` 收齐了每个程序和库的许可，`SOURCES.txt` 写明 Ubuntu 库的软件包、版本和源码地址。查不到许可的文件会让打包停下并列出名字，所以系统库要用 `apt` 安装，不能用手工解包的。
+- 包内 `usr/share/doc/rawlab/licenses/` 收齐了每个程序和库的许可：`SOURCES.txt` 写明 Ubuntu 22.04 库的软件包、版本和源码地址，`BUILT-SOURCES.txt` 与 `built/` 写明自编上游库（`libgphoto2`、`lensfun`）的固定版本、SHA-256、源码地址与许可证全文。查不到许可的文件会让打包停下并列出名字，所以系统库要用 `apt` 安装，不能用手工解包的。
 - 升级 Qt 后运行 `Packaging/collect_qt_notices.py <Qt 版本> <Qt 自带的 ICU 版本>` 重新生成 `Packaging/licenses/qt-<版本>/` 并提交；升级 AppImage 运行头时同样要更新 `Packaging/licenses/appimage-runtime-<版本>.txt`。
 - 显卡驱动、X11、Wayland 和字体相关的库一律用系统自带的，清单在 `make_appdir.py` 的 `SYSTEM_LIBS`。
 

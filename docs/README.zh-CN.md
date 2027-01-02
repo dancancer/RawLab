@@ -102,7 +102,7 @@
 | Windows | Windows 10 / 11，x64 | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) · 安装版自动更新 |
 | Android | Android 8.0+，ARM64 或 x86_64 | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest)（APK） |
 | iPhone / iPad | iOS 18+ | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest)（未签名 IPA，[自签名安装指南](guides/ios-installation.zh-CN.md)） |
-| Linux 测试版 | x86_64，glibc 2.39 或更新（Ubuntu 24.04、Debian 13、Fedora 43 及之后版本） | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest)（AppImage） · [已知限制](guides/user-manual.zh-CN.md#linux-测试版x86_64) |
+| Linux 测试版 | x86_64，glibc 2.39 或更新（Ubuntu 24.04、Debian 13、Fedora 43 及之后版本；下一版起为 glibc 2.35 或更新，支持 Ubuntu 22.04、Linux Mint 21、Debian 12+） | [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest)（AppImage） · [已知限制](guides/user-manual.zh-CN.md#linux-测试版x86_64) |
 
 Mac 包使用自签名证书且未公证，首次打开可能需要在 **系统设置 → 隐私与安全性** 点击 **仍要打开**。AI 降噪、选择主体（Windows/Linux/Android）和选择物体需要按需下载模型并在受支持的硬件显卡上运行，详情见[安装说明](guides/installation.md)与[AI 模型手动下载与国内镜像安装指南](guides/ai-model-installation.zh-CN.md)。
 

@@ -102,7 +102,7 @@ Earlier releases added **Select Subject**, **Select Object**, and the **Linux be
 | Windows | Windows 10 / 11, x64 | [Releases](https://github.com/dancancer/RawLab/releases/latest) · installer auto-updates |
 | Android | Android 8.0+, ARM64 or x86_64 | [Releases](https://github.com/dancancer/RawLab/releases/latest) (APK) |
 | iPhone / iPad | iOS 18+ | [Releases](https://github.com/dancancer/RawLab/releases/latest) (unsigned IPA, [sign it yourself](docs/guides/ios-installation.md)) |
-| Linux beta | x86_64, glibc 2.39+ (Ubuntu 24.04, Debian 13, Fedora 43 or later) | [Releases](https://github.com/dancancer/RawLab/releases/latest) (AppImage) · [known limits](docs/guides/installation.md#linux-beta) |
+| Linux beta | x86_64, glibc 2.39+ (Ubuntu 24.04, Debian 13, Fedora 43 or later; from the next release: glibc 2.35+, Ubuntu 22.04, Linux Mint 21, Debian 12+) | [Releases](https://github.com/dancancer/RawLab/releases/latest) (AppImage) · [known limits](docs/guides/installation.md#linux-beta) |
 
 Mac builds use a self-signed certificate without Apple notarization, so macOS may ask you to allow the app once in **System Settings → Privacy & Security → Open Anyway**. AI Denoise, Select Subject (on Windows/Linux/Android), and Select Object download models on demand and require supported hardware graphics — see the [installation guide](docs/guides/installation.md) and [AI model installation guide](docs/guides/ai-model-installation.md) ([简体中文](docs/guides/ai-model-installation.zh-CN.md)).
 

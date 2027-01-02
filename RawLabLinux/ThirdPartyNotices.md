@@ -6,12 +6,13 @@ RawLabLinux is released as an AppImage from 0.19.0 on. This file lists what the 
 
 - `qt-6.11.3/`: Qt, the third-party code inside Qt, and ICU 73
 - `core/`: the libraries built into `libsony2fuji.so` and `sony2fuji`
-- `ubuntu/`, `common-licenses/`: the libraries from Ubuntu packages
+- `built/`, `BUILT-SOURCES.txt`: upstream libraries (`libgphoto2`, `lensfun`) built from pinned source archives
+- `ubuntu/`, `common-licenses/`: the libraries from Ubuntu 22.04 (`jammy-security`) packages
 - `appimage-runtime-20251108.txt`: the launcher at the start of the AppImage
 
 `./RawLab-Linux-*.AppImage --appimage-extract 'usr/share/doc/rawlab/*'` unpacks them. Each release has
 the source of the LGPL, GPL and MPL parts in `RawLab-Linux-<version>-third-party-sources.tar`; the rest is
-linked here and in `licenses/SOURCES.txt`. RawLab's own source:
+linked here and in `licenses/SOURCES.txt` and `licenses/BUILT-SOURCES.txt`. RawLab's own source:
 https://github.com/dancancer/RawLab
 
 ## Bundled libraries
@@ -28,15 +29,22 @@ https://github.com/dancancer/RawLab
   QtDataVisualization, are not used.
 - ICU 73.2, unmodified from the Qt binaries, used under the Unicode License Agreement for data files
   and software (`Unicode-DFS-2016`): https://github.com/unicode-org/icu/tree/release-73-2
-- libgphoto2 2.5 (http://www.gphoto.org/): USB tethering and card import, used under
+- libgphoto2 2.5.31 (http://www.gphoto.org/): USB tethering and card import, used under
   `LGPL-2.1-or-later`; some camera drivers are GPL-2.0-or-later or GPL-3.0-or-later. RawLab compiles
-  against the distribution's headers and loads `libgphoto2.so.6` at run time with `dlopen`; it is not
-  linked, and RawLab starts without it. The AppImage carries Ubuntu's copy without the
+  against `libgphoto2` headers and loads `libgphoto2.so.6` at run time with `dlopen`; it is not
+  linked, and RawLab starts without it. The release AppImage builds `libgphoto2 2.5.31` from the unmodified
+  official archive (`https://github.com/gphoto/libgphoto2/releases/download/v2.5.31/libgphoto2-2.5.31.tar.xz`,
+  recorded in `licenses/BUILT-SOURCES.txt` with texts in `licenses/built/libgphoto2/`) without the
   `lumix`, `ax203`, `tp6801`, `st2205` and `docupen` drivers, which no supported camera uses.
-- OpenSSL 3 (`Apache-2.0`): HTTPS for the AI model download. Security fixes need a new AppImage.
-- Lensfun, GLib, libusb, libexif, libgomp, Kerberos, xcb, Wayland and the other libraries that these load
-  come from Ubuntu 24.04 packages. `licenses/SOURCES.txt` lists every file with its package, version and
-  source link. Packaging changes only their library search path (RUNPATH).
+- Lensfun 0.3.4 (https://lensfun.github.io/, `LGPL-3.0-only`): lens distortion, vignetting and TCA
+  correction, built from the unmodified upstream archive
+  (`https://github.com/lensfun/lensfun/archive/refs/tags/v0.3.4.tar.gz`, recorded in
+  `licenses/BUILT-SOURCES.txt` with texts in `licenses/built/lensfun/`).
+- OpenSSL 3 (`Apache-2.0`): HTTPS for the AI model download, updated from Ubuntu 22.04 `jammy-security`
+  at package build time. Security fixes need a new AppImage.
+- GLib, libusb, libexif, libgomp, Kerberos, xcb, Wayland and the other libraries that these load
+  come from Ubuntu 22.04 (`jammy-security`) packages. `licenses/SOURCES.txt` lists every file with its package,
+  version and source link. Packaging changes only their library search path (RUNPATH).
 - ONNX Runtime 1.28.3 (https://github.com/microsoft/onnxruntime) and its WebGPU plugin
   0.2.1 (`onnxruntime-ep-webgpu`, which contains Dawn): run AI denoise, Select Subject and Select Object on the GPU through
   Vulkan, used under the MIT License. An AppImage built with AI denoise carries the
