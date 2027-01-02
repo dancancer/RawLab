@@ -231,6 +231,7 @@ struct StartupOptions {
 int parseStartupOptions(const QGuiApplication& app, StartupOptions& out) {
     QCommandLineParser parser;
     parser.addHelpOption();
+    parser.addVersionOption();
     const QCommandLineOption smokeOpt(QStringLiteral("smoke"), QStringLiteral("Save rendered frame to <png> and exit."), QStringLiteral("png"));
     const QCommandLineOption openOpt(QStringLiteral("open"), QStringLiteral("Open <photo-or-folder> on startup."), QStringLiteral("path"));
     const QCommandLineOption addRootOpt(QStringLiteral("add-root"), QStringLiteral("Add a workspace root folder on startup."), QStringLiteral("dir"));
