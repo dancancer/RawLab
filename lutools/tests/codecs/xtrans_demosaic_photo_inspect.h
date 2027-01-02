@@ -123,19 +123,30 @@ inline int inspectExternalPhotos(int argc, char** argv) {
                 if (d > worstTileDelta) { worstTileDelta = d; worstTx = tx; worstTy = ty; }
             }
         }
+        auto evalRepCurve = [](bool app, float a1, float a3, float a5, float maxR, float rho) {
+            if (!app) return 0.0f;
+            const float r = std::clamp(rho, 0.0f, maxR), r2 = r * r;
+            return std::clamp(a1 * r + a3 * r * r2 + a5 * r * r2 * r2, -4.5f, 4.5f);
+        };
         const double innerPx = double(std::max<size_t>(1, size_t(w - 4) * size_t(h - 4)));
         nlohmann::json row{
             {"path", path}, {"width", w}, {"height", h}, {"mp", double(totalPx) / 1e6},
             {"v4_8t_ms", msV4T8}, {"v5_8t_ms", msV5T8}, {"v4_1t_ms", msV4T1}, {"v5_1t_ms", msV5T1},
+            {"ca_est_8t_ms", r5.caEstimateMs}, {"ca_est_1t_ms", r51.caEstimateMs},
             {"applied", r5.applied}, {"red_ca", r5.redCaApplied}, {"blue_ca", r5.blueCaApplied},
-            {"red_071", r5.redCaApplied ? (r5.redA1 * 0.7071f + r5.redA3 * 0.35355f) : 0.0f},
-            {"red_100", r5.redCaApplied ? (r5.redA1 + r5.redA3) : 0.0f},
-            {"blue_071", r5.blueCaApplied ? (r5.blueA1 * 0.7071f + r5.blueA3 * 0.35355f) : 0.0f},
-            {"blue_100", r5.blueCaApplied ? (r5.blueA1 + r5.blueA3) : 0.0f},
+            {"red_a1", r5.redA1}, {"red_a3", r5.redA3}, {"red_a5", r5.redA5}, {"red_max_rho", r5.redMaxRho},
+            {"blue_a1", r5.blueA1}, {"blue_a3", r5.blueA3}, {"blue_a5", r5.blueA5}, {"blue_max_rho", r5.blueMaxRho},
+            {"red_wfrac", r5.redInlierWeightFrac}, {"blue_wfrac", r5.blueInlierWeightFrac},
+            {"red_071", evalRepCurve(r5.redCaApplied, r5.redA1, r5.redA3, r5.redA5, r5.redMaxRho, 0.70710678f)},
+            {"red_100", evalRepCurve(r5.redCaApplied, r5.redA1, r5.redA3, r5.redA5, r5.redMaxRho, 1.0f)},
+            {"blue_071", evalRepCurve(r5.blueCaApplied, r5.blueA1, r5.blueA3, r5.blueA5, r5.blueMaxRho, 0.70710678f)},
+            {"blue_100", evalRepCurve(r5.blueCaApplied, r5.blueA1, r5.blueA3, r5.blueA5, r5.blueMaxRho, 1.0f)},
             {"red_split_071", r5.redSplitDiff071}, {"red_split_100", r5.redSplitDiff100},
             {"blue_split_071", r5.blueSplitDiff071}, {"blue_split_100", r5.blueSplitDiff100},
             {"red_rej_split", r5.redRejectedBySplit}, {"blue_rej_split", r5.blueRejectedBySplit},
             {"red_inliers", r5.redInliers}, {"blue_inliers", r5.blueInliers},
+            {"red_zones_bef", r5.redZoneBefore}, {"red_zones_aft", r5.redZoneAfter}, {"red_zones_cnt", r5.redZoneCount},
+            {"blue_zones_bef", r5.blueZoneBefore}, {"blue_zones_aft", r5.blueZoneAfter}, {"blue_zones_cnt", r5.blueZoneCount},
             {"mean_dr_255", (sumDr / innerPx) * 255.0}, {"mean_dg_255", (sumDg / innerPx) * 255.0},
             {"mean_db_255", (sumDb / innerPx) * 255.0}, {"mean_dy_255", (sumDy / innerPx) * 255.0},
             {"edge_chroma_old", edgeChromaOld / double(std::max<size_t>(1, edgeCount))},

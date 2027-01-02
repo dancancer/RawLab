@@ -125,6 +125,7 @@ set(CORE_SOURCES
     src/codecs/raw/dual_demosaic_weight.cpp
     src/codecs/raw/dng_gain_map.cpp
     src/codecs/raw/xtrans/xtrans_green_only.cpp
+    src/codecs/raw/xtrans/xtrans_ca_fit.cpp
     src/codecs/raw/xtrans/xtrans_ca_estimate.cpp
     src/codecs/raw/xtrans/xtrans_lslc_hwy.cpp
     src/codecs/raw/xtrans/xtrans_demosaic_strip.cpp

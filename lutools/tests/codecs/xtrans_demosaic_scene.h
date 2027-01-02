@@ -93,15 +93,15 @@ inline constexpr float kTrueRedA3 = 0.20f;
 inline constexpr float kTrueBlueA1 = -0.45f;
 inline constexpr float kTrueBlueA3 = -0.10f;
 
-// 连续解析场景：四个径向环提供全向色差盲估特征，右侧三条细陡亮斜线检验串珠锯齿。
+// 连续解析场景：七个直至四角的径向环（覆盖至 rho ≈ 0.86）提供全向色差盲估特征，右侧三条细陡亮斜线检验串珠锯齿。
 inline float evalSlantedRingChannel(float x, float y, int width, int height, int ch) noexcept {
     const float cx = 0.5f * float(width - 1);
     const float cy = 0.5f * float(height - 1);
     const float r = std::hypot(x - cx, y - cy);
     float base = 0.14f;
-    const float maxR = std::min(cx, cy) - 24.0f;
-    for (int ri = 1; ri <= 5; ++ri) {
-        const float r0 = maxR * (float(ri) / 5.4f);
+    const float maxR = std::hypot(cx, cy) * 0.90f;
+    for (int ri = 1; ri <= 7; ++ri) {
+        const float r0 = maxR * (float(ri) / 7.3f);
         const float d = std::abs(r - r0);
         if (d < 5.0f) base += 0.34f * std::exp(-(d * d) / (2.0f * 1.15f * 1.15f));
     }

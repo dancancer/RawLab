@@ -325,8 +325,14 @@ struct RAWXTransDemosaicReport {
     bool blueCaApplied = false;
     float redA1 = 0.0f;
     float redA3 = 0.0f;
+    float redA5 = 0.0f;
+    float redMaxRho = 0.0f;
     float blueA1 = 0.0f;
     float blueA3 = 0.0f;
+    float blueA5 = 0.0f;
+    float blueMaxRho = 0.0f;
+    float redInlierWeightFrac = 0.0f;
+    float blueInlierWeightFrac = 0.0f;
     float redSplitDiff071 = 0.0f;
     float redSplitDiff100 = 0.0f;
     float blueSplitDiff071 = 0.0f;
@@ -335,7 +341,15 @@ struct RAWXTransDemosaicReport {
     bool blueRejectedBySplit = false;
     int redInliers = 0;
     int blueInliers = 0;
+    // 0..3 为四段半径 (0.12-0.35, 0.35-0.55, 0.55-0.75, 0.75-1.00)，4..7 为左/右/上/下四个方位半边（对齐前/后加权中位错位，像素）。
+    std::array<float, 8> redZoneBefore{};
+    std::array<float, 8> redZoneAfter{};
+    std::array<int, 8> redZoneCount{};
+    std::array<float, 8> blueZoneBefore{};
+    std::array<float, 8> blueZoneAfter{};
+    std::array<int, 8> blueZoneCount{};
     float noiseSigmaG = 0.0f;
+    float caEstimateMs = 0.0f;
     XTransFallbackReason fallbackReason = XTransFallbackReason::None;
 };
 

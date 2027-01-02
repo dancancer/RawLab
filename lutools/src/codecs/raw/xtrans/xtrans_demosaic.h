@@ -34,19 +34,34 @@ inline constexpr float kMaxXTransCaShiftPx = 4.5f;
 
 bool isRecognizedCanonicalXTrans(const uint8_t xtrans[6][6]) noexcept;
 
-// 从未修改原始传感器马赛克直接拟合的径向横向色差模型：
-//   delta_c(rho) = clamp(a1 * rho + a3 * rho^3, -4.5, +4.5)，向外为正，rho = r / R_max ∈ [0, 1]。
+// 从未修改原始传感器马赛克直接拟合的奇次五阶径向横向色差模型：
+//   r = min(rho, maxRho)，delta_c(rho) = clamp(a1 * r + a3 * r^3 + a5 * r^5, -4.5, +4.5)，
+// 向外为正，rho = rad / R_max ∈ [0, 1]；最外可靠内点半径 maxRho 以外保持恒定不外推。
 struct XTransRadialCaModel {
     bool applied = false;
     bool redApplied = false;
     bool blueApplied = false;
     float redA1 = 0.0f;
     float redA3 = 0.0f;
+    float redA5 = 0.0f;
+    float redMaxRho = 0.0f;
     float blueA1 = 0.0f;
     float blueA3 = 0.0f;
+    float blueA5 = 0.0f;
+    float blueMaxRho = 0.0f;
+    float redInlierWeightFrac = 0.0f;
+    float blueInlierWeightFrac = 0.0f;
     float noiseSigmaG = 0.0f;
+    float estimateMs = 0.0f;
     int redInliers = 0;
     int blueInliers = 0;
+    // 0..3: 半径四段 [0.12,0.35), [0.35,0.55), [0.55,0.75), [0.75,1.00]；4..7: 左(ex<0)、右(ex>=0)、上(ey<0)、下(ey>=0)。
+    std::array<float, 8> redZoneBefore{};
+    std::array<float, 8> redZoneAfter{};
+    std::array<int, 8> redZoneCount{};
+    std::array<float, 8> blueZoneBefore{};
+    std::array<float, 8> blueZoneAfter{};
+    std::array<int, 8> blueZoneCount{};
     float redSplitDiff071 = 0.0f;
     float redSplitDiff100 = 0.0f;
     float blueSplitDiff071 = 0.0f;
@@ -56,11 +71,17 @@ struct XTransRadialCaModel {
 
     float evalRed(float rho) const noexcept {
         if (!redApplied) return 0.0f;
-        return std::clamp(redA1 * rho + redA3 * rho * rho * rho, -kMaxXTransCaShiftPx, kMaxXTransCaShiftPx);
+        const float r = std::clamp(rho, 0.0f, redMaxRho);
+        const float r2 = r * r;
+        return std::clamp(redA1 * r + redA3 * r * r2 + redA5 * r * r2 * r2,
+                          -kMaxXTransCaShiftPx, kMaxXTransCaShiftPx);
     }
     float evalBlue(float rho) const noexcept {
         if (!blueApplied) return 0.0f;
-        return std::clamp(blueA1 * rho + blueA3 * rho * rho * rho, -kMaxXTransCaShiftPx, kMaxXTransCaShiftPx);
+        const float r = std::clamp(rho, 0.0f, blueMaxRho);
+        const float r2 = r * r;
+        return std::clamp(blueA1 * r + blueA3 * r * r2 + blueA5 * r * r2 * r2,
+                          -kMaxXTransCaShiftPx, kMaxXTransCaShiftPx);
     }
 };
 

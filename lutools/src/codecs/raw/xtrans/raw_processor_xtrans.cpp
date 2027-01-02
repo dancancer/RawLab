@@ -3,6 +3,7 @@
 #include "platform/sdr_memory_admission.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <new>
 
@@ -225,7 +226,11 @@ void RAWProcessor::Impl::prepareXTransDemosaicRun(
         for (int c = 0; c < 3; ++c) view.fixedScale[c] = std::clamp(mul[c] / maxMul, 0.05f, 1.0f);
 
         if (patternOk && xtrans::isRecognizedCanonicalXTrans(view.xtrans)) {
+            const auto t0 = std::chrono::steady_clock::now();
             cachedXTransCa_ = xtrans::estimateXTransRadialCaFromRaw(view);
+            const auto t1 = std::chrono::steady_clock::now();
+            cachedXTransCa_.estimateMs =
+                static_cast<float>(std::chrono::duration<double, std::milli>(t1 - t0).count());
             cachedXTransCaGreenScale_ = view.fixedScale[1];
             cachedXTransCaReady_ = true;
         }
@@ -247,8 +252,17 @@ void RAWProcessor::Impl::reportXTransDemosaic(const RAWProcessOptions& options) 
     rep.fallbackReason = lastXTransRun_.fallbackReason;
     const auto& m = lastXTransRun_.caModel;
     rep.noiseSigmaG = lastXTransRun_.effectiveNoiseSigmaG > 0.0f ? lastXTransRun_.effectiveNoiseSigmaG : m.noiseSigmaG;
+    rep.caEstimateMs = lastXTransRun_.reusedCa ? 0.0f : m.estimateMs;
     rep.redInliers = m.redInliers;
     rep.blueInliers = m.blueInliers;
+    rep.redZoneBefore = m.redZoneBefore;
+    rep.redZoneAfter = m.redZoneAfter;
+    rep.redZoneCount = m.redZoneCount;
+    rep.blueZoneBefore = m.blueZoneBefore;
+    rep.blueZoneAfter = m.blueZoneAfter;
+    rep.blueZoneCount = m.blueZoneCount;
+    rep.redInlierWeightFrac = m.redInlierWeightFrac;
+    rep.blueInlierWeightFrac = m.blueInlierWeightFrac;
     rep.redSplitDiff071 = m.redSplitDiff071;
     rep.redSplitDiff100 = m.redSplitDiff100;
     rep.blueSplitDiff071 = m.blueSplitDiff071;
@@ -260,8 +274,12 @@ void RAWProcessor::Impl::reportXTransDemosaic(const RAWProcessOptions& options) 
         rep.blueCaApplied = m.blueApplied;
         rep.redA1 = m.redApplied ? m.redA1 : 0.0f;
         rep.redA3 = m.redApplied ? m.redA3 : 0.0f;
+        rep.redA5 = m.redApplied ? m.redA5 : 0.0f;
+        rep.redMaxRho = m.redApplied ? m.redMaxRho : 0.0f;
         rep.blueA1 = m.blueApplied ? m.blueA1 : 0.0f;
         rep.blueA3 = m.blueApplied ? m.blueA3 : 0.0f;
+        rep.blueA5 = m.blueApplied ? m.blueA5 : 0.0f;
+        rep.blueMaxRho = m.blueApplied ? m.blueMaxRho : 0.0f;
     }
 }
 

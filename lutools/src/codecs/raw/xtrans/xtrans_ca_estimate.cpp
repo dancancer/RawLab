@@ -1,6 +1,8 @@
-// 直接从原始未修改 X-Trans 马赛克盲估整幅径向红/蓝横向色差曲线（含不相交分半交叉验证）。
+// 直接从原始未修改 X-Trans 马赛克盲估整幅奇次五阶 (rho, rho^3, rho^5) 径向红/蓝横向色差曲线，
+// 含分段、分方位、在线权重占比、最外可靠半径恒定截断与棋盘格分半五重保险。
 // 亚像素插值参考公开论文：R. G. Keys, "Cubic convolution interpolation for digital image processing," IEEE Trans. ASSP, 1981.
 
+#include "codecs/raw/xtrans/xtrans_ca_fit.h"
 #include "codecs/raw/xtrans/xtrans_demosaic.h"
 #include "codecs/raw/xtrans/xtrans_green_only.h"
 #include "base/parallel_pixels.h"
@@ -10,7 +12,6 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <numeric>
 #include <vector>
 
 namespace sony2fuji::xtrans {
@@ -20,8 +21,8 @@ namespace {
 constexpr int kEstPatchW = 12;
 constexpr int kEstHalo = 6;
 constexpr int kEstTileW = kEstPatchW + 2 * kEstHalo;
-// 分半交叉验证允许的最大分歧（像素）：在 rho = 0.71 与 rho = 1.0 处两半差超过 0.35 像素则判为证据不足。
-constexpr float kMaxSplitHalfDisagreementPx = 0.35f;
+constexpr int kRawWinH = kEstTileW + 2 * kGreenRadius;
+constexpr int kRawWinW = kEstTileW + 2 * kGreenRadius;
 
 inline float sampleBicubicTile(const float* tile, int stride, float x, float y) noexcept {
     x = std::clamp(x, 1.0f, float(stride - 3));
@@ -59,14 +60,6 @@ struct CandidateCellPatch {
     float ey = 0.0f;
     float score = 0.0f;
     float radialRatio = 0.5f;
-};
-
-struct MeasuredShiftSample {
-    float rho = 0.0f;
-    float shift = 0.0f;
-    float weight = 0.0f;
-    int quadrant = 0;
-    int halfId = 0;
 };
 
 void scanSingleCell(
@@ -289,237 +282,11 @@ bool measurePatchChannelShift(
     const float r2Pow = bestFineR2 * bestFineR2 * bestFineR2 * bestFineR2;
     const float sharpW = std::min(1.0f, r2Pow * r2Pow * (-curv) * 2000.0f) * cand.radialRatio;
     outSample = {
-        cand.rho, dPeak, sharpW * cand.rho,
+        cand.rho, dPeak, sharpW * cand.rho, cand.ex, cand.ey,
         (cand.ex >= 0.0f ? 0 : 1) + (cand.ey >= 0.0f ? 0 : 2),
         cand.halfId
     };
     return true;
-}
-
-void scoreRansacCandidates(
-    const std::vector<MeasuredShiftSample>& samples,
-    double& outBestA1,
-    double& outBestA3
-) {
-    std::vector<size_t> order(samples.size());
-    std::iota(order.begin(), order.end(), 0);
-    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-        return samples[a].weight > samples[b].weight;
-    });
-    const size_t topN = std::min<size_t>(44, order.size());
-    double wTotal = 0.0;
-    for (const auto& s : samples) wTotal += double(s.weight);
-
-    auto scoreHyp = [&](double a1, double a3) -> double {
-        double sc = 0.0;
-        for (const auto& s : samples) {
-            const double pred = a1 * double(s.rho) + a3 * double(s.rho) * double(s.rho) * double(s.rho);
-            const double u = (double(s.shift) - pred) / 0.15;
-            if (std::abs(u) < 1.0) {
-                const double t = 1.0 - u * u;
-                sc += double(s.weight) * t * t;
-            }
-        }
-        return sc - 0.006 * a3 * a3 * wTotal;
-    };
-
-    outBestA1 = 0.0;
-    outBestA3 = 0.0;
-    double bestScore = scoreHyp(0.0, 0.0);
-    for (size_t i = 0; i < topN; ++i) {
-        const auto& sa = samples[order[i]];
-        const double a1 = double(sa.shift) / std::max(0.12, double(sa.rho));
-        if (std::abs(a1) <= 6.0) {
-            const double sc = scoreHyp(a1, 0.0);
-            if (sc > bestScore) { bestScore = sc; outBestA1 = a1; outBestA3 = 0.0; }
-        }
-        for (size_t j = i + 1; j < topN; ++j) {
-            const auto& sb = samples[order[j]];
-            if (std::abs(sa.rho - sb.rho) < 0.25f) continue;
-            const double r1 = sa.rho, r2 = sb.rho;
-            const double det = r1 * r2 * (r2 * r2 - r1 * r1);
-            if (std::abs(det) < 1e-5) continue;
-            const double c1 = (double(sa.shift) * r2 * r2 * r2 - double(sb.shift) * r1 * r1 * r1) / det;
-            const double c3 = (r1 * double(sb.shift) - r2 * double(sa.shift)) / det;
-            if (std::abs(c1) > 6.5 || std::abs(c3) > 6.0) continue;
-            const double sc = scoreHyp(c1, c3);
-            if (sc > bestScore) { bestScore = sc; outBestA1 = c1; outBestA3 = c3; }
-        }
-    }
-}
-
-void fitRadialCurveSubset(
-    const std::vector<MeasuredShiftSample>& samples,
-    int minInliers,
-    bool requireMinShift,
-    bool& outValid,
-    float& outA1,
-    float& outA3,
-    int& outInliers
-) {
-    outValid = false;
-    outA1 = outA3 = 0.0f;
-    outInliers = 0;
-    if (static_cast<int>(samples.size()) < minInliers) return;
-
-    double bestA1 = 0.0, bestA3 = 0.0;
-    scoreRansacCandidates(samples, bestA1, bestA3);
-
-    double sumR2 = 0.0, sumR4 = 0.0;
-    for (const auto& s : samples) {
-        const double r2 = double(s.rho) * double(s.rho);
-        sumR2 += double(s.weight) * r2;
-        sumR4 += double(s.weight) * r2 * r2;
-    }
-    double mu2 = sumR2 > 1e-12 ? (sumR4 / sumR2) : 0.45;
-    double bu0 = bestA1 + mu2 * bestA3;
-    double bu1 = bestA3;
-
-    for (int iter = 0; iter < 8; ++iter) {
-        const double cutoff = (iter < 3) ? 0.24 : ((iter < 6) ? 0.18 : 0.15);
-        double inR2 = 0.0, inR4 = 0.0, wIn = 0.0;
-        for (const auto& s : samples) {
-            const double rh = s.rho;
-            const double res = double(s.shift) - (bu0 * rh + bu1 * (rh * rh * rh - mu2 * rh));
-            const double u = res / cutoff;
-            if (std::abs(u) >= 1.0) continue;
-            const double t = 1.0 - u * u;
-            const double w = double(s.weight) * t * t;
-            wIn += w;
-            inR2 += w * rh * rh;
-            inR4 += w * rh * rh * rh * rh;
-        }
-        if (wIn <= 1e-12 || inR2 <= 1e-12) return;
-        const double nextMu2 = inR4 / inR2;
-        const double a1Prev = bu0 - mu2 * bu1;
-        mu2 = nextMu2;
-        bu0 = a1Prev + mu2 * bu1;
-
-        double n00 = 0.0, n01 = 0.0, n11 = 0.0, r0 = 0.0, r1 = 0.0;
-        for (const auto& s : samples) {
-            const double rh = s.rho;
-            const double u3 = rh * rh * rh - mu2 * rh;
-            const double res = double(s.shift) - (bu0 * rh + bu1 * u3);
-            const double u = res / cutoff;
-            if (std::abs(u) >= 1.0) continue;
-            const double t = 1.0 - u * u;
-            const double w = double(s.weight) * t * t;
-            n00 += w * rh * rh;
-            n01 += w * rh * u3;
-            n11 += w * u3 * u3;
-            r0 += w * rh * double(s.shift);
-            r1 += w * u3 * double(s.shift);
-        }
-        n00 += 1e-5 * wIn;
-        n11 += 0.055 * wIn;
-        const double det = n00 * n11 - n01 * n01;
-        if (std::abs(det) <= 1e-16) break;
-        bu0 = (n11 * r0 - n01 * r1) / det;
-        bu1 = (n00 * r1 - n01 * r0) / det;
-    }
-
-    const float a1 = float(bu0 - mu2 * bu1);
-    const float a3 = float(bu1);
-    int inliers = 0, quadMask = 0;
-    float minInRho = 1.0f, maxInRho = 0.0f;
-    double wInlierSum = 0.0, wAllSum = 0.0;
-    std::vector<float> inlierAbsRes;
-    inlierAbsRes.reserve(samples.size());
-    for (const auto& s : samples) {
-        wAllSum += double(s.weight);
-        const float pred = a1 * s.rho + a3 * s.rho * s.rho * s.rho;
-        const float err = std::abs(s.shift - pred);
-        if (err <= 0.18f) {
-            ++inliers;
-            wInlierSum += double(s.weight);
-            inlierAbsRes.push_back(err);
-            quadMask |= (1 << (s.quadrant & 3));
-            minInRho = std::min(minInRho, s.rho);
-            maxInRho = std::max(maxInRho, s.rho);
-        }
-    }
-    int quadCount = 0;
-    for (int q = 0; q < 4; ++q) quadCount += (quadMask >> q) & 1;
-
-    float inlierMad = 1.0f;
-    if (!inlierAbsRes.empty()) {
-        auto midIt = inlierAbsRes.begin() + static_cast<std::ptrdiff_t>(inlierAbsRes.size() / 2);
-        std::nth_element(inlierAbsRes.begin(), midIt, inlierAbsRes.end());
-        inlierMad = *midIt;
-    }
-    const double inlierFrac = wAllSum > 1e-12 ? (wInlierSum / wAllSum) : 0.0;
-    float maxAbsShift = 0.0f;
-    for (int k = 1; k <= 20; ++k) {
-        const float rh = 0.05f * float(k);
-        maxAbsShift = std::max(maxAbsShift, std::abs(a1 * rh + a3 * rh * rh * rh));
-    }
-    const int lowCountGate = std::max(10, (minInliers * 11) / 6);
-    if (inliers < minInliers || (inliers < lowCountGate && inlierFrac < 0.25) ||
-        (quadCount < 2 && (maxInRho - minInRho) < 0.20f) ||
-        inlierMad > 0.095f || (requireMinShift && maxAbsShift < 0.035f)) {
-        return;
-    }
-    outValid = true;
-    outA1 = a1;
-    outA3 = a3;
-    outInliers = inliers;
-}
-
-void fitValidatedChannelCurve(
-    const std::vector<MeasuredShiftSample>& samples,
-    bool& outApplied,
-    float& outA1,
-    float& outA3,
-    int& outInliers,
-    float& outDiff071,
-    float& outDiff100,
-    bool& outRejectedBySplit
-) {
-    outApplied = false;
-    outRejectedBySplit = false;
-    outA1 = outA3 = outDiff071 = outDiff100 = 0.0f;
-    outInliers = 0;
-
-    bool fullOk = false;
-    float fullA1 = 0.0f, fullA3 = 0.0f;
-    int fullInliers = 0;
-    fitRadialCurveSubset(samples, 12, true, fullOk, fullA1, fullA3, fullInliers);
-    if (!fullOk) return;
-
-    std::vector<MeasuredShiftSample> half0, half1;
-    half0.reserve(samples.size() / 2 + 4);
-    half1.reserve(samples.size() / 2 + 4);
-    for (const auto& s : samples) {
-        if ((s.halfId & 1) == 0) half0.push_back(s);
-        else half1.push_back(s);
-    }
-
-    bool ok0 = false, ok1 = false;
-    float a1_0 = 0.0f, a3_0 = 0.0f, a1_1 = 0.0f, a3_1 = 0.0f;
-    int in0 = 0, in1 = 0;
-    fitRadialCurveSubset(half0, 6, false, ok0, a1_0, a3_0, in0);
-    fitRadialCurveSubset(half1, 6, false, ok1, a1_1, a3_1, in1);
-    if (!ok0 || !ok1) {
-        outRejectedBySplit = true;
-        outInliers = fullInliers;
-        return;
-    }
-
-    auto evalCurve = [](float c1, float c3, float rho) noexcept {
-        return std::clamp(c1 * rho + c3 * rho * rho * rho, -kMaxXTransCaShiftPx, kMaxXTransCaShiftPx);
-    };
-    constexpr float kRho071 = 0.70710678f;
-    outDiff071 = std::abs(evalCurve(a1_0, a3_0, kRho071) - evalCurve(a1_1, a3_1, kRho071));
-    outDiff100 = std::abs(evalCurve(a1_0, a3_0, 1.0f) - evalCurve(a1_1, a3_1, 1.0f));
-    outInliers = fullInliers;
-    if (outDiff071 > kMaxSplitHalfDisagreementPx || outDiff100 > kMaxSplitHalfDisagreementPx) {
-        outRejectedBySplit = true;
-        return;
-    }
-
-    outApplied = true;
-    outA1 = fullA1;
-    outA3 = fullA3;
 }
 
 void evaluateCandidatePatches(
@@ -538,9 +305,6 @@ void evaluateCandidatePatches(
     const size_t activeCount = static_cast<size_t>(nActive);
     std::vector<uint8_t> hasR(activeCount, 0), hasB(activeCount, 0);
     std::vector<MeasuredShiftSample> sampR(activeCount), sampB(activeCount);
-
-    constexpr int kRawWinH = kEstTileW + 2 * kGreenRadius;
-    constexpr int kRawWinW = kEstTileW + 2 * kGreenRadius;
 
     parallelRowRanges(nActive, 1024, [&](int i0, int i1) {
         float rawWin[kRawWinH][kRawWinW];
@@ -690,10 +454,14 @@ XTransRadialCaModel estimateXTransRadialCaFromRaw(const XTransRawMosaicView& vie
                              minEdgeEnergy, model.noiseSigmaG, listR, listB);
 
     processingCancellation.check();
-    fitValidatedChannelCurve(listR, model.redApplied, model.redA1, model.redA3, model.redInliers,
-                             model.redSplitDiff071, model.redSplitDiff100, model.redRejectedBySplit);
-    fitValidatedChannelCurve(listB, model.blueApplied, model.blueA1, model.blueA3, model.blueInliers,
-                             model.blueSplitDiff071, model.blueSplitDiff100, model.blueRejectedBySplit);
+    fitValidatedChannelCurve(
+        listR, model.redApplied, model.redA1, model.redA3, model.redA5, model.redMaxRho,
+        model.redInlierWeightFrac, model.redInliers, model.redSplitDiff071, model.redSplitDiff100,
+        model.redRejectedBySplit, model.redZoneBefore, model.redZoneAfter, model.redZoneCount);
+    fitValidatedChannelCurve(
+        listB, model.blueApplied, model.blueA1, model.blueA3, model.blueA5, model.blueMaxRho,
+        model.blueInlierWeightFrac, model.blueInliers, model.blueSplitDiff071, model.blueSplitDiff100,
+        model.blueRejectedBySplit, model.blueZoneBefore, model.blueZoneAfter, model.blueZoneCount);
     model.applied = model.redApplied || model.blueApplied;
     return model;
 }

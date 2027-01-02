@@ -460,7 +460,9 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/codecs/raw/x3f_processor.cpp` | `lutools/src/codecs/raw/x3f_processor.cpp` | Layer 3 (`codecs`) | Sigma X3F decoder bridge (CPU-only) |
 | `lutools/src/codecs/raw/x3f_processor.h` | `lutools/src/codecs/raw/x3f_processor.h` | Layer 3 (`codecs`) | Sigma X3F decoder bridge (CPU-only) |
 | `lutools/src/codecs/raw/xtrans/raw_processor_xtrans.cpp` | `lutools/src/codecs/raw/xtrans/raw_processor_xtrans.cpp` | Layer 3 (`codecs`) | RAWProcessor::Impl & LibRaw callback integration for v5 X-Trans demosaic |
-| `lutools/src/codecs/raw/xtrans/xtrans_ca_estimate.cpp` | `lutools/src/codecs/raw/xtrans/xtrans_ca_estimate.cpp` | Layer 3 (`codecs`) | Blind radial CA estimator with split-half cross-validation on raw X-Trans mosaic |
+| `lutools/src/codecs/raw/xtrans/xtrans_ca_estimate.cpp` | `lutools/src/codecs/raw/xtrans/xtrans_ca_estimate.cpp` | Layer 3 (`codecs`) | Blind radial CA patch scanner & subpixel shift estimator on raw X-Trans mosaic |
+| `lutools/src/codecs/raw/xtrans/xtrans_ca_fit.cpp` | `lutools/src/codecs/raw/xtrans/xtrans_ca_fit.cpp` | Layer 3 (`codecs`) | Quintic radial CA robust curve fitter & 5-guard radial/azimuth/weight validation |
+| `lutools/src/codecs/raw/xtrans/xtrans_ca_fit.h` | `lutools/src/codecs/raw/xtrans/xtrans_ca_fit.h` | Layer 3 (`codecs`) | Internal quintic radial CA fitting & validation contract |
 | `lutools/src/codecs/raw/xtrans/xtrans_demosaic.h` | `lutools/src/codecs/raw/xtrans/xtrans_demosaic.h` | Layer 3 (`codecs`) | Internal v5 X-Trans CA-aligned demosaic contract |
 | `lutools/src/codecs/raw/xtrans/xtrans_demosaic_strip.cpp` | `lutools/src/codecs/raw/xtrans/xtrans_demosaic_strip.cpp` | Layer 3 (`codecs`) | 128-row banded low-memory X-Trans CA alignment & guided residual demosaic |
 | `lutools/src/codecs/raw/xtrans/xtrans_green_only.cpp` | `lutools/src/codecs/raw/xtrans/xtrans_green_only.cpp` | Layer 3 (`codecs`) | 6x6 X-Trans pattern recognizer & pure-Green directional WLS tables |

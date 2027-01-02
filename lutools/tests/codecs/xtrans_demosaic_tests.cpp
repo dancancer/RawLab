@@ -249,9 +249,13 @@ void testFullPipelineVersionsAndSlantedLineRipple(const TempDir& dir) {
     require(procV5.loadFile(dngPath) == ErrorCode::Success &&
             procV5.process(xtransVersionOptions(5), v5Img) == ErrorCode::Success, "decode v5");
     const auto rep5 = procV5.getXTransDemosaicReport();
-    const float predR = rep5.redA1 * 0.75f + rep5.redA3 * 0.75f * 0.75f * 0.75f;
+    auto evalQuinticRep = [](float a1, float a3, float a5, float maxR, float rho) {
+        const float r = std::min(rho, maxR), r2 = r * r;
+        return a1 * r + a3 * r * r2 + a5 * r * r2 * r2;
+    };
+    const float predR = evalQuinticRep(rep5.redA1, rep5.redA3, rep5.redA5, rep5.redMaxRho, 0.75f);
     const float trueR = kTrueRedA1 * 0.75f + kTrueRedA3 * 0.75f * 0.75f * 0.75f;
-    const float predB = rep5.blueA1 * 0.75f + rep5.blueA3 * 0.75f * 0.75f * 0.75f;
+    const float predB = evalQuinticRep(rep5.blueA1, rep5.blueA3, rep5.blueA5, rep5.blueMaxRho, 0.75f);
     const float trueB = kTrueBlueA1 * 0.75f + kTrueBlueA3 * 0.75f * 0.75f * 0.75f;
     requirePass(rep5.requested && rep5.applied && rep5.redCaApplied && rep5.blueCaApplied &&
                     std::abs(predR - trueR) < 0.10f && std::abs(predB - trueB) < 0.10f && !identical(v5Img, mkRef),
@@ -624,6 +628,87 @@ void testFallbacksCancellationAndThreads(const TempDir& dir) {
                 "cancelling mid-demosaic leaves no partial image and cleanly re-decodes");
 }
 
+// 8. 先增后减五阶回弯色差拟合（模拟第 22 张超广角变焦镜头形态）与方位不对称、低权重占比、外沿恒定截断四重门禁验证。
+void testQuinticZonalCurveAndFiveGuards() {
+    constexpr int w = 960, h = 720;
+    uint8_t pat[6][6]{};
+    fillCanonicalPattern(pat);
+    const float cx = 0.5f * float(w - 1), cy = 0.5f * float(h - 1), rMax = std::hypot(cx, cy);
+    auto multiRing = [&](float x, float y, float maxRadiusNorm) noexcept -> float {
+        const float r = std::hypot(x - cx, y - cy);
+        if (r / rMax > maxRadiusNorm) return 0.24f;
+        float base = 0.16f;
+        for (float r0 = 56.0f; r0 <= rMax * maxRadiusNorm - 10.0f; r0 += 32.0f) {
+            const float d = std::abs(r - r0);
+            if (d < 5.5f) base += 0.42f * std::exp(-(d * d) / (2.0f * 1.25f * 1.25f));
+        }
+        return std::clamp(base, 0.0f, 0.86f);
+    };
+    auto evalView = [&](const auto& shiftFn, float maxRingRho = 0.96f) {
+        std::vector<uint16_t> rawBuf(size_t(w) * size_t(h));
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                const uint8_t ch = pat[y % 6][x % 6];
+                const float dx = float(x) - cx, dy = float(y) - cy, r = std::hypot(dx, dy);
+                const float rho = r / rMax;
+                float sx = float(x), sy = float(y);
+                if (ch != 1 && r > 1e-4f) {
+                    const float dRad = shiftFn(ch, x, y, rho);
+                    sx -= dRad * (dx / r);
+                    sy -= dRad * (dy / r);
+                }
+                const float v = multiRing(sx, sy, maxRingRho);
+                rawBuf[size_t(y) * size_t(w) + size_t(x)] =
+                    uint16_t(std::clamp<long>(std::lround(v * 65535.0f), 0L, 65535L));
+            }
+        }
+        xtrans::XTransRawMosaicView view;
+        view.rawImage = rawBuf.data();
+        view.rawPitch = size_t(w);
+        view.width = w;
+        view.height = h;
+        std::memcpy(view.xtrans, pat, sizeof(pat));
+        return xtrans::estimateXTransRadialCaFromRaw(view);
+    };
+
+    // 8a. 先增后减五阶回弯曲线（中场峰值 ~ +2.15 px，四角回落至 ~ +0.78 px）：旧版强正则会压成直线外推至 ~3.8 px，新版五阶模型四段残差均在 ±0.20 px 内。
+    auto bellCurve = [](float rho) noexcept {
+        const float r2 = rho * rho;
+        return 4.50f * rho - 1.40f * rho * r2 - 3.60f * rho * r2 * r2;
+    };
+    const auto bellRep = evalView([&](int ch, int, int, float rho) {
+        return (ch == 0) ? bellCurve(rho) : (-0.35f * bellCurve(rho));
+    });
+    requirePass(bellRep.redApplied && bellRep.redInlierWeightFrac >= 0.57f &&
+                    std::abs(bellRep.evalRed(0.55f) - bellCurve(0.55f)) < 0.14f &&
+                    std::abs(bellRep.evalRed(0.86f) - bellCurve(0.86f)) < 0.18f &&
+                    std::abs(bellRep.redZoneAfter[3]) <= 0.20f,
+                "quintic radial CA model accurately tracks non-monotonic corner bend-back within 0.20 px");
+
+    // 8b. 左右半边方向相反的偏心错位（棋盘格两半看到相同混合分布，必须靠分方位与在线权重占比拦截）。
+    const auto asymRep = evalView([&](int, int x, int, float rho) {
+        return (float(x) < cx ? 1.15f : -0.95f) * rho;
+    });
+    requirePass(!asymRep.applied && !asymRep.redApplied && !asymRep.blueApplied,
+                "left-vs-right azimuthal contradiction is rejected even when checkerboard sees both halves");
+
+    // 8c. 内点数虽超过 30 个、但占总有效权重不足 57%（仅 1/3 网格落在曲线上、其余 2/3 散落偏离）时，不因点数多而免检。
+    const auto lowShareRep = evalView([&](int, int x, int y, float rho) {
+        const int cell = ((x / 36) + 2 * (y / 36)) % 3;
+        return (cell == 0) ? (1.10f * rho) : ((cell == 1) ? (-0.95f * rho) : (0.15f * rho));
+    });
+    requirePass(lowShareRep.redInliers >= 25 && lowShareRep.redInlierWeightFrac < 0.57f && !lowShareRep.redApplied,
+                "unconditional inlier weight share check blocks high-count (<57% share) coincidental fits");
+
+    // 8d. 外沿无边缘（仅 rho <= 0.64 存在环状纹理）：最外可靠内点半径以外位移严格保持恒定、绝不继续外推增大。
+    const auto clampRep = evalView([&](int ch, int, int, float rho) {
+        return (ch == 0 ? 1.60f : -0.80f) * rho;
+    }, 0.66f);
+    requirePass(clampRep.redApplied && clampRep.redMaxRho >= 0.52f && clampRep.redMaxRho <= 0.72f &&
+                    std::abs(clampRep.evalRed(0.99f) - clampRep.evalRed(clampRep.redMaxRho)) < 1e-5f,
+                "displacement holds strictly constant beyond maxSupportedRho without corner extrapolation");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -639,6 +724,7 @@ int main(int argc, char** argv) {
         testLensTcaPerChannelCoordination(dir);
         testWhiteBalanceAndAiOverrideInvariance(dir);
         testFallbacksCancellationAndThreads(dir);
+        testQuinticZonalCurveAndFiveGuards();
         return rawlab::test::exitCode();
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';
