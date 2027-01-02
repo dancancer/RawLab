@@ -2,6 +2,8 @@ package com.rawlab.android.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
@@ -145,7 +148,9 @@ class ToneCurveControlsInstrumentedTest {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
                 RawLabTheme {
-                    androidx.compose.foundation.layout.Column(Modifier.width(320.dp)) {
+                    androidx.compose.foundation.layout.Column(
+                        Modifier.width(320.dp).verticalScroll(rememberScrollState()),
+                    ) {
                         ToneCurveControls(
                             settings = settings,
                             legacy = legacy,
@@ -186,8 +191,9 @@ class ToneCurveControlsInstrumentedTest {
 
         // 局部蒙版曲线：无旧开关按钮，正方形画布点击插点、双击删点回到默认无曲线状态
         val maskCanvas = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("curve-canvas"))[1]
-        val maskBounds = maskCanvas.fetchSemanticsNode().boundsInRoot
-        assertEquals(maskBounds.width, maskBounds.height, 1.5f)
+        maskCanvas.performScrollTo()
+        val maskSize = maskCanvas.fetchSemanticsNode().size
+        assertEquals(maskSize.width.toFloat(), maskSize.height.toFloat(), 1.5f)
         maskCanvas.performTouchInput { click(center) }
         compose.waitForIdle()
         assertEquals(ToneCurveMode.CUSTOM, maskCurve.mode)
