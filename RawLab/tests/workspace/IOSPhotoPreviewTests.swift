@@ -64,7 +64,9 @@ struct Sony2FujiProcessor {
     }
     func defaultSettings(for url: URL, isRaw: Bool) throws -> RawSettings { .default }
     func processHDR(url: URL, settings: HDRSettings, previewLongEdge: Int?, exportLongEdge: Int? = nil,
-                    processing: ProcessingIdentity = .current, rawDetail: Bool = true, proRAWDecodeVersion: Int? = nil,
+                    processing: ProcessingIdentity = .current, rawDetail: Bool = true,
+                    captureSharpening: CaptureSharpeningSettings? = nil,
+                    proRAWDecodeVersion: Int? = nil,
                     cancelled: () -> Bool = { false }) throws -> HDRImage {
         _ = sessionToken
         Self.onBeforeRender?(url)

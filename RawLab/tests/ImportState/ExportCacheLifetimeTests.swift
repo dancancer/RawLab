@@ -41,11 +41,8 @@ enum ExportCacheLifetimeTests {
         queue.resume()
         suspended = false
         queue.sync {}
-        if dng { try f.collector.take().forEach { $0() } }
-        else {
-            let deadline = Date().addingTimeInterval(15)
-            while jpegResult == nil && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
-        }
+        // exportPhoto 与 exportDNG 均通过 resultDelivery 投递结果，这里统一消费 collector。
+        try f.collector.take().forEach { $0() }
 
         if dng {
             guard let result = dngResult else { throw TestFailure.message("DNG export did not finish") }
