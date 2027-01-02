@@ -87,9 +87,9 @@ final class ExternalReloadAndTransferTests: XCTestCase {
 
         // POSIX 路径、中文名、表情符号、Windows 反斜杠与盘符、UNC 与退化路径都要只留文件名。
         let cases: [(input: String, expected: String, forbidden: [String])] = [
-            ("/Users/alice_secret/Pictures/DSC06271.ARW", "DSC06271.ARW", ["alice_secret", "Pictures", "/", "\\"]),
-            ("/Users/小王/旅行照片/摄影样片_🌅.ARW", "摄影样片_🌅.ARW", ["小王", "旅行照片", "/", "\\"]),
-            ("C:\\Users\\bob_secret\\照片\\日落🌅.DNG", "日落🌅.DNG", ["bob_secret", "C:", "Users", "/", "\\"]),
+            ("/Volumes/alice_secret/Pictures/DSC06271.ARW", "DSC06271.ARW", ["alice_secret", "Pictures", "/", "\\"]),
+            ("/Volumes/小王/旅行照片/摄影样片_🌅.ARW", "摄影样片_🌅.ARW", ["小王", "旅行照片", "/", "\\"]),
+            ("C:\\bob_secret\\照片\\日落🌅.DNG", "日落🌅.DNG", ["bob_secret", "C:", "照片", "/", "\\"]),
             ("D:sample_中文🌅.ARW", "sample_中文🌅.ARW", ["D:", "/", "\\"]),
             ("\\\\server\\share\\folder\\shot.ARW", "shot.ARW", ["server", "share", "/", "\\"]),
             ("/", "photo", ["/", "\\"]),
@@ -121,9 +121,9 @@ final class ExternalReloadAndTransferTests: XCTestCase {
         }
 
         // 旧格式完整路径文件照旧可读。
-        let legacyJSON = Data(#"{"payload_version":1,"scope_version":1,"source":{"identifier":"/Users/old_user/DSC06271.ARW","is_raw":true,"processing_version":3},"values":{"light.exposure":0.75}}"#.utf8)
+        let legacyJSON = Data(#"{"payload_version":1,"scope_version":1,"source":{"identifier":"/Volumes/old_user/DSC06271.ARW","is_raw":true,"processing_version":3},"values":{"light.exposure":0.75}}"#.utf8)
         let legacyDecoded = try AdjustmentTransferPayload.decodeTransferJSON(legacyJSON)
-        XCTAssertEqual(legacyDecoded.source.identifier, "/Users/old_user/DSC06271.ARW")
+        XCTAssertEqual(legacyDecoded.source.identifier, "/Volumes/old_user/DSC06271.ARW")
         XCTAssertEqual(legacyDecoded[.exposure]?.number, 0.75)
 
         // 导入只有文件名的 JSON 且碰巧和当前照片同名时，不能误当成来源跳过；应用内复制同步仍排除来源照片。

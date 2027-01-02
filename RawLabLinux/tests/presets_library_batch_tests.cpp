@@ -704,9 +704,9 @@ private slots:
                  qPrintable(valErr));
 
         // 校验跨平台路径剥离（POSIX、Windows 反斜杠、盘符、UNC、中文与表情符号、退化路径）。
-        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("/Users/alice_secret/Pictures/DSC06271.ARW")),
+        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("/Volumes/alice_secret/Pictures/DSC06271.ARW")),
                  QStringLiteral("DSC06271.ARW"));
-        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("C:\\Users\\bob_secret\\照片\\日落🌅.DNG")),
+        QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("C:\\bob_secret\\照片\\日落🌅.DNG")),
                  QStringLiteral("日落🌅.DNG"));
         QCOMPARE(rawlab::AdjustmentTransferBridge::exportSourceFileName(QStringLiteral("D:摄影样片_🌅.ARW")),
                  QStringLiteral("摄影样片_🌅.ARW"));
@@ -723,7 +723,7 @@ private slots:
         {
             QJsonObject legacyObj = exportedObj;
             QJsonObject legacySrc = legacyObj.value(QStringLiteral("source")).toObject();
-            legacySrc.insert(QStringLiteral("identifier"), QStringLiteral("/Users/legacy_linux_user/旧目录/摄影样片_🌅.dng"));
+            legacySrc.insert(QStringLiteral("identifier"), QStringLiteral("/Volumes/legacy_linux_user/旧目录/摄影样片_🌅.dng"));
             legacyObj.insert(QStringLiteral("source"), legacySrc);
             const QString legacyPath = jsonDir.filePath(QStringLiteral("legacy-full-path.json"));
             writeUtf8File(legacyPath, QString::fromUtf8(QJsonDocument(legacyObj).toJson(QJsonDocument::Indented)));

@@ -531,7 +531,7 @@ private func rasterMaskImportChecks(_ model: EditorModel, exported: Data) throws
         // 旧版完整路径文件仍可导入。
         var legacyDoc = try JSONSerialization.jsonObject(with: unicodeExported) as! [String: Any]
         var legacySrc = legacyDoc["source"] as! [String: Any]
-        legacySrc["identifier"] = "/Users/legacy_mac_user/旧目录/摄影样片_🌅.png"
+        legacySrc["identifier"] = "/Volumes/legacy_mac_user/旧目录/摄影样片_🌅.png"
         legacyDoc["source"] = legacySrc
         let legacyBytes = try JSONSerialization.data(withJSONObject: legacyDoc)
         transferModel.settings.exposure = -0.1

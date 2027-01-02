@@ -91,9 +91,9 @@ int main() {
             // 导出的转移参数只保留文件名，不含目录分隔符、用户名或盘符（支持 POSIX、Windows 反斜杠、中文与表情符号）。
             struct PathCase { const char* input; const char* expected; };
             const std::vector<PathCase> pathCases = {
-                {"/Users/alice_secret/Photos/DSC06271.ARW", "DSC06271.ARW"},
-                {"/Users/小王/旅行照片/摄影样片_🌅.ARW", "摄影样片_🌅.ARW"},
-                {"C:\\Users\\bob_secret\\照片\\日落🌅.DNG", "日落🌅.DNG"},
+                {"/Volumes/alice_secret/Photos/DSC06271.ARW", "DSC06271.ARW"},
+                {"/Volumes/小王/旅行照片/摄影样片_🌅.ARW", "摄影样片_🌅.ARW"},
+                {"C:\\bob_secret\\照片\\日落🌅.DNG", "日落🌅.DNG"},
                 {"D:sample.ARW", "sample.ARW"},
                 {"\\\\server\\share\\shot.ARW", "shot.ARW"},
                 {"C:\\", "photo"},
@@ -123,7 +123,7 @@ int main() {
             hdrFull.hdr = HDRRecipeSettings{};
             hdrFull.hdr->processingVersion = 10;
             hdrFull.hdr->inputType = "raw";
-            hdrFull.inputPath = "C:\\Users\\hdr_secret\\照片\\日落🌅.DNG";
+            hdrFull.inputPath = "C:\\hdr_secret\\照片\\日落🌅.DNG";
             EditRecipe hdrBare = hdrFull;
             hdrBare.inputPath = "日落🌅.DNG";
             const Json hdrOut = recipeToTransferPayload(hdrFull);

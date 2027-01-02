@@ -486,8 +486,8 @@ class AgentCommands(unittest.TestCase):
 
     def test_print_transfer_strips_local_path_to_filename_only(self):
         cases = [
-            ("/Users/alice_cli_secret/Photos/摄影样片_🌅.ARW", "摄影样片_🌅.ARW", ("alice_cli_secret", "Photos", "/", "\\")),
-            (r"C:\Users\bob_cli_secret\照片\日落🌅.DNG", "日落🌅.DNG", ("bob_cli_secret", "C:", "Users", "/", "\\")),
+            ("/Volumes/alice_cli_secret/Photos/摄影样片_🌅.ARW", "摄影样片_🌅.ARW", ("alice_cli_secret", "Photos", "/", "\\")),
+            (r"C:\bob_cli_secret\照片\日落🌅.DNG", "日落🌅.DNG", ("bob_cli_secret", "C:", "照片", "/", "\\")),
         ]
         for raw_path, expected_name, forbidden in cases:
             with self.subTest(raw_path=raw_path):

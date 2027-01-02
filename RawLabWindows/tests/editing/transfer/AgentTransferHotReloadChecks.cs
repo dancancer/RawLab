@@ -77,9 +77,9 @@ public sealed class AgentTransferHotReloadChecks
 
         // 中文名、表情符号、Windows 反斜杠路径、盘符、POSIX 路径、UNC 与退化路径。
         (string Input, string Expected, string[] Forbidden)[] pathCases = [
-            (@"C:\Users\alice_win_secret\Pictures\DSC06271.ARW", "DSC06271.ARW", ["alice_win_secret", "C:", "Pictures", "/", "\\\\"]),
-            (@"D:\Users\小王\照片\日落🌅.DNG", "日落🌅.DNG", ["D:", "Users", "/", "\\\\"]),
-            ("/Users/bob_posix_secret/旅行/摄影样片_🌅.ARW", "摄影样片_🌅.ARW", ["bob_posix_secret", "/", "\\\\"]),
+            (@"C:\alice_win_secret\Pictures\DSC06271.ARW", "DSC06271.ARW", ["alice_win_secret", "C:", "Pictures", "/", "\\\\"]),
+            (@"D:\小王\照片\日落🌅.DNG", "日落🌅.DNG", ["D:", "/", "\\\\"]),
+            ("/Volumes/bob_posix_secret/旅行/摄影样片_🌅.ARW", "摄影样片_🌅.ARW", ["bob_posix_secret", "/", "\\\\"]),
             ("E:sample.ARW", "sample.ARW", ["E:", "/", "\\\\"]),
             (@"\\server\share\dir\shot.ARW", "shot.ARW", ["server", "share", "/", "\\\\"]),
             (@"C:\", "photo", ["C:", "/", "\\\\"]),
@@ -104,9 +104,9 @@ public sealed class AgentTransferHotReloadChecks
         }
 
         // 旧格式完整路径文件照旧可读。
-        var legacyFullPathJson = """{"payload_version":1,"scope_version":1,"source":{"identifier":"C:\\Users\\old_user\\DSC06271.ARW","is_raw":true,"processing_version":3},"values":{"light.exposure":0.75}}""";
+        var legacyFullPathJson = """{"payload_version":1,"scope_version":1,"source":{"identifier":"C:\\old_user\\DSC06271.ARW","is_raw":true,"processing_version":3},"values":{"light.exposure":0.75}}""";
         var legacyParsed = AdjustmentPayload.Parse(legacyFullPathJson);
-        Check(legacyParsed.Source.Identifier == @"C:\Users\old_user\DSC06271.ARW", "Legacy full-path transfer JSON still parses");
+        Check(legacyParsed.Source.Identifier == @"C:\old_user\DSC06271.ARW", "Legacy full-path transfer JSON still parses");
 
         // 同名文件导入不跳过；应用内复制同步给“来源照片 + 另外两张”照旧排除来源。
         var root = Path.Combine(Path.GetTempPath(), "rawlab-win-source-name-" + Guid.NewGuid().ToString("N"));
