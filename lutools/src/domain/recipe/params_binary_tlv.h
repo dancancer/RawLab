@@ -100,6 +100,8 @@ enum class Tag : uint16_t {
     ToneBlackPoint = 0x020D,
     ToneWhitePoint = 0x020E,
     ColorVibrance = 0x020F,
+    CurveAlgorithm = 0x0210,
+    CurveRefineSaturation = 0x0211,
 
     WbMode = 0x0300,
     WbTempKelvin = 0x0301,

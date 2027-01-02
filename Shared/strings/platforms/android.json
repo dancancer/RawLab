@@ -9750,6 +9750,12 @@
       "source": "处理版本与来源不同，已沿用当前照片的处理版本",
       "types": []
     },
+    "transfer_notice_replaced_curve_algorithm": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "两边曲线的算法不同，已整块换成来源的曲线。",
+      "types": []
+    },
     "transfer_paste": {
       "file": "editor_strings.xml",
       "formats": [],

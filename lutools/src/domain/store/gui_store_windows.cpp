@@ -1,5 +1,6 @@
 #include "domain/store/gui_store_internal.h"
 #include "domain/store/gui_store_capture_sharpening.h"
+#include "domain/store/gui_store_tone_curve.h"
 
 #include "domain/recipe/local_masks_recipe.h"
 #include "sony2fuji/processing_version.h"
@@ -519,6 +520,7 @@ EditStoreSqlite::EditSyncBridgeUpdate buildWindowsBridgeUpdate(
         finalRecipeId = masterVal.get<std::string>();
     }
     enforceFinalStoreRecipeOverlay(finalRecord.at("Settings"), finalRecipeId, touchedRecipeOrOverlay, true);
+    enforceMergedStoreToneCurveInvariants(finalRecord.at("Settings"), true);
     outFinalResultInfo = {
         {"filmID", lookVal.is_string() ? lookVal.get<std::string>() : std::string("")},
         {"masterRecipeID", masterVal},

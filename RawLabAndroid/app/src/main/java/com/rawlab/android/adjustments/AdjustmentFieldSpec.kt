@@ -237,7 +237,7 @@ object AdjustmentFieldSpec {
         val LIGHT_CURVE = AdjustmentFieldDefinition(
             id = "light.curve",
             group = "light",
-            protocol = AdjustmentProtocolSpec(transferable = true, valueType = AdjustmentProtocolValueType.OBJECT, wirePrecision = AdjustmentWirePrecision.OBJECT, nullable = false, min = null, max = null, exclusiveMin = false, nonEmpty = false, allowedStringValues = emptyList(), allowedIntValues = emptyList(), objectKeys = listOf("mode", "points"), optionalKeys = listOf("channels"), isHDROnly = false, isHDRRelative = false, isHDRRendition = false),
+            protocol = AdjustmentProtocolSpec(transferable = true, valueType = AdjustmentProtocolValueType.OBJECT, wirePrecision = AdjustmentWirePrecision.OBJECT, nullable = false, min = null, max = null, exclusiveMin = false, nonEmpty = false, allowedStringValues = emptyList(), allowedIntValues = emptyList(), objectKeys = listOf("mode", "points"), optionalKeys = listOf("channels", "algorithm", "refine_saturation"), isHDROnly = false, isHDRRelative = false, isHDRRendition = false),
             androidModel = AdjustmentFieldModelSpec(supported = true, modes = listOf("sdr", "hdr"), storageType = "object", nullable = false, min = null, max = null, defaultValue = AdjustmentModelDefault.Object, scaleFromProtocol = "p", quantization = AdjustmentModelQuantization.CONTINUOUS, hdrMin = null, hdrMax = null, hdrDefaultNumber = null, hdrScaleFromProtocol = null),
         )
         val LIGHT_CURVE_APPLY_TO_LUMINOSITY = AdjustmentFieldDefinition(
@@ -249,7 +249,7 @@ object AdjustmentFieldSpec {
         val LIGHT_CURVE_PARAMETRIC = AdjustmentFieldDefinition(
             id = "light.curve.parametric",
             group = "light",
-            protocol = AdjustmentProtocolSpec(transferable = true, valueType = AdjustmentProtocolValueType.OBJECT, wirePrecision = AdjustmentWirePrecision.OBJECT, nullable = false, min = null, max = null, exclusiveMin = false, nonEmpty = false, allowedStringValues = emptyList(), allowedIntValues = emptyList(), objectKeys = listOf("highlights", "lights", "darks", "shadows", "split_shadow", "split_midtone", "split_highlight"), optionalKeys = emptyList(), isHDROnly = false, isHDRRelative = false, isHDRRendition = false),
+            protocol = AdjustmentProtocolSpec(transferable = true, valueType = AdjustmentProtocolValueType.OBJECT, wirePrecision = AdjustmentWirePrecision.OBJECT, nullable = false, min = null, max = null, exclusiveMin = false, nonEmpty = false, allowedStringValues = emptyList(), allowedIntValues = emptyList(), objectKeys = listOf("highlights", "lights", "darks", "shadows", "split_shadow", "split_midtone", "split_highlight"), optionalKeys = listOf("algorithm"), isHDROnly = false, isHDRRelative = false, isHDRRendition = false),
             androidModel = AdjustmentFieldModelSpec(supported = true, modes = listOf("sdr", "hdr"), storageType = "object", nullable = false, min = null, max = null, defaultValue = AdjustmentModelDefault.Object, scaleFromProtocol = "p", quantization = AdjustmentModelQuantization.CONTINUOUS, hdrMin = null, hdrMax = null, hdrDefaultNumber = null, hdrScaleFromProtocol = null),
         )
         val TONE_BLACK_POINT = AdjustmentFieldDefinition(

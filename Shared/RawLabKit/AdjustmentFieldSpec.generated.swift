@@ -306,7 +306,7 @@ public enum AdjustmentFieldSpec {
         public static let lightCurve = AdjustmentFieldDefinition(
             id: "light.curve",
             group: "light",
-            protocolSpec: AdjustmentProtocolSpec(transferable: true, valueType: .object, wirePrecision: .object, nullable: false, min: nil, max: nil, exclusiveMin: false, nonEmpty: false, allowedStringValues: [], allowedIntValues: [], objectKeys: ["mode", "points"], optionalKeys: ["channels"], isHDROnly: false, isHDRRelative: false, isHDRRendition: false),
+            protocolSpec: AdjustmentProtocolSpec(transferable: true, valueType: .object, wirePrecision: .object, nullable: false, min: nil, max: nil, exclusiveMin: false, nonEmpty: false, allowedStringValues: [], allowedIntValues: [], objectKeys: ["mode", "points"], optionalKeys: ["channels", "algorithm", "refine_saturation"], isHDROnly: false, isHDRRelative: false, isHDRRendition: false),
             macosModel: AdjustmentFieldModelSpec(supported: true, modes: ["sdr", "hdr"], storageType: "object", nullable: false, min: nil, max: nil, defaultValue: .object, scaleFromProtocol: "p", quantization: .continuous, hdrMin: nil, hdrMax: nil, hdrDefaultNumber: nil, hdrScaleFromProtocol: nil),
             iosModel: AdjustmentFieldModelSpec(supported: true, modes: ["sdr", "hdr"], storageType: "object", nullable: false, min: nil, max: nil, defaultValue: .object, scaleFromProtocol: "p", quantization: .continuous, hdrMin: nil, hdrMax: nil, hdrDefaultNumber: nil, hdrScaleFromProtocol: nil)
         )
@@ -320,7 +320,7 @@ public enum AdjustmentFieldSpec {
         public static let lightCurveParametric = AdjustmentFieldDefinition(
             id: "light.curve.parametric",
             group: "light",
-            protocolSpec: AdjustmentProtocolSpec(transferable: true, valueType: .object, wirePrecision: .object, nullable: false, min: nil, max: nil, exclusiveMin: false, nonEmpty: false, allowedStringValues: [], allowedIntValues: [], objectKeys: ["highlights", "lights", "darks", "shadows", "split_shadow", "split_midtone", "split_highlight"], optionalKeys: [], isHDROnly: false, isHDRRelative: false, isHDRRendition: false),
+            protocolSpec: AdjustmentProtocolSpec(transferable: true, valueType: .object, wirePrecision: .object, nullable: false, min: nil, max: nil, exclusiveMin: false, nonEmpty: false, allowedStringValues: [], allowedIntValues: [], objectKeys: ["highlights", "lights", "darks", "shadows", "split_shadow", "split_midtone", "split_highlight"], optionalKeys: ["algorithm"], isHDROnly: false, isHDRRelative: false, isHDRRendition: false),
             macosModel: AdjustmentFieldModelSpec(supported: true, modes: ["sdr", "hdr"], storageType: "object", nullable: false, min: nil, max: nil, defaultValue: .object, scaleFromProtocol: "p", quantization: .continuous, hdrMin: nil, hdrMax: nil, hdrDefaultNumber: nil, hdrScaleFromProtocol: nil),
             iosModel: AdjustmentFieldModelSpec(supported: true, modes: ["sdr", "hdr"], storageType: "object", nullable: false, min: nil, max: nil, defaultValue: .object, scaleFromProtocol: "p", quantization: .continuous, hdrMin: nil, hdrMax: nil, hdrDefaultNumber: nil, hdrScaleFromProtocol: nil)
         )

@@ -114,6 +114,7 @@ std::string noticeFixtureId(TransferNotice notice) {
         case TransferNotice::IgnoredTargetDenoise: return "ignored_target_denoise";
         case TransferNotice::IgnoredRelativeWhiteBalance: return "ignored_relative_white_balance";
         case TransferNotice::RetainedTargetProcessingVersion: return "retained_target_processing_version";
+        case TransferNotice::ReplacedTargetCurveAlgorithm: return "replaced_target_curve_algorithm";
     }
     return "";
 }
@@ -125,6 +126,7 @@ std::string noticePromptKey(TransferNotice notice) {
         case TransferNotice::IgnoredTargetDenoise: return "已忽略目标不支持的普通降噪设置";
         case TransferNotice::IgnoredRelativeWhiteBalance: return "已忽略非 RAW 相对白平衡";
         case TransferNotice::RetainedTargetProcessingVersion: return "处理版本与来源不同，已沿用当前照片的处理版本";
+        case TransferNotice::ReplacedTargetCurveAlgorithm: return "两边曲线的算法不同，已整块换成来源的曲线。";
     }
     return "";
 }
@@ -357,24 +359,28 @@ Json TransferPayload::toJson() const {
 }
 
 Json Refinement::scaleCurve(const Json& curveObj, double strength) {
-    Json out = detail::scaleCurveShape(curveObj, strength);
+    const bool allowDecreasing =
+        detail::transferCurveObjAlgorithm(curveObj) == ToneCurveAlgorithm::HuePreserving;
+    Json out = detail::scaleCurveShape(curveObj, strength, allowDecreasing);
     if (curveObj.contains("channels") && curveObj.at("channels").is_object()) {
         Json ch = Json::object();
         const Json empty = {{"mode", "legacy"}, {"points", Json::array()}};
         for (const char* cname : detail::kCurveChannels) {
             ch[cname] = curveObj.at("channels").contains(cname)
-                ? detail::scaleCurveShape(curveObj.at("channels").at(cname), strength)
+                ? detail::scaleCurveShape(curveObj.at("channels").at(cname), strength, allowDecreasing)
                 : empty;
         }
         out["channels"] = std::move(ch);
     }
+    if (curveObj.contains("algorithm")) out["algorithm"] = curveObj.at("algorithm");
+    if (curveObj.contains("refine_saturation")) out["refine_saturation"] = curveObj.at("refine_saturation");
     return out;
 }
 
 Json Refinement::scaleParametric(const Json& paramObj, double strength) {
     if (strength == 1.0) return paramObj;
     auto clampBand = [](double v) { return detail::clampRange(v, -100.0, 100.0); };
-    return {
+    Json out = {
         {"highlights", clampBand(paramObj.at("highlights").get<double>() * strength)},
         {"lights", clampBand(paramObj.at("lights").get<double>() * strength)},
         {"darks", clampBand(paramObj.at("darks").get<double>() * strength)},
@@ -383,6 +389,8 @@ Json Refinement::scaleParametric(const Json& paramObj, double strength) {
         {"split_midtone", paramObj.at("split_midtone").get<double>()},
         {"split_highlight", paramObj.at("split_highlight").get<double>()},
     };
+    if (paramObj.contains("algorithm")) out["algorithm"] = paramObj.at("algorithm");
+    return out;
 }
 
 Json Refinement::scaleGradingWheel(const Json& wheelObj, double strength) {
@@ -485,12 +493,20 @@ Json Refinement::invertCurve(const Json& effectiveCurveObj, double strength, con
         }
         candidate["channels"] = std::move(ch);
     }
+    if (effectiveCurveObj.contains("algorithm")) {
+        candidate["algorithm"] = effectiveCurveObj.at("algorithm");
+    }
+    if (effectiveCurveObj.contains("refine_saturation")) {
+        candidate["refine_saturation"] = effectiveCurveObj.at("refine_saturation");
+    }
+    const ToneCurveAlgorithm algo = detail::transferCurveObjAlgorithm(effectiveCurveObj);
     try {
-        (void)store::validateToneCurveShape(
-            Json{{"mode", candidate.at("mode")}, {"points", candidate.at("points")}}, "light.curve");
+        (void)gui_store::validateToneCurveShapeWithAlgo(
+            Json{{"mode", candidate.at("mode")}, {"points", candidate.at("points")}}, "light.curve", algo);
         if (candidate.contains("channels")) {
             for (const auto& kv : candidate.at("channels").items()) {
-                (void)store::validateToneCurveShape(kv.value(), "light.curve.channels." + kv.key());
+                (void)gui_store::validateToneCurveShapeWithAlgo(
+                    kv.value(), "light.curve.channels." + kv.key(), algo);
             }
         }
     } catch (const platform::StoreError&) {
@@ -525,6 +541,9 @@ Json Refinement::invertParametric(const Json& effectiveParamObj, double strength
         {"split_midtone", effectiveParamObj.at("split_midtone").get<double>()},
         {"split_highlight", effectiveParamObj.at("split_highlight").get<double>()},
     };
+    if (effectiveParamObj.contains("algorithm")) {
+        candidate["algorithm"] = effectiveParamObj.at("algorithm");
+    }
     if (!equivalent("light.curve.parametric", scaleParametric(candidate, strength), effectiveParamObj)) {
         throw TransferError(TransferErrorReason::Unrepresentable, "light.curve.parametric");
     }
@@ -602,6 +621,10 @@ bool Refinement::equivalent(const std::string& fieldId, const Json& a, const Jso
         return true;
     }
     if (fieldId == "light.curve") {
+        if (detail::transferCurveObjAlgorithm(a) != detail::transferCurveObjAlgorithm(b)) return false;
+        if (std::abs(a.value("refine_saturation", 100.0) - b.value("refine_saturation", 100.0)) > 1e-12) {
+            return false;
+        }
         if (!detail::curveShapesEquivalent(a, b)) return false;
         const Json empty = {{"mode", "legacy"}, {"points", Json::array()}};
         for (const char* ch : detail::kCurveChannels) {
@@ -612,6 +635,7 @@ bool Refinement::equivalent(const std::string& fieldId, const Json& a, const Jso
         return true;
     }
     if (fieldId == "light.curve.parametric") {
+        if (detail::transferCurveObjAlgorithm(a) != detail::transferCurveObjAlgorithm(b)) return false;
         if (a.at("split_shadow").get<double>() != b.at("split_shadow").get<double>() ||
             a.at("split_midtone").get<double>() != b.at("split_midtone").get<double>() ||
             a.at("split_highlight").get<double>() != b.at("split_highlight").get<double>()) {

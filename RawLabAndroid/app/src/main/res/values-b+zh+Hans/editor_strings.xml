@@ -927,6 +927,7 @@
     <string name="transfer_notice_ignored_raw_denoise">"已忽略旧版 RAW 降噪（FBDD）"</string>
     <string name="transfer_notice_ignored_relative_wb">"已忽略非 RAW 相对白平衡"</string>
     <string name="transfer_notice_processing_version">"处理版本与来源不同，已沿用当前照片的处理版本"</string>
+    <string name="transfer_notice_replaced_curve_algorithm">"两边曲线的算法不同，已整块换成来源的曲线。"</string>
     <string name="transfer_paste">"粘贴调整"</string>
     <string name="transfer_preflight">"检查目标"</string>
     <string name="transfer_preparing">"正在检查目标…"</string>

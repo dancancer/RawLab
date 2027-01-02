@@ -35,6 +35,9 @@ struct SdrPrepareState {
     double prevRefinementScale = 1.0;
     double targetV5Scale = 1.0;
     double prevV5Scale = 1.0;
+    bool curveBlockTouched = false;
+    bool curveBlockReplaced = false;
+    ToneCurveAlgorithm resolvedCurveAlgo = ToneCurveAlgorithm::PerChannel;
 };
 
 void addUniqueNotice(std::vector<std::string>& notices, TransferNotice n) {
@@ -122,6 +125,13 @@ SdrPrepareState initSdrPrepareState(
 
     if (parsed.source.processingVersion != ctx.targetProcVer) {
         addUniqueNotice(ctx.notices, TransferNotice::RetainedTargetProcessingVersion);
+    }
+    bool emitCurveReplaceNotice = false;
+    detail::resolveSdrCurveAlgorithmPrepass(
+        ctx.initialState, parsed.values, ctx.state,
+        ctx.curveBlockTouched, ctx.curveBlockReplaced, emitCurveReplaceNotice, ctx.resolvedCurveAlgo);
+    if (emitCurveReplaceNotice) {
+        addUniqueNotice(ctx.notices, TransferNotice::ReplacedTargetCurveAlgorithm);
     }
     return ctx;
 }
@@ -579,11 +589,20 @@ Json buildSdrTransferResult(SdrPrepareState& ctx, const TransferPayload& parsed,
     for (const auto& [k, _] : parsed.values.items()) {
         if (ctx.state.contains(k)) resultValues[k] = ctx.state.at(k);
     }
+    if (ctx.curveBlockReplaced) {
+        for (const char* ck : detail::kToneCurveTransferFields) {
+            if (ctx.state.contains(ck)) resultValues[ck] = ctx.state.at(ck);
+        }
+    }
     Json effective = Json::object();
     const auto afterEff = computeSdrEffectiveScalars(ctx.state, ctx.resultRecipe);
     for (const auto& [k, _] : parsed.values.items()) {
         auto it = afterEff.find(k);
         if (it != afterEff.end()) effective[k] = it->second;
+    }
+    if (ctx.curveBlockReplaced) {
+        auto it = afterEff.find("light.s_curve");
+        if (it != afterEff.end()) effective["light.s_curve"] = it->second;
     }
 
     Json out = {
@@ -611,35 +630,15 @@ Json legacyPayloadFromHdr(const TransferPayload& payload) {
     payload.validate();
     if (!payload.source.isHdr()) return payload.toJson();
     for (const auto& [k, _] : payload.values.items()) {
-        if (isHdrRelativeField(k)) {
-            throw TransferError(TransferErrorReason::Incompatible, "hdr.relative_white_balance");
-        }
-        if (detail::isHdrToneField(k)) {
-            throw TransferError(TransferErrorReason::Incompatible, "hdr.tone");
-        }
-        if (detail::isHdrColorField(k)) {
-            throw TransferError(TransferErrorReason::Incompatible, "hdr.color");
-        }
-        if (detail::isHdrRenditionField(k)) {
-            throw TransferError(TransferErrorReason::Incompatible, "hdr.rendition");
-        }
-        if (detail::isHdrEffectsField(k)) {
-            throw TransferError(TransferErrorReason::Incompatible, "hdr.effects");
-        }
-        if (detail::isHdrDetailField(k)) {
-            throw TransferError(TransferErrorReason::Incompatible, "hdr.detail");
-        }
-        if (k == "hdr.look" || k == "hdr.camera_development") {
-            throw TransferError(TransferErrorReason::Incompatible, k);
-        }
+        if (isHdrRelativeField(k)) throw TransferError(TransferErrorReason::Incompatible, "hdr.relative_white_balance");
+        if (detail::isHdrToneField(k)) throw TransferError(TransferErrorReason::Incompatible, "hdr.tone");
+        if (detail::isHdrColorField(k)) throw TransferError(TransferErrorReason::Incompatible, "hdr.color");
+        if (detail::isHdrRenditionField(k)) throw TransferError(TransferErrorReason::Incompatible, "hdr.rendition");
+        if (detail::isHdrEffectsField(k)) throw TransferError(TransferErrorReason::Incompatible, "hdr.effects");
+        if (detail::isHdrDetailField(k)) throw TransferError(TransferErrorReason::Incompatible, "hdr.detail");
+        if (k == "hdr.look" || k == "hdr.camera_development") throw TransferError(TransferErrorReason::Incompatible, k);
     }
-    TransferPayload legacy;
-    legacy.payloadVersion = 1;
-    legacy.scopeVersion = 1;
-    legacy.source.identifier = payload.source.identifier;
-    legacy.source.isRaw = false;
-    legacy.source.processingVersion = payload.source.processingVersion;
-    legacy.values = payload.values;
+    TransferPayload legacy{1, 1, {payload.source.identifier, false, payload.source.processingVersion}, payload.values};
     legacy.validate();
     return legacy.toJson();
 }
@@ -787,6 +786,7 @@ Json prepareTransferJson(const Json& payloadDoc, const Json& targetDoc) {
     applySdrWhiteBalance(ctx, parsed);
     applySdrRefinementObjects(ctx, parsed);
     applySdrDirectAndDenoiseFields(ctx, parsed, caps);
+    detail::canonicalizePreparedCurveState(ctx.state, ctx.curveBlockTouched, ctx.resolvedCurveAlgo);
     applySdrLensFields(ctx, parsed, caps);
 
     return buildSdrTransferResult(ctx, parsed, targetDoc);

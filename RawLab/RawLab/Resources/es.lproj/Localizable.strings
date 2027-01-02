@@ -156,6 +156,7 @@
 "不限" = "Sin límite";
 "东京雨夜 · 电青炽橘" = "Noche lluviosa en Tokio · cian eléctrico y naranja intenso";
 "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Neón nocturno lluvioso en Tokio, contraste sólido, tonos cian eléctrico fríos y luces rojo anaranjado intensas";
+"两边曲线的算法不同，已整块换成来源的曲线。" = "Las dos curvas se calculan de forma diferente, por lo que se reemplazó toda la curva.";
 "中性" = "Neutro";
 "中性显影" = "Revelado neutro";
 "中性显影与调整后对比" = "Comparar el revelado neutro y los ajustes";

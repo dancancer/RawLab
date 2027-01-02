@@ -927,6 +927,7 @@
     <string name="transfer_notice_ignored_raw_denoise">"Frühere RAW-Rauschunterdrückung (FBDD) ignoriert"</string>
     <string name="transfer_notice_ignored_relative_wb">"Relativer Weißabgleich für Nicht-RAW ignoriert"</string>
     <string name="transfer_notice_processing_version">"Verarbeitungsversion unterscheidet sich von der Quelle; die Verarbeitungsversion des aktuellen Fotos wird beibehalten"</string>
+    <string name="transfer_notice_replaced_curve_algorithm">"Die beiden Kurven werden unterschiedlich berechnet, daher wurde die gesamte Kurve ersetzt."</string>
     <string name="transfer_paste">"Anpassungen einfügen"</string>
     <string name="transfer_preflight">"Fotos prüfen"</string>
     <string name="transfer_preparing">"Fotos werden geprüft…"</string>

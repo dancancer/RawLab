@@ -290,7 +290,7 @@ public static class AdjustmentFieldSpec
         public static readonly AdjustmentFieldDefinition LightCurve = new(
             "light.curve",
             "light",
-            new AdjustmentProtocolSpec(true, AdjustmentProtocolValueType.Object, AdjustmentWirePrecision.Object, false, null, null, false, false, [], [], ["mode", "points"], ["channels"], false, false, false),
+            new AdjustmentProtocolSpec(true, AdjustmentProtocolValueType.Object, AdjustmentWirePrecision.Object, false, null, null, false, false, [], [], ["mode", "points"], ["channels", "algorithm", "refine_saturation"], false, false, false),
             new AdjustmentFieldModelSpec(true, ["sdr", "hdr"], "object", false, null, null, AdjustmentModelDefault.Object, "p", AdjustmentModelQuantization.Continuous, null, null, null, null));
         public static readonly AdjustmentFieldDefinition LightCurveApplyToLuminosity = new(
             "light.curve.apply_to_luminosity",
@@ -300,7 +300,7 @@ public static class AdjustmentFieldSpec
         public static readonly AdjustmentFieldDefinition LightCurveParametric = new(
             "light.curve.parametric",
             "light",
-            new AdjustmentProtocolSpec(true, AdjustmentProtocolValueType.Object, AdjustmentWirePrecision.Object, false, null, null, false, false, [], [], ["highlights", "lights", "darks", "shadows", "split_shadow", "split_midtone", "split_highlight"], [], false, false, false),
+            new AdjustmentProtocolSpec(true, AdjustmentProtocolValueType.Object, AdjustmentWirePrecision.Object, false, null, null, false, false, [], [], ["highlights", "lights", "darks", "shadows", "split_shadow", "split_midtone", "split_highlight"], ["algorithm"], false, false, false),
             new AdjustmentFieldModelSpec(true, ["sdr", "hdr"], "object", false, null, null, AdjustmentModelDefault.Object, "p", AdjustmentModelQuantization.Continuous, null, null, null, null));
         public static readonly AdjustmentFieldDefinition ToneBlackPoint = new(
             "tone.black_point",

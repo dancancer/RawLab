@@ -927,6 +927,7 @@
     <string name="transfer_notice_ignored_raw_denoise">"Legacy RAW denoise (FBDD) ignored"</string>
     <string name="transfer_notice_ignored_relative_wb">"Non-RAW relative white balance ignored"</string>
     <string name="transfer_notice_processing_version">"Processing version differs from the source; the current photo\'s processing version is kept"</string>
+    <string name="transfer_notice_replaced_curve_algorithm">"The two curves are calculated differently, so the whole curve was replaced."</string>
     <string name="transfer_paste">"Paste Adjustments"</string>
     <string name="transfer_preflight">"Check Photos"</string>
     <string name="transfer_preparing">"Checking photos…"</string>

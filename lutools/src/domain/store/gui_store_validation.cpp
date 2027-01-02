@@ -1,5 +1,6 @@
 #include "domain/store/gui_store_internal.h"
 #include "domain/store/gui_store_capture_sharpening.h"
+#include "domain/store/gui_store_tone_curve.h"
 
 #include "domain/recipe/edit_recipe_params.h"
 #include "domain/recipe/local_masks_recipe.h"
@@ -247,7 +248,8 @@ ParsedAdjustments parseAndValidateAdjustments(
     const Json& adjustments,
     bool isRaster,
     const std::string& filmId,
-    const std::optional<std::string>& masterRecipeId) {
+    const std::optional<std::string>& masterRecipeId,
+    const ExistingStoreCurveContext& curveCtx) {
     if (!adjustments.is_object()) {
         throw StoreError(2, "invalid_argument", "adjustments must be an object");
     }
@@ -704,59 +706,21 @@ ParsedAdjustments parseAndValidateAdjustments(
         out.filmEmulsion = adjustments.at("film_emulsion");
     }
 
+    // 锁外预检时先放宽未显式指定算法的样条单调性，进锁读到原有记录后再按新旧曲线规则复核。
     if (adjustments.contains("tone_curve") && !adjustments.at("tone_curve").is_null()) {
         const Json& tcIn = adjustments.at("tone_curve");
-        if (!tcIn.is_object()) throw StoreError(2, "invalid_argument", "tone_curve must be an object");
+        if (!tcIn.is_object()) {
+            throw StoreError(2, "invalid_argument", "tone_curve must be an object");
+        }
         for (const auto& kv : tcIn.items()) {
-            if (kv.key() != "mode" && kv.key() != "points" && kv.key() != "channels" &&
-                kv.key() != "apply_to_luminosity" && kv.key() != "parametric") {
-                throw StoreError(2, "invalid_argument", "Unsupported tone_curve key: " + kv.key());
+            const std::string& k = kv.key();
+            if (k != "mode" && k != "points" && k != "channels" &&
+                k != "apply_to_luminosity" && k != "parametric" &&
+                k != "algorithm" && k != "refine_saturation") {
+                throw StoreError(2, "invalid_argument", "Unsupported tone_curve key: " + k);
             }
         }
-        const Json masterIn = {
-            {"mode", tcIn.contains("mode") ? tcIn.at("mode") : Json("legacy")},
-            {"points", tcIn.contains("points") ? tcIn.at("points") : Json::array()},
-        };
-        const Json master = validateToneCurveShape(masterIn, "tone_curve");
-        Json tcOut = {{"mode", master.at("mode")}, {"points", master.at("points")}};
-        if (master.at("mode") == "custom") {
-            out.sCurvePct = 0.0;
-        }
-        if (tcIn.contains("channels") && !tcIn.at("channels").is_null()) {
-            const Json& ch = tcIn.at("channels");
-            if (!ch.is_object()) {
-                throw StoreError(2, "invalid_argument", "tone_curve.channels must be an object");
-            }
-            Json chOut = Json::object();
-            for (const auto& kv : ch.items()) {
-                if (kv.key() != "red" && kv.key() != "green" && kv.key() != "blue") {
-                    throw StoreError(2, "invalid_argument", "tone_curve.channels must be a subset of red, green, blue");
-                }
-                chOut[kv.key()] = validateToneCurveShape(kv.value(), "tone_curve.channels." + kv.key());
-            }
-            if (!chOut.empty()) tcOut["channels"] = std::move(chOut);
-        }
-        if (tcIn.contains("apply_to_luminosity")) {
-            if (!tcIn.at("apply_to_luminosity").is_boolean()) {
-                throw StoreError(2, "invalid_argument", "tone_curve.apply_to_luminosity must be bool");
-            }
-            if (tcIn.at("apply_to_luminosity").get<bool>()) {
-                tcOut["apply_to_luminosity"] = true;
-            }
-        }
-        if (tcIn.contains("parametric") && !tcIn.at("parametric").is_null()) {
-            const Json pValid = validateParametricCurve(tcIn.at("parametric"), "tone_curve.parametric");
-            Json pRounded = Json::object();
-            for (const auto& kv : pValid.items()) {
-                pRounded[kv.key()] = roundDigits(kv.value().get<double>(), 4);
-            }
-            if (pRounded.at("split_shadow").get<double>() + 0.02 > pRounded.at("split_midtone").get<double>() ||
-                pRounded.at("split_midtone").get<double>() + 0.02 > pRounded.at("split_highlight").get<double>()) {
-                throw StoreError(2, "invalid_argument", "tone_curve.parametric split points violate split_min_gap after rounding");
-            }
-            tcOut["parametric"] = std::move(pRounded);
-        }
-        out.toneCurveConfig = std::move(tcOut);
+        parseAndValidateStoreToneCurveObject(tcIn, out, curveCtx);
     }
 
     if (adjustments.contains("color_grading") && !adjustments.at("color_grading").is_null()) {

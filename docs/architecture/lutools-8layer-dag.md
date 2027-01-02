@@ -562,6 +562,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/recipe/adjustment_transfer.cpp` | `lutools/src/domain/recipe/adjustment_transfer.cpp` | Layer 4 (`domain`) | Canonical edit transfer & snapshot diff |
 | `lutools/src/domain/recipe/adjustment_transfer.h` | `lutools/src/domain/recipe/adjustment_transfer.h` | Layer 4 (`domain`) | Canonical edit transfer & snapshot diff |
 | `lutools/src/domain/recipe/adjustment_transfer_apply.cpp` | `lutools/src/domain/recipe/adjustment_transfer_apply.cpp` | Layer 4 (`domain`) | M2b split: prepareTransferJson & recipe application |
+| `lutools/src/domain/recipe/adjustment_transfer_curve.h` | `lutools/src/domain/recipe/adjustment_transfer_curve.h` | Layer 4 (`domain`) | Tone curve algorithm matching, normalization & whole-block replacement helpers for transfer |
 | `lutools/src/domain/recipe/adjustment_transfer_internal.h` | `lutools/src/domain/recipe/adjustment_transfer_internal.h` | Layer 4 (`domain`) | M2b split: adjustment transfer internal helpers |
 | `lutools/src/domain/recipe/adjustment_transfer_payload.cpp` | `lutools/src/domain/recipe/adjustment_transfer_payload.cpp` | Layer 4 (`domain`) | M2b split: recipeToTransferPayload serialization |
 | `lutools/src/domain/recipe/agent_policy.generated.h` | `lutools/src/domain/recipe/agent_policy.generated.h` | Layer 4 (`domain`) | Generated agent policy constraints (scripts/specs/generate_agent_policy.py) |
@@ -592,6 +593,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/recipe/processing_migration.h` | `lutools/src/domain/recipe/processing_migration.h` | Layer 4 (`domain`) | Processing version migration rules |
 | `lutools/src/domain/recipe/render_params.cpp` | `lutools/src/domain/recipe/render_params.cpp` | Layer 4 (`domain`) | RenderParams domain defaults & helpers |
 | `lutools/src/domain/recipe/render_params.h` | `lutools/src/domain/recipe/render_params.h` | Layer 4 (`domain`) | RenderParams domain struct |
+| `lutools/src/domain/recipe/tone_curve_recipe.h` | `lutools/src/domain/recipe/tone_curve_recipe.h` | Layer 4 (`domain`) | Tone curve algorithm/saturation recipe JSON, validation, and RFB1 TLV helpers |
 | `lutools/src/domain/store/ai_model_package.cpp` | `lutools/src/domain/store/ai_model_package.cpp` | Layer 4 (`domain`) | DualDn model package metadata store |
 | `lutools/src/domain/store/ai_model_package.h` | `lutools/src/domain/store/ai_model_package.h` | Layer 4 (`domain`) | DualDn model package metadata store |
 | `lutools/src/domain/store/batch_journal.cpp` | `lutools/src/domain/store/batch_journal.cpp` | Layer 4 (`domain`) | Resumable batch export journal |
@@ -624,6 +626,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/store/gui_store_macos.cpp` | `lutools/src/domain/store/gui_store_macos.cpp` | Layer 4 (`domain`) | GUI store macOS path/identity integration |
 | `lutools/src/domain/store/gui_store_capture_sharpening.cpp` | `lutools/src/domain/store/gui_store_capture_sharpening.cpp` | Layer 4 (`domain`) | GUI store capture sharpening validation & canonicalization |
 | `lutools/src/domain/store/gui_store_capture_sharpening.h` | `lutools/src/domain/store/gui_store_capture_sharpening.h` | Layer 4 (`domain`) | GUI store capture sharpening validation & canonicalization |
+| `lutools/src/domain/store/gui_store_tone_curve.h` | `lutools/src/domain/store/gui_store_tone_curve.h` | Layer 4 (`domain`) | GUI store & transfer tone curve algorithm validation and new-curve resolution |
 | `lutools/src/domain/store/gui_store_validation.cpp` | `lutools/src/domain/store/gui_store_validation.cpp` | Layer 4 (`domain`) | GUI store schema validation |
 | `lutools/src/domain/store/gui_store_windows.cpp` | `lutools/src/domain/store/gui_store_windows.cpp` | Layer 4 (`domain`) | GUI store Windows path integration |
 | `lutools/src/domain/tone/photo_auto_adjust.cpp` | `lutools/src/domain/tone/photo_auto_adjust.cpp` | Layer 4 (`domain`) | Conservative auto-adjust estimator (exposure, WB, contrast, tone endpoints, vibrance) |

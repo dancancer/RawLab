@@ -34,7 +34,9 @@ bool validProfileId(const std::string& id) {
 }
 
 RenderParams CanonicalSdrRecipe::toRenderParams() const {
-    const auto freeEndpoints = sdrCurveEndpoints(schemaVersion);
+    const auto freeEndpoints = (curveAlgorithm == ToneCurveAlgorithm::HuePreserving)
+        ? ToneCurveEndpoints::Free
+        : sdrCurveEndpoints(schemaVersion);
     RenderParams params{};
     params.inputType = rasterInput ? RenderInputType::DisplayBuffer : RenderInputType::Raw;
     params.inputPath = inputPath;
@@ -68,12 +70,14 @@ RenderParams CanonicalSdrRecipe::toRenderParams() const {
     params.defringe = defringe;
     params.localMasks = localMasks;
     params.spotHeal = spotHeal;
-    params.customCurve = ToneCurve(toneCurve, freeEndpoints);
+    params.customCurve = ToneCurve(toneCurve, freeEndpoints, curveAlgorithm);
     for (size_t i = 0; i < 3; ++i) {
-        params.channelCurves[i] = ToneCurve(channelCurves[i], freeEndpoints);
+        params.channelCurves[i] = ToneCurve(channelCurves[i], freeEndpoints, curveAlgorithm);
     }
     params.curveApplyToLuminosity = curveApplyToLuminosity;
     params.parametricCurve = parametricCurve;
+    params.curveAlgorithm = curveAlgorithm;
+    params.curveRefineSaturation = curveRefineSaturation;
     params.aiDenoiseBlend = aiDenoiseBlend;
     params.outputSharpening = outputSharpening;
     params.sizeMode = outputLongEdge ? RenderSizeMode::LimitLongEdge : RenderSizeMode::Native;
@@ -115,6 +119,8 @@ CanonicalSdrRecipe CanonicalEditState::toCanonicalSdrRecipe() const {
     sdr.channelCurves = channelCurves;
     sdr.curveApplyToLuminosity = curveApplyToLuminosity;
     sdr.parametricCurve = parametricCurve;
+    sdr.curveAlgorithm = curveAlgorithm;
+    sdr.curveRefineSaturation = curveRefineSaturation;
     sdr.toneControls = toneControls;
     sdr.atmosphere = atmosphere;
     sdr.colorGrading = colorGrading;

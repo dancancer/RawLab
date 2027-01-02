@@ -200,6 +200,18 @@ bool parseToneCurveJson(const Json& node, Json& outCanonical, bool& isLegacy, Me
         err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "tone_curve must be an object"};
         return false;
     }
+    for (const auto& kv : node.items()) {
+        if (kv.key() == "algorithm" || kv.key() == "refine_saturation") {
+            err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED,
+                   "local mask tone_curve does not support " + kv.key()};
+            return false;
+        }
+        if (kv.key() != "mode" && kv.key() != "points") {
+            err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED,
+                   "tone_curve has unsupported key: " + kv.key()};
+            return false;
+        }
+    }
     if (!node.contains("mode") || !node.at("mode").is_string()) {
         err = {SONY2FUJI_AGENT_MASK_EDIT_MALFORMED, "tone_curve.mode must be a string"};
         return false;
