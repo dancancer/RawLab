@@ -125,6 +125,82 @@ class LensDependencyContracts(unittest.TestCase):
         self.assertIn("'-mmacosx-version-min=14.0'", cross)
         self.assertIn("'-isysroot', '/Applications/Xcode.app/SDKs/MacOSX.sdk'", cross)
 
+    def test_cross_file_adds_build_path_prefix_remapping_when_build_dir_is_set(self):
+        mac = self.mac_args()
+        mac.build = Path("/tmp/rawlab-lens-build")
+        mac_cross = BUILDER.cross_file(mac)
+        self.assertIn("-ffile-prefix-map=", mac_cross)
+        win = argparse.Namespace(
+            platform="windows", arch="x86_64", cc="cl", cxx="cl", ar="lib",
+            sysroot="", minimum="10", build=Path("/tmp/rawlab-lens-win"),
+        )
+        win_cross = BUILDER.cross_file(win)
+        self.assertIn("/d1trimfile:", win_cross)
+
+    def test_path_remapping_skips_whitespace_paths_and_never_overrides_cmake_cxx_flags(self):
+        spaced = Path("/tmp/dir with space/lens")
+        self.assertIsNone(BUILDER.build_path_trim_flag("macos", spaced))
+        self.assertIsNone(BUILDER.build_path_trim_flag("windows", spaced))
+
+        mac = self.mac_args()
+        mac.build = spaced
+        self.assertNotIn("-ffile-prefix-map=", BUILDER.cross_file(mac))
+
+        win = argparse.Namespace(
+            platform="windows", arch="x86_64", cc="cl", cxx="cl", ar="lib",
+            sysroot="", minimum="10", build=spaced,
+        )
+        self.assertNotIn("/d1trimfile:", BUILDER.cross_file(win))
+        base_env = {"CFLAGS": "-DFOO=1", "CXXFLAGS": "/DEXISTING=1"}
+        self.assertEqual(BUILDER.lensfun_configure_env(base_env, "windows", spaced), base_env)
+        self.assertEqual(BUILDER.glib_compile_env(base_env, "windows", spaced), base_env)
+
+        clean = Path("/tmp/rawlab-lens-clean")
+        win_env = BUILDER.lensfun_configure_env(base_env, "windows", clean)
+        self.assertTrue(win_env["CFLAGS"].startswith("-DFOO=1 /d1trimfile:"))
+        self.assertTrue(win_env["CXXFLAGS"].startswith("/DEXISTING=1 /d1trimfile:"))
+        glib_env = BUILDER.glib_compile_env({"CL": "/nologo"}, "windows", clean)
+        self.assertTrue(glib_env["CL"].startswith("/nologo /d1trimfile:"))
+
+        source_text = BUILDER_PATH.read_text(encoding="utf-8")
+        self.assertNotIn("-DCMAKE_CXX_FLAGS=", source_text)
+        self.assertNotIn("-DCMAKE_C_FLAGS=", source_text)
+
+        # 验证 Mac 依赖脚本共享函数 rawlab_prefix_map_flag 同样在含空格路径时跳过
+        res_clean = subprocess.run(
+            ["bash", "-c", 'ROOT="$1"; source "$ROOT/RawLabMac/scripts/build-env.sh"; rawlab_prefix_map_flag /tmp/src /dst',
+             "test", str(self.ROOT)],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(res_clean.stdout, "-ffile-prefix-map=/tmp/src=/dst")
+        res_space = subprocess.run(
+            ["bash", "-c", 'ROOT="$1"; source "$ROOT/RawLabMac/scripts/build-env.sh"; rawlab_prefix_map_flag "/tmp/my src" /dst',
+             "test", str(self.ROOT)],
+            capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(res_space.stdout, "")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            header = Path(temporary) / "config.h"
+            header.write_text(
+                '#define CONF_DATADIR "C:/Build/install/share/lensfun"\n'
+                '#define GLIB_LOCALE_DIR "C:/Build/install/share/locale"\n'
+                '#define KEEP_ME "unchanged"\n',
+                encoding="utf-8",
+            )
+            macros = {**BUILDER.GLIB_DATA_MACROS, **BUILDER.LENSFUN_DATA_MACROS}
+            BUILDER.sanitize_config_macros(header, macros)
+            cleaned = header.read_text(encoding="utf-8")
+            self.assertIn(f'#define CONF_DATADIR "{macros["CONF_DATADIR"]}"', cleaned)
+            self.assertIn(f'#define GLIB_LOCALE_DIR "{macros["GLIB_LOCALE_DIR"]}"', cleaned)
+            self.assertIn('#define KEEP_ME "unchanged"', cleaned)
+            self.assertNotIn("C:/Build/", cleaned)
+            # 相对路径会让程序去当前文件夹找镜头库和翻译；GLib 在 Windows 上还要求至少两个斜杠。
+            for name, value in macros.items():
+                with self.subTest(macro=name):
+                    self.assertTrue(value.startswith("/"), value)
+                    self.assertGreaterEqual(value.count("/"), 2, value)
+
     def test_macos_glib_build_is_shared_and_pins_shared_fallbacks(self):
         options = BUILDER.glib_options("macos")
 

@@ -157,4 +157,42 @@ fi
 if [ -e "$APP/Contents/Frameworks/librawlab_analog.dylib" ]; then
     echo "FAIL: bundle must not contain a separate Analog engine library" >&2; exit 1
 fi
+# 打包产物不应包含头文件、modulemap、编译中间文件，主程序与命令行二进制不应残留编译机路径。
+python3 - "$APP" "$ROOT" "${RAWLAB_CI_CACHE_HIT:-}" <<'PY'
+from pathlib import Path
+import os, re, sys
+
+app = Path(sys.argv[1])
+repo_root = Path(sys.argv[2]).resolve()
+cache_hit = sys.argv[3] == "true"
+bad_ext = {".h", ".hpp", ".modulemap", ".a", ".o"}
+leftovers = []
+for p in app.rglob("*"):
+    rel = p.relative_to(app)
+    parts = set(rel.parts)
+    if p.name in ("Headers", "PrivateHeaders", "Modules") and "Sparkle.framework" in parts:
+        leftovers.append(str(rel))
+    elif not p.is_symlink() and p.is_file() and p.suffix.lower() in bad_ext:
+        leftovers.append(str(rel))
+if leftovers:
+    sys.exit("FAIL: bundle contains non-runtime development files: " + ", ".join(sorted(leftovers)[:10]))
+
+path_re = re.compile(rb"(?:/Users|/Volumes|/home)/[A-Za-z0-9._/@+\-]+")
+current_prefixes = tuple(
+    p for p in (
+        str(repo_root),
+        os.environ.get("RAWLAB_BUILD_DIR", ""),
+        os.environ.get("CARGO_HOME", ""),
+        os.environ.get("RUSTUP_HOME", ""),
+    ) if p
+)
+for rel_bin in ("Contents/MacOS/RawLabMac", "Contents/MacOS/sony2fuji"):
+    binary = app / rel_bin
+    hits = sorted({m.group(0).decode("ascii", "ignore") for m in path_re.finditer(binary.read_bytes())})
+    if cache_hit:
+        # 复用预编译依赖缓存时（如旧缓存中的静态 libtiff.a），只忽略外部依赖目录路径，仍严禁当前构建树/工具链路径。
+        hits = [h for h in hits if any(h.startswith(pref) for pref in current_prefixes) or "/build/macos-deps/" not in h]
+    if hits:
+        sys.exit(f"FAIL: {rel_bin} embeds build-machine paths: " + ", ".join(hits[:5]))
+PY
 echo 'PASS: all non-system dynamic dependencies are bundled and signed'

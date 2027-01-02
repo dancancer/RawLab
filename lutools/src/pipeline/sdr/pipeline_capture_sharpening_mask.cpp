@@ -291,6 +291,7 @@ RenderStatus Pipeline::renderCaptureSharpeningMaskPreview(
         rawOpts.processingVersion = static_cast<int>(ctx.pv);
         rawOpts.legacySonyCrop = legacySonyCrop;
         rawOpts.bayerDemosaic = bayerDemosaicFor(ctx.pv);
+        rawOpts.xTransDemosaic = xTransDemosaicFor(ctx.pv);
         rawOpts.useCameraWhiteBalance = (ctx.wbMode != RenderWhiteBalanceMode::Temperature &&
                                          ctx.wbMode != RenderWhiteBalanceMode::Auto);
         rawOpts.useAutoWhiteBalance = (ctx.wbMode == RenderWhiteBalanceMode::Auto);

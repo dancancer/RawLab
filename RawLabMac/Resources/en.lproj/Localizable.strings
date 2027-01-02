@@ -190,6 +190,7 @@
 "东京雨夜 · 电青炽橘" = "Tokyo rainy night · electric cyan & fiery orange";
 "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Tokyo rainy-night neon with solid high contrast, cool electric-cyan tones, and fiery orange-red lights";
 "两边曲线的算法不同，已整块换成来源的曲线。" = "The two curves are calculated differently, so the whole curve was replaced.";
+"中对比度" = "Medium Contrast";
 "中性" = "Neutral";
 "中性显影" = "Neutral Development";
 "中性显影与调整后对比" = "Compare Neutral Development and Edits";
@@ -328,6 +329,7 @@
 "全部互斥（单项展开）" = "All Exclusive (Single Panel)";
 "全部外观" = "All looks";
 "全部调整" = "All Adjustments";
+"全部重置" = "Reset All";
 "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。" = "Hue, saturation and lightness will return to 0 for all eight colors. Other adjustments will stay unchanged.";
 "关" = "Off";
 "关于 RawLab" = "About RawLab";
@@ -479,6 +481,7 @@
 "在照片上拖动起点、终点或中点调整渐变。" = "Drag start, end, or midpoint handles on the photo to adjust the gradient.";
 "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Paint on the photo to change the selection. Paint adds to it, Erase removes from it.";
 "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。" = "Click up to 4 reference points on the canvas (e.g., skin or sky) to guide color grading.";
+"在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。" = "Drag up or down in the graph to adjust that tone region; drag the bottom triangles to move splits, or double-click a triangle to reset it.";
 "在目录树中定位" = "Reveal in Folder Tree";
 "在细节中调整" = "Adjust in Detail";
 "在编辑器中打开照片，然后选择“%@”。" = "Open a photo in the editor, then choose “%@”.";
@@ -719,6 +722,7 @@
 "开启对比" = "Turn on comparison";
 "开始导出 %@ 张" = "Start Export (%@)";
 "强制 GPU" = "Force GPU";
+"强对比度" = "Strong Contrast";
 "强度" = "Intensity";
 "强度为 0，其他参数会保留。" = "Intensity is 0. Other settings are retained.";
 "当前" = "Active";
@@ -818,7 +822,6 @@
 "接管前基准" = "Before agent edit";
 "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。" = "Sliders and export will lock during takeover while pan/zoom, A/B compare, and Scopes remain active. A baseline snapshot is created automatically and you can click Stop Takeover anytime.";
 "控制点 %d" = "Point %d";
-"控制点：%d" = "Points: %d";
 "推理后端" = "Provider";
 "推理轨迹" = "Reasoning Steps";
 "插值方式" = "Interpolation";
@@ -1240,6 +1243,7 @@
 "滤镜系列" = "Filter Family";
 "滨田英明" = "Hideaki Hamada";
 "点击或涂抹添加污点修复；按住 Option 点击设置手动源，或在照片上拖动采样源圈。" = "Click or drag to add a spot heal; Option-click to set a manual source, or drag the source ring on the photo.";
+"点击曲线添加或拖动控制点；按住 Option 慢速微调；双击、拖出画布或按 Delete 删除控制点。" = "Click the curve to add or drag a point; hold Option for fine control; double-click, drag outside, or press Delete to remove a point.";
 "点击添加控制点；双击控制点或拖出画布可删除。" = "Click or tap to add a point; double-tap a point or drag it outside to delete.";
 "点击照片中的中性灰区域取样，按 Esc 退出。" = "Click a neutral gray area on the photo to sample. Press Esc to exit.";
 "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。" = "Click on the photo to sample (Stage 4 linear color), or press Esc to cancel.";
@@ -1378,6 +1382,7 @@
 "纯预览" = "Preview";
 "纹理" = "Texture";
 "纽约电影 · 戏剧光影" = "New York cinema · dramatic light";
+"线性" = "Linear";
 "线性 sRGB" = "Linear sRGB";
 "线性渐变" = "Linear Gradient";
 "组件不透明度" = "Component Opacity";
@@ -1582,6 +1587,7 @@
 "轻微" = "Light";
 "轻微提亮暗部，温和低饱和清透色调" = "Gently lift shadows with clean, softly desaturated airy tones";
 "载入照片后可用" = "Available after loading photos";
+"输入" = "Input";
 "输入 API Key（不会写入明文配置或日志）" = "Enter API Key (never written to plaintext config or logs)";
 "输入参考" = "Input reference";
 "输入坐标" = "Input";
@@ -1681,14 +1687,17 @@
 "重置光学暗房" = "Reset Analog Darkroom";
 "重置全部 HSL…" = "Reset all HSL…";
 "重置全部 HSL？" = "Reset all HSL?";
+"重置全部曲线" = "Reset All Curves";
 "重置全部污点" = "Reset All Spots";
 "重置全部蒙版" = "Reset All Masks";
 "重置全部调整" = "Reset All Adjustments";
 "重置全部调整…" = "Reset all adjustments…";
 "重置全部调整？" = "Reset all adjustments?";
 "重置几何编辑" = "Reset geometry edits";
+"重置分割点" = "Reset Splits";
 "重置分割线" = "Reset split";
 "重置参数曲线" = "Reset Parametric Curve";
+"重置四段" = "Reset Regions";
 "重置局部调整" = "Reset Local Adjustments";
 "重置当前分区" = "Reset current range";
 "重置当前颜色" = "Reset Current Color";
@@ -1696,6 +1705,7 @@
 "重置曲线" = "Reset Curve";
 "重置本工具" = "Reset This Tool";
 "重置调整" = "Reset Adjustments";
+"重置这条曲线" = "Reset This Curve";
 "重置镜头校正" = "Reset Lens Correction";
 "重置降噪" = "Reset Noise Reduction";
 "重置颜色分级" = "Reset color grading";

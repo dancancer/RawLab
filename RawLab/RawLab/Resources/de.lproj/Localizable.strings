@@ -157,6 +157,7 @@
 "东京雨夜 · 电青炽橘" = "Regennacht Tokio · Cyan & Glut-Orange";
 "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Regnerisches Tokio-Neon mit sattem Kontrast, kühlem elektrischem Cyan und glühend orangeroten Lichtern";
 "两边曲线的算法不同，已整块换成来源的曲线。" = "Die beiden Kurven werden unterschiedlich berechnet, daher wurde die gesamte Kurve ersetzt.";
+"中对比度" = "Mittlerer Kontrast";
 "中性" = "Neutral";
 "中性显影" = "Neutrale Entwicklung";
 "中性显影与调整后对比" = "Neutrale Entwicklung mit Bearbeitung vergleichen";
@@ -281,6 +282,7 @@
 "全部日期" = "Alle Datumsangaben";
 "全部清除" = "Alle löschen";
 "全部调整" = "Alle Anpassungen";
+"全部重置" = "Alles zurücksetzen";
 "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。" = "Farbton, Sättigung und Helligkeit aller acht Farbbereiche werden auf 0 zurückgesetzt. Andere Anpassungen bleiben unverändert.";
 "共 %d 个相机原件，占用 %@。" = "%d Kamera-Originale belegen %@";
 "关" = "Aus";
@@ -416,6 +418,7 @@
 "在参考视图中对比" = "In Referenzansicht vergleichen";
 "在照片上取色并上下拖动" = "Wählen Sie eine Farbe im Foto und ziehen Sie nach oben oder unten";
 "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Male auf dem Foto, um die Auswahl zu ändern: Malen fügt hinzu, Radieren entfernt.";
+"在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。" = "Im Diagramm nach oben oder unten ziehen, um den Tonwertbereich anzupassen; untere Dreiecke ziehen, um Trennpunkte zu verschieben, oder zum Zurücksetzen doppelklicken.";
 "在相机上选择单张拍摄，并将原件同时保留在存储卡。手机收到的取景图和缩略图不是原件保存成功的凭据。" = "Wählen Sie Einzelaufnahme und speichern Sie Originale auch auf der Speicherkarte. Livebilder und Miniaturbilder bestätigen nicht, dass Originale gespeichert wurden.";
 "在相机打开智能手机连接，查看机身显示的 Wi-Fi 名称和密码。你也可以先在系统 Wi-Fi 设置中连接，再返回继续。" = "Öffnen Sie die Smartphone-Verbindung an der Kamera und prüfen Sie Wi-Fi-Name und Passwort. Sie können auch in den System-Wi-Fi-Einstellungen verbinden und dann zurückkehren.";
 "在系统 Wi-Fi 设置连接" = "In den System-Wi-Fi-Einstellungen verbinden";
@@ -635,6 +638,7 @@
 "开始导出 %@ 张" = "Export starten (%@)";
 "开始新的增量导入" = "Neuen inkrementellen Import starten";
 "开始新的联机" = "Neue Tether-Aufnahme starten";
+"强对比度" = "Starker Kontrast";
 "强度" = "Intensität";
 "强度为 0，其他参数会保留。" = "Die Stärke ist 0. Andere Einstellungen bleiben erhalten.";
 "当前" = "Aktuell";
@@ -1103,6 +1107,7 @@
 "滤镜" = "Filter";
 "滨田英明" = "Hideaki Hamada";
 "点击“新建蒙版”添加渐变、画笔或范围选区，对局部区域进行独立调色。" = "Tippe auf „Neue Maske“, um Verläufe, Pinsel oder Bereichsmasken hinzuzufügen.";
+"点击曲线添加或拖动控制点；按住 Option 慢速微调；双击、拖出画布或按 Delete 删除控制点。" = "Auf die Kurve klicken, um Punkte hinzuzufügen oder zu ziehen; Wahltaste für Feineinstellung halten; Doppelklick, Herausziehen oder Löschen entfernt einen Punkt.";
 "点击添加控制点；双击控制点或拖出画布可删除。" = "Zum Hinzufügen tippen oder klicken; Punkt zum Löschen doppeltippen oder herausziehen.";
 "点已经够多了。先按「完成」，再用画笔修改。" = "Mehr Punkte sind nicht möglich. Wählen Sie „Fertig“ und bessern Sie den Rest mit dem Pinsel nach.";
 "点按照片取样亮度范围" = "Auf Foto tippen für Luminanzbereich";
@@ -1248,6 +1253,7 @@
 "纯预览" = "Vorschau";
 "纹理" = "Struktur";
 "纽约电影 · 戏剧光影" = "New Yorker Filmlook · dramatisches Licht";
+"线性" = "Linear";
 "线性 sRGB" = "Lineares sRGB";
 "线性渐变" = "Linearer Verlauf";
 "细节" = "Detail";
@@ -1438,6 +1444,7 @@
 "轻度" = "Mild";
 "轻微" = "Leicht";
 "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。" = "Auf Makel tippen oder streichen; den grünen Ring ziehen für eine manuelle Quelle.";
+"输入" = "Eingabe";
 "输入 Wi-Fi 名称与密码" = "WLAN-Name & Passwort eingeben";
 "输入参考" = "Eingangsreferenz";
 "输入坐标" = "Eingabe";
@@ -1535,11 +1542,14 @@
 "重置为直线" = "Auf Gerade zurücksetzen";
 "重置全部 HSL…" = "Alle HSL-Werte zurücksetzen…";
 "重置全部 HSL？" = "Alle HSL-Werte zurücksetzen?";
+"重置全部曲线" = "Alle Kurven zurücksetzen";
 "重置全部调整" = "Alle Anpassungen zurücksetzen";
 "重置全部调整…" = "Alle Anpassungen zurücksetzen…";
 "重置全部调整？" = "Alle Anpassungen zurücksetzen?";
+"重置分割点" = "Trennpunkte zurücksetzen";
 "重置分割线" = "Trennlinie zurücksetzen";
 "重置参数曲线" = "Parametrische Kurve zurücksetzen";
+"重置四段" = "Bereiche zurücksetzen";
 "重置局部蒙版？" = "Lokale Masken zurücksetzen?";
 "重置当前分区" = "Aktuellen Tonwertbereich zurücksetzen";
 "重置当前颜色" = "Aktuelle Farbe zurücksetzen";
@@ -1549,6 +1559,7 @@
 "重置本工具" = "Dieses Werkzeug zurücksetzen";
 "重置污点修复？" = "Bereichsreparatur zurücksetzen?";
 "重置调整" = "Anpassungen zurücksetzen";
+"重置这条曲线" = "Diese Kurve zurücksetzen";
 "重置镜头校正" = "Objektivkorrektur zurücksetzen";
 "重置降噪" = "Rauschreduzierung zurücksetzen";
 "重置颜色分级" = "Color-Grading zurücksetzen";

@@ -3,274 +3,505 @@ import RawLabNative
 import SwiftUI
 
 struct ToneCurveCanvas: View {
+    static let plotInset: CGFloat = 14
+
     @Binding var value: ToneCurveSettings
-    @Binding var selected: Int
+    @Binding var selectedPoint: Int?
     let scope: String
     var channel: ToneCurveChannel = .rgb
     var showSplitMarkers = false
     var allowsPointEditing = true
+    var allowsParametricEditing = false
     var fine = false
+    var usesExposureStops = false
+    var legacyPercent: Double = 0
+    var clearLegacy: () -> Void = {}
+    var histogramCurves: HistogramCurves = .empty
     var scopeLoci: [ToneCurveScopeLocus] = []
+    var selectedSplit: Binding<ToneCurveParametricSplit?>? = nil
+    var hoverNormalizedX: Binding<Double?>? = nil
+    var activeParametricBand: Binding<ToneCurveParametricBand?>? = nil
+    var canResetChannel: () -> Bool = { false }
+    var onResetChannel: (() -> Void)? = nil
+    var canResetAll: () -> Bool = { false }
+    var onResetAll: (() -> Void)? = nil
+    var onResetParametricBands: (() -> Void)? = nil
+    var onResetParametricSplits: (() -> Void)? = nil
     var isCurrent: () -> Bool = { true }
     var canChange: () -> Bool = { true }
     var prepareEditing: () -> Bool = { true }
     var onEditingChanged: (Bool) -> Void = { _ in }
     var onCancelled: () -> Void = {}
+    @State private var localSelectedSplit: ToneCurveParametricSplit? = nil
+    @State private var localHoverX: Double? = nil
+    @State private var localActiveBand: ToneCurveParametricBand? = nil
     @Environment(\.isEnabled) private var enabled
+
+    init(
+        value: Binding<ToneCurveSettings>,
+        selectedPoint: Binding<Int?>,
+        scope: String,
+        channel: ToneCurveChannel = .rgb,
+        showSplitMarkers: Bool = false,
+        allowsPointEditing: Bool = true,
+        allowsParametricEditing: Bool = false,
+        fine: Bool = false,
+        usesExposureStops: Bool = false,
+        legacyPercent: Double = 0,
+        clearLegacy: @escaping () -> Void = {},
+        histogramCurves: HistogramCurves = .empty,
+        scopeLoci: [ToneCurveScopeLocus] = [],
+        selectedSplit: Binding<ToneCurveParametricSplit?>? = nil,
+        hoverNormalizedX: Binding<Double?>? = nil,
+        activeParametricBand: Binding<ToneCurveParametricBand?>? = nil,
+        canResetChannel: @escaping () -> Bool = { false },
+        onResetChannel: (() -> Void)? = nil,
+        canResetAll: @escaping () -> Bool = { false },
+        onResetAll: (() -> Void)? = nil,
+        onResetParametricBands: (() -> Void)? = nil,
+        onResetParametricSplits: (() -> Void)? = nil,
+        isCurrent: @escaping () -> Bool = { true },
+        canChange: @escaping () -> Bool = { true },
+        prepareEditing: @escaping () -> Bool = { true },
+        onEditingChanged: @escaping (Bool) -> Void = { _ in },
+        onCancelled: @escaping () -> Void = {}
+    ) {
+        self._value = value
+        self._selectedPoint = selectedPoint
+        self.scope = scope
+        self.channel = channel
+        self.showSplitMarkers = showSplitMarkers
+        self.allowsPointEditing = allowsPointEditing
+        self.allowsParametricEditing = allowsParametricEditing
+        self.fine = fine
+        self.usesExposureStops = usesExposureStops
+        self.legacyPercent = legacyPercent
+        self.clearLegacy = clearLegacy
+        self.histogramCurves = histogramCurves
+        self.scopeLoci = scopeLoci
+        self.selectedSplit = selectedSplit
+        self.hoverNormalizedX = hoverNormalizedX
+        self.activeParametricBand = activeParametricBand
+        self.canResetChannel = canResetChannel
+        self.onResetChannel = onResetChannel
+        self.canResetAll = canResetAll
+        self.onResetAll = onResetAll
+        self.onResetParametricBands = onResetParametricBands
+        self.onResetParametricSplits = onResetParametricSplits
+        self.isCurrent = isCurrent
+        self.canChange = canChange
+        self.prepareEditing = prepareEditing
+        self.onEditingChanged = onEditingChanged
+        self.onCancelled = onCancelled
+    }
+
+    /// 兼容未改版 iOS 面板的 `Binding<Int>` 接口。
+    init(
+        value: Binding<ToneCurveSettings>,
+        selected: Binding<Int>,
+        scope: String,
+        channel: ToneCurveChannel = .rgb,
+        showSplitMarkers: Bool = false,
+        allowsPointEditing: Bool = true,
+        fine: Bool = false,
+        scopeLoci: [ToneCurveScopeLocus] = [],
+        isCurrent: @escaping () -> Bool = { true },
+        canChange: @escaping () -> Bool = { true },
+        prepareEditing: @escaping () -> Bool = { true },
+        onEditingChanged: @escaping (Bool) -> Void = { _ in },
+        onCancelled: @escaping () -> Void = {}
+    ) {
+        let bridged = Binding<Int?>(
+            get: { selected.wrappedValue >= 0 ? selected.wrappedValue : nil },
+            set: { selected.wrappedValue = $0 ?? 0 }
+        )
+        self.init(
+            value: value,
+            selectedPoint: bridged,
+            scope: scope,
+            channel: channel,
+            showSplitMarkers: showSplitMarkers,
+            allowsPointEditing: allowsPointEditing,
+            allowsParametricEditing: false,
+            fine: fine,
+            scopeLoci: scopeLoci,
+            isCurrent: isCurrent,
+            canChange: canChange,
+            prepareEditing: prepareEditing,
+            onEditingChanged: onEditingChanged,
+            onCancelled: onCancelled
+        )
+    }
 
     private var strokeColor: Color {
         switch channel {
-        case .rgb: return .primary
-        case .red: return .red
-        case .green: return .green
-        case .blue: return .blue
+        case .rgb: return .white
+        case .red: return Color(red: 0.96, green: 0.36, blue: 0.34)
+        case .green: return Color(red: 0.34, green: 0.86, blue: 0.44)
+        case .blue: return Color(red: 0.38, green: 0.62, blue: 0.98)
         }
     }
 
     private var isParametricView: Bool { showSplitMarkers && channel == .rgb }
+    private var currentHoverX: Double? { hoverNormalizedX?.wrappedValue ?? localHoverX }
+    private var currentActiveBand: ToneCurveParametricBand? { activeParametricBand?.wrappedValue ?? localActiveBand }
+    private var currentSelectedSplit: ToneCurveParametricSplit? { selectedSplit?.wrappedValue ?? localSelectedSplit }
+
+    private func setHoverX(_ next: Double?) {
+        localHoverX = next
+        hoverNormalizedX?.wrappedValue = next
+    }
+
+    private func setActiveBand(_ next: ToneCurveParametricBand?) {
+        localActiveBand = next
+        activeParametricBand?.wrappedValue = next
+    }
+
+    private func setSelectedSplit(_ next: ToneCurveParametricSplit?) {
+        localSelectedSplit = next
+        selectedSplit?.wrappedValue = next
+    }
+
+    private var effectiveLegacyPercent: Double {
+        channel == .rgb ? legacyPercent : 0
+    }
 
     private var sampledCurvePoints: [ToneCurvePoint] {
         if isParametricView {
-            let parametricOnly = ToneCurveSettings(
-                mode: .custom,
-                points: ToneCurveShape.identity.points,
-                parametric: value.parametric
+            // 参数曲线图显示实际生效的总曲线（参数曲线叠加点曲线或旧 S 曲线）。
+            return value.sampledDisplayPoints(
+                channel: .rgb,
+                includeParametric: true,
+                legacyPercent: effectiveLegacyPercent,
+                isHDR: usesExposureStops
             )
-            return parametricOnly.sampledPoints(channel: .rgb, includeParametric: true)
         }
-        return value.sampledPoints(channel: .rgb, includeParametric: false)
+        return value.sampledDisplayPoints(
+            channel: .rgb,
+            includeParametric: false,
+            legacyPercent: effectiveLegacyPercent,
+            isHDR: usesExposureStops
+        )
+    }
+
+    private var displayedPoints: [ToneCurvePoint] {
+        if value.mode == .custom {
+            return value.points
+        }
+        if abs(effectiveLegacyPercent) > 1e-6 {
+            // 旧 S 曲线尚未转换前只画曲线形状，不画虚假控制点。
+            return []
+        }
+        return ToneCurveShape.identity.points
+    }
+
+    static func interpolateSampledY(_ samples: [ToneCurvePoint], at x: Double) -> Double {
+        let clamped = min(1.0, max(0.0, x))
+        guard samples.count >= 2 else { return clamped }
+        let scaled = clamped * Double(samples.count - 1)
+        let lo = min(samples.count - 2, max(0, Int(scaled)))
+        let frac = scaled - Double(lo)
+        return samples[lo].y + (samples[lo + 1].y - samples[lo].y) * frac
+    }
+
+    private func parametricBandEnvelope(for band: ToneCurveParametricBand) -> (lower: [ToneCurvePoint], upper: [ToneCurvePoint]) {
+        var lowSettings = value
+        lowSettings.parametric = value.parametric.settingBand(band, to: -100)
+        var highSettings = value
+        highSettings.parametric = value.parametric.settingBand(band, to: 100)
+        let low = lowSettings.sampledDisplayPoints(
+            channel: .rgb,
+            includeParametric: true,
+            legacyPercent: effectiveLegacyPercent,
+            isHDR: usesExposureStops,
+            count: 65
+        )
+        let high = highSettings.sampledDisplayPoints(
+            channel: .rgb,
+            includeParametric: true,
+            legacyPercent: effectiveLegacyPercent,
+            isHDR: usesExposureStops,
+            count: 65
+        )
+        return (low, high)
     }
 
     var body: some View {
         let samples = sampledCurvePoints
+        let bandEnvelope = isParametricView ? currentActiveBand.map(parametricBandEnvelope(for:)) : nil
         ZStack {
+            if !isParametricView && channel != .rgb {
+                ToneCurveChannelCornerTint(channel: channel, inset: Self.plotInset)
+                    .equatable()
+            }
+            if !histogramCurves.isEmpty {
+                ToneCurveHistogramBackdrop(
+                    curves: histogramCurves,
+                    channel: isParametricView ? .rgb : channel,
+                    inset: Self.plotInset
+                )
+                .equatable()
+            }
             Canvas { context, size in
-                let rect = CGRect(origin: .zero, size: size).insetBy(dx: 12, dy: 12)
-                func point(_ p: ToneCurvePoint) -> CGPoint { CGPoint(x: rect.minX + p.x * rect.width, y: rect.maxY - p.y * rect.height) }
-                var grid = Path()
-                for i in 0...4 {
-                    let offset = Double(i) / 4
-                    grid.move(to: point(.init(x: offset, y: 0))); grid.addLine(to: point(.init(x: offset, y: 1)))
-                    grid.move(to: point(.init(x: 0, y: offset))); grid.addLine(to: point(.init(x: 1, y: offset)))
-                }
-                context.stroke(grid, with: .color(.secondary.opacity(0.2)), lineWidth: 1)
-                if isParametricView {
-                    var splits = Path()
-                    for s in [value.parametric.splitShadow, value.parametric.splitMidtone, value.parametric.splitHighlight] {
-                        splits.move(to: point(.init(x: s, y: 0)))
-                        splits.addLine(to: point(.init(x: s, y: 1)))
-                    }
-                    context.stroke(splits, with: .color(.secondary.opacity(0.45)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
-                }
-                var identity = Path(); identity.move(to: point(.init(x: 0, y: 0))); identity.addLine(to: point(.init(x: 1, y: 1)))
-                context.stroke(identity, with: .color(.secondary.opacity(0.6)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                if let first = samples.first {
-                    var curve = Path(); curve.move(to: point(first))
-                    for sample in samples.dropFirst() { curve.addLine(to: point(sample)) }
-                    context.stroke(curve, with: .color(strokeColor), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
-                }
-                if !isParametricView {
-                    for (index, p) in value.points.enumerated() {
-                        let center = point(p), radius: CGFloat = selected == index ? 6 : 4
-                        let circle = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-                        context.fill(circle, with: .color(index == selected ? .yellow : strokeColor))
-                        context.stroke(circle, with: .color(.black.opacity(0.8)), lineWidth: 1)
-                    }
-                }
-                for locus in scopeLoci {
-                    guard locus.probe.valid,
-                          let pt = locus.probe.toneCurvePoint(for: channel),
-                          pt.x.isFinite, pt.y.isFinite else { continue }
-                    let clamped = ToneCurvePoint(x: min(1, max(0, pt.x)), y: min(1, max(0, pt.y)))
-                    let center = point(clamped)
-                    if locus.isLive {
-                        var guide = Path()
-                        guide.move(to: CGPoint(x: center.x, y: rect.maxY))
-                        guide.addLine(to: center)
-                        guide.addLine(to: CGPoint(x: rect.minX, y: center.y))
-                        context.stroke(guide, with: .color(Color(red: 0.39, green: 0.80, blue: 0.84).opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
-                        let ring = Path(ellipseIn: CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10))
-                        context.stroke(ring, with: .color(.black.opacity(0.85)), lineWidth: 2.5)
-                        context.stroke(ring, with: .color(Color(red: 0.39, green: 0.80, blue: 0.84)), lineWidth: 1.5)
-                    } else {
-                        if locus.isSelected {
-                            var guide = Path()
-                            guide.move(to: CGPoint(x: center.x, y: rect.maxY))
-                            guide.addLine(to: center)
-                            guide.addLine(to: CGPoint(x: rect.minX, y: center.y))
-                            context.stroke(guide, with: .color(.yellow.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
-                        }
-                        let radius: CGFloat = locus.isSelected ? 7.5 : 6.5
-                        let badgeRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-                        let badge = Path(ellipseIn: badgeRect)
-                        context.fill(badge, with: .color(locus.isSelected ? .yellow : Color(white: 0.14).opacity(0.92)))
-                        context.stroke(badge, with: .color(locus.isSelected ? .black.opacity(0.85) : .white.opacity(0.92)), lineWidth: 1.25)
-                        if !locus.badgeText.isEmpty {
-                            let label = Text(locus.badgeText)
-                                .font(.system(size: locus.isSelected ? 9 : 8, weight: .bold).monospacedDigit())
-                                .foregroundColor(locus.isSelected ? .black : .white)
-                            context.draw(label, at: center, anchor: .center)
-                        }
-                    }
-                }
-            }.accessibilityHidden(true)
+                drawOverlay(in: &context, size: size, samples: samples, bandEnvelope: bandEnvelope)
+            }
+            .accessibilityHidden(true)
             if allowsPointEditing && !isParametricView {
-                ToneCurveInput(configuration: configuration)
+                ToneCurveInput(
+                    configuration: pointConfiguration,
+                    menuActions: pointMenuActions,
+                    onHoverX: setHoverX
+                )
+            } else if isParametricView && allowsParametricEditing {
+                #if !canImport(UIKit)
+                ToneCurveParametricInput(
+                    configuration: parametricConfiguration,
+                    menuActions: parametricMenuActions,
+                    onHoverX: setHoverX,
+                    onHoverBand: setActiveBand
+                )
+                #endif
             }
         }
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+        .background(Color.black.opacity(0.26), in: RoundedRectangle(cornerRadius: 6))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
         .opacity(enabled ? 1 : 0.4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.text(isParametricView ? "参数曲线" : "曲线"))
-        .accessibilityValue(isParametricView
-            ? L10n.text(value.parametric.isDefault ? "未调整" : "已调整")
-            : L10n.format("多点曲线（%d 个控制点）", value.points.count))
-        .accessibilityHint(isParametricView ? "" : L10n.text("点击添加控制点；双击控制点或拖出画布可删除。"))
+        .accessibilityValue(accessibilityValueText)
+        .accessibilityHint(isParametricView
+            ? L10n.text("在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。")
+            : L10n.text("点击添加控制点；双击控制点或拖出画布可删除。"))
         .accessibilityIdentifier("curve.canvas")
     }
-    private var configuration: ToneCurveInputConfiguration {
-        .init(read: { value }, selected: selected, scope: scope, fine: fine, enabled: enabled,
-            isCurrent: isCurrent, prepare: { isCurrent() && canChange() && prepareEditing() },
-            begin: { onEditingChanged(true); return isCurrent() && canChange() }, select: { selected = $0 },
-            change: { if isCurrent(), canChange() { value = $0 } },
-            end: { if isCurrent() { onEditingChanged(false) } }, cancel: onCancelled)
-    }
-}
 
-#if canImport(UIKit)
-import UIKit
+    private var accessibilityValueText: String {
+        if isParametricView {
+            return L10n.text(value.parametric.isDefault ? "未调整" : "已调整")
+        }
+        if value.mode == .legacy && abs(effectiveLegacyPercent) > 1e-6 {
+            return L10n.text("已调整")
+        }
+        let count = value.mode == .custom ? value.points.count : 2
+        return L10n.format("多点曲线（%d 个控制点）", count)
+    }
 
-private struct ToneCurveInput: UIViewRepresentable {
-    let configuration: ToneCurveInputConfiguration
-    func makeUIView(context: Context) -> ToneCurveInputView { ToneCurveInputView() }
-    func updateUIView(_ view: ToneCurveInputView, context: Context) { view.session.configure(configuration) }
-    static func dismantleUIView(_ view: ToneCurveInputView, coordinator: ()) { view.session.cancel(deferred: true) }
-}
+    private func drawOverlay(
+        in context: inout GraphicsContext,
+        size: CGSize,
+        samples: [ToneCurvePoint],
+        bandEnvelope: (lower: [ToneCurvePoint], upper: [ToneCurvePoint])?
+    ) {
+        let inset = Self.plotInset
+        let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+        guard rect.width > 0, rect.height > 0 else { return }
+        func point(_ p: ToneCurvePoint) -> CGPoint {
+            CGPoint(x: rect.minX + p.x * rect.width, y: rect.maxY - p.y * rect.height)
+        }
 
-private final class ToneCurvePanGestureRecognizer: UIPanGestureRecognizer {
-    private(set) var initialLocation: CGPoint?
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if initialLocation == nil, let touch = touches.first { initialLocation = touch.location(in: view) }
-        super.touchesBegan(touches, with: event)
-    }
-    override func reset() { super.reset(); initialLocation = nil }
-}
-
-private final class ToneCurveInputView: UIView {
-    let session = ToneCurveInputSession()
-    private let keyboardlessInput = UIView(frame: .zero)
-    override var canBecomeFirstResponder: Bool { true }
-    override var inputView: UIView? { keyboardlessInput }
-    override var isHidden: Bool { didSet { if isHidden { session.cancel() } } }
-    override func resignFirstResponder() -> Bool { session.cancel(); return super.resignFirstResponder() }
-    override func didMoveToWindow() { super.didMoveToWindow(); if window == nil { session.cancel() } }
-    override var keyCommands: [UIKeyCommand]? {
-        [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(cancelled))]
-    }
-    override init(frame: CGRect) {
-        super.init(frame: frame); backgroundColor = .clear
-        let pan = ToneCurvePanGestureRecognizer(target: self, action: #selector(dragged(_:))); pan.maximumNumberOfTouches = 1
-        addGestureRecognizer(pan); addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
-        NotificationCenter.default.addObserver(self, selector: #selector(cancelled), name: UIApplication.willResignActiveNotification, object: nil)
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit { NotificationCenter.default.removeObserver(self) }
-    private func point(_ location: CGPoint) -> (Double, Double) {
-        (Double((location.x - 12) / max(1, bounds.width - 24)), Double(1 - (location.y - 12) / max(1, bounds.height - 24)))
-    }
-    private func begin(_ p: (Double, Double)) -> Bool {
-        session.begin(x: p.0, y: p.1, toleranceX: Double(20 / max(1, bounds.width - 24)), toleranceY: Double(20 / max(1, bounds.height - 24)))
-    }
-    @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
-        if begin(point(recognizer.location(in: self))) { becomeFirstResponder(); session.end() }
-    }
-    @objc private func dragged(_ recognizer: ToneCurvePanGestureRecognizer) {
-        let p = point(recognizer.location(in: self))
-        switch recognizer.state {
-        case .began:
-            // UIKit 识别拖动时可能重置 translation，需保留落指至识别之间的位移。
-            guard let origin = recognizer.initialLocation else { return }
-            if begin(point(origin)) {
-                becomeFirstResponder(); session.move(x: p.0, y: p.1)
+        if isParametricView, let band = currentActiveBand {
+            let interval = value.parametric.bandInterval(for: band)
+            let x0 = rect.minX + interval.lowerBound * rect.width
+            let x1 = rect.minX + interval.upperBound * rect.width
+            let zoneRect = CGRect(x: x0, y: rect.minY, width: max(0, x1 - x0), height: rect.height)
+            context.fill(Path(zoneRect), with: .color(.white.opacity(0.055)))
+            if let env = bandEnvelope, env.upper.count >= 2, env.lower.count == env.upper.count {
+                var envPath = Path()
+                envPath.move(to: point(env.upper[0]))
+                for pt in env.upper.dropFirst() { envPath.addLine(to: point(pt)) }
+                for pt in env.lower.reversed() { envPath.addLine(to: point(pt)) }
+                envPath.closeSubpath()
+                context.fill(envPath, with: .color(.white.opacity(0.09)))
             }
-        case .changed: session.move(x: p.0, y: p.1)
-        case .ended: session.move(x: p.0, y: p.1); session.end()
-        case .cancelled, .failed: session.cancel()
-        default: break
         }
-    }
-    @objc private func cancelled() { session.cancel() }
-}
-#else
-import AppKit
 
-private struct ToneCurveInput: NSViewRepresentable {
-    let configuration: ToneCurveInputConfiguration
-    func makeNSView(context: Context) -> ToneCurveInputView { ToneCurveInputView() }
-    func updateNSView(_ view: ToneCurveInputView, context: Context) { view.session.configure(configuration) }
-    static func dismantleNSView(_ view: ToneCurveInputView, coordinator: ()) { view.session.cancel(deferred: true) }
-}
+        var grid = Path()
+        for i in 0...4 {
+            let offset = Double(i) / 4.0
+            grid.move(to: point(.init(x: offset, y: 0)))
+            grid.addLine(to: point(.init(x: offset, y: 1)))
+            grid.move(to: point(.init(x: 0, y: offset)))
+            grid.addLine(to: point(.init(x: 1, y: offset)))
+        }
+        context.stroke(grid, with: .color(.white.opacity(0.14)), lineWidth: 1)
 
-final class ToneCurveInputView: NSView {
-    let session = ToneCurveInputSession()
-    private var fineAtStart = false
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func resignFirstResponder() -> Bool { session.cancel(); return super.resignFirstResponder() }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { session.cancel() } }
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        NotificationCenter.default.addObserver(self, selector: #selector(deactivated(_:)), name: NSWindow.didResignKeyNotification, object: nil)
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    deinit { NotificationCenter.default.removeObserver(self) }
-    private func point(_ event: NSEvent) -> (Double, Double) {
-        let location = convert(event.locationInWindow, from: nil)
-        return (Double((location.x - 12) / max(1, bounds.width - 24)), Double(1 - (location.y - 12) / max(1, bounds.height - 24)))
-    }
-    private var hitTolerance: (Double, Double) {
-        (Double(12 / max(1, bounds.width - 24)), Double(12 / max(1, bounds.height - 24)))
-    }
-    override func mouseDown(with event: NSEvent) {
-        if event.modifierFlags.contains(.control) {
-            let p = point(event), tol = hitTolerance
-            if session.removePoint(x: p.0, y: p.1, toleranceX: tol.0, toleranceY: tol.1) {
-                window?.makeFirstResponder(self)
+        if isParametricView {
+            var splits = Path()
+            for s in [value.parametric.splitShadow, value.parametric.splitMidtone, value.parametric.splitHighlight] {
+                splits.move(to: point(.init(x: s, y: 0)))
+                splits.addLine(to: point(.init(x: s, y: 1)))
             }
-            return
+            context.stroke(splits, with: .color(.white.opacity(0.30)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
         }
-        fineAtStart = event.modifierFlags.contains(.shift); let p = point(event), tol = hitTolerance
-        if session.begin(x: p.0, y: p.1, toleranceX: tol.0, toleranceY: tol.1, fine: fineAtStart) {
-            window?.makeFirstResponder(self)
+
+        var identity = Path()
+        identity.move(to: point(.init(x: 0, y: 0)))
+        identity.addLine(to: point(.init(x: 1, y: 1)))
+        context.stroke(identity, with: .color(.white.opacity(0.30)), lineWidth: 1)
+
+        if let first = samples.first {
+            var curve = Path()
+            curve.move(to: point(first))
+            for sample in samples.dropFirst() { curve.addLine(to: point(sample)) }
+            context.stroke(curve, with: .color(.black.opacity(0.45)), style: StrokeStyle(lineWidth: 3.2, lineJoin: .round))
+            context.stroke(curve, with: .color(strokeColor), style: StrokeStyle(lineWidth: 2.0, lineJoin: .round))
         }
-    }
-    override func rightMouseDown(with event: NSEvent) {
-        let p = point(event), tol = hitTolerance
-        if session.removePoint(x: p.0, y: p.1, toleranceX: tol.0, toleranceY: tol.1) {
-            window?.makeFirstResponder(self)
+
+        if !isParametricView {
+            let pts = displayedPoints
+            let activeSelected = (value.mode == .legacy && abs(effectiveLegacyPercent) > 1e-6) ? nil : selectedPoint
+            for (index, p) in pts.enumerated() {
+                let isSelected = activeSelected == index
+                let center = point(p)
+                let radius: CGFloat = isSelected ? 5.5 : 3.8
+                let circle = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+                context.fill(circle, with: .color(isSelected ? .yellow : strokeColor))
+                context.stroke(circle, with: .color(.black.opacity(0.85)), lineWidth: 1.2)
+            }
+            if let hx = currentHoverX, hx.isFinite {
+                let clampedX = min(1.0, max(0.0, hx))
+                let hy = Self.interpolateSampledY(samples, at: clampedX)
+                let hoverCenter = point(.init(x: clampedX, y: hy))
+                let overlapsExisting = pts.contains { existing in
+                    let c = point(existing)
+                    return hypot(c.x - hoverCenter.x, c.y - hoverCenter.y) <= 8.0
+                }
+                if !overlapsExisting {
+                    let ring = Path(ellipseIn: CGRect(x: hoverCenter.x - 4, y: hoverCenter.y - 4, width: 8, height: 8))
+                    context.stroke(ring, with: .color(.black.opacity(0.85)), lineWidth: 2.6)
+                    context.stroke(ring, with: .color(strokeColor), lineWidth: 1.5)
+                }
+            }
         } else {
-            super.rightMouseDown(with: event)
+            let activeSplit = currentSelectedSplit
+            for split in ToneCurveParametricSplit.allCases {
+                let sx = rect.minX + value.parametric.value(for: split) * rect.width
+                let isSelected = activeSplit == split
+                var tri = Path()
+                tri.move(to: CGPoint(x: sx, y: rect.maxY - 3.5))
+                tri.addLine(to: CGPoint(x: sx - 5.2, y: rect.maxY + 4.8))
+                tri.addLine(to: CGPoint(x: sx + 5.2, y: rect.maxY + 4.8))
+                tri.closeSubpath()
+                context.fill(tri, with: .color(isSelected ? .yellow : Color(white: 0.84)))
+                context.stroke(tri, with: .color(.black.opacity(0.85)), lineWidth: 1)
+            }
+        }
+
+        drawScopeLoci(in: &context, rect: rect, point: point)
+    }
+
+    private func drawScopeLoci(
+        in context: inout GraphicsContext,
+        rect: CGRect,
+        point: (ToneCurvePoint) -> CGPoint
+    ) {
+        for locus in scopeLoci {
+            guard locus.probe.valid,
+                  let pt = locus.probe.toneCurvePoint(for: channel),
+                  pt.x.isFinite, pt.y.isFinite else { continue }
+            let clamped = ToneCurvePoint(x: min(1, max(0, pt.x)), y: min(1, max(0, pt.y)))
+            let center = point(clamped)
+            if locus.isLive {
+                var guide = Path()
+                guide.move(to: CGPoint(x: center.x, y: rect.maxY))
+                guide.addLine(to: center)
+                guide.addLine(to: CGPoint(x: rect.minX, y: center.y))
+                context.stroke(guide, with: .color(Color(red: 0.39, green: 0.80, blue: 0.84).opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                let ring = Path(ellipseIn: CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10))
+                context.stroke(ring, with: .color(.black.opacity(0.85)), lineWidth: 2.5)
+                context.stroke(ring, with: .color(Color(red: 0.39, green: 0.80, blue: 0.84)), lineWidth: 1.5)
+            } else {
+                if locus.isSelected {
+                    var guide = Path()
+                    guide.move(to: CGPoint(x: center.x, y: rect.maxY))
+                    guide.addLine(to: center)
+                    guide.addLine(to: CGPoint(x: rect.minX, y: center.y))
+                    context.stroke(guide, with: .color(.yellow.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                }
+                let radius: CGFloat = locus.isSelected ? 7.5 : 6.5
+                let badgeRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+                let badge = Path(ellipseIn: badgeRect)
+                context.fill(badge, with: .color(locus.isSelected ? .yellow : Color(white: 0.14).opacity(0.92)))
+                context.stroke(badge, with: .color(locus.isSelected ? .black.opacity(0.85) : .white.opacity(0.92)), lineWidth: 1.25)
+                if !locus.badgeText.isEmpty {
+                    let label = Text(locus.badgeText)
+                        .font(.system(size: locus.isSelected ? 9 : 8, weight: .bold).monospacedDigit())
+                        .foregroundColor(locus.isSelected ? .black : .white)
+                    context.draw(label, at: center, anchor: .center)
+                }
+            }
         }
     }
-    override func mouseDragged(with event: NSEvent) { let p = point(event); session.move(x: p.0, y: p.1) }
-    override func mouseUp(with event: NSEvent) { let p = point(event); session.move(x: p.0, y: p.1); session.end() }
-    override func flagsChanged(with event: NSEvent) {
-        if session.isActive && event.modifierFlags.contains(.shift) != fineAtStart { session.cancel() }
+
+    private var pointConfiguration: ToneCurveInputConfiguration {
+        let isHDR = usesExposureStops
+        let legacyPct = effectiveLegacyPercent
+        return ToneCurveInputConfiguration(
+            read: { value },
+            selected: (value.mode == .legacy && abs(effectiveLegacyPercent) > 1e-6) ? nil : selectedPoint,
+            scope: scope,
+            fine: fine,
+            enabled: enabled,
+            isHDR: isHDR,
+            readLegacyPercent: { effectiveLegacyPercent },
+            clearLegacy: clearLegacy,
+            evaluateY: { curve, x in
+                curve.sampledPointCurveValue(at: x, channel: .rgb, legacyPercent: legacyPct, isHDR: isHDR)
+            },
+            isCurrent: isCurrent,
+            prepare: { isCurrent() && canChange() && prepareEditing() },
+            begin: { onEditingChanged(true); return isCurrent() && canChange() },
+            select: { selectedPoint = $0 },
+            change: { if isCurrent(), canChange() { value = $0 } },
+            end: { if isCurrent() { onEditingChanged(false) } },
+            cancel: onCancelled
+        )
     }
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { session.cancel(); return }
-        if event.keyCode == 51 || event.keyCode == 117 {
-            session.key(remove: true); window?.makeFirstResponder(self); return
-        }
-        if [123, 124, 125, 126].contains(event.keyCode) {
-            session.key(horizontal: event.keyCode == 123 ? -1 : event.keyCode == 124 ? 1 : 0,
-                vertical: event.keyCode == 125 ? -1 : event.keyCode == 126 ? 1 : 0, fine: event.modifierFlags.contains(.shift))
-            window?.makeFirstResponder(self)
-        } else { super.keyDown(with: event) }
+
+    private var pointMenuActions: ToneCurvePointMenuActions {
+        ToneCurvePointMenuActions(
+            canResetChannel: canResetChannel,
+            onResetChannel: onResetChannel,
+            canResetAll: canResetAll,
+            onResetAll: onResetAll
+        )
     }
-    @objc private func deactivated(_ notification: Notification) {
-        if let source = notification.object as? NSWindow, source === window { session.cancel() }
+
+    private var parametricConfiguration: ToneCurveParametricInputConfiguration {
+        ToneCurveParametricInputConfiguration(
+            read: { value.parametric },
+            selectedSplit: currentSelectedSplit,
+            scope: "\(scope).parametric",
+            fine: fine,
+            enabled: enabled,
+            isCurrent: isCurrent,
+            prepare: { isCurrent() && canChange() && prepareEditing() },
+            begin: { onEditingChanged(true); return isCurrent() && canChange() },
+            selectSplit: setSelectedSplit,
+            activeBandChanged: setActiveBand,
+            change: { next in
+                guard isCurrent(), canChange() else { return }
+                var copy = value
+                copy.parametric = next
+                value = copy
+            },
+            end: { if isCurrent() { onEditingChanged(false) } },
+            cancel: onCancelled
+        )
+    }
+
+    private var parametricMenuActions: ToneCurveParametricMenuActions {
+        ToneCurveParametricMenuActions(
+            canResetBands: { !value.parametric.isIdentity },
+            onResetBands: onResetParametricBands,
+            canResetSplits: { !value.parametric.areSplitsDefault },
+            onResetSplits: onResetParametricSplits,
+            canResetAll: canResetAll,
+            onResetAll: onResetAll
+        )
     }
 }
-#endif

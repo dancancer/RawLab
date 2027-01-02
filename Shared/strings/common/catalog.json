@@ -1439,6 +1439,14 @@
     "ja": "両方のカーブの計算方法が異なるため、カーブ全体を置き換えました。",
     "zh-Hans": "两边曲线的算法不同，已整块换成来源的曲线。"
   },
+  "中对比度": {
+    "de": "Mittlerer Kontrast",
+    "en": "Medium Contrast",
+    "es": "Contraste medio",
+    "fr": "Contraste moyen",
+    "ja": "コントラスト (中)",
+    "zh-Hans": "中对比度"
+  },
   "中性": {
     "de": "Neutral",
     "en": "Neutral",
@@ -2502,6 +2510,14 @@
     "fr": "Tous les réglages",
     "ja": "全調整",
     "zh-Hans": "全部调整"
+  },
+  "全部重置": {
+    "de": "Alles zurücksetzen",
+    "en": "Reset All",
+    "es": "Restablecer todo",
+    "fr": "Tout réinitialiser",
+    "ja": "すべてリセット",
+    "zh-Hans": "全部重置"
   },
   "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。": {
     "de": "Farbton, Sättigung und Helligkeit aller acht Farbbereiche werden auf 0 zurückgesetzt. Andere Anpassungen bleiben unverändert.",
@@ -3654,6 +3670,14 @@
     "fr": "Peignez sur la photo pour modifier la sélection : Peindre ajoute, Effacer retire.",
     "ja": "写真の上をなぞって選択範囲を修正します。描画で追加、消去で削除します。",
     "zh-Hans": "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。"
+  },
+  "在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。": {
+    "de": "Im Diagramm nach oben oder unten ziehen, um den Tonwertbereich anzupassen; untere Dreiecke ziehen, um Trennpunkte zu verschieben, oder zum Zurücksetzen doppelklicken.",
+    "en": "Drag up or down in the graph to adjust that tone region; drag the bottom triangles to move splits, or double-click a triangle to reset it.",
+    "es": "Arrastra arriba o abajo en el gráfico para ajustar esa región tonal; arrastra los triángulos inferiores para mover los divisores o haz doble clic para restablecerlos.",
+    "fr": "Faites glisser vers le haut ou le bas dans le graphique pour régler la région ; déplacez les triangles du bas pour ajuster les séparateurs ou double-cliquez pour réinitialiser.",
+    "ja": "グラフ内を上下にドラッグして階調領域を調整し、下端の三角形をドラッグして分割位置を移動（ダブルクリックでリセット）します。",
+    "zh-Hans": "在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。"
   },
   "在目录树中定位": {
     "de": "Im Ordnerbaum anzeigen",
@@ -5534,6 +5558,14 @@
     "fr": "Forcer le GPU",
     "ja": "GPUを強制",
     "zh-Hans": "强制 GPU"
+  },
+  "强对比度": {
+    "de": "Starker Kontrast",
+    "en": "Strong Contrast",
+    "es": "Contraste fuerte",
+    "fr": "Contraste fort",
+    "ja": "コントラスト (強)",
+    "zh-Hans": "强对比度"
   },
   "强度": {
     "de": "Intensität",
@@ -9823,6 +9855,14 @@
     "ja": "濱田英明",
     "zh-Hans": "滨田英明"
   },
+  "点击曲线添加或拖动控制点；按住 Option 慢速微调；双击、拖出画布或按 Delete 删除控制点。": {
+    "de": "Auf die Kurve klicken, um Punkte hinzuzufügen oder zu ziehen; Wahltaste für Feineinstellung halten; Doppelklick, Herausziehen oder Löschen entfernt einen Punkt.",
+    "en": "Click the curve to add or drag a point; hold Option for fine control; double-click, drag outside, or press Delete to remove a point.",
+    "es": "Haz clic en la curva para añadir o arrastrar un punto; mantén pulsada Opción para ajuste fino; haz doble clic, arrastra fuera o pulsa Eliminar para borrar un punto.",
+    "fr": "Cliquez sur la courbe pour ajouter ou déplacer un point ; maintenez Option pour un réglage fin ; double-cliquez, glissez hors du cadre ou appuyez sur Suppr pour supprimer.",
+    "ja": "カーブをクリックしてポイントを追加・移動、Option を押しながら微調整、ダブルクリック・枠外へドラッグ・Delete で削除します。",
+    "zh-Hans": "点击曲线添加或拖动控制点；按住 Option 慢速微调；双击、拖出画布或按 Delete 删除控制点。"
+  },
   "点击添加控制点；双击控制点或拖出画布可删除。": {
     "de": "Zum Hinzufügen tippen oder klicken; Punkt zum Löschen doppeltippen oder herausziehen.",
     "en": "Click or tap to add a point; double-tap a point or drag it outside to delete.",
@@ -11038,6 +11078,14 @@
     "fr": "Cinéma new-yorkais · lumière dramatique",
     "ja": "ニューヨーク映画 · ドラマチックな光影",
     "zh-Hans": "纽约电影 · 戏剧光影"
+  },
+  "线性": {
+    "de": "Linear",
+    "en": "Linear",
+    "es": "Lineal",
+    "fr": "Linéaire",
+    "ja": "リニア",
+    "zh-Hans": "线性"
   },
   "线性 sRGB": {
     "de": "Lineares sRGB",
@@ -12655,6 +12703,14 @@
     "ja": "写真をロードすると利用可能になります",
     "zh-Hans": "载入照片后可用"
   },
+  "输入": {
+    "de": "Eingabe",
+    "en": "Input",
+    "es": "Entrada",
+    "fr": "Entrée",
+    "ja": "入力",
+    "zh-Hans": "输入"
+  },
   "输入参考": {
     "de": "Eingangsreferenz",
     "en": "Input reference",
@@ -13527,6 +13583,14 @@
     "ja": "すべてのHSLをリセットしますか？",
     "zh-Hans": "重置全部 HSL？"
   },
+  "重置全部曲线": {
+    "de": "Alle Kurven zurücksetzen",
+    "en": "Reset All Curves",
+    "es": "Restablecer todas las curvas",
+    "fr": "Réinitialiser toutes les courbes",
+    "ja": "すべてのカーブをリセット",
+    "zh-Hans": "重置全部曲线"
+  },
   "重置全部调整": {
     "de": "Alle Anpassungen zurücksetzen",
     "en": "Reset All Adjustments",
@@ -13559,6 +13623,14 @@
     "ja": "ジオメトリをリセット",
     "zh-Hans": "重置几何编辑"
   },
+  "重置分割点": {
+    "de": "Trennpunkte zurücksetzen",
+    "en": "Reset Splits",
+    "es": "Restablecer divisores",
+    "fr": "Réinitialiser les séparateurs",
+    "ja": "分割ポイントをリセット",
+    "zh-Hans": "重置分割点"
+  },
   "重置分割线": {
     "de": "Trennlinie zurücksetzen",
     "en": "Reset split",
@@ -13574,6 +13646,14 @@
     "fr": "Réinitialiser la courbe paramétrique",
     "ja": "パラメトリックカーブをリセット",
     "zh-Hans": "重置参数曲线"
+  },
+  "重置四段": {
+    "de": "Bereiche zurücksetzen",
+    "en": "Reset Regions",
+    "es": "Restablecer regiones",
+    "fr": "Réinitialiser les régions",
+    "ja": "4 つの領域をリセット",
+    "zh-Hans": "重置四段"
   },
   "重置当前分区": {
     "de": "Aktuellen Tonwertbereich zurücksetzen",
@@ -13622,6 +13702,14 @@
     "fr": "Réinitialiser les réglages",
     "ja": "調整をリセット",
     "zh-Hans": "重置调整"
+  },
+  "重置这条曲线": {
+    "de": "Diese Kurve zurücksetzen",
+    "en": "Reset This Curve",
+    "es": "Restablecer esta curva",
+    "fr": "Réinitialiser cette courbe",
+    "ja": "このカーブをリセット",
+    "zh-Hans": "重置这条曲线"
   },
   "重置镜头校正": {
     "de": "Objektivkorrektur zurücksetzen",

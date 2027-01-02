@@ -162,6 +162,144 @@ public enum ToneCurveChannel: String, CaseIterable, Identifiable, Sendable {
     public var shortLabel: String { self == .rgb ? "RGB" : String(rawValue.prefix(1)).uppercased() }
 }
 
+/// 白色点曲线预设（对齐 Lightroom 的线性 / 中对比度 / 强对比度 / 自定义）。
+public enum ToneCurvePointPreset: String, CaseIterable, Identifiable, Sendable {
+    case linear
+    case mediumContrast
+    case strongContrast
+    case custom
+
+    public static let selectableCases: [Self] = [.linear, .mediumContrast, .strongContrast]
+    public var id: String { rawValue }
+
+    public static let mediumContrastShape = ToneCurveShape(
+        mode: .custom,
+        points: [
+            .init(x: 0.0 / 255.0, y: 0.0 / 255.0),
+            .init(x: 32.0 / 255.0, y: 22.0 / 255.0),
+            .init(x: 64.0 / 255.0, y: 56.0 / 255.0),
+            .init(x: 128.0 / 255.0, y: 128.0 / 255.0),
+            .init(x: 192.0 / 255.0, y: 196.0 / 255.0),
+            .init(x: 255.0 / 255.0, y: 255.0 / 255.0),
+        ]
+    )
+
+    public static let strongContrastShape = ToneCurveShape(
+        mode: .custom,
+        points: [
+            .init(x: 0.0 / 255.0, y: 0.0 / 255.0),
+            .init(x: 32.0 / 255.0, y: 16.0 / 255.0),
+            .init(x: 64.0 / 255.0, y: 50.0 / 255.0),
+            .init(x: 128.0 / 255.0, y: 128.0 / 255.0),
+            .init(x: 192.0 / 255.0, y: 202.0 / 255.0),
+            .init(x: 255.0 / 255.0, y: 255.0 / 255.0),
+        ]
+    )
+
+    public var shape: ToneCurveShape? {
+        switch self {
+        case .linear: return ToneCurveShape()
+        case .mediumContrast: return Self.mediumContrastShape
+        case .strongContrast: return Self.strongContrastShape
+        case .custom: return nil
+        }
+    }
+
+    public static func detect(shape: ToneCurveShape, legacyPercent: Double = 0) -> Self {
+        if shape.mode == .legacy {
+            return abs(legacyPercent) <= 1e-6 ? .linear : .custom
+        }
+        if shape.points.count == 2 && shape.isIdentity {
+            return .linear
+        }
+        if pointsMatch(shape.points, mediumContrastShape.points) {
+            return .mediumContrast
+        }
+        if pointsMatch(shape.points, strongContrastShape.points) {
+            return .strongContrast
+        }
+        return .custom
+    }
+
+    private static func pointsMatch(_ a: [ToneCurvePoint], _ b: [ToneCurvePoint], tolerance: Double = 1e-6) -> Bool {
+        guard a.count == b.count else { return false }
+        return zip(a, b).allSatisfy { abs($0.x - $1.x) <= tolerance && abs($0.y - $1.y) <= tolerance }
+    }
+}
+
+public extension ToneCurveShape {
+    /// 将旧 S 曲线百分比（-100...100）换算成 5 个控制点。
+    static func fromLegacySCurve(percent: Double, isHDR: Bool = false) -> ToneCurveShape {
+        guard percent.isFinite, abs(percent) > 1e-6 else { return .identity }
+        if isHDR {
+            let clamped = min(100.0, max(-100.0, percent))
+            let offset = clamped / 1600.0
+            return ToneCurveShape(mode: .custom, points: [
+                .init(x: 0.0, y: 0.0),
+                .init(x: 0.25, y: min(1.0, max(0.0, 0.25 - offset))),
+                .init(x: 0.5, y: 0.5),
+                .init(x: 0.75, y: min(1.0, max(0.0, 0.75 + offset))),
+                .init(x: 1.0, y: 1.0),
+            ])
+        }
+        let t = min(1.0, max(-1.0, percent / 100.0))
+        let cs = (t >= 0.0 ? 1.0 : -1.0) * pow(abs(t), 1.2)
+        let lift = cs * 0.2
+        let mid = cs * 0.05
+        let p1 = min(1.0, max(0.0, 0.25 - lift))
+        let p2 = min(p1 > 0.5 + mid ? p1 : 1.0, max(p1, min(1.0, max(0.0, 0.5 + mid))))
+        let p3 = min(1.0, max(p2, min(1.0, max(0.0, 0.75 + lift))))
+        return ToneCurveShape(mode: .custom, points: [
+            .init(x: 0.0, y: 0.0),
+            .init(x: 0.25, y: p1),
+            .init(x: 0.5, y: p2),
+            .init(x: 0.75, y: p3),
+            .init(x: 1.0, y: 1.0),
+        ])
+    }
+
+    /// 未转换前在画布上显示 SDR 旧 S 曲线形状（与核心 4 段折线一致，不改写编辑数据）。
+    static func evaluateSDRLegacySCurve(at x: Double, percent: Double) -> Double {
+        let v = min(1.0, max(0.0, x))
+        guard percent.isFinite, abs(percent) > 1e-6 else { return v }
+        let t = Float(min(1.0, max(-1.0, percent / 100.0)))
+        let sign: Float = t >= 0 ? 1.0 : -1.0
+        let cs = sign * powf(abs(t), 1.2)
+        let p1 = Double(min(1.0, max(0.0, 0.25 - cs * 0.2)))
+        let p2 = Double(min(1.0, max(0.0, 0.50 + cs * 0.05)))
+        let p3 = Double(min(1.0, max(0.0, 0.75 + cs * 0.2)))
+        if v <= 0.25 { return p1 * (v / 0.25) }
+        if v <= 0.50 { return p1 + (p2 - p1) * ((v - 0.25) / 0.25) }
+        if v <= 0.75 { return p2 + (p3 - p2) * ((v - 0.50) / 0.25) }
+        return p3 + (1.0 - p3) * ((v - 0.75) / 0.25)
+    }
+}
+
+public enum ToneCurveParametricBand: String, CaseIterable, Identifiable, Sendable {
+    case shadows, darks, lights, highlights
+    public var id: String { rawValue }
+    /// 对应核心 `kNominal` 峰值位移比例，使画布上下拖动与曲线弯曲幅度一致。
+    public var nominalAmplitude: Double {
+        switch self {
+        case .shadows, .highlights: return 0.12
+        case .darks, .lights: return 0.15
+        }
+    }
+}
+
+public enum ToneCurveParametricSplit: String, CaseIterable, Identifiable, Sendable {
+    case shadow, midtone, highlight
+    public var id: String { rawValue }
+    public var defaultValue: Double {
+        let sub = AdjustmentFieldSpec.SubFields.LightCurveParametric.self
+        switch self {
+        case .shadow: return sub.splitShadowDefault
+        case .midtone: return sub.splitMidtoneDefault
+        case .highlight: return sub.splitHighlightDefault
+        }
+    }
+}
+
 public struct ToneCurveChannels: Equatable, Hashable, Codable, Sendable {
     public var red = ToneCurveShape()
     public var green = ToneCurveShape()
@@ -227,6 +365,103 @@ public struct ToneCurveParametric: Equatable, Hashable, Codable, Sendable {
     }
     public var progress: Double {
         max(abs(highlights), abs(lights), abs(darks), abs(shadows)) / 100
+    }
+    public var areSplitsDefault: Bool {
+        let sub = AdjustmentFieldSpec.SubFields.LightCurveParametric.self
+        return splitShadow == sub.splitShadowDefault &&
+            splitMidtone == sub.splitMidtoneDefault &&
+            splitHighlight == sub.splitHighlightDefault
+    }
+    public func band(at x: Double) -> ToneCurveParametricBand {
+        if x < splitShadow { return .shadows }
+        if x < splitMidtone { return .darks }
+        if x < splitHighlight { return .lights }
+        return .highlights
+    }
+    public func bandInterval(for band: ToneCurveParametricBand) -> ClosedRange<Double> {
+        switch band {
+        case .shadows: return 0.0...splitShadow
+        case .darks: return splitShadow...splitMidtone
+        case .lights: return splitMidtone...splitHighlight
+        case .highlights: return splitHighlight...1.0
+        }
+    }
+    public func value(for band: ToneCurveParametricBand) -> Double {
+        switch band {
+        case .shadows: return shadows
+        case .darks: return darks
+        case .lights: return lights
+        case .highlights: return highlights
+        }
+    }
+    public func settingBand(_ band: ToneCurveParametricBand, to value: Double) -> Self {
+        guard value.isFinite else { return self }
+        let clamped = min(100.0, max(-100.0, value))
+        var copy = self
+        switch band {
+        case .shadows: copy.shadows = clamped
+        case .darks: copy.darks = clamped
+        case .lights: copy.lights = clamped
+        case .highlights: copy.highlights = clamped
+        }
+        return copy
+    }
+    public func value(for split: ToneCurveParametricSplit) -> Double {
+        switch split {
+        case .shadow: return splitShadow
+        case .midtone: return splitMidtone
+        case .highlight: return splitHighlight
+        }
+    }
+    public func allowedRange(for split: ToneCurveParametricSplit) -> ClosedRange<Double> {
+        let sub = AdjustmentFieldSpec.SubFields.LightCurveParametric.self
+        let gap = sub.splitMinGap
+        switch split {
+        case .shadow:
+            let high = max(sub.splitShadowRange.lowerBound, min(sub.splitShadowRange.upperBound, splitMidtone - gap))
+            return sub.splitShadowRange.lowerBound...high
+        case .midtone:
+            let low = min(sub.splitMidtoneRange.upperBound, max(sub.splitMidtoneRange.lowerBound, splitShadow + gap))
+            let high = max(low, min(sub.splitMidtoneRange.upperBound, splitHighlight - gap))
+            return low...high
+        case .highlight:
+            let low = min(sub.splitHighlightRange.upperBound, max(sub.splitHighlightRange.lowerBound, splitMidtone + gap))
+            return low...sub.splitHighlightRange.upperBound
+        }
+    }
+    public func settingSplit(_ split: ToneCurveParametricSplit, to value: Double) -> Self {
+        guard value.isFinite else { return self }
+        let range = allowedRange(for: split)
+        let clamped = min(range.upperBound, max(range.lowerBound, value))
+        var copy = self
+        switch split {
+        case .shadow: copy.splitShadow = clamped
+        case .midtone: copy.splitMidtone = clamped
+        case .highlight: copy.splitHighlight = clamped
+        }
+        return copy.isValid ? copy : self
+    }
+    public func resettingSplit(_ split: ToneCurveParametricSplit) -> Self {
+        settingSplit(split, to: split.defaultValue)
+    }
+    public func resettingBands() -> Self {
+        Self(
+            highlights: 0,
+            lights: 0,
+            darks: 0,
+            shadows: 0,
+            splitShadow: splitShadow,
+            splitMidtone: splitMidtone,
+            splitHighlight: splitHighlight
+        )
+    }
+    public func resettingSplits() -> Self {
+        Self(
+            highlights: highlights,
+            lights: lights,
+            darks: darks,
+            shadows: shadows
+        )
     }
     public func scaled(by strength: Double) -> Self {
         var result = self

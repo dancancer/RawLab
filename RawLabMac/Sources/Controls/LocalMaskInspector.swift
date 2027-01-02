@@ -13,7 +13,8 @@ struct LocalMaskInspector: View {
     @State private var showAdjustmentsColor = true
     @State private var showAdjustmentsEffects = false
     @State private var showAdjustmentsDetail = false
-    @State private var curveSelectedPoint = 0
+    @State private var curveSelectedPoint: Int? = nil
+    @State private var curveHoverX: Double? = nil
 
     private var layers: [LocalMaskLayer] {
         model.settings.localMaskSettings.layers
@@ -57,6 +58,14 @@ struct LocalMaskInspector: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .disabled(model.result == nil && !model.settings.isHDREditing)
+        .onChange(of: model.selectedMaskLayerID) { _, _ in
+            curveSelectedPoint = nil
+            curveHoverX = nil
+        }
+        .onChange(of: resetVersion) { _, _ in
+            curveSelectedPoint = nil
+            curveHoverX = nil
+        }
     }
 
     private var headerBar: some View {
@@ -1198,52 +1207,85 @@ struct LocalMaskInspector: View {
     }
 
     private func localToneCurveEditor(layer: LocalMaskLayer) -> some View {
+        let currentShape = model.selectedMaskLayer?.adjustments.toneCurve ?? layer.adjustments.toneCurve
         let curveBinding = Binding<ToneCurveSettings>(
             get: {
                 let shape = model.selectedMaskLayer?.adjustments.toneCurve ?? layer.adjustments.toneCurve
-                let pts = shape.mode == .custom ? shape.points : ToneCurveShape.identity.points
-                return ToneCurveSettings(mode: .custom, points: pts)
+                return ToneCurveSettings(mode: shape.mode, points: shape.points)
             },
             set: { next in
-                let shape = ToneCurveShape(mode: .custom, points: next.master.points)
+                let incoming = next.master
+                if incoming.mode == .legacy || (incoming.points.count == 2 && incoming.isIdentity) {
+                    model.updateMaskLayerAdjustments(layerID: layer.id) {
+                        $0.toneCurve = ToneCurveShape()
+                    }
+                    return
+                }
+                let shape = ToneCurveShape(mode: .custom, points: incoming.points)
                 guard shape.isValid else { return }
                 model.updateMaskLayerAdjustments(layerID: layer.id) {
-                    $0.toneCurve = shape.isIdentity ? ToneCurveShape() : shape
+                    $0.toneCurve = shape
                 }
             }
         )
-        let currentShape = model.selectedMaskLayer?.adjustments.toneCurve ?? layer.adjustments.toneCurve
-        return VStack(alignment: .leading, spacing: 6) {
+        let isCurveModified = currentShape.mode == .custom && !currentShape.isIdentity
+        let resetMaskCurve: () -> Void = {
+            model.cancelAdjustmentInteraction()
+            guard model.selectedMaskLayerID == layer.id,
+                  !model.settings.isHDREditing,
+                  ParameterValueField.commitPendingInputs(),
+                  isCurveModified else { return }
+            model.setInteracting(true)
+            model.updateMaskLayerAdjustments(layerID: layer.id) {
+                $0.toneCurve = ToneCurveShape()
+            }
+            curveSelectedPoint = nil
+            model.setInteracting(false)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
             ToneCurveCanvas(
                 value: curveBinding,
-                selected: $curveSelectedPoint,
+                selectedPoint: $curveSelectedPoint,
                 scope: "localMask.\(layer.id)",
                 channel: .rgb,
                 showSplitMarkers: false,
                 allowsPointEditing: true,
+                histogramCurves: model.result?.histogramCurves ?? .empty,
+                hoverNormalizedX: $curveHoverX,
+                canResetChannel: { isCurveModified },
+                onResetChannel: resetMaskCurve,
                 isCurrent: { model.selectedMaskLayerID == layer.id && !model.settings.isHDREditing },
                 canChange: { !model.settings.isHDREditing },
                 prepareEditing: ParameterValueField.commitPendingInputs,
                 onEditingChanged: model.setInteracting,
                 onCancelled: model.cancelAdjustmentInteraction
             )
-            .frame(height: 150)
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 340)
+            .fixedSize(horizontal: false, vertical: true)
+            .help(L10n.text("点击曲线添加或拖动控制点；按住 Option 慢速微调；双击、拖出画布或按 Delete 删除控制点。"))
 
-            HStack {
-                Text(L10n.format("控制点：%d", currentShape.points.count))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button(L10n.text("重置曲线")) {
-                    model.updateMaskLayerAdjustments(layerID: layer.id) {
-                        $0.toneCurve = ToneCurveShape()
+            MacToneCurveCoordinateBar(
+                shape: currentShape,
+                selectedPoint: $curveSelectedPoint,
+                hoverX: curveHoverX,
+                sampledCurve: curveBinding.wrappedValue.sampledDisplayPoints(channel: .rgb, includeParametric: false),
+                usesExposureStops: false,
+                scope: "localMask.\(layer.id)",
+                isCurrent: { model.selectedMaskLayerID == layer.id && !model.settings.isHDREditing },
+                onEditingChanged: model.setInteracting,
+                onUpdateShape: { updated in
+                    if updated.points.count == 2 && updated.isIdentity {
+                        model.updateMaskLayerAdjustments(layerID: layer.id) {
+                            $0.toneCurve = ToneCurveShape()
+                        }
+                    } else if updated.isValid {
+                        model.updateMaskLayerAdjustments(layerID: layer.id) {
+                            $0.toneCurve = updated
+                        }
                     }
-                    curveSelectedPoint = 0
                 }
-                .controlSize(.small)
-                .disabled(currentShape.mode == .legacy && currentShape.isIdentity)
-                .accessibilityIdentifier("localMasks.adj.toneCurve.reset")
-            }
+            )
         }
     }
 

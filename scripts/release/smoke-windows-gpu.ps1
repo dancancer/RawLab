@@ -147,10 +147,24 @@ try {
     if (Test-Path -LiteralPath (Join-Path $package 'AI\DualDn')) {
         throw 'Release package must not contain bundled AI\DualDn models.'
     }
-    foreach ($name in @('sony2fuji.dll', 'sony2fuji.exe', 'onnxruntime.dll', 'DirectML.dll', 'ExifTool\ExifTool.exe', 'ai-model-catalog.json')) {
+    foreach ($name in @('sony2fuji.dll', 'sony2fuji.exe', 'onnxruntime.dll', 'DirectML.dll', 'ExifTool\ExifTool.exe',
+                        'ExifTool\exiftool_files\LICENSE', 'ExifTool\exiftool_files\Licenses_Strawberry_Perl.zip',
+                        'ExifTool\exiftool_files\readme_windows.txt', 'ai-model-catalog.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $package $name))) { throw "Package is missing $name" }
     }
-    Pass "extracted $(Split-Path -Leaf $PackageZip) (no bundled AI\DualDn, ai-model-catalog.json present)"
+    foreach ($forbidden in @('ExifTool\exiftool_files\t', 'ExifTool\exiftool_files\html',
+                             'ExifTool\exiftool_files\arg_files', 'ExifTool\exiftool_files\config_files',
+                             'ExifTool\exiftool_files\fmt_files', 'ExifTool\exiftool_files\selftest.pl',
+                             'ExifTool\exiftool_files\exiftool')) {
+        if (Test-Path -LiteralPath (Join-Path $package $forbidden)) {
+            throw "Release package must not contain non-runtime ExifTool item: $forbidden"
+        }
+    }
+    $exifPods = @(Get-ChildItem -LiteralPath (Join-Path $package 'ExifTool\exiftool_files') -Recurse -File -Filter '*.pod' -ErrorAction SilentlyContinue)
+    if ($exifPods.Count -gt 0) {
+        throw "Release package must not contain ExifTool POD documentation: $($exifPods[0].FullName)"
+    }
+    Pass "extracted $(Split-Path -Leaf $PackageZip) (no bundled AI\DualDn, clean ExifTool runtime, ai-model-catalog.json present)"
 
     # The probe must sit next to the packaged runtime DLLs: Windows searches the system
     # directory before PATH, so a probe elsewhere could bind a different onnxruntime.dll.
@@ -169,6 +183,13 @@ try {
         throw "DualDn reported a fallback: raw='$($pipeline.raw_fallback)' rgb='$($pipeline.rgb_fallback)'"
     }
     Pass "dualdn_probe DirectML pipeline (route=$($pipeline.route), producer=$($pipeline.producer))"
+
+    $cliVersionOut = Invoke-Native (Join-Path $package 'sony2fuji.exe') '--version' 'sony2fuji.exe --version'
+    $cliVersionLine = (($cliVersionOut -split '\r?\n') | Where-Object { $_.Trim().Length -gt 0 } | Select-Object -First 1)
+    if ($null -eq $cliVersionLine -or $cliVersionLine.Trim() -notmatch '^RawLab \d+\.\d+\.\d+ \(build \d+\)$') {
+        throw "Unexpected sony2fuji.exe --version output: $cliVersionOut"
+    }
+    Pass "sony2fuji.exe --version ($($cliVersionLine.Trim()))"
 
     $jpeg = (Join-Path $WorkRoot 'cli.jpg').TrimEnd('\', '/')
     Invoke-Native (Join-Path $package 'sony2fuji.exe') ('"{0}" --no-lut --gpu force -o "{1}"' -f $cliRawPath, $jpeg) 'sony2fuji.exe --gpu force' | Out-Null
