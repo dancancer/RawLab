@@ -569,8 +569,8 @@ internal fun LocalMaskToneCurveEditor(
     }
 
     fun applyShape(nextShape: ToneCurveShape, dragging: Boolean) {
-        val nextMaskCurve = if (!dragging) LocalMaskToneCurve.fromShape(nextShape)
-        else if (nextShape.mode == ToneCurveMode.LEGACY) LocalMaskToneCurve()
+        val collapse = !dragging && (nextShape.mode == ToneCurveMode.LEGACY || (nextShape.points.size <= 2 && nextShape.isIdentity))
+        val nextMaskCurve = if (collapse || nextShape.mode == ToneCurveMode.LEGACY) LocalMaskToneCurve()
         else LocalMaskToneCurve(ToneCurveMode.CUSTOM, nextShape.points)
         onChange(nextMaskCurve, dragging)
     }
