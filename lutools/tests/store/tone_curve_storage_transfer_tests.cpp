@@ -409,6 +409,47 @@ void testStoreSwitchRulesAndSnapshots() {
         REQUIRE(std::abs(winCanon["settings"]["Curve"]["refine_saturation"].get<double>() - 65.0) < 1e-6);
     }
 
+    // 2b. 开关=PerChannel（默认）时显式传 algorithm="hue_preserving" 与 refine_saturation，必须落盘到 edits.db 与 edits.json
+    {
+        const fs::path expDir = tmp.path / "explicit-hp-mac";
+        const std::string expPhoto = "/Volumes/TestDisk/Photos/explicit_hp.arw";
+        Json explicitHpReq = {
+            {"data_dir", expDir.u8string()},
+            {"photo_path", expPhoto},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {{"tone_curve", {
+                {"mode", "custom"},
+                {"algorithm", "hue_preserving"},
+                {"refine_saturation", 45.0},
+                {"points", {{0.0, 0.0}, {0.35, 0.74}, {0.65, 0.28}, {1.0, 1.0}}},
+            }}}},
+        };
+        REQUIRE(gui_store::syncPhotoEditFromRequestJson(explicitHpReq.dump(), macOpts).ok);
+        auto expSt = store::EditStoreSqlite::openEditsOnly(expDir, store::StorePlatform::MacOS);
+        store::EditRecordEntry expEntry;
+        REQUIRE(expSt->getEdit(expPhoto, false, expEntry));
+        const Json expCanon = Json::parse(expEntry.canonicalStateJson);
+        const Json& expTc = expCanon["settings"]["toneCurveConfig"];
+        REQUIRE(expTc.value("algorithm", "") == "hue_preserving");
+        REQUIRE(std::abs(expTc.value("refine_saturation", -1.0) - 45.0) < 1e-6);
+
+        std::ifstream jf(expDir / "Edits" / "edits.json", std::ios::binary);
+        const Json mirrorDoc = Json::parse(std::string((std::istreambuf_iterator<char>(jf)), std::istreambuf_iterator<char>()));
+        const Json& mirrorTc = mirrorDoc.at("records").at(expPhoto).at("state").at("settings").at("toneCurveConfig");
+        REQUIRE(mirrorTc.value("algorithm", "") == "hue_preserving");
+        REQUIRE(std::abs(mirrorTc.value("refine_saturation", -1.0) - 45.0) < 1e-6);
+
+        // 显式 algorithm="per_channel" 带 refine_saturation 或下降点必须在进锁前报错拒绝
+        const fs::path badDir = tmp.path / "explicit-pc-bad";
+        Json badPcWithRs = explicitHpReq;
+        badPcWithRs["data_dir"] = badDir.u8string();
+        badPcWithRs["adjustments"]["tone_curve"]["algorithm"] = "per_channel";
+        badPcWithRs["adjustments"]["tone_curve"]["points"] = {{0.0, 0.0}, {0.5, 0.6}, {1.0, 1.0}};
+        REQUIRE(!gui_store::syncPhotoEditFromRequestJson(badPcWithRs.dump(), macOpts).ok);
+        REQUIRE(!fs::exists(badDir / "Edits" / "edits.db"));
+    }
+
     // 3. 预设保存与读取
     const fs::path presetDir = tmp.path / "presets";
     Json presetReq = {

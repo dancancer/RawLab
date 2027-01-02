@@ -165,6 +165,7 @@ struct ResolvedStoreToneCurveOptions {
     double refineSaturation = 100.0;
     bool applyLuminosity = false;
     bool convertedApplyLumToRefineSat = false;
+    bool algorithmFinal = false;
 };
 
 inline ResolvedStoreToneCurveOptions resolveStoreToneCurveOptions(
@@ -209,7 +210,8 @@ inline ResolvedStoreToneCurveOptions resolveStoreToneCurveOptions(
         res.applyLuminosity = tcIn.at("apply_to_luminosity").get<bool>();
     }
 
-    if (!curveCtx.deferOmittedAlgorithm) {
+    res.algorithmFinal = hasExplicitAlgo || !curveCtx.deferOmittedAlgorithm;
+    if (res.algorithmFinal) {
         if (!hasExplicitAlgo &&
             curveCtx.existingCurveWasDefault &&
             res.algorithm == ToneCurveAlgorithm::HuePreserving &&
@@ -296,7 +298,7 @@ inline void parseAndValidateStoreToneCurveObject(
     }
 
     // 曲线整块回到默认时去掉 algorithm 与 refine_saturation，只有用到新算法时才写出
-    if (!curveCtx.deferOmittedAlgorithm &&
+    if (opts.algorithmFinal &&
         opts.algorithm == ToneCurveAlgorithm::HuePreserving &&
         out.sCurvePct == 0.0 &&
         !isDefaultStoreToneCurveJson(tcOut)) {
