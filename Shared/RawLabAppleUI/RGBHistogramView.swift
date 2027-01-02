@@ -108,6 +108,48 @@ enum RGBHistogramRenderer {
         cg.restoreGState()
     }
 
+    /// 曲线画布背景的淡淡直方图：白色/参数曲线用灰色层叠，红绿蓝通道各用本色，直接复用 `HistogramCurves` 数据。
+    static func drawCurveBackdrop(
+        curves: HistogramCurves,
+        channel: ToneCurveChannel,
+        in cg: CGContext,
+        rect: CGRect
+    ) {
+        guard !curves.isEmpty, rect.width > 0, rect.height > 0 else { return }
+        cg.saveGState()
+        cg.translateBy(x: rect.minX, y: rect.minY)
+        cg.setAllowsAntialiasing(true)
+        cg.setShouldAntialias(true)
+        let localSize = rect.size
+        switch channel {
+        case .red:
+            cg.setAlpha(0.20)
+            fillChannel(curves.red, color: colorRed, in: cg, size: localSize)
+        case .green:
+            cg.setAlpha(0.20)
+            fillChannel(curves.green, color: colorGreen, in: cg, size: localSize)
+        case .blue:
+            cg.setAlpha(0.22)
+            fillChannel(curves.blue, color: colorBlue, in: cg, size: localSize)
+        case .rgb:
+            cg.setAlpha(0.20)
+            cg.beginTransparencyLayer(auxiliaryInfo: nil)
+            let softGray = CGColor(srgbRed: 170.0 / 255.0, green: 170.0 / 255.0, blue: 176.0 / 255.0, alpha: 0.45)
+            let coreGray = CGColor(srgbRed: 196.0 / 255.0, green: 196.0 / 255.0, blue: 202.0 / 255.0, alpha: 0.45)
+            fillChannel(curves.red, color: softGray, in: cg, size: localSize)
+            fillChannel(curves.green, color: softGray, in: cg, size: localSize)
+            fillChannel(curves.blue, color: softGray, in: cg, size: localSize)
+            fillEnvelope(
+                HistogramCurves.lowerEnvelope(curves.red, curves.green, curves.blue),
+                color: coreGray,
+                in: cg,
+                size: localSize
+            )
+            cg.endTransparencyLayer()
+        }
+        cg.restoreGState()
+    }
+
     private static func fillChannel(_ heights: [Double], color: CGColor, in cg: CGContext, size: CGSize) {
         guard heights.count == HistogramCurves.binCount, heights.contains(where: { $0 > 0 }) else { return }
         let width = size.width
@@ -144,5 +186,24 @@ enum RGBHistogramRenderer {
         cg.setFillColor(color)
         cg.addPath(path)
         cg.fillPath()
+    }
+}
+
+/// 曲线图的直方图背景独立层：仅在 `curves`、`channel` 或 `inset` 变化时重绘，拖动控制点期间零开销。
+struct ToneCurveHistogramBackdrop: View, Equatable {
+    let curves: HistogramCurves
+    let channel: ToneCurveChannel
+    var inset: CGFloat = 14
+
+    var body: some View {
+        Canvas(opaque: false, colorMode: .nonLinear, rendersAsynchronously: false) { context, size in
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+            guard !curves.isEmpty, rect.width > 0, rect.height > 0 else { return }
+            context.withCGContext { cg in
+                RGBHistogramRenderer.drawCurveBackdrop(curves: curves, channel: channel, in: cg, rect: rect)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

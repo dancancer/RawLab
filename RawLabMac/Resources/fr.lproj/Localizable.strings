@@ -189,6 +189,7 @@
 "专业示波器" = "Scopes";
 "东京雨夜 · 电青炽橘" = "Nuit pluvieuse à Tokyo · cyan électrique et orange ardent";
 "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Néon de nuit pluvieuse à Tokyo, contraste franc, tons cyan électrique froids et lumières rouge-orange ardentes";
+"中对比度" = "Contraste moyen";
 "中性" = "Neutre";
 "中性显影" = "Développement neutre";
 "中性显影与调整后对比" = "Comparer le développement neutre et les réglages";
@@ -327,6 +328,7 @@
 "全部互斥（单项展开）" = "Entièrement exclusif (un seul panneau)";
 "全部外观" = "Tous les rendus";
 "全部调整" = "Tous les réglages";
+"全部重置" = "Tout réinitialiser";
 "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。" = "La teinte, la saturation et la luminosité des huit couleurs reviendront à 0. Les autres réglages resteront inchangés.";
 "关" = "Désactivé";
 "关于 RawLab" = "À propos de RawLab";
@@ -478,6 +480,7 @@
 "在照片上拖动起点、终点或中点调整渐变。" = "Faites glisser les poignées de début, de fin ou le point médian sur la photo pour régler le dégradé.";
 "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Peignez sur la photo pour modifier la sélection : Peindre ajoute, Effacer retire.";
 "在画布上点击最多 4 个参考区域（如皮肤、高光天空），辅助 AI 精准校色。" = "Cliquez jusqu'à 4 points de référence sur le canevas (peau, ciel) pour guider l'étalonnage.";
+"在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。" = "Faites glisser vers le haut ou le bas dans le graphique pour régler la région ; déplacez les triangles du bas pour ajuster les séparateurs ou double-cliquez pour réinitialiser.";
 "在目录树中定位" = "Afficher dans l’arborescence des dossiers";
 "在细节中调整" = "Régler dans Détail";
 "在编辑器中打开照片，然后选择“%@”。" = "Ouvrir une photo dans l’éditeur, puis choisir « %@ ».";
@@ -718,6 +721,7 @@
 "开启对比" = "Activer la comparaison";
 "开始导出 %@ 张" = "Lancer l’exportation (%@)";
 "强制 GPU" = "Forcer le GPU";
+"强对比度" = "Contraste fort";
 "强度" = "Intensité";
 "强度为 0，其他参数会保留。" = "L’intensité est à 0. Les autres réglages sont conservés.";
 "当前" = "Actif";
@@ -817,7 +821,6 @@
 "接管前基准" = "Avant retouche agent";
 "接管期间将自动锁定滑块与导出，保留缩放、A/B 对比与示波器检查，并创建接管前基线快照。可随时点击“停止接管”。" = "Les curseurs et l'export seront verrouillés pendant la session, tout en conservant zoom, comparaison A/B et scopes. Un instantané initial est créé automatiquement.";
 "控制点 %d" = "Point %d";
-"控制点：%d" = "Points : %d";
 "推理后端" = "Fournisseur";
 "推理轨迹" = "Étapes de raisonnement";
 "插值方式" = "Interpolation";
@@ -1239,6 +1242,7 @@
 "滤镜系列" = "Gamme de filtres";
 "滨田英明" = "Hideaki Hamada";
 "点击或涂抹添加污点修复；按住 Option 点击设置手动源，或在照片上拖动采样源圈。" = "Cliquez ou faites glisser pour corriger ; Option-clic pour définir une source manuelle, ou déplacez l’anneau source.";
+"点击曲线添加或拖动控制点；按住 Option 慢速微调；双击、拖出画布或按 Delete 删除控制点。" = "Cliquez sur la courbe pour ajouter ou déplacer un point ; maintenez Option pour un réglage fin ; double-cliquez, glissez hors du cadre ou appuyez sur Suppr pour supprimer.";
 "点击添加控制点；双击控制点或拖出画布可删除。" = "Cliquez ou touchez pour ajouter un point ; double-cliquez dessus ou glissez-le hors du cadre pour le supprimer.";
 "点击照片中的中性灰区域取样，按 Esc 退出。" = "Cliquez sur une zone gris neutre de la photo pour échantillonner. Échap pour quitter.";
 "点击照片取样（基于 Stage 4 线性色彩），按 Esc 取消。" = "Cliquez sur la photo pour échantillonner (couleur linéaire Stage 4), Échap pour annuler.";
@@ -1377,6 +1381,7 @@
 "纯预览" = "Aperçu";
 "纹理" = "Texture";
 "纽约电影 · 戏剧光影" = "Cinéma new-yorkais · lumière dramatique";
+"线性" = "Linéaire";
 "线性 sRGB" = "sRGB linéaire";
 "线性渐变" = "Dégradé linéaire";
 "组件不透明度" = "Opacité du composant";
@@ -1581,6 +1586,7 @@
 "轻微" = "Léger";
 "轻微提亮暗部，温和低饱和清透色调" = "Éclaircir doucement les ombres avec des tons propres et légèrement désaturés";
 "载入照片后可用" = "Disponible après le chargement des photos";
+"输入" = "Entrée";
 "输入 API Key（不会写入明文配置或日志）" = "Saisir la clé API (jamais enregistrée en clair)";
 "输入参考" = "Référence en entrée";
 "输入坐标" = "Entrée";
@@ -1680,14 +1686,17 @@
 "重置光学暗房" = "Réinitialiser la chambre noire";
 "重置全部 HSL…" = "Réinitialiser tous les réglages HSL…";
 "重置全部 HSL？" = "Réinitialiser tous les réglages HSL ?";
+"重置全部曲线" = "Réinitialiser toutes les courbes";
 "重置全部污点" = "Tout réinitialiser";
 "重置全部蒙版" = "Réinitialiser tous les masques";
 "重置全部调整" = "Réinitialiser tous les réglages";
 "重置全部调整…" = "Réinitialiser tous les réglages…";
 "重置全部调整？" = "Réinitialiser tous les réglages ?";
 "重置几何编辑" = "Réinitialiser la géométrie";
+"重置分割点" = "Réinitialiser les séparateurs";
 "重置分割线" = "Réinitialiser la séparation";
 "重置参数曲线" = "Réinitialiser la courbe paramétrique";
+"重置四段" = "Réinitialiser les régions";
 "重置局部调整" = "Réinitialiser les réglages locaux";
 "重置当前分区" = "Réinitialiser la plage actuelle";
 "重置当前颜色" = "Réinitialiser la couleur actuelle";
@@ -1695,6 +1704,7 @@
 "重置曲线" = "Réinitialiser la courbe";
 "重置本工具" = "Réinitialiser cet outil";
 "重置调整" = "Réinitialiser les réglages";
+"重置这条曲线" = "Réinitialiser cette courbe";
 "重置镜头校正" = "Réinitialiser la correction optique";
 "重置降噪" = "Réinitialiser la réduction du bruit";
 "重置颜色分级" = "Réinitialiser l’étalonnage des couleurs";

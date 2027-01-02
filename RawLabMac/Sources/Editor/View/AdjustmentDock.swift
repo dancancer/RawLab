@@ -620,10 +620,12 @@ struct AdjustmentDock: View {
                 legacy: Binding(get: { toneCurveSpec.displayValue(AdjustmentParameter.toneCurve.value(from: model.settings)) },
                                 set: { model.promoteActiveAdjustmentTool(.toneCurve); model.settings.set(.toneCurve, to: toneCurveSpec.modelValue($0)) }),
                 usesExposureStops: hdr, source: "\(source).\(hdr)",
+                histogramCurves: model.result?.histogramCurves ?? .empty,
                 isCurrent: { model.sourceRevision == source && model.settings.isHDREditing == hdr &&
                     model.isAdjustmentToolExpanded(.toneCurve) },
                 onEditingChanged: model.setInteracting, onCancelled: model.cancelAdjustmentInteraction,
-                activeChannel: $model.curveTargetChannel, targetEnabled: $model.curveTargetEnabled,
+                activeChannel: $model.curveTargetChannel, activeParametric: $model.curveTargetParametric,
+                targetEnabled: $model.curveTargetEnabled,
                 targetSample: model.curveTargetInteraction.selection, targetWaiting: model.curveTargetInteraction.isWaiting,
                 targetNotice: model.curveTargetNotice, scopeLoci: model.toneCurveScopeLoci, onCancelTarget: model.cancelCurveTarget)
         } else if tool == .colorGrading {
