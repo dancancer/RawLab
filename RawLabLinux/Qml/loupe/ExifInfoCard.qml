@@ -14,10 +14,10 @@ Rectangle {
 
     width: Math.min(352, parent ? parent.width - 28 : 352)
     height: infoCol.implicitHeight + 22
-    radius: 6
-    color: "#e623252a"
+    radius: Theme.radiusPopup
+    color: Theme.overlaySurface
     border.width: 1
-    border.color: "#444449"
+    border.color: Theme.outline
 
     function exposureLine() {
         if (!loupe) return ""
@@ -40,17 +40,17 @@ Rectangle {
 
         Text {
             text: label
-            color: "#8e8e9a"
-            font.pixelSize: 11
+            color: Theme.muted
+            font.pixelSize: Theme.captionSize
             Layout.preferredWidth: 68
             elide: Text.ElideRight
         }
         Text {
             Layout.fillWidth: true
             text: value
-            color: "#eeeef2"
+            color: Theme.foreground
             font.family: mono ? "monospace" : ""
-            font.pixelSize: mono ? 10 : 11
+            font.pixelSize: Theme.captionSize
             elide: Text.ElideRight
         }
     }

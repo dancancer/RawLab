@@ -30,25 +30,25 @@ Popup {
     }
 
     background: Rectangle {
-        color: "#292c32"
+        color: Theme.popupSurface
         border.width: 1
-        border.color: "#444449"
-        radius: 6
+        border.color: Theme.outline
+        radius: Theme.radiusPopup
     }
 
     component Note: Text {
         Layout.fillWidth: true
         Layout.preferredWidth: 0
-        color: "#a5a5b0"
-        font.pixelSize: 11
+        color: Theme.muted
+        font.pixelSize: Theme.captionSize
         wrapMode: Text.Wrap
     }
     component SectionTitle: Text {
         Layout.fillWidth: true
         Layout.preferredWidth: 0
         wrapMode: Text.Wrap
-        color: "#f2ce48"
-        font.pixelSize: 12
+        color: Theme.foreground
+        font.pixelSize: Theme.bodySize
         font.weight: Font.DemiBold
     }
 

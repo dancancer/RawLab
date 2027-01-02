@@ -258,6 +258,7 @@ qt_add_library(rawlab_linux_core STATIC
     Workspace/ExternalStoreWatcher.h
     Workspace/ExternalStoreWatcher.cpp
 )
+set_source_files_properties(Qml/controls/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(rawlab_linux_core
     URI RawLabLinux
     VERSION 1.0
@@ -275,6 +276,10 @@ qt_add_qml_module(rawlab_linux_core
         Qml/camera/CameraAccessDialog.qml
         Qml/camera/CameraHeldPhotoDialog.qml
         Qml/camera/CameraButton.qml
+        Qml/controls/Theme.qml
+        Qml/controls/CollapsibleSection.qml
+        Qml/controls/FlatButton.qml
+        Qml/controls/DarkComboBox.qml
         Qml/controls/EditorIcon.qml
         Qml/controls/ToolbarIconButton.qml
         Qml/controls/WorkspaceModeButton.qml
@@ -424,6 +429,22 @@ target_compile_definitions(look_previews_resume_tests PRIVATE
 target_link_libraries(look_previews_resume_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME look_previews_resume_tests COMMAND look_previews_resume_tests)
 
+qt_add_executable(looks_panel_grid_tests tests/recipes/looks_panel_grid_tests.cpp)
+target_compile_options(looks_panel_grid_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(looks_panel_grid_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(looks_panel_grid_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME looks_panel_grid_tests COMMAND looks_panel_grid_tests)
+add_executable(style_align_tests tests/ui/style_align_tests.cpp)
+target_link_libraries(style_align_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+target_compile_definitions(style_align_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+add_test(NAME style_align_tests COMMAND style_align_tests)
+
 qt_add_executable(workspace_hotreload_tests tests/workspace_hotreload_tests.cpp)
 target_compile_options(workspace_hotreload_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(workspace_hotreload_tests PRIVATE
@@ -501,6 +522,12 @@ target_compile_options(agent_edit_rules_tests PRIVATE -Wall -Wextra)
 target_compile_definitions(agent_edit_rules_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(agent_edit_rules_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME agent_edit_rules_tests COMMAND agent_edit_rules_tests)
+
+qt_add_executable(agent_denoise_tests tests/agent/agent_denoise_tests.cpp)
+target_compile_options(agent_denoise_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(agent_denoise_tests PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(agent_denoise_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME agent_denoise_tests COMMAND agent_denoise_tests)
 
 qt_add_executable(dmabuf_zero_copy_tests tests/dmabuf_zero_copy_tests.cpp)
 target_compile_options(dmabuf_zero_copy_tests PRIVATE -Wall -Wextra)

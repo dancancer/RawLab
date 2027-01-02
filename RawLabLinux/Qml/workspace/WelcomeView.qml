@@ -28,16 +28,16 @@ Item {
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: root.controller.trKey("打开照片")
-            color: "#eeeef2"
-            font.pixelSize: 22
+            color: Theme.foreground
+            font.pixelSize: Theme.emptyTitleSize
             font.weight: Font.DemiBold
         }
 
         Text {
             width: parent.width
             text: root.controller.trKey("打开文件夹") + " (Ctrl+Shift+O)"
-            color: "#b1b1bc"
-            font.pixelSize: 13
+            color: Theme.muted
+            font.pixelSize: Theme.bodySize
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
         }
@@ -47,30 +47,14 @@ Item {
             spacing: 10
             topPadding: 4
 
-            Button {
-                id: primaryBtn
+            FlatButton {
                 objectName: "welcomeOpenFolderButton"
+                primary: true
                 implicitHeight: 34
                 leftPadding: 16
                 rightPadding: 16
-                hoverEnabled: true
-                focusPolicy: Qt.NoFocus
                 text: root.controller.trKey("打开文件夹")
                 onClicked: root.openFolderRequested()
-
-                contentItem: Text {
-                    text: primaryBtn.text
-                    color: "#252110"
-                    font.pixelSize: 12
-                    font.weight: Font.DemiBold
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                background: Rectangle {
-                    radius: 5
-                    color: primaryBtn.down ? "#d9b73c" : (primaryBtn.hovered ? "#f7da6b" : "#f2ce48")
-                }
             }
 
             CameraButton {
@@ -83,32 +67,13 @@ Item {
                 onClicked: root.openCameraRequested()
             }
 
-            Button {
-                id: secondaryBtn
+            FlatButton {
                 objectName: "welcomeOpenPhotoButton"
                 implicitHeight: 34
                 leftPadding: 16
                 rightPadding: 16
-                hoverEnabled: true
-                focusPolicy: Qt.NoFocus
                 text: root.controller.trKey("打开 RAW")
                 onClicked: root.openFileRequested()
-
-                contentItem: Text {
-                    text: secondaryBtn.text
-                    color: "#eeeef2"
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                background: Rectangle {
-                    radius: 5
-                    color: secondaryBtn.down ? "#515662" : (secondaryBtn.hovered ? "#41454d" : "#212124")
-                    border.width: 1
-                    border.color: "#444449"
-                }
             }
         }
     }

@@ -44,16 +44,16 @@ Rectangle {
     readonly property bool takeoverLocked: controller && controller.agent && controller.agent.takeoverLocked
 
     implicitHeight: 28
-    color: "#303033"
+    color: Theme.raisedSurface
 
     component DarkMenu: Menu {
         width: 248
         padding: 4
         background: Rectangle {
-            color: "#292c32"
+            color: Theme.popupSurface
             border.width: 1
-            border.color: "#444449"
-            radius: 5
+            border.color: Theme.outline
+            radius: Theme.radiusControl
         }
     }
 
@@ -70,23 +70,23 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 text: (item.checkedState ? "✓ " : "") + item.text
-                color: item.enabled ? (item.checkedState ? "#f2ce48" : "#eeeef2") : "#787882"
-                font.pixelSize: 12
+                color: item.enabled ? (item.checkedState ? Theme.accent : Theme.foreground) : Theme.disabledText
+                font.pixelSize: Theme.bodySize
                 elide: Text.ElideRight
                 verticalAlignment: Text.AlignVCenter
             }
             Text {
                 visible: item.shortcutHint.length > 0
                 text: item.shortcutHint
-                color: "#b1b1bc"
+                color: Theme.muted
                 font.family: "monospace"
-                font.pixelSize: 11
+                font.pixelSize: Theme.captionSize
                 verticalAlignment: Text.AlignVCenter
             }
         }
         background: Rectangle {
-            radius: 3
-            color: item.highlighted ? "#41454d" : "transparent"
+            radius: Theme.radiusPreview
+            color: item.highlighted ? Theme.hoverSurface : "transparent"
         }
     }
 
@@ -94,14 +94,14 @@ Rectangle {
         padding: 4
         contentItem: Rectangle {
             implicitHeight: 1
-            color: "#444449"
+            color: Theme.divider
         }
     }
 
     component MenuTrigger: Button {
         id: trigger
         property Menu targetMenu: null
-        property color ink: "#eeeef2"
+        property color ink: Theme.foreground
         implicitHeight: 24
         leftPadding: 8
         rightPadding: 8
@@ -115,12 +115,12 @@ Rectangle {
         contentItem: Text {
             text: trigger.text
             color: trigger.ink
-            font.pixelSize: 12
+            font.pixelSize: Theme.bodySize
             verticalAlignment: Text.AlignVCenter
         }
         background: Rectangle {
-            radius: 3
-            color: (targetMenu && targetMenu.opened) || trigger.hovered ? "#41454d" : "transparent"
+            radius: Theme.radiusPreview
+            color: (targetMenu && targetMenu.opened) || trigger.hovered ? Theme.hoverSurface : "transparent"
         }
     }
 
@@ -153,8 +153,8 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         anchors.right: parent.right
         anchors.rightMargin: 8
-        visible: root.updates.availableVersion.length > 0
-        text: root.controller.trKey("RawLab {0} 已发布").replace("{0}", root.updates.availableVersion)
+        visible: root.updates !== null && root.updates.availableVersion.length > 0
+        text: root.updates ? root.controller.trKey("RawLab {0} 已发布").replace("{0}", root.updates.availableVersion) : ""
         ink: hovered ? "#eeeef2" : "#b1b1bc"
         onClicked: root.releasePageRequested()
         HoverHandler { cursorShape: Qt.PointingHandCursor }
@@ -162,7 +162,7 @@ Rectangle {
 
     DarkMenu {
         id: fileMenu
-        width: 392  // 德、法、西语的 .xmp 选项在默认宽度下放不下
+        width: 436  // 13px 字号下德、法、西语的 .xmp 选项需要更宽以免截断
         DarkMenuItem {
             text: root.controller.trKey("打开文件夹") + "…"
             shortcutHint: "Ctrl+Shift+O"
@@ -213,7 +213,7 @@ Rectangle {
 
     DarkMenu {
         id: editMenu
-        width: 288  // 德语的导入/导出调整参数 JSON 在默认宽度下放不下
+        width: 316  // 13px 字号下德语的导入/导出调整参数 JSON 需要更宽
         DarkMenuItem {
             objectName: "undoMenuItem"
             text: root.controller.localTools.object.undoStepText
@@ -275,7 +275,7 @@ Rectangle {
 
     DarkMenu {
         id: viewMenu
-        width: 324  // 西班牙语的“AI 降噪模型管理”在默认宽度下放不下
+        width: 356  // 13px 字号下西班牙语的“AI 降噪模型管理”需要更宽
         DarkMenuItem {
             text: root.controller.trKey("文件树")
             shortcutHint: "Ctrl+Alt+L"

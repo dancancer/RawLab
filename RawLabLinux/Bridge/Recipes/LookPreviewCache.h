@@ -67,6 +67,7 @@ struct LookPreviewPlan {
     static constexpr int kRefreshDebounceMs = 200;
     static constexpr int kDefaultNeighborPadding = 6;
     static constexpr size_t kDefaultMaxCachedEntries = 48u;
+    static inline const QString kNeutralBundledLookId = QStringLiteral("__neutral__");
 
     // 按“点选内置外观后”的规则构建归一化基线状态（保留裁切、白平衡、曝光、蒙版、外观强度等用户调整，去掉当前外观和大师配方）。
     static DarkroomState buildBundledLookBaseline(

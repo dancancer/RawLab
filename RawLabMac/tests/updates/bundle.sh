@@ -57,7 +57,9 @@ if [ -n "${MACOSX_DEPLOYMENT_TARGET:-}" ]; then
         echo "FAIL: app minimum macOS is $minimum, expected $MACOSX_DEPLOYMENT_TARGET"; exit 1;
     }
 fi
-for binary in "$APP/Contents/MacOS/RawLabMac" "$APP"/Contents/Frameworks/*.dylib; do
+CLI="$APP/Contents/MacOS/sony2fuji"
+test -x "$CLI" || { echo "FAIL: missing bundled CLI executable: $CLI"; exit 1; }
+for binary in "$APP/Contents/MacOS/RawLabMac" "$CLI" "$APP"/Contents/Frameworks/*.dylib; do
     if [ -n "${RAWLAB_ARCH:-}" ]; then
         test "$(lipo -archs "$binary")" = "$RAWLAB_ARCH" || {
             echo "FAIL: unexpected architecture in $binary"; exit 1;
@@ -101,6 +103,39 @@ for binary in "$APP/Contents/MacOS/RawLabMac" "$APP"/Contents/Frameworks/*.dylib
         }')
     codesign --verify --strict "$binary"
 done
+if otool -L "$CLI" | awk 'NR>1 {print $1}' | grep -q '^@rpath/'; then
+    otool -l "$CLI" | awk '
+        $1 == "cmd" && $2 == "LC_RPATH" { rpath = 1; next }
+        rpath && $1 == "path" {
+            sub(/^[[:space:]]*path /, ""); sub(/ \(offset [0-9]+\)$/, "");
+            if ($0 == "@executable_path/../Frameworks") found = 1
+            rpath = 0
+        }
+        END { exit(found ? 0 : 1) }' || {
+        echo "FAIL: $CLI is missing @executable_path/../Frameworks rpath"; exit 1;
+    }
+fi
+expected_cli_version="$(python3 - "$ROOT/Shared/version.json" <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+print(f"RawLab {data['version']} (build {data['build']})")
+PY
+)"
+host_arch="$(uname -m)"
+cli_arch="${RAWLAB_ARCH:-$(lipo -archs "$CLI")}"
+can_run_cli=0
+if [ "$cli_arch" = "$host_arch" ]; then
+    can_run_cli=1
+elif [ "$host_arch" = arm64 ] && [ "$cli_arch" = x86_64 ] && /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+    can_run_cli=1
+fi
+if [ "$can_run_cli" = 1 ]; then
+    actual_cli_version="$(env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH -u DYLD_FRAMEWORK_PATH -u DYLD_INSERT_LIBRARIES \
+        HOME=/var/empty CFFIXED_USER_HOME=/var/empty "$CLI" --version | awk 'NR == 1 { print; exit }')"
+    test "$actual_cli_version" = "$expected_cli_version" || {
+        echo "FAIL: bundled CLI version is '${actual_cli_version}', expected '${expected_cli_version}'"; exit 1;
+    }
+fi
 codesign --verify --deep --strict "$APP"
 bash "$ROOT/RawLabMac/tests/updates/sparkle-bundle.sh" "$APP"
 if [ -n "${RAWLAB_RUM_EXPECTED:-}" ]; then

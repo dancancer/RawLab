@@ -13,28 +13,43 @@ ColumnLayout {
     property bool recipesExpanded: true
     property bool bundledExpanded: true
 
-    // 实时小图尺寸集中定义在此，方便后续按审阅反馈统一微调。
+    // 三列网格与小图尺寸集中定义，与 Mac/Windows 的 RecipeCard / LookTileLayout 对齐。
     readonly property QtObject previewMetrics: QtObject {
+        readonly property int columns: 3
+        readonly property int columnSpacing: 5
+        readonly property int rowSpacing: 7
+        readonly property int cardPadding: 4
+        readonly property int cardCornerRadius: 5
         readonly property real aspectRatio: 4.0 / 3.0
-        readonly property int recipePreviewWidth: 60
-        readonly property int recipePreviewHeight: Math.round(recipePreviewWidth / aspectRatio)
-        readonly property int recipeFallbackSize: 34
-        readonly property int recipeCornerRadius: 4
-        readonly property int bundledCardPadding: 5
-        readonly property int bundledCornerRadius: 3
-        readonly property int bundledFallbackArtworkSize: 46
-        readonly property int bundledFallbackIconSize: 18
-        readonly property int bundledCardLabelAreaHeight: 18
+        readonly property int previewCornerRadius: 3
+        readonly property int fallbackArtworkSize: 46
+        readonly property int fallbackIconSize: 28
+        readonly property int titleFontSize: 11
+        readonly property int subtitleFontSize: 10
     }
 
-    readonly property real bundledCardInnerWidth: Math.max(
-        40,
-        (bundledLooksGrid.width - bundledLooksGrid.columnSpacing) / 2 - previewMetrics.bundledCardPadding * 2
+    readonly property real gridAvailableWidth: Math.max(
+        previewMetrics.columns * 48 + previewMetrics.columnSpacing * (previewMetrics.columns - 1),
+        root.width
     )
-    readonly property real bundledPreviewHeight: Math.round(bundledCardInnerWidth / previewMetrics.aspectRatio)
+    readonly property real tileWidth: (gridAvailableWidth - previewMetrics.columnSpacing * (previewMetrics.columns - 1)) / previewMetrics.columns
+    readonly property real tilePreviewWidth: Math.max(32, tileWidth - previewMetrics.cardPadding * 2)
+    readonly property real tilePreviewHeight: Math.round(tilePreviewWidth / previewMetrics.aspectRatio)
+    readonly property string neutralPreviewId: (controller && controller.lookPreviews)
+        ? controller.lookPreviews.neutralBundledLookId
+        : "__neutral__"
 
     signal savePresetRequested()
     signal focusFinished()
+
+    function isItemVisibleInViewport(item, vp, vpHeight) {
+        if (!item || !item.visible || item.height <= 0) return false
+        if (!vp) return true
+        if (vpHeight <= 0) return false
+        const topLeft = item.mapToItem(vp, 0, 0)
+        const bottom = topLeft.y + item.height
+        return bottom > 0 && topLeft.y < vpHeight
+    }
 
     function updateVisiblePreviewItems() {
         if (!controller || !controller.lookPreviews) return
@@ -49,25 +64,25 @@ ColumnLayout {
         }
         const vp = root.scrollViewport
         const vpHeight = vp ? vp.height : 0
-        function collectVisible(repeater, expanded) {
-            if (!expanded || !repeater) return []
+        function collectVisible(repeater, expanded, extraItem) {
+            if (!expanded) return []
             if (vp && vpHeight <= 0) return []
             const ids = []
+            if (extraItem && root.isItemVisibleInViewport(extraItem, vp, vpHeight)) {
+                const extraId = extraItem.lookPreviewId
+                if (extraId && extraId.length > 0) ids.push(extraId)
+            }
+            if (!repeater) return ids
             for (let i = 0; i < repeater.count; ++i) {
                 const item = repeater.itemAt(i)
-                if (!item || !item.visible || item.height <= 0) continue
-                if (vp) {
-                    const topLeft = item.mapToItem(vp, 0, 0)
-                    const bottom = topLeft.y + item.height
-                    if (bottom <= 0 || topLeft.y >= vpHeight) continue
-                }
+                if (!root.isItemVisibleInViewport(item, vp, vpHeight)) continue
                 const id = item.lookPreviewId
                 if (id && id.length > 0) ids.push(id)
             }
             return ids
         }
-        controller.lookPreviews.setVisibleMasterRecipeIds(collectVisible(masterRecipeRepeater, root.recipesExpanded))
-        controller.lookPreviews.setVisibleBundledLookIds(collectVisible(bundledLookRepeater, root.bundledExpanded))
+        controller.lookPreviews.setVisibleMasterRecipeIds(collectVisible(masterRecipeRepeater, root.recipesExpanded, null))
+        controller.lookPreviews.setVisibleBundledLookIds(collectVisible(bundledLookRepeater, root.bundledExpanded, neutralLookButton))
     }
 
     function scheduleVisibilitySync() {
@@ -98,49 +113,14 @@ ColumnLayout {
         function onCatalogChanged() { root.scheduleVisibilitySync() }
     }
 
-    spacing: 10
-
-    // Neutral reset button
-    Button {
-        objectName: "neutralLookButton"
-        Layout.fillWidth: true
-        implicitHeight: 30
-        enabled: root.controller.hasPhoto
-        focusPolicy: Qt.NoFocus
-        readonly property bool isNeutral: root.controller.lookKind === "neutral"
-        onClicked: root.controller.setNeutralLook()
-
-        contentItem: RowLayout {
-            spacing: 6
-            EditorIcon {
-                Layout.preferredWidth: 15
-                Layout.preferredHeight: 15
-                kind: "Neutral"
-                color: parent.parent.isNeutral ? "#252110" : "#b1b1bc"
-            }
-            Text {
-                Layout.fillWidth: true
-                text: root.controller.trKey("中性")
-                color: parent.parent.isNeutral ? "#252110" : "#eeeef2"
-                font.pixelSize: 12
-                font.weight: parent.parent.isNeutral ? Font.DemiBold : Font.Medium
-                verticalAlignment: Text.AlignVCenter
-            }
-        }
-        background: Rectangle {
-            radius: 4
-            color: parent.isNeutral ? "#f2ce48" : (parent.hovered ? "#3a3c43" : "#212124")
-            border.width: 1
-            border.color: parent.isNeutral ? "#f2ce48" : "#444449"
-        }
-    }
+    spacing: 0
 
     // Look strength slider (0..200%)
     ParameterRow {
         objectName: "lookStrengthSliderRow"
         Layout.fillWidth: true
+        Layout.bottomMargin: 8
         enabled: root.controller.hasPhoto && root.controller.lookKind !== "neutral"
-        iconKind: "Strength"
         label: root.controller.trKey("外观强度")
         value: root.controller.lookStrength * 100.0
         from: 0.0
@@ -158,37 +138,30 @@ ColumnLayout {
     Rectangle {
         visible: !root.controller.lutAssetsAvailable
         Layout.fillWidth: true
+        Layout.bottomMargin: 8
         implicitHeight: lutNoticeText.implicitHeight + 12
-        radius: 4
-        color: "#2b2422"
+        radius: Theme.radiusSmall
+        color: Theme.dangerBg
         border.width: 1
-        border.color: "#7a4d42"
+        border.color: Theme.dangerBorder
 
         Text {
             id: lutNoticeText
             anchors.fill: parent
             anchors.margins: 6
             text: root.controller.trKey("内置 LUT 资源未就绪")
-            color: "#ffb09b"
-            font.pixelSize: 11
+            color: Theme.danger
+            font.pixelSize: Theme.captionSize
             wrapMode: Text.WordWrap
         }
     }
 
-    // User Presets
-    UserPresetsSection {
-        Layout.fillWidth: true
-        controller: root.controller
-        onSavePresetRequested: root.savePresetRequested()
-        onFocusFinished: root.focusFinished()
-    }
-
-    // 大师配方与内置外观标题行右侧共用的“实时预览”同步开关按钮。
+    // 大师配方与胶片标题行右侧共用的“实时预览”同步开关按钮。
     component LivePreviewToggleButton: Button {
         id: toggleBtn
         readonly property bool isOn: Boolean(root.controller.lookPreviews && root.controller.lookPreviews.livePreviewsEnabled)
-        implicitWidth: 22
-        implicitHeight: 22
+        implicitWidth: 24
+        implicitHeight: 24
         padding: 0
         hoverEnabled: true
         focusPolicy: Qt.NoFocus
@@ -211,353 +184,298 @@ ColumnLayout {
                 width: 13
                 height: 13
                 kind: "Photo"
-                color: toggleBtn.isOn ? "#f2ce48" : "#b1b1bc"
+                color: toggleBtn.isOn ? Theme.accent : Theme.muted
             }
         }
         background: Rectangle {
-            radius: 4
+            radius: Theme.radiusSmall
             color: toggleBtn.down
-                   ? "#515662"
+                   ? Theme.pressedSurface
                    : (toggleBtn.isOn
-                      ? "#34332d"
-                      : (toggleBtn.hovered ? "#41454d" : "transparent"))
-            border.width: toggleBtn.isOn ? 1 : 0
-            border.color: toggleBtn.isOn ? "#8cf2ce48" : "transparent"
+                      ? Theme.selectedSurface
+                      : (toggleBtn.hovered ? Theme.hoverSurface : "transparent"))
         }
     }
 
-    // Master Recipes (14)
-    RowLayout {
+    // 胶片与大师配方共用的三列网格卡片：未选中无边框无底色，选中时暗黄底色+黄色圆角框，内容顶端对齐。
+    component LookGridTile: Button {
+        id: tileBtn
+        property string previewDomain: "builtin"
+        property string lookPreviewId: ""
+        property string livePreviewObjectName: ""
+        property bool showLivePreview: true
+        property bool isActive: false
+        property string titleText: ""
+        property string subtitleText: ""
+        property string artworkUrl: ""
+        property string fallbackIconKind: "Film"
+        property string tooltipText: ""
+
         Layout.fillWidth: true
-        spacing: 4
+        Layout.preferredWidth: root.tileWidth
+        Layout.minimumWidth: 0
+        Layout.fillHeight: true
+        Layout.alignment: Qt.AlignTop
+        padding: root.previewMetrics.cardPadding
+        leftPadding: root.previewMetrics.cardPadding
+        rightPadding: root.previewMetrics.cardPadding
+        topPadding: root.previewMetrics.cardPadding
+        bottomPadding: root.previewMetrics.cardPadding
+        hoverEnabled: true
+        focusPolicy: Qt.NoFocus
+        opacity: enabled ? 1.0 : 0.45
 
-        Button {
-            Layout.fillWidth: true
-            implicitHeight: 24
-            padding: 0
-            focusPolicy: Qt.NoFocus
-            onClicked: root.recipesExpanded = !root.recipesExpanded
-            contentItem: Text {
-                text: root.controller.trKey("大师配方") + " (" + root.controller.masterRecipes.length + ")"
-                color: "#b1b1bc"
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-            }
-            background: Rectangle { color: "transparent" }
-        }
+        ToolTip.visible: hovered && tooltipText.length > 0
+        ToolTip.delay: 500
+        ToolTip.text: tooltipText
 
-        LivePreviewToggleButton {
-            objectName: "recipesLivePreviewToggle"
-        }
+        Accessible.role: Accessible.Button
+        Accessible.name: subtitleText.length > 0 ? (titleText + ", " + subtitleText) : titleText
+        Accessible.checked: tileBtn.isActive
 
-        Button {
-            implicitWidth: 22
-            implicitHeight: 22
-            padding: 0
-            hoverEnabled: true
-            focusPolicy: Qt.NoFocus
-            onClicked: root.recipesExpanded = !root.recipesExpanded
-            contentItem: Item {
+        contentItem: ColumnLayout {
+            spacing: 5
+
+            // 固定 4:3 预览槽，透明底，出图前后高度严格不变。
+            Item {
+                id: previewSlot
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.round(Math.max(32, width > 0 ? width : root.tilePreviewWidth) / root.previewMetrics.aspectRatio)
+                clip: true
+
+                LookPreviewImageItem {
+                    id: tileLivePreview
+                    objectName: tileBtn.livePreviewObjectName
+                    anchors.fill: parent
+                    controller: tileBtn.showLivePreview ? root.controller.lookPreviews : null
+                    domain: tileBtn.previewDomain
+                    itemId: tileBtn.showLivePreview ? tileBtn.lookPreviewId : ""
+                    cornerRadius: root.previewMetrics.previewCornerRadius
+                    visible: tileBtn.showLivePreview && hasPreview
+                }
+
+                Image {
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width, parent.height, root.previewMetrics.fallbackArtworkSize)
+                    height: Math.min(parent.width, parent.height, root.previewMetrics.fallbackArtworkSize)
+                    source: tileBtn.artworkUrl
+                    fillMode: Image.PreserveAspectFit
+                    visible: !tileLivePreview.visible && tileBtn.artworkUrl.length > 0
+                    asynchronous: true
+                    sourceSize.width: root.previewMetrics.fallbackArtworkSize * 2
+                    sourceSize.height: root.previewMetrics.fallbackArtworkSize * 2
+                }
+
                 EditorIcon {
                     anchors.centerIn: parent
-                    width: 12
-                    height: 12
-                    kind: "ChevronDown"
-                    rotation: root.recipesExpanded ? 0 : -90
-                    color: "#b1b1bc"
+                    width: Math.min(parent.width, parent.height, root.previewMetrics.fallbackIconSize)
+                    height: Math.min(parent.width, parent.height, root.previewMetrics.fallbackIconSize)
+                    kind: tileBtn.fallbackIconKind
+                    visible: !tileLivePreview.visible && tileBtn.artworkUrl.length === 0
+                    color: tileBtn.isActive ? Theme.accent : Theme.muted
                 }
             }
-            background: Rectangle {
-                radius: 4
-                color: parent.hovered ? "#41454d" : "transparent"
-            }
-        }
-    }
 
-    ColumnLayout {
-        Layout.fillWidth: true
-        visible: root.recipesExpanded
-        spacing: 5
-
-        Button {
-            objectName: "applyRecipeFromOriginalButton"
-            Layout.fillWidth: true
-            implicitHeight: 26
-            enabled: root.controller.hasPhoto && root.controller.canApplyRecipeFromOriginal
-            hoverEnabled: true
-            focusPolicy: Qt.NoFocus
-            opacity: enabled ? 1.0 : 0.45
-            ToolTip.visible: hovered
-            ToolTip.delay: 500
-            ToolTip.text: root.controller.trKey("把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方")
-            onClicked: root.controller.applyCurrentRecipeFromOriginal()
-
-            contentItem: Text {
-                text: root.controller.trKey("从原片套用")
-                color: parent.enabled ? "#eeeef2" : "#8e8e98"
-                font.pixelSize: 11
-                font.weight: Font.Medium
-                horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-            }
-
-            background: Rectangle {
-                radius: 4
-                color: (parent.enabled && parent.hovered) ? "#32343a" : "#212124"
-                border.width: 1
-                border.color: parent.enabled ? "#444449" : "#303035"
-            }
-        }
-
-        Repeater {
-            id: masterRecipeRepeater
-            model: root.controller.masterRecipes
-            onCountChanged: root.scheduleVisibilitySync()
-
-            delegate: Button {
-                id: recipeButton
-                required property var modelData
-                readonly property string lookPreviewId: modelData.id || ""
-                readonly property bool isActive: root.controller.lookKind === "recipe" && root.controller.lookId === modelData.id
-
-                objectName: "masterRecipeRow_" + lookPreviewId
+            ColumnLayout {
                 Layout.fillWidth: true
-                implicitHeight: root.previewMetrics.recipePreviewHeight + 10
-                leftPadding: 6
-                rightPadding: 8
-                topPadding: 5
-                bottomPadding: 5
-                enabled: root.controller.hasPhoto && Boolean(modelData.available)
-                hoverEnabled: true
-                focusPolicy: Qt.NoFocus
-                ToolTip.visible: hovered && Boolean(modelData.summary)
-                ToolTip.delay: 500
-                ToolTip.text: modelData.summary || ""
-                onClicked: root.controller.applyMasterRecipe(modelData.id)
+                spacing: 2
 
-                contentItem: RowLayout {
-                    spacing: 8
-
-                    Rectangle {
-                        Layout.preferredWidth: root.previewMetrics.recipePreviewWidth
-                        Layout.preferredHeight: root.previewMetrics.recipePreviewHeight
-                        radius: root.previewMetrics.recipeCornerRadius
-                        color: "#1c1c1e"
-                        clip: true
-
-                        LookPreviewImageItem {
-                            id: recipeLivePreview
-                            objectName: "masterRecipeLivePreview_" + recipeButton.lookPreviewId
-                            anchors.fill: parent
-                            controller: root.controller.lookPreviews
-                            domain: "recipe"
-                            itemId: recipeButton.lookPreviewId
-                            cornerRadius: root.previewMetrics.recipeCornerRadius
-                            visible: hasPreview
-                        }
-
-                        Image {
-                            anchors.centerIn: parent
-                            width: root.previewMetrics.recipeFallbackSize
-                            height: root.previewMetrics.recipeFallbackSize
-                            source: modelData.artworkUrl || ""
-                            fillMode: Image.PreserveAspectFit
-                            visible: !recipeLivePreview.hasPreview && source.toString().length > 0
-                            asynchronous: true
-                            sourceSize.width: root.previewMetrics.recipeFallbackSize * 2
-                            sourceSize.height: root.previewMetrics.recipeFallbackSize * 2
-                        }
-
-                        EditorIcon {
-                            anchors.centerIn: parent
-                            width: 16
-                            height: 16
-                            kind: "Film"
-                            visible: !recipeLivePreview.hasPreview && !(modelData.artworkUrl && modelData.artworkUrl.length > 0)
-                            color: "#848490"
-                        }
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 1
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: modelData.name || ""
-                            color: isActive ? "#f2ce48" : "#eeeef2"
-                            font.pixelSize: 12
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: modelData.subtitle || ""
-                            color: "#b1b1bc"
-                            font.pixelSize: 10
-                            elide: Text.ElideRight
-                        }
-                    }
+                Text {
+                    Layout.fillWidth: true
+                    text: tileBtn.titleText
+                    color: tileBtn.isActive ? Theme.accent : Theme.foreground
+                    font.pixelSize: root.previewMetrics.titleFontSize
+                    font.weight: tileBtn.isActive ? Font.DemiBold : Font.Normal
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
                 }
 
-                background: Rectangle {
-                    radius: 4
-                    color: isActive ? "#2a2820" : (parent.hovered ? "#32343a" : "#212124")
-                    border.width: 1
-                    border.color: isActive ? "#f2ce48" : "#36363b"
+                Text {
+                    visible: tileBtn.subtitleText.length > 0
+                    Layout.fillWidth: true
+                    text: tileBtn.subtitleText
+                    color: tileBtn.isActive ? Theme.accent : Theme.muted
+                    font.pixelSize: root.previewMetrics.subtitleFontSize
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
                 }
             }
+
+            // 吃掉同一行内多出的垂直空间，使单行标题与双行标题的格子都顶端对齐且同排等高。
+            Item {
+                Layout.fillHeight: true
+            }
+        }
+
+        background: Rectangle {
+            radius: root.previewMetrics.cardCornerRadius
+            color: tileBtn.down
+                   ? Theme.pressedSurface
+                   : (tileBtn.isActive
+                      ? Theme.selectedSurface
+                      : (tileBtn.hovered ? Theme.hoverSurface : "transparent"))
+            border.width: tileBtn.isActive ? 1 : 0
+            border.color: tileBtn.isActive ? Theme.accent : "transparent"
         }
     }
 
-    // Bundled Looks (24)
-    RowLayout {
+    // 胶片（按 Mac 顺序排在大师配方之前）
+    CollapsibleSection {
         Layout.fillWidth: true
-        spacing: 4
-
-        Button {
-            Layout.fillWidth: true
-            implicitHeight: 24
-            padding: 0
-            focusPolicy: Qt.NoFocus
-            onClicked: root.bundledExpanded = !root.bundledExpanded
-            contentItem: Text {
-                text: root.controller.trKey("内置外观") + " (" + root.controller.bundledLooks.length + ")"
-                color: "#b1b1bc"
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-            }
-            background: Rectangle { color: "transparent" }
-        }
-
-        LivePreviewToggleButton {
+        headerObjectName: "filmSectionHeaderButton"
+        title: root.controller.trKey("胶片")
+        expanded: root.bundledExpanded
+        modified: root.controller.lookKind === "builtin"
+        onToggled: function(nextExpanded) { root.bundledExpanded = nextExpanded }
+        headerTrailing: LivePreviewToggleButton {
             objectName: "bundledLivePreviewToggle"
         }
 
-        Button {
-            implicitWidth: 22
-            implicitHeight: 22
-            padding: 0
-            hoverEnabled: true
-            focusPolicy: Qt.NoFocus
-            onClicked: root.bundledExpanded = !root.bundledExpanded
-            contentItem: Item {
-                EditorIcon {
-                    anchors.centerIn: parent
-                    width: 12
-                    height: 12
-                    kind: "ChevronDown"
-                    rotation: root.bundledExpanded ? 0 : -90
-                    color: "#b1b1bc"
-                }
+        GridLayout {
+            id: bundledLooksGrid
+            objectName: "bundledLooksGrid"
+            Layout.fillWidth: true
+            columns: root.previewMetrics.columns
+            columnSpacing: root.previewMetrics.columnSpacing
+            rowSpacing: root.previewMetrics.rowSpacing
+
+            LookGridTile {
+                id: neutralLookButton
+                objectName: "neutralLookButton"
+                previewDomain: "builtin"
+                lookPreviewId: root.neutralPreviewId
+                livePreviewObjectName: "bundledLookLivePreview_" + root.neutralPreviewId
+                showLivePreview: true
+                isActive: root.controller.lookKind === "neutral"
+                enabled: root.controller.hasPhoto
+                titleText: root.controller.trKey("中性")
+                fallbackIconKind: "Neutral"
+                tooltipText: root.controller.trKey("中性")
+                onClicked: root.controller.setNeutralLook()
             }
-            background: Rectangle {
-                radius: 4
-                color: parent.hovered ? "#41454d" : "transparent"
+
+            Repeater {
+                id: bundledLookRepeater
+                model: root.controller.bundledLooks
+                onCountChanged: root.scheduleVisibilitySync()
+
+                delegate: LookGridTile {
+                    required property var modelData
+                    objectName: "bundledLookCard_" + lookPreviewId
+                    previewDomain: "builtin"
+                    lookPreviewId: modelData.id || ""
+                    livePreviewObjectName: "bundledLookLivePreview_" + lookPreviewId
+                    showLivePreview: true
+                    isActive: root.controller.lookKind === "builtin" && root.controller.lookId === modelData.id
+                    enabled: root.controller.hasPhoto && Boolean(modelData.available)
+                    titleText: modelData.name || ""
+                    artworkUrl: modelData.artworkUrl || ""
+                    fallbackIconKind: "Film"
+                    tooltipText: modelData.name || ""
+                    onClicked: root.controller.applyBundledLook(modelData.id)
+                }
             }
         }
     }
 
-    GridLayout {
-        id: bundledLooksGrid
+    // 大师配方
+    CollapsibleSection {
         Layout.fillWidth: true
-        visible: root.bundledExpanded
-        columns: 2
-        columnSpacing: 6
-        rowSpacing: 6
+        headerObjectName: "masterRecipesSectionHeader"
+        title: root.controller.trKey("大师配方")
+        expanded: root.recipesExpanded
+        modified: root.controller.lookKind === "recipe"
+        contentSpacing: 7
+        onToggled: function(nextExpanded) { root.recipesExpanded = nextExpanded }
+        headerTrailing: LivePreviewToggleButton {
+            objectName: "recipesLivePreviewToggle"
+        }
 
-        Repeater {
-            id: bundledLookRepeater
-            model: root.controller.bundledLooks
-            onCountChanged: root.scheduleVisibilitySync()
+        FlatButton {
+            objectName: "applyRecipeFromOriginalButton"
+            Layout.fillWidth: true
+            compact: true
+            enabled: root.controller.hasPhoto && root.controller.canApplyRecipeFromOriginal
+            text: root.controller.trKey("从原片套用")
+            tooltipText: root.controller.trKey("把曝光、色温、色调、高光和阴影恢复到原片，再套用当前配方")
+            onClicked: root.controller.applyCurrentRecipeFromOriginal()
+        }
 
-            delegate: Button {
-                id: bundledButton
-                required property var modelData
-                readonly property string lookPreviewId: modelData.id || ""
-                readonly property bool isActive: root.controller.lookKind === "builtin" && root.controller.lookId === modelData.id
+        GridLayout {
+            id: masterRecipesGrid
+            objectName: "masterRecipesGrid"
+            Layout.fillWidth: true
+            columns: root.previewMetrics.columns
+            columnSpacing: root.previewMetrics.columnSpacing
+            rowSpacing: root.previewMetrics.rowSpacing
 
-                objectName: "bundledLookCard_" + lookPreviewId
-                Layout.fillWidth: true
-                implicitHeight: root.bundledPreviewHeight + root.previewMetrics.bundledCardPadding * 2 + root.previewMetrics.bundledCardLabelAreaHeight
-                padding: root.previewMetrics.bundledCardPadding
-                enabled: root.controller.hasPhoto && Boolean(modelData.available)
-                hoverEnabled: true
-                focusPolicy: Qt.NoFocus
-                onClicked: root.controller.applyBundledLook(modelData.id)
-
-                contentItem: ColumnLayout {
-                    spacing: 4
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: root.bundledPreviewHeight
-                        radius: root.previewMetrics.bundledCornerRadius
-                        color: "#1c1c1e"
-                        clip: true
-
-                        LookPreviewImageItem {
-                            id: bundledLivePreview
-                            objectName: "bundledLookLivePreview_" + bundledButton.lookPreviewId
-                            anchors.fill: parent
-                            controller: root.controller.lookPreviews
-                            domain: "builtin"
-                            itemId: bundledButton.lookPreviewId
-                            cornerRadius: root.previewMetrics.bundledCornerRadius
-                            visible: hasPreview
-                        }
-
-                        Image {
-                            anchors.centerIn: parent
-                            width: Math.min(parent.width, root.previewMetrics.bundledFallbackArtworkSize)
-                            height: Math.min(parent.height, root.previewMetrics.bundledFallbackArtworkSize)
-                            source: modelData.artworkUrl || ""
-                            fillMode: Image.PreserveAspectFit
-                            visible: !bundledLivePreview.hasPreview && source.toString().length > 0
-                            asynchronous: true
-                            sourceSize.width: root.previewMetrics.bundledFallbackArtworkSize * 2
-                            sourceSize.height: root.previewMetrics.bundledFallbackArtworkSize * 2
-                        }
-
-                        EditorIcon {
-                            anchors.centerIn: parent
-                            width: root.previewMetrics.bundledFallbackIconSize
-                            height: root.previewMetrics.bundledFallbackIconSize
-                            kind: "Film"
-                            visible: !bundledLivePreview.hasPreview && !(modelData.artworkUrl && modelData.artworkUrl.length > 0)
-                            color: "#848490"
-                        }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: modelData.name || ""
-                        color: isActive ? "#f2ce48" : "#eeeef2"
-                        font.pixelSize: 10
-                        font.weight: isActive ? Font.DemiBold : Font.Medium
-                        elide: Text.ElideRight
-                        horizontalAlignment: Text.AlignHCenter
+            LookGridTile {
+                id: noMasterRecipeButton
+                objectName: "noMasterRecipeButton"
+                showLivePreview: false
+                isActive: root.controller.lookKind !== "recipe"
+                enabled: root.controller.hasPhoto
+                titleText: root.controller.trKey("无配方")
+                subtitleText: root.controller.trKey("中性直出")
+                fallbackIconKind: "Neutral"
+                tooltipText: root.controller.trKey("中性直出")
+                onClicked: {
+                    if (root.controller.lookKind === "recipe") {
+                        root.controller.setNeutralLook()
                     }
                 }
+            }
 
-                background: Rectangle {
-                    radius: 4
-                    color: isActive ? "#2a2820" : (parent.hovered ? "#32343a" : "#212124")
-                    border.width: 1
-                    border.color: isActive ? "#f2ce48" : "#36363b"
+            Repeater {
+                id: masterRecipeRepeater
+                model: root.controller.masterRecipes
+                onCountChanged: root.scheduleVisibilitySync()
+
+                delegate: LookGridTile {
+                    required property var modelData
+                    objectName: "masterRecipeRow_" + lookPreviewId
+                    previewDomain: "recipe"
+                    lookPreviewId: modelData.id || ""
+                    livePreviewObjectName: "masterRecipeLivePreview_" + lookPreviewId
+                    showLivePreview: true
+                    isActive: root.controller.lookKind === "recipe" && root.controller.lookId === modelData.id
+                    enabled: root.controller.hasPhoto && Boolean(modelData.available)
+                    titleText: modelData.name || ""
+                    subtitleText: modelData.subtitle || ""
+                    artworkUrl: modelData.artworkUrl || ""
+                    fallbackIconKind: "Photo"
+                    tooltipText: modelData.summary ? ((modelData.name || "") + " · " + modelData.summary) : (modelData.name || "")
+                    onClicked: root.controller.applyMasterRecipe(modelData.id)
                 }
             }
         }
     }
 
-    AnalogPanel {
+    // 光学暗房（Analog Darkroom）
+    CollapsibleSection {
+        Layout.fillWidth: true
+        visible: root.controller.analogAvailable
+        headerObjectName: "analogDarkroomSectionHeader"
+        title: root.controller.trKey("光学暗房")
+        expanded: true
+        modified: Boolean((root.controller.analogDiffusion && root.controller.analogDiffusion.enabled) ||
+                          (root.controller.analogFilm && root.controller.analogFilm.enabled))
+
+        AnalogPanel {
+            Layout.fillWidth: true
+            controller: root.controller
+        }
+    }
+
+    // 用户预设（按 Mac 放在底部，“保存预设”改为普通扁平按钮）
+    UserPresetsSection {
         Layout.fillWidth: true
         controller: root.controller
+        onSavePresetRequested: root.savePresetRequested()
+        onFocusFinished: root.focusFinished()
     }
 }

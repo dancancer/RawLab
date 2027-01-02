@@ -114,7 +114,7 @@ Mac 包使用自签名证书且未公证，首次打开可能需要在 **系统�
 
 五个客户端（macOS SwiftUI/AppKit、iOS/iPadOS SwiftUI、Windows WPF、Android Jetpack Compose、Linux Qt/QML）共用同一套 C++17 核心（`lutools`），底层使用 Metal、Direct3D 11、OpenGL ES 3.1 与 CPU 回退，通过版本化 C ABI（`RFB1` TLV）通信，数据保存在本地 SQLite WAL（`edits.db` / `presets.db`）。
 
-- **命令行与 MCP**：`sony2fuji` 支持 `--recipe`、`--preview`、`--analyze`、`--auto-adjust`、`--ai-denoise` 及最高 schema `v29` 的 Edit JSON（[规范](../lutools/docs/edit-json.md)）；[`rawlab_mcp`](../tools/mcp/README.md) 通过本地 stdio 提供只读渲染、编辑库同步与桌面接管工具。
+- **命令行与 MCP**：macOS（`"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji"`）、Windows（`sony2fuji.exe`）和 Linux（`AppImage --cli`）桌面安装包均自带 `sony2fuji`，支持 `--recipe`、`--preview`、`--analyze`、`--auto-adjust`、`--ai-denoise` 及最高 schema `v29` 的 Edit JSON（[规范](../lutools/docs/edit-json.md)）；[`rawlab_mcp`](../tools/mcp/README.md) 通过本地 stdio 提供只读渲染、编辑库同步与桌面接管工具。
 - **技术文档**：[总文档索引](README.md) · [用户手册](guides/user-manual.zh-CN.md) · [架构基线](architecture/baseline.md) · [色彩与渲染说明](../lutools/docs/color-contract.md) · [RAW 格式支持](reference/raw-format-support.md) · [产品路线图](architecture/roadmap.md)
 
 ```bash

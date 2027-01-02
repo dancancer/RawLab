@@ -32,6 +32,7 @@ class LookPreviewController : public QObject {
     Q_PROPERTY(bool bundledExpanded READ bundledExpanded WRITE setBundledExpanded NOTIFY stateChanged)
     Q_PROPERTY(bool windowActive READ windowActive WRITE setWindowActive NOTIFY stateChanged)
     Q_PROPERTY(bool livePreviewsEnabled READ livePreviewsEnabled WRITE setLivePreviewsEnabled NOTIFY livePreviewsEnabledChanged)
+    Q_PROPERTY(QString neutralBundledLookId READ neutralBundledLookId CONSTANT)
 
 public:
     explicit LookPreviewController(DevelopController* owner);
@@ -42,6 +43,7 @@ public:
     bool bundledExpanded() const noexcept { return bundledExpanded_; }
     bool windowActive() const noexcept { return windowActive_; }
     bool livePreviewsEnabled() const noexcept { return livePreviewsEnabled_; }
+    QString neutralBundledLookId() const { return LookPreviewPlan::kNeutralBundledLookId; }
 
     Q_INVOKABLE void setPanelVisible(bool visible);
     Q_INVOKABLE void setRecipesExpanded(bool expanded);

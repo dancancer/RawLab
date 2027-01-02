@@ -160,13 +160,15 @@ private slots:
         QVERIFY(w.click("selectSubjectButton"));
         QTRY_COMPARE(w.core->requests().size(), size_t{1});
         if (group.isEmpty()) QTest::keyClick(w.window, Qt::Key_G);
+        else if (group == QStringLiteral("heal")) QVERIFY(w.click("spotHealSectionHeader"));
         else QVERIFY(w.click(qPrintable(QStringLiteral("inspectorTab_") + group)));
         QCOMPARE(w.lt->activeTool(), tool);
         w.core->proceed.release();
         QTRY_COMPARE(w.layers().size(), size_t{1});
         QCOMPARE(w.lt->activeTool(), tool);
         if (group.isEmpty()) QTest::keyClick(w.window, Qt::Key_D);
-        else QVERIFY(w.click("inspectorTab_masks"));
+        else if (group == QStringLiteral("heal")) QVERIFY(w.click("localMasksSectionHeader"));
+        else QVERIFY(w.click("inspectorTab_local"));
         QVERIFY(w.lt->localMasksToolActive());
         QTRY_VERIFY(!w.lt->maskOverlayImage().isNull());
     }

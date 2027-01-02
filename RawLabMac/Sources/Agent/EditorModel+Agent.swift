@@ -176,7 +176,7 @@ extension EditorModel: AgentWindowRpcHandler {
             films: currentFilms,
             mode: mode,
             units: units,
-            asShotWB: asShot, isRaster: RenderEngine.isRasterInput(file), disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &leftOut
+            asShotWB: asShot, isRaster: RenderEngine.isRasterInput(file), disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &leftOut, aiDenoisePreparing: aiState.isRunning || aiManuallyRequested
         )
         if leftOut.contains("looks.reference") {
             throw AgentRpcError(code: .invalidParams, message: "Unknown or unsupported value for looks.reference")
@@ -348,7 +348,7 @@ extension EditorModel: AgentWindowRpcHandler {
             asShotWB: settings.asShotWhiteBalance,
             isRaster: RenderEngine.isRasterInput(file),
             disambiguateDiffTargets: disambiguateDiffTargets,
-            leftOut: &leftOut
+            leftOut: &leftOut, aiDenoisePreparing: aiState.isRunning || aiManuallyRequested
         )
         if !maskResolution.isRefused, maskResolution.hasChanges, let nextMasks = maskResolution.stack {
             nextSettings.localMaskSettings = nextMasks
