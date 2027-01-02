@@ -54,6 +54,18 @@ DATA_DIRS = (
     "RawLabMac/Resources/MasterRecipeIcons", "RawLabMac/Resources/MasterRecipes",
     "lutools/third_party/lensfun",
 )
+# 数据目录里仅用于素材生成或离线校验的非运行文件，打包时排除（许可证与归属声明不受影响）。
+NON_RUNTIME_DATA_PATTERNS = (
+    "generated-*.md",
+    "generated-look-*.json",
+    "prompts.json",
+    "pack_manifest.json",
+    "diffusion_manifest.json",
+)
+FORBIDDEN_PACKAGE_SUFFIXES = frozenset({".h", ".hpp", ".a", ".o", ".la", ".pc", ".cmake", ".prl"})
+BUILD_PATH_RE = re.compile(rb"(?:/home|/Users|/Volumes|/srv)/[A-Za-z0-9._/@+\-]+")
+SELF_BUILT_ELFS = ("bin/rawlab", "bin/sony2fuji", "lib/libsony2fuji.so")
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 DATA_FILES = ("Shared/master-recipes.json",)
 LICENSES = ("LICENSE", "LICENSE-RAWLAB-ANALOG-EXCEPTION", "docs/reference/licensing.md",
             "RawLabLinux/ThirdPartyNotices.md")
@@ -214,9 +226,54 @@ def collect_licenses(usr: Path, qt: Path, core: Path) -> None:
                  + "\n".join(unknown))
 
 
+def install_appdir_metadata(appdir: Path, packaging: Path) -> None:
+    """安装 AppDir 顶层入口、桌面描述文件与图标（.DirIcon 必须为真实文件，避免缩略图工具不跟随符号链接）。"""
+    usr = appdir / "usr"
+    install(packaging / "AppRun", appdir / "AppRun")
+    install(packaging / f"{APP_ID}.desktop", appdir / f"{APP_ID}.desktop")
+    install(packaging / f"{APP_ID}.desktop", usr / f"share/applications/{APP_ID}.desktop")
+    install(packaging / f"{APP_ID}.png", appdir / f"{APP_ID}.png")
+    install(packaging / f"{APP_ID}.png", appdir / ".DirIcon")
+    install(packaging / f"{APP_ID}.png", usr / f"share/icons/hicolor/256x256/apps/{APP_ID}.png")
+
+
 def verify(appdir: Path) -> None:
     usr = appdir / "usr"
     errors = []
+    # AppImage 顶层入口与图标规范：正好一个 .desktop、可执行 AppRun、真实 PNG .DirIcon 且与 Icon= 一致。
+    apprun = appdir / "AppRun"
+    if apprun.is_symlink() or not apprun.is_file():
+        errors.append("AppRun is missing at AppDir root")
+    elif not os.access(apprun, os.X_OK):
+        errors.append("AppRun is not executable")
+
+    desktops = sorted(p for p in appdir.iterdir() if p.name.endswith(".desktop") and not p.is_symlink() and p.is_file())
+    icon_name = ""
+    if len(desktops) != 1:
+        errors.append(f"AppDir root must contain exactly one .desktop file, found {len(desktops)}")
+    else:
+        match = re.search(r"^Icon=(.+)$", desktops[0].read_text(encoding="utf-8"), re.MULTILINE)
+        if not match or not match.group(1).strip():
+            errors.append(f"{desktops[0].name}: missing Icon= entry")
+        else:
+            icon_name = match.group(1).strip()
+
+    dir_icon = appdir / ".DirIcon"
+    if dir_icon.is_symlink():
+        errors.append(".DirIcon must be a regular file, not a symlink")
+    elif not dir_icon.is_file():
+        errors.append(".DirIcon is missing at AppDir root")
+    else:
+        dir_icon_bytes = dir_icon.read_bytes()
+        if not dir_icon_bytes.startswith(PNG_SIGNATURE):
+            errors.append(".DirIcon is not a PNG file")
+        elif icon_name:
+            named_icon = appdir / f"{icon_name}.png"
+            if named_icon.is_symlink() or not named_icon.is_file():
+                errors.append(f"icon referenced by .desktop is missing: {named_icon.name}")
+            elif named_icon.read_bytes() != dir_icon_bytes:
+                errors.append(f".DirIcon content differs from {named_icon.name}")
+
     for path in usr.rglob("*"):
         if path.is_symlink():
             errors.append(f"unexpected symlink {path.relative_to(appdir)}")
@@ -232,6 +289,34 @@ def verify(appdir: Path) -> None:
             errors.append(f"{rel}: system library must not be bundled")
         if TELEMETRY_HOST in path.read_bytes():
             errors.append(f"{rel}: uploads usage statistics to Microsoft; pin a version without it")
+    # 校验包内不含非运行开发文件、头文件或编译中间文件（许可目录除外），自编二进制不含编译机路径。
+    for path in usr.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel = path.relative_to(usr)
+        if rel.parts[:4] == ("share", "doc", "rawlab", "licenses"):
+            continue
+        if path.suffix.lower() in FORBIDDEN_PACKAGE_SUFFIXES or any(
+            path.match(pattern) for pattern in NON_RUNTIME_DATA_PATTERNS
+        ):
+            errors.append(f"usr/{rel}: non-runtime development file must not be packaged")
+    for rel_elf in SELF_BUILT_ELFS:
+        elf_path = usr / rel_elf
+        if elf_path.is_file():
+            data = elf_path.read_bytes()
+            leaked = []
+            for m in BUILD_PATH_RE.finditer(data):
+                hit = m.group(0).decode("ascii", "ignore")
+                # 排除 OpenCV 上游宏写入的 2 处构建配置常量（cv::getBuildInformation 与 utils::findDataFile），其余源码/工具链路径一律禁止。
+                ctx = data[max(0, m.start() - 48):m.end() + 48]
+                if hit.endswith("/_deps/rawlab_opencv_contrib-src/modules") or b"Location (extra):" in ctx:
+                    continue
+                if b"utils::findDataFile()" in ctx:
+                    continue
+                leaked.append(hit)
+            leaked = sorted(set(leaked))
+            if leaked:
+                errors.append(f"usr/{rel_elf}: embeds build-machine path ({leaked[0]})")
     # These files are not in git, so a fresh checkout silently misses them.
     looks = usr / "Shared/BundledLooks"
     bad = [look["fileName"] for look in json.loads((looks / "catalog.json").read_text())
@@ -299,18 +384,18 @@ def main() -> None:
             install(args.ai_runtime / source, usr / "share/doc/rawlab" / name)
 
     for data in DATA_DIRS:
-        shutil.copytree(ROOT / data, usr / data, dirs_exist_ok=True)
+        shutil.copytree(
+            ROOT / data,
+            usr / data,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns(*NON_RUNTIME_DATA_PATTERNS),
+        )
     for data in DATA_FILES:
         install(ROOT / data, usr / data)
     for text in LICENSES:
         install(ROOT / text, usr / "share/doc/rawlab" / Path(text).name)
 
-    packaging = ROOT / "RawLabLinux/Packaging"
-    install(packaging / "AppRun", args.appdir / "AppRun")
-    install(packaging / f"{APP_ID}.desktop", args.appdir / f"{APP_ID}.desktop")
-    install(packaging / f"{APP_ID}.desktop", usr / f"share/applications/{APP_ID}.desktop")
-    install(packaging / f"{APP_ID}.png", args.appdir / f"{APP_ID}.png")
-    install(packaging / f"{APP_ID}.png", usr / f"share/icons/hicolor/256x256/apps/{APP_ID}.png")
+    install_appdir_metadata(args.appdir, ROOT / "RawLabLinux/Packaging")
 
     copy_libraries(usr, args.qt, args.core)
     collect_licenses(usr, args.qt, args.core)

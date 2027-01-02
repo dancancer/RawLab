@@ -58,6 +58,7 @@ bool buildSensorClipMask(const libraw_data_t& data, int width, int height, Captu
 
 bool PostDemosaicCaptureKey::operator==(const PostDemosaicCaptureKey& other) const noexcept {
     if (bayerDemosaic != other.bayerDemosaic ||
+        xTransDemosaic != other.xTransDemosaic ||
         halfSize != other.halfSize ||
         fastAhdDemosaic != other.fastAhdDemosaic ||
         rawNoiseReduction != other.rawNoiseReduction ||
@@ -106,6 +107,7 @@ void PostDemosaicCaptureCache::reset() noexcept {
     hasPsfEstimate = false;
     psfEstimate = {};
     dualDemosaicReport = {};
+    xTransDemosaicReport = {};
     inputProfileReport = {};
     demosaicMatrixValid = false;
     demosaicRgbCam = {};
@@ -136,6 +138,7 @@ PostDemosaicCaptureKey RAWProcessor::Impl::makePostDemosaicCaptureKey(
 ) const {
     PostDemosaicCaptureKey key;
     key.bayerDemosaic = options.bayerDemosaic;
+    key.xTransDemosaic = options.xTransDemosaic;
     key.halfSize = effectiveHalfSize;
     key.fastAhdDemosaic = fastAhdDemosaic;
     key.rawNoiseReduction = options.rawNoiseReduction;
@@ -185,6 +188,10 @@ void RAWProcessor::Impl::tryPopulateCaptureCache(
 ) {
     captureCache_.reset();
     if (!image || !cameraMatrix || width <= 0 || height <= 0 || channels != 3 || !supportsCaptureSharpeningSource_) {
+        return;
+    }
+    if (lastXTransDemosaic_.fallbackReason == XTransFallbackReason::OutOfMemory ||
+        lastXTransDemosaic_.fallbackReason == XTransFallbackReason::InternalError) {
         return;
     }
     const uint64_t pixels = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
@@ -239,6 +246,7 @@ void RAWProcessor::Impl::tryPopulateCaptureCache(
     captureCache_.resolvedInput = resolvedInput;
     captureCache_.clipMask = clipMask;
     captureCache_.dualDemosaicReport = lastDualDemosaic_;
+    captureCache_.xTransDemosaicReport = lastXTransDemosaic_;
     captureCache_.inputProfileReport = lastInputProfile_;
     captureCache_.demosaicMatrixValid = lastDemosaicMatrixValid_;
     captureCache_.demosaicRgbCam = lastDemosaicRgbCam_;
@@ -294,6 +302,7 @@ ErrorCode RAWProcessor::Impl::unpackCaptureCacheToWorking(
 
 void RAWProcessor::Impl::restoreCachedProcessMetadata() {
     lastDualDemosaic_ = captureCache_.dualDemosaicReport;
+    lastXTransDemosaic_ = captureCache_.xTransDemosaicReport;
     lastInputProfile_ = captureCache_.inputProfileReport;
     lastDemosaicMatrixValid_ = captureCache_.demosaicMatrixValid;
     lastDemosaicRgbCam_ = captureCache_.demosaicRgbCam;

@@ -71,3 +71,12 @@ rawlab_fetch() {
     if [ ! -e "$SOURCES/$archive" ]; then ln -s "$cached" "$SOURCES/$archive"; fi
     if [ ! -d "$SOURCES/$directory" ]; then tar -xf "$cached" -C "$SOURCES"; fi
 }
+
+rawlab_prefix_map_flag() {
+    local source_dir="${1:-}" target_prefix="${2:-}"
+    # 路径含空白字符时跳过，避免拼接到空白分隔的编译参数字符串时断词报错。
+    case "$source_dir" in
+        ""|*[[:space:]]*) return 0 ;;
+    esac
+    printf -- '-ffile-prefix-map=%s=%s' "$source_dir" "$target_prefix"
+}
