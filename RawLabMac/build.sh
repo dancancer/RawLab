@@ -192,7 +192,13 @@ else
 fi
 mkdir -p "$SWIFTPM_SCRATCH"
 SWIFTPM_FLAGS=(--package-path "$ROOT" --scratch-path "$SWIFTPM_SCRATCH" -c release --arch "$ARCH"
-    -Xswiftc -sdk -Xswiftc "$SDK" -Xswiftc -target -Xswiftc "$ARCH-apple-macosx$DEPLOYMENT_TARGET")
+    -Xswiftc -sdk -Xswiftc "$SDK" -Xswiftc -target -Xswiftc "$ARCH-apple-macosx$DEPLOYMENT_TARGET"
+    -Xswiftc -DRAWLAB_BUNDLED_APP
+    -Xswiftc -file-prefix-map -Xswiftc "$ROOT=/rawlab"
+    -Xswiftc -debug-prefix-map -Xswiftc "$ROOT=/rawlab"
+    -Xswiftc -file-prefix-map -Xswiftc "$SWIFTPM_SCRATCH=/rawlab-build/swiftpm"
+    -Xswiftc -debug-prefix-map -Xswiftc "$SWIFTPM_SCRATCH=/rawlab-build/swiftpm"
+    -Xcc "-ffile-prefix-map=$ROOT=/rawlab")
 if [ "${RAWLAB_RUM_LOCAL:-0}" = 1 ]; then
     SWIFTPM_FLAGS+=(-Xswiftc -DRAWLAB_RUM_LOCAL)
 fi
@@ -274,6 +280,8 @@ APP_SOURCES=()
 while IFS= read -r -d '' source; do APP_SOURCES+=("$source"); done < <(find "$ROOT/RawLabMac/Sources" -name '*.swift' -print0)
 swiftc -O -whole-module-optimization -num-threads "${JOBS:-$(sysctl -n hw.ncpu)}" \
     -sdk "$SDK" -target "$ARCH-apple-macosx$DEPLOYMENT_TARGET" \
+    -file-prefix-map "$ROOT=/rawlab" -debug-prefix-map "$ROOT=/rawlab" \
+    -Xcc "-ffile-prefix-map=$ROOT=/rawlab" \
     "${SWIFTPM_INCLUDE_FLAGS[@]}" \
     "${RUM_FLAGS[@]}" \
     -F "$(dirname "$SPARKLE_FRAMEWORK")" -framework Sparkle \
@@ -295,6 +303,13 @@ if [ "$REQUIRE_EMBEDDED_METAL" = ON ]; then HDR_CANVAS_METAL_FLAGS=(--require); 
     --output-metallib "$APP/Contents/Resources/HDRCanvas.metallib" \
     --sdk macosx --deployment-target "$DEPLOYMENT_TARGET" ${HDR_CANVAS_METAL_FLAGS[@]+"${HDR_CANVAS_METAL_FLAGS[@]}"}
 ditto "$SPARKLE_FRAMEWORK" "$APP/Contents/Frameworks/Sparkle.framework"
+# 去掉 Sparkle.framework 内仅编译时使用的头文件与 modulemap，签名前清理并由 sign-bundle.sh 重签。
+rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Headers" \
+    "$APP/Contents/Frameworks/Sparkle.framework/PrivateHeaders" \
+    "$APP/Contents/Frameworks/Sparkle.framework/Modules" \
+    "$APP/Contents/Frameworks/Sparkle.framework/Versions/"*/Headers \
+    "$APP/Contents/Frameworks/Sparkle.framework/Versions/"*/PrivateHeaders \
+    "$APP/Contents/Frameworks/Sparkle.framework/Versions/"*/Modules
 cp "$(dirname "$(dirname "$(dirname "$SPARKLE_FRAMEWORK")")")/LICENSE" "$APP/Contents/Resources/Licenses/Sparkle-LICENSE.txt"
 cp "$ROOT/Shared/master-recipes.json" "$APP/Contents/Resources/master-recipes.json"
 for localization in "$ROOT"/RawLabMac/Resources/*.lproj; do
@@ -385,6 +400,8 @@ embed_dependency() {
         }')
 }
 embed_dependency "$APP/Contents/MacOS/RawLabMac"
+# 仅移除 STABS/DWARF 调试符号中的编译机 .o/.a 路径，保留函数符号表以便崩溃栈符号化。
+strip -S "$APP/Contents/MacOS/RawLabMac"
 # 随应用包分发同一次编译的命令行程序：去符号、复用包内动态库、补齐相对查找路径，不留编译机路径。
 test -x "$BUILD/sony2fuji" || { echo "CLI executable not found: $BUILD/sony2fuji" >&2; exit 2; }
 cp "$BUILD/sony2fuji" "$APP/Contents/MacOS/sony2fuji"

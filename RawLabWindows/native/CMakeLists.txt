@@ -4,6 +4,17 @@ set(CMAKE_CXX_STANDARD 17)
 include(FetchContent)
 include(CTest)
 add_compile_options(/utf-8)
+get_filename_component(_rawlab_win_repo "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+# 去掉末尾反斜杠，避免路径含空格被引号包裹时把 \" 解析成转义引号；Debug 版保留真实路径便于调试。
+file(TO_NATIVE_PATH "${_rawlab_win_repo}" _rawlab_win_repo_native)
+string(REGEX REPLACE "\\\\+$" "" _rawlab_win_repo_native "${_rawlab_win_repo_native}")
+file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}" _rawlab_win_bin_native)
+string(REGEX REPLACE "\\\\+$" "" _rawlab_win_bin_native "${_rawlab_win_bin_native}")
+set(_rawlab_win_trim_guard "$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<NOT:$<CONFIG:Debug>>,$<NOT:$<BOOL:$<TARGET_PROPERTY:RAWLAB_IS_TEST_TARGET>>>>")
+add_compile_options(
+    "$<${_rawlab_win_trim_guard}:/d1trimfile:${_rawlab_win_repo_native}>"
+    "$<${_rawlab_win_trim_guard}:/d1trimfile:${_rawlab_win_bin_native}>"
+)
 set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(zlib
     URL https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz
@@ -49,6 +60,7 @@ set_property(SOURCE
 target_sources(sony2fuji PRIVATE thumbnail.cpp)
 if(BUILD_TESTING)
     add_executable(windows_display_image_tests ../tests/native/display_image_checks.cpp)
+    set_target_properties(windows_display_image_tests PROPERTIES RAWLAB_IS_TEST_TARGET TRUE)
     target_include_directories(windows_display_image_tests PRIVATE "${REPO}/lutools/include")
     target_link_libraries(windows_display_image_tests PRIVATE sony2fuji ZLIB::ZLIB TIFF::tiff windowscodecs ole32)
     set_target_properties(windows_display_image_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

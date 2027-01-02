@@ -3,6 +3,8 @@
     <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>RawLab.Windows.Core</AssemblyName>
     <RootNamespace>RawLab.Windows</RootNamespace>
+    <Deterministic>true</Deterministic>
+    <PathMap Condition="'$(Configuration)' == 'Release'">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))=/rawlab</PathMap>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="../Resources/Localization/*.json"
