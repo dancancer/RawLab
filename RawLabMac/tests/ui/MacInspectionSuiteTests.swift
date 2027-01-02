@@ -171,8 +171,9 @@ struct MacInspectionSuiteTests {
         let viewing = MacViewingState()
         check(!viewing.enabled, "MacViewingState defaults clean")
         #endif
-        let hist = HistogramPresentation(bins: [[0, 10, 50], [0, 20, 40], [0, 5, 10]])
-        check(hist.peak == 50, "HistogramPresentation computes shared peak")
+        let hist = HistogramCurves(bins: [[0, 10, 50], [0, 20, 40], [0, 5, 10]])
+        // 内部第 2 级红=50、其余内部级为 0，[1,2,3,2,1]/9 边界补齐后峰值 = 50 * 6 / 9 = 100 / 3。
+        check(abs(hist.peak - (100.0 / 3.0)) < 1e-6, "HistogramCurves computes smoothed interior shared peak")
 
         let asymmetricGeom = GeometrySettings(
             cropX: 0.1,

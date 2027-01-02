@@ -1,4 +1,5 @@
 #include "HistogramItem.h"
+#include "HistogramCurves.h"
 
 #include <QColor>
 #include <QImage>
@@ -13,68 +14,114 @@
 namespace rawlab {
 namespace {
 
-constexpr qreal kCurveMargin = 1.0;  // Room for the outline above the peak and below the base line.
-
-// Fills and outlines the three curves, computing coverage per device column. QPainter paths take up to
-// 90 ms on the comb-shaped histograms of stretched 8-bit photos, while the UI thread waits.
-QImage renderCurves(const std::array<uint32_t, 768>& bins, double peak, qreal plotW, qreal plotH, qreal dpr) {
+// 按像素列自算覆盖率并绘制实心直方图。Qt 路径在拉伸后的 8 位梳齿状直方图上
+// 耗时可达 90 毫秒并阻塞界面线程，因此继续按列逐段计算：每一列有三条曲线的
+// 高度，从下到上最多三段，每段使用固定实心配色，边缘按子列和垂直覆盖率抗锯齿，
+// 最后以整体 94% 不透明度叠加到底色与格线上。
+QImage renderCurves(const SolidHistogramCurves& curves, qreal plotW, qreal plotH, qreal dpr) {
     constexpr int kSubColumns = 4;
-    constexpr float kStrokeAlpha = 220.0f / 255.0f;
-    constexpr float kFillAlpha = 56.0f / 255.0f;
-    static const std::array<QColor, 3> kColors = {{{224, 90, 90}, {94, 194, 126}, {91, 155, 232}}};
+    constexpr float kOpacity = 0.94f;
+    struct Rgb {
+        float r;
+        float g;
+        float b;
+    };
+    // 位掩码：1=仅红，2=仅绿，3=红+绿，4=仅蓝，5=红+蓝，6=绿+蓝，7=三通道重叠。
+    static constexpr std::array<Rgb, 8> kPalette = {{
+        {0.0f, 0.0f, 0.0f},
+        {204.0f, 78.0f, 70.0f},
+        {84.0f, 166.0f, 92.0f},
+        {206.0f, 182.0f, 84.0f},
+        {70.0f, 122.0f, 204.0f},
+        {182.0f, 92.0f, 170.0f},
+        {84.0f, 174.0f, 186.0f},
+        {158.0f, 158.0f, 162.0f},
+    }};
 
     const int width = std::max(1, qRound(plotW * dpr));
-    const int height = std::max(1, qRound((plotH + 2.0 * kCurveMargin) * dpr));
+    const int height = std::max(1, qRound(plotH * dpr));
     QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
 
-    const float base = static_cast<float>((kCurveMargin + plotH) * dpr);
-    const float plot = static_cast<float>(plotH * dpr);
-    const float halfStroke = static_cast<float>(0.6 * dpr);
-    const float binWidth = static_cast<float>(width) / 255.0f;
-    std::vector<float> stroke(static_cast<size_t>(height));
-    std::vector<float> fill(static_cast<size_t>(height));
-    const auto addSpan = [height](std::vector<float>& rows, float top, float bottom) {
-        top = std::max(top, 0.0f);
-        for (int row = static_cast<int>(top); row < height && static_cast<float>(row) < bottom; ++row) {
+    const float heightF = static_cast<float>(height);
+    const float xScale = 255.0f / static_cast<float>(width);
+    const float invSub = 1.0f / static_cast<float>(kSubColumns);
+    const float alphaScale = kOpacity * invSub;
+
+    std::vector<float> sumR(static_cast<size_t>(height));
+    std::vector<float> sumG(static_cast<size_t>(height));
+    std::vector<float> sumB(static_cast<size_t>(height));
+    std::vector<float> sumCov(static_cast<size_t>(height));
+
+    const auto addBand = [&](float topY, float bottomY, int mask) {
+        if (mask == 0 || bottomY <= topY) {
+            return;
+        }
+        const float clampedTop = std::clamp(topY, 0.0f, heightF);
+        const float clampedBottom = std::clamp(bottomY, 0.0f, heightF);
+        if (clampedBottom <= clampedTop) {
+            return;
+        }
+        const Rgb& col = kPalette[static_cast<size_t>(mask)];
+        const int firstRow = std::clamp(static_cast<int>(std::floor(clampedTop)), 0, height - 1);
+        const int lastRow = std::clamp(static_cast<int>(std::ceil(clampedBottom)) - 1, 0, height - 1);
+        for (int row = firstRow; row <= lastRow; ++row) {
             const float r = static_cast<float>(row);
-            rows[static_cast<size_t>(row)] += std::min(r + 1.0f, bottom) - std::max(r, top);
+            const float cov = std::min(r + 1.0f, clampedBottom) - std::max(r, clampedTop);
+            if (cov <= 0.0f) {
+                continue;
+            }
+            const size_t idx = static_cast<size_t>(row);
+            sumR[idx] += cov * col.r;
+            sumG[idx] += cov * col.g;
+            sumB[idx] += cov * col.b;
+            sumCov[idx] += cov;
         }
     };
 
-    for (size_t ch = 0; ch < 3; ++ch) {
-        std::array<float, 256> curve{};
-        for (size_t bin = 0; bin < 256; ++bin) {
-            curve[bin] = base - static_cast<float>(std::min(1.0, bins[ch * 256u + bin] / peak)) * plot;
+    for (int x = 0; x < width; ++x) {
+        std::fill(sumR.begin(), sumR.end(), 0.0f);
+        std::fill(sumG.begin(), sumG.end(), 0.0f);
+        std::fill(sumB.begin(), sumB.end(), 0.0f);
+        std::fill(sumCov.begin(), sumCov.end(), 0.0f);
+
+        for (int sub = 0; sub < kSubColumns; ++sub) {
+            const float t = (static_cast<float>(x) + (static_cast<float>(sub) + 0.5f) * invSub) * xScale;
+            const size_t bin = std::min<size_t>(254u, static_cast<size_t>(t));
+            const float frac = t - static_cast<float>(bin);
+
+            struct ChannelTop {
+                float y;
+                int bit;
+            };
+            std::array<ChannelTop, 3> ch{};
+            for (size_t c = 0; c < 3; ++c) {
+                const double h0 = curves.heights[c][bin];
+                const double h1 = curves.heights[c][bin + 1u];
+                const float h = static_cast<float>(h0 + (h1 - h0) * static_cast<double>(frac));
+                ch[c] = {(1.0f - h) * heightF, 1 << static_cast<int>(c)};
+            }
+            if (ch[0].y > ch[1].y) std::swap(ch[0], ch[1]);
+            if (ch[1].y > ch[2].y) std::swap(ch[1], ch[2]);
+            if (ch[0].y > ch[1].y) std::swap(ch[0], ch[1]);
+
+            // 从顶到底（对应高度从高到低）最多三段，避免任何重叠累加或竖缝。
+            addBand(ch[0].y, ch[1].y, ch[0].bit);
+            addBand(ch[1].y, ch[2].y, ch[0].bit | ch[1].bit);
+            addBand(ch[2].y, heightF, 7);
         }
-        for (int x = 0; x < width; ++x) {
-            std::fill(stroke.begin(), stroke.end(), 0.0f);
-            std::fill(fill.begin(), fill.end(), 0.0f);
-            for (int sub = 0; sub < kSubColumns; ++sub) {
-                const float t = (static_cast<float>(x) + (static_cast<float>(sub) + 0.5f) / kSubColumns) / binWidth;
-                const size_t bin = std::min<size_t>(254u, static_cast<size_t>(t));
-                const float left = curve[bin];
-                const float right = curve[bin + 1];
-                const float y = left + (right - left) * (t - static_cast<float>(bin));
-                const float reach = halfStroke * std::hypot(1.0f, (right - left) / binWidth);
-                addSpan(stroke, std::max(y - reach, std::min(left, right) - halfStroke),
-                        std::min(y + reach, std::max(left, right) + halfStroke));
-                addSpan(fill, y, base);
+
+        for (int row = 0; row < height; ++row) {
+            const size_t idx = static_cast<size_t>(row);
+            const float cov = sumCov[idx];
+            if (cov <= 0.0f) {
+                continue;
             }
-            for (int row = 0; row < height; ++row) {
-                const size_t r = static_cast<size_t>(row);
-                const float alpha = std::min(
-                    1.0f, (stroke[r] * kStrokeAlpha + fill[r] * kFillAlpha) / static_cast<float>(kSubColumns));
-                if (alpha <= 0.0f) {
-                    continue;
-                }
-                QRgb& pixel = reinterpret_cast<QRgb*>(image.scanLine(row))[x];
-                const auto add = [alpha](int current, int colour) {
-                    return std::min(255, current + static_cast<int>(static_cast<float>(colour) * alpha + 0.5f));
-                };
-                pixel = qRgba(add(qRed(pixel), kColors[ch].red()), add(qGreen(pixel), kColors[ch].green()),
-                              add(qBlue(pixel), kColors[ch].blue()), add(qAlpha(pixel), 255));
-            }
+            const int a = std::clamp(static_cast<int>(cov * 255.0f * alphaScale + 0.5f), 0, 255);
+            const int r = std::clamp(static_cast<int>(sumR[idx] * alphaScale + 0.5f), 0, a);
+            const int g = std::clamp(static_cast<int>(sumG[idx] * alphaScale + 0.5f), 0, a);
+            const int b = std::clamp(static_cast<int>(sumB[idx] * alphaScale + 0.5f), 0, a);
+            reinterpret_cast<QRgb*>(image.scanLine(row))[x] = qRgba(r, g, b, a);
         }
     }
     return image;
@@ -150,30 +197,16 @@ void HistogramItem::paint(QPainter* painter) {
         return;
     }
 
-    uint32_t peakInterior = 0u;
-    uint32_t peakAny = 0u;
-    for (int ch = 0; ch < 3; ++ch) {
-        const size_t offset = static_cast<size_t>(ch) * 256u;
-        for (int bin = 0; bin < 256; ++bin) {
-            const uint32_t count = rgbBins_[offset + static_cast<size_t>(bin)];
-            peakAny = std::max(peakAny, count);
-            if (bin >= 2 && bin <= 253) {
-                peakInterior = std::max(peakInterior, count);
-            }
-        }
-    }
-    const double peak = static_cast<double>(peakInterior > 0u ? peakInterior : peakAny);
-    if (peak <= 0.0) {
+    const SolidHistogramCurves curves = computeSolidHistogramCurves(rgbBins_);
+    if (!curves.hasData) {
         return;
     }
 
-    // Qt scales the painter for HiDPI and leaves the device ratio at 1.
+    // Qt 按 HiDPI 缩放画家矩阵，设备比例保持为 1，此处从矩阵读取实际缩放倍数。
     const qreal dpr = std::max<qreal>(1.0, painter->deviceTransform().m11());
-    QImage curves = renderCurves(rgbBins_, peak, plotW, plotH, dpr);
-    curves.setDevicePixelRatio(dpr);
-    painter->setCompositionMode(QPainter::CompositionMode_Plus);
-    painter->drawImage(QPointF(padX, padTop - kCurveMargin), curves);
-    painter->setCompositionMode(QPainter::CompositionMode_SourceOver);
+    QImage curveImage = renderCurves(curves, plotW, plotH, dpr);
+    curveImage.setDevicePixelRatio(dpr);
+    painter->drawImage(QRectF(padX, padTop, plotW, plotH), curveImage);
 
     // Top-left shadow clipping triangle indicator.
     QPainterPath shadowTri;
