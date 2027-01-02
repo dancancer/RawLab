@@ -60,6 +60,20 @@ class ToneCurveNativeTest {
                 assertArrayEquals("Channel request survives a source proxy", redPreview, pixels(redOnly))
                 assertArrayEquals("Legacy clears custom state", legacy, pixels(legacySettings))
                 assertArrayEquals("Reset clears complete curve state", baseline, pixels(EditSettings()))
+
+                // 验证单点采样与显示曲线采样均走核心 sony2fuji_sample_tone_curve_v2，且旧 S 曲线五点换算在 0..255 上最大误差 <= 3。
+                val displaySamples = ToneCurveSampling.sampledDisplayPoints(curve, ToneCurveChannel.RGB, includeParametric = false, count = 257)
+                assertEquals(displaySamples[64].y, ToneCurveSampling.sampledPointCurveValue(curve, 0.25), 1e-9)
+                for (pct in listOf(-100.0, -40.0, 25.0, 50.0, 100.0)) {
+                    val converted = ToneCurveSettings(ToneCurveMode.CUSTOM, ToneCurveShape.fromLegacySCurve(pct, isHdr = false).points)
+                    val splineSamples = ToneCurveSampling.sampledDisplayPoints(converted, ToneCurveChannel.RGB, includeParametric = false, count = 256)
+                    val maxDiff255 = (0..255).maxOf { i ->
+                        val x = i / 255.0
+                        val legacyY = ToneCurveShape.evaluateSdrLegacySCurve(x, pct)
+                        kotlin.math.abs(splineSamples[i].y - legacyY) * 255.0
+                    }
+                    assertTrue("Max 0-255 difference for legacy S-curve pct=$pct was $maxDiff255 (> 3.0)", maxDiff255 <= 3.0)
+                }
             }
         } finally { root.deleteRecursively() }
     }

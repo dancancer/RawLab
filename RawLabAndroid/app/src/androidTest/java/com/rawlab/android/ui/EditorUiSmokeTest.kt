@@ -137,7 +137,10 @@ class EditorUiSmokeTest {
 
             compose.openWorkbenchTool(6)
             compose.onNodeWithTag("curve-channel-red").performScrollTo().performClick()
-            compose.onNodeWithTag("curve-edit-point").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("curve-canvas").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("curve-x").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("curve-mode-parametric").performScrollTo().performClick()
+            compose.onNodeWithTag("curve-parametric-readout").performScrollTo().assertIsDisplayed()
             compose.cancelWorkbenchDraft(model)
 
             compose.openWorkbenchTool(14)
