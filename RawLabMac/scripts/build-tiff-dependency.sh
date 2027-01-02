@@ -10,7 +10,9 @@ SOURCE="$SOURCES/tiff-$VERSION"
 rawlab_fetch "tiff-$VERSION.tar.gz" f698d94f3103da8ca7438d84e0344e453fe0ba3b7486e04c5bf7a9a3fabe9b69 \
     "https://download.osgeo.org/libtiff/tiff-$VERSION.tar.gz" "tiff-$VERSION"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
-cmake -S "$SOURCE" -B "$BASE/$ARCH/tiff" -DCMAKE_BUILD_TYPE=Release \
+TIFF_PREFIX_FLAG="$(rawlab_prefix_map_flag "$SOURCE" /rawlab-deps/tiff)"
+CFLAGS="${CFLAGS:+${CFLAGS} }${TIFF_PREFIX_FLAG}" \
+    cmake -S "$SOURCE" -B "$BASE/$ARCH/tiff" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
     -DCMAKE_OSX_SYSROOT="$SDK" \
     -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" \

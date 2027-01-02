@@ -145,10 +145,16 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
             && (opticalDiffusion?.isValid ?? true) && (filmEmulsion?.isValid ?? true)
     }
 
-    private static let packageSharedDirectory: URL = URL(fileURLWithPath: #filePath)
+    #if RAWLAB_BUNDLED_APP
+    // 打包应用从 Bundle.main 读取资源，避免把编译机上的 #filePath 写入可执行文件。
+    private static let packageSharedDirectory: URL? = nil
+    private static let packageRepoRoot: URL? = nil
+    #else
+    private static let packageSharedDirectory: URL? = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .deletingLastPathComponent()
-    private static let packageRepoRoot: URL = packageSharedDirectory.deletingLastPathComponent()
+    private static let packageRepoRoot: URL? = packageSharedDirectory?.deletingLastPathComponent()
+    #endif
 
     public static let allRecipes: [MasterRecipe] = {
         let candidates = [
@@ -157,7 +163,7 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
             URL(fileURLWithPath: "Shared/master-recipes.json"),
             URL(fileURLWithPath: "../Shared/master-recipes.json"),
             URL(fileURLWithPath: "../../Shared/master-recipes.json"),
-            packageSharedDirectory.appendingPathComponent("master-recipes.json")
+            packageSharedDirectory?.appendingPathComponent("master-recipes.json")
         ].compactMap { $0 }
         guard let url = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
               let data = try? Data(contentsOf: url),
@@ -201,8 +207,11 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
             let bundled = resources.appendingPathComponent("MasterRecipeIcons").appendingPathComponent("\(id).png")
             if FileManager.default.fileExists(atPath: bundled.path) { return bundled }
         }
-        for directory in ["RawLabMac", "../RawLabMac", "../../RawLabMac",
-                          Self.packageRepoRoot.appendingPathComponent("RawLabMac").path] {
+        let localDirs = [
+            "RawLabMac", "../RawLabMac", "../../RawLabMac",
+            Self.packageRepoRoot?.appendingPathComponent("RawLabMac").path
+        ].compactMap { $0 }
+        for directory in localDirs {
             let local = URL(fileURLWithPath: "\(directory)/Resources/MasterRecipeIcons/\(id).png")
             if FileManager.default.fileExists(atPath: local.path) { return local }
         }
@@ -250,8 +259,8 @@ public struct MasterRecipe: Identifiable, Hashable, Codable {
             "experiments/hamada-neural/runs/run_b2_full/\(fileName)",
             "../RawLabMac/Resources/MasterRecipes/\(fileName)",
             "../../RawLabMac/Resources/MasterRecipes/\(fileName)",
-            Self.packageRepoRoot.appendingPathComponent("RawLabMac/Resources/MasterRecipes/\(fileName)").path
-        ]
+            Self.packageRepoRoot?.appendingPathComponent("RawLabMac/Resources/MasterRecipes/\(fileName)").path
+        ].compactMap { $0 }
         for candidate in searchCandidates {
             let url = URL(fileURLWithPath: candidate)
             if FileManager.default.fileExists(atPath: url.path) {

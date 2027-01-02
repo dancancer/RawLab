@@ -1,6 +1,7 @@
 #include "pipeline/hdr/hdr_pipeline.h"
 #include "domain/recipe/capture_sharpening_recipe.h"
 #include "codecs/raw/capture_sharpening_psf.h"
+#include "codecs/raw/xtrans/xtrans_demosaic.h"
 #include "sony2fuji/pixel_limits.h"
 
 #include "domain/hdr/hdr_look.h"
@@ -616,6 +617,7 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
     const bool v4FrontEnd = usesFrontEndV4(spec.processingVersion);
     const CaptureSharpeningConfig effCs = resolveEffectiveCaptureSharpening(spec.rawDetail, spec.captureSharpening);
     raw.bayerDemosaic = v4FrontEnd ? BayerDemosaicMethod::DualAAHDVNG : BayerDemosaicMethod::Legacy;
+    raw.xTransDemosaic = xTransDemosaicFor(spec.processingVersion);
     raw.captureSharpening = v4FrontEnd && effCs.enabled && !spec.useAi;
     raw.captureSharpeningConfig = effCs;
     raw.halfSize = useHalfSizePreview && raw.rawNoiseReduction == 0 && !spec.useAi &&
@@ -640,8 +642,9 @@ CameraRawDecodedPair decodeCameraRawInternal(const char* file, const CameraRawDe
         const uint64_t developedPixels = raw.halfSize
             ? uint64_t((width + 1) / 2) * ((height + 1) / 2)
             : uint64_t(width) * height;
-        const uint64_t xTransSourceCopy = !raw.halfSize && !processor.supportsNoiseReduction()
-            ? developedPixels * 8 : 0;
+        const bool useAlignedXTrans = (raw.xTransDemosaic == XTransDemosaicMethod::AlignedFreqLslc && processor.getCfaKind() == RawCfaKind::XTrans);
+        const uint64_t xTransSourceCopy = (!raw.halfSize && !processor.supportsNoiseReduction())
+            ? (useAlignedXTrans ? xtrans::estimateXTransAlignedDemosaicWorkBytes(width, height) : developedPixels * 8) : 0;
         const uint64_t dualDemosaicCopy = !raw.halfSize &&
             raw.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG &&
             processor.supportsDualDemosaicSource()

@@ -71,6 +71,87 @@ function Assert-ReleaseAnalogOutput([string]$PublishDir) {
         }
     }
 }
+function Assert-ReleaseExifToolOutput([string]$PublishDir) {
+    $exifRoot = Join-Path $PublishDir 'ExifTool'
+    $filesDir = Join-Path $exifRoot 'exiftool_files'
+    if (!(Test-Path -LiteralPath $filesDir -PathType Container)) {
+        throw "Release output is missing ExifTool runtime directory: $filesDir"
+    }
+    foreach ($forbidden in @('t', 'html', 'arg_files', 'config_files', 'fmt_files',
+                             'Changes', 'README', 'windows_exiftool.txt', 'selftest.pl',
+                             '.pre-commit-hooks.yaml', 'build_geolocation', 'exiftool')) {
+        $badPath = Join-Path $filesDir $forbidden
+        if (Test-Path -LiteralPath $badPath) {
+            throw "Release output must not contain non-runtime ExifTool item: $badPath"
+        }
+    }
+    $podFiles = @(Get-ChildItem -LiteralPath $filesDir -Recurse -File -Filter '*.pod' -ErrorAction SilentlyContinue)
+    if ($podFiles.Count -gt 0) {
+        throw "Release output must not contain ExifTool POD documentation: $($podFiles[0].FullName)"
+    }
+    foreach ($req in @('ExifTool.exe', 'exiftool_files/perl.exe', 'exiftool_files/exiftool.pl',
+                       'exiftool_files/LICENSE', 'exiftool_files/Licenses_Strawberry_Perl.zip',
+                       'exiftool_files/readme_windows.txt')) {
+        $reqPath = Join-Path $exifRoot $req
+        if (!(Test-Path -LiteralPath $reqPath -PathType Leaf) -or (Get-Item -LiteralPath $reqPath).Length -le 0) {
+            throw "Release output is missing required ExifTool file: $reqPath"
+        }
+    }
+}
+function Assert-ReleaseCliVersion([string]$PublishDir, [string]$ExpectedVersion, [int]$ExpectedBuild) {
+    $cli = Join-Path $PublishDir 'sony2fuji.exe'
+    if (!(Test-Path -LiteralPath $cli -PathType Leaf)) {
+        throw "Release output is missing sony2fuji.exe: $cli"
+    }
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo.FileName = $cli
+    $process.StartInfo.Arguments = '--version'
+    $process.StartInfo.WorkingDirectory = $PublishDir
+    $process.StartInfo.UseShellExecute = $false
+    $process.StartInfo.RedirectStandardOutput = $true
+    $process.StartInfo.RedirectStandardError = $true
+    try {
+        $process.Start() | Out-Null
+        $errTask = $process.StandardError.ReadToEndAsync()
+        $stdout = $process.StandardOutput.ReadToEnd()
+        $process.WaitForExit()
+        $stderr = $errTask.Result
+        if ($process.ExitCode -ne 0) {
+            throw "Packaged sony2fuji.exe --version failed with exit code $($process.ExitCode): $stderr"
+        }
+    } finally {
+        $process.Dispose()
+    }
+    $firstLine = (($stdout -split '\r?\n') | Where-Object { $_.Trim().Length -gt 0 } | Select-Object -First 1)
+    if ($null -eq $firstLine) { $firstLine = '' } else { $firstLine = $firstLine.Trim() }
+    $expected = "RawLab $ExpectedVersion (build $ExpectedBuild)"
+    if ($firstLine -ne $expected) {
+        throw "Packaged sony2fuji.exe --version returned '$firstLine', expected '$expected'."
+    }
+}
+function Assert-ReleaseNoBuildPaths([string]$PublishDir, [string[]]$ForbiddenPrefixes) {
+    $needles = New-Object System.Collections.Generic.List[string]
+    foreach ($prefix in $ForbiddenPrefixes) {
+        if ([string]::IsNullOrWhiteSpace($prefix)) { continue }
+        $trimmed = $prefix.Trim().TrimEnd('\', '/')
+        if ($trimmed.Length -lt 4) { continue }
+        foreach ($variant in @($trimmed.Replace('/', '\'), $trimmed.Replace('\', '/'))) {
+            $lower = $variant.ToLowerInvariant()
+            if (!$needles.Contains($lower)) { $needles.Add($lower) }
+        }
+    }
+    if ($needles.Count -eq 0) { return }
+    foreach ($name in @('RawLab.dll', 'RawLab.Windows.Core.dll', 'sony2fuji.dll', 'sony2fuji.exe', 'raw.dll', 'rawlab-hdr-display.dll')) {
+        $binary = Join-Path $PublishDir $name
+        if (!(Test-Path -LiteralPath $binary -PathType Leaf)) { continue }
+        $text = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($binary)).ToLowerInvariant()
+        foreach ($needle in $needles) {
+            if ($text.Contains($needle)) {
+                throw "Release binary $name contains build-machine path prefix: $needle"
+            }
+        }
+    }
+}
 $rumSdkUrl = 'https://rum-sdk.oss-cn-hangzhou.aliyuncs.com/native/AlibabaCloud_RUM_Windows_0.4.4.zip'
 $rumSdkSha256 = 'bfa05c0718a57eb7e94c9494499bd3c84305a3cc39b76d6a9096667553928994'
 function Get-SharedCache {
@@ -291,6 +372,12 @@ if ($Test) {
 if ($ReleasePackage) {
     Assert-ReleaseAIOutput $output
     Assert-ReleaseAnalogOutput $output
+    Assert-ReleaseExifToolOutput $output
+    Assert-ReleaseCliVersion $output $ReleaseVersion $ReleaseBuild
+    $forbiddenPathPrefixes = @($repo, $native)
+    if ($env:CARGO_HOME) { $forbiddenPathPrefixes += $env:CARGO_HOME }
+    elseif ($env:USERPROFILE) { $forbiddenPathPrefixes += (Join-Path $env:USERPROFILE '.cargo') }
+    Assert-ReleaseNoBuildPaths $output $forbiddenPathPrefixes
     $tools = Join-Path (Get-SharedCache) 'velopack/1.2.161/tools'
     if (!(Test-Path -LiteralPath "$tools/vpk.exe")) { Invoke-Checked $DotNet @('tool','install','vpk','--version','1.2.161','--tool-path',$tools) }
     $installed = & $DotNet tool list --tool-path $tools

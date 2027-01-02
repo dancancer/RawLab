@@ -237,6 +237,20 @@ void hdrMatchesSdr(const TempDir& dir) {
     const auto corrected = hdr::decodeCameraRaw(mapped.c_str(), wanted).pixels.hdr;
     requirePass(identical(corrected, hdr::decodeCameraRaw(mapped.c_str(), hdrSpec(ProcessingVersion::BasicV5)).pixels.hdr),
                 "vignetting requested for an unknown lens is served by the file, HDR does not fail");
+    auto sdrStale = versionOptions(5);
+    sdrStale.lensDatabase = LensCorrectionDatabase::load(TEST_FIXTURE_DIR "/lenses.xml");
+    sdrStale.lensCorrection.vignetting = true;
+    sdrStale.lensCorrection.profileID = "nonexistent-manual-lens-id";
+    RAWProcessor staleProc;
+    ImageData staleSdr;
+    require(staleProc.loadFile(mapped) == ErrorCode::Success && staleProc.process(sdrStale, staleSdr) == ErrorCode::Success,
+            "decode mapped DNG with stale manual profileID");
+    const auto staleRep = staleProc.getLensCorrectionReport();
+    auto staleHdrSpec = wanted;
+    staleHdrSpec.lensProfileId = "nonexistent-manual-lens-id";
+    const auto staleHdr = hdr::decodeCameraRaw(mapped.c_str(), staleHdrSpec).pixels.hdr;
+    requirePass(staleRep.appliedVignetting && staleRep.state == LensCorrectionState::Matched && identical(staleHdr, corrected),
+                "fileGain vignetting keeps appliedVignetting=true and HDR decode succeeds even with a nonexistent manual lens ID");
     wanted.processingVersion = ProcessingVersion::FrontEndV4;
     bool failed = false;
     try { hdr::decodeCameraRaw(mapped.c_str(), wanted); } catch (const std::exception&) { failed = true; }
