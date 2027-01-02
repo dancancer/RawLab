@@ -31,6 +31,17 @@
 
 namespace sony2fuji {
 
+inline bool hasActiveHuePreservingCurves(
+    ToneCurveAlgorithm algorithm,
+    const ToneCurve& master,
+    const std::array<ToneCurve, 3>& channels,
+    const ToneCurveParametricConfig& parametric
+) noexcept {
+    return algorithm == ToneCurveAlgorithm::HuePreserving &&
+        (master.active() || channels[0].active() || channels[1].active() || channels[2].active() ||
+         parametric.active());
+}
+
 struct PipelineEditState {
     RawExposureMode rawExposureMode = RawExposureMode::Scene;
     int32_t rawNoiseReduction = 0;
@@ -60,6 +71,12 @@ struct PipelineEditState {
     std::array<ToneCurve, 3> channelCurves{};
     bool curveApplyToLuminosity = false;
     ToneCurveParametricConfig parametricCurve{};
+    ToneCurveAlgorithm curveAlgorithm = ToneCurveAlgorithm::PerChannel;
+    float curveRefineSaturation = 100.0f;
+
+    bool activeHuePreservingCurves() const noexcept {
+        return hasActiveHuePreservingCurves(curveAlgorithm, toneCurve, channelCurves, parametricCurve);
+    }
     float aiDenoiseBlend = 1.0f;
     uint8_t aiDenoiseMode = 0;
     bool hasCommittedEditState = false;

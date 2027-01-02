@@ -277,6 +277,8 @@ RenderStatus Pipeline::setToneCurve(const ToneCurveConfig& config) {
         state_->channelCurves = {};
         state_->curveApplyToLuminosity = false;
         state_->parametricCurve = {};
+        state_->curveAlgorithm = ToneCurveAlgorithm::PerChannel;
+        state_->curveRefineSaturation = 100.0f;
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
@@ -302,6 +304,8 @@ RenderStatus Pipeline::setToneCurves(const ToneCurveConfig& masterConfig, const 
         state_->channelCurves = std::move(channels);
         state_->curveApplyToLuminosity = false;
         state_->parametricCurve = {};
+        state_->curveAlgorithm = ToneCurveAlgorithm::PerChannel;
+        state_->curveRefineSaturation = 100.0f;
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
@@ -333,6 +337,8 @@ RenderStatus Pipeline::setToneCurvesV2(
         state_->channelCurves = std::move(channels);
         state_->curveApplyToLuminosity = applyToLuminosity;
         state_->parametricCurve = parametric;
+        state_->curveAlgorithm = ToneCurveAlgorithm::PerChannel;
+        state_->curveRefineSaturation = 100.0f;
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {
         return RenderStatus::OutOfMemory;
@@ -400,6 +406,8 @@ RenderStatus Pipeline::applyParams(const CanonicalSdrRecipe& recipe) {
     state.channelCurves = recipe.channelCurves;
     state.curveApplyToLuminosity = recipe.curveApplyToLuminosity;
     state.parametricCurve = recipe.parametricCurve;
+    state.curveAlgorithm = recipe.curveAlgorithm;
+    state.curveRefineSaturation = recipe.curveRefineSaturation;
     state.toneControls = recipe.toneControls;
     state.atmosphere = recipe.atmosphere;
     state.colorGrading = recipe.colorGrading;
@@ -500,6 +508,8 @@ RenderStatus Pipeline::applyEditState(const CanonicalEditState& state, bool pres
         state_->channelCurves = std::move(validated.channelCurves);
         state_->curveApplyToLuminosity = state.curveApplyToLuminosity;
         state_->parametricCurve = state.parametricCurve;
+        state_->curveAlgorithm = state.curveAlgorithm;
+        state_->curveRefineSaturation = state.curveRefineSaturation;
         if (!preserveUnsetAiBlend || state.hasAiDenoiseBlend) {
             state_->aiDenoiseBlend = state.aiDenoiseBlend;
         }
@@ -714,8 +724,8 @@ RenderStatus Pipeline::applyEditStateBinary(const void* frameBytes, size_t byteS
         state_->spotHeal = candidate.spotHeal;
         state_->toneCurve = std::move(validated.masterCurve);
         state_->channelCurves = std::move(validated.channelCurves);
-        state_->curveApplyToLuminosity = candidate.curveApplyToLuminosity;
-        state_->parametricCurve = candidate.parametricCurve;
+        state_->curveApplyToLuminosity = candidate.curveApplyToLuminosity; state_->parametricCurve = candidate.parametricCurve;
+        state_->curveAlgorithm = candidate.curveAlgorithm; state_->curveRefineSaturation = candidate.curveRefineSaturation;
         state_->aiDenoiseBlend = candidate.aiDenoiseBlend;
         state_->aiDenoiseMode = candidate.aiDenoiseMode;
         state_->outputSharpening = candidate.outputSharpening;

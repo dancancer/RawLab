@@ -54,11 +54,13 @@ struct PreparedPostLook {
     bool masterActive = false;
     bool channelsActive = false;
     bool curveApplyToLuminosity = false;
+    bool huePreservingCurve = false;
 
     float contrast = 1.0f;
     float saturation = 1.0f;
     float highlights = 0.0f;
     float shadows = 0.0f;
+    float curveRefineSaturation = 100.0f;
     float y0Linear = 0.0f;
     TargetGamut targetGamut = TargetGamut::sRGB;
     float lumaYr = 0.2126f;

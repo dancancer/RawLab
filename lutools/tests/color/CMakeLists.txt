@@ -128,6 +128,14 @@ if(NOT IOS AND NOT ANDROID)
         LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
     rawlab_add_test(
+        NAME tone_curve_pipeline
+        SOURCES tests/color/tone_curve_pipeline_tests.cpp
+        INCLUDES src tests third_party
+        DEFINES SONY2FUJI_DEFAULT_RAW_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/examples/DJI_20250602164503_0444_D.DNG"
+        LIBRARIES sony2fuji_core
+        LABELS core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
+    rawlab_add_test(
         NAME tone_curve_raw
         COMMAND tone_curve_api_tests "${SONY2FUJI_TEST_RAW}"
         SKIP_RETURN_CODE 77

@@ -138,8 +138,9 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     features_.bwMixer = state.bwMixer.active();
     features_.pointColor = state.pointColor.active();
     features_.selectiveColor = state.selectiveColor.active();
+    const bool hpCurves = state.activeHuePreservingCurves();
     features_.geometry = state.geometry.active();
-    features_.masterCurve = state.toneCurve.active();
+    features_.masterCurve = state.toneCurve.active() || hpCurves;
     features_.channelCurves = std::any_of(state.channelCurves.begin(), state.channelCurves.end(),
         [](const auto& curve) { return curve.active(); });
     features_.defringe = state.defringe.active();
@@ -181,7 +182,7 @@ RenderStatus PipelineRenderEngine::preflightAndResolveSource() {
     admissionFacts_.rawNoiseReduction = state.rawNoiseReduction != 0;
     admissionFacts_.unsupportedDisplayLens = unsupportedDisplayLens;
     admissionFacts_.features = features_;
-    admissionFacts_.masterCurveGpuSupported = state.toneCurve.gpuSupported();
+    admissionFacts_.masterCurveGpuSupported = !hpCurves && state.toneCurve.gpuSupported();
     admissionFacts_.channelCurvesGpuSupported = std::all_of(state.channelCurves.begin(), state.channelCurves.end(),
         [](const auto& curve) { return curve.gpuSupported(); });
     admissionFacts_.localMaskCurveGpuSupported = state.localMasks.gpuSupported();
@@ -665,6 +666,8 @@ RenderStatus PipelineRenderEngine::prepareWorkingPixelsAndFieldCaches() {
     local_.channelCurves = state.channelCurves;
     local_.curveApplyToLuminosity = state.curveApplyToLuminosity;
     local_.parametricCurve = state.parametricCurve;
+    local_.curveAlgorithm = state.curveAlgorithm;
+    local_.curveRefineSaturation = state.curveRefineSaturation;
     local_.aiDenoiseBlend = state.aiDenoiseBlend;
     local_.outputSharpening = state.outputSharpening;
     if (state.hasCommittedEditState) {
