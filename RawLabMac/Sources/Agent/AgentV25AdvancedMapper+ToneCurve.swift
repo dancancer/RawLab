@@ -123,7 +123,6 @@ extension AgentV25AdvancedMapper {
                 isHDR: isHDR
             )
         }
-        var header = try resolveHeader()
 
         // 坏字段整项跳过时，里面写的算法也一起作废，不能再影响同请求的其他项和照片原有的曲线。
         var validStandaloneParam: ToneCurveParametric? = nil
@@ -135,10 +134,10 @@ extension AgentV25AdvancedMapper {
             } else {
                 leftOut.append("light.curve.parametric")
                 canonicalRaw["light.curve.parametric"] = nil
-                header = try resolveHeader()
             }
         }
 
+        var header = try resolveHeader()
         var validWholeCurve: ParsedWholeLightCurve? = nil
         if let rawCurveVal = canonicalRaw["light.curve"] {
             if let parsed = parseWholeLightCurve(rawCurveVal, algorithm: header.resolvedAlgo) {
