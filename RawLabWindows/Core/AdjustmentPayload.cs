@@ -482,12 +482,12 @@ public sealed partial class AdjustmentPayload
         };
     }
     public string ToJson() => SerializeJson(indented: false);
-    public string ToIndentedJson() => SerializeJson(indented: true);
+    public string ToIndentedJson() => SerializeJson(indented: true, sanitizeSourceForExport: true);
 
-    private string SerializeJson(bool indented)
+    private string SerializeJson(bool indented, bool sanitizeSourceForExport = false)
     {
         var source = new Dictionary<string, object?> {
-            ["identifier"] = Source.Identifier, ["is_raw"] = Source.IsRaw,
+            ["identifier"] = sanitizeSourceForExport ? ExportSourceFileName(Source.Identifier) : Source.Identifier, ["is_raw"] = Source.IsRaw,
             ["processing_version"] = Source.ProcessingVersion,
             ["recipe"] = Source.Recipe is { } recipe ? SerializeRecipeContext(recipe) : null
         };

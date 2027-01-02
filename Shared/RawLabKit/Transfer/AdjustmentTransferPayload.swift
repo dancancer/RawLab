@@ -32,6 +32,36 @@ public struct AdjustmentTransferSource: Codable, Equatable {
         processingVersion = try v.decode(Int.self, forKey: .processingVersion); recipe = try v.decodeIfPresent(AdjustmentRecipeContext.self, forKey: .recipe)
         hdrProcessingVersion = v.contains(.hdrProcessingVersion) ? try v.decode(Int.self, forKey: .hdrProcessingVersion) : nil
     }
+
+    /// 离开应用写进导出文件时，只保留照片文件名，去掉本机目录、用户名和盘符。
+    public static func exportFileName(for identifier: String) -> String {
+        var trimmed = identifier[...]
+        while let last = trimmed.last, last == "/" || last == "\\" {
+            trimmed = trimmed.dropLast()
+        }
+        if let sep = trimmed.lastIndex(where: { $0 == "/" || $0 == "\\" }) {
+            trimmed = trimmed[trimmed.index(after: sep)...]
+        }
+        if trimmed.count >= 2 {
+            let first = trimmed[trimmed.startIndex]
+            let second = trimmed[trimmed.index(after: trimmed.startIndex)]
+            if first.isASCII && first.isLetter && second == ":" {
+                trimmed = trimmed.dropFirst(2)
+            }
+        }
+        let name = String(trimmed)
+        return (name.isEmpty || name == "." || name == "..") ? "photo" : name
+    }
+
+    public var sanitizedForExport: AdjustmentTransferSource {
+        AdjustmentTransferSource(
+            identifier: Self.exportFileName(for: identifier),
+            isRaw: isRaw,
+            processingVersion: processingVersion,
+            recipe: recipe,
+            hdrProcessingVersion: hdrProcessingVersion
+        )
+    }
 }
 
 public struct AdjustmentTransferPayload: Codable, Equatable {
@@ -249,10 +279,24 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         }
     }
 
+    private init(copying payload: AdjustmentTransferPayload, source: AdjustmentTransferSource) {
+        self.payloadVersion = payload.payloadVersion
+        self.scopeVersion = payload.scopeVersion
+        self.source = source
+        self.values = payload.values
+        self.localMasks = payload.localMasks
+        self.spotHeal = payload.spotHeal
+        self.captureSharpening = payload.captureSharpening
+    }
+
+    public var sanitizedForExport: AdjustmentTransferPayload {
+        AdjustmentTransferPayload(copying: self, source: source.sanitizedForExport)
+    }
+
     public func encodeTransferJSONData(prettyPrinted: Bool = true) throws -> Data {
         try validate()
         let encoder = JSONEncoder(); encoder.outputFormatting = prettyPrinted ? [.prettyPrinted, .sortedKeys] : [.sortedKeys]
-        return try encoder.encode(self)
+        return try encoder.encode(sanitizedForExport)
     }
     public static func decodeTransferJSON(_ data: Data) throws -> AdjustmentTransferPayload {
         let payload = try JSONDecoder().decode(AdjustmentTransferPayload.self, from: data)

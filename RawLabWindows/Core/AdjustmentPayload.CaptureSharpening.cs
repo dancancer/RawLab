@@ -5,6 +5,17 @@ namespace RawLab.Windows;
 
 public sealed partial class AdjustmentPayload
 {
+    /// 离开应用写进导出文件时，只保留照片文件名，去掉本机目录、用户名和盘符。
+    public static string ExportSourceFileName(string identifier)
+    {
+        var trimmed = identifier.TrimEnd('/', '\\');
+        var sep = trimmed.LastIndexOfAny(['/', '\\']);
+        var name = sep >= 0 ? trimmed[(sep + 1)..] : trimmed;
+        if (name.Length >= 2 && char.IsAsciiLetter(name[0]) && name[1] == ':')
+            name = name[2..];
+        return string.IsNullOrEmpty(name) || name is "." or ".." ? "photo" : name;
+    }
+
     internal bool HasNativeValidatableFields => Values.Count > 0 || LocalMasks != null || SpotHeal != null;
 
     internal string ToNativeTransferJson()

@@ -478,4 +478,25 @@ QString AdjustmentTransferBridge::summarizePayloadBrief(const QJsonObject& paylo
     return QString::number(count);
 }
 
+// 离开应用写进导出文件时，只保留照片文件名，去掉本机目录、用户名和盘符。
+QString AdjustmentTransferBridge::exportSourceFileName(const QString& identifier) {
+    qsizetype end = identifier.size();
+    while (end > 0 && (identifier[end - 1] == QLatin1Char('/') || identifier[end - 1] == QLatin1Char('\\'))) {
+        --end;
+    }
+    const QString trimmed = identifier.left(end);
+    const qsizetype sep = std::max(trimmed.lastIndexOf(QLatin1Char('/')), trimmed.lastIndexOf(QLatin1Char('\\')));
+    QString name = sep >= 0 ? trimmed.mid(sep + 1) : trimmed;
+    if (name.size() >= 2 && name[1] == QLatin1Char(':')) {
+        const ushort ch = name[0].unicode();
+        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')) {
+            name = name.mid(2);
+        }
+    }
+    if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..")) {
+        return QStringLiteral("photo");
+    }
+    return name;
+}
+
 }  // namespace rawlab
