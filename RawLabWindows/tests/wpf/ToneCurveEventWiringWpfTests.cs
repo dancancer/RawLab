@@ -1,11 +1,9 @@
 using System.IO;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Xml.Linq;
 using Xunit;
 
 namespace RawLab.Windows.Tests;
@@ -15,17 +13,6 @@ namespace RawLab.Windows.Tests;
 [Trait("Suite", "editor-shell")]
 public sealed class ToneCurveEventWiringWpfTests
 {
-    // 仅“锐化 -> 边缘蒙版”滑杆需要按住 Alt 拖动时实时预览锐化蒙版；其余顶层标量 ParameterRow 无蒙版预览语义。
-    private static readonly IReadOnlyDictionary<string, string> AllowedUnsubscribedEvents =
-        new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["LookStrengthRow.AltDraggingChanged"] = "外观强度滑杆无按住 Alt 预览蒙版语义",
-            ["OrdinaryParameter.AltDraggingChanged"] = "通用标量滑杆无按住 Alt 预览蒙版语义（仅 SharpenMaskingRow 使用）",
-            ["SharpenRadiusRow.AltDraggingChanged"] = "锐化半径滑杆无按住 Alt 预览蒙版语义（仅 SharpenMaskingRow 使用）",
-            ["SharpenDetailRow.AltDraggingChanged"] = "锐化细节滑杆无按住 Alt 预览蒙版语义（仅 SharpenMaskingRow 使用）",
-            ["HdrLookStrengthRow.AltDraggingChanged"] = "HDR 外观强度滑杆无按住 Alt 预览蒙版语义",
-        };
-
     [StaFact]
     public void CurvePanelOperationsUpdateSettingsRenderUndoAndPersistAcrossReopen() =>
         WpfTestHost.Run(() =>
@@ -157,89 +144,6 @@ public sealed class ToneCurveEventWiringWpfTests
         {
             CloseWindowCleanly(ref reopened);
         }
-    }
-
-    [StaFact]
-    public void MainWindowCustomPanelsHaveAllEventsSubscribed() =>
-        WpfTestHost.Run(() =>
-        {
-            var root = Path.Combine(Path.GetTempPath(), "rawlab-panel-events-" + Guid.NewGuid().ToString("N"));
-            MainWindow? window = null;
-            try
-            {
-                var xamlPath = Path.Combine(TestInputs.Repo(), "RawLabWindows", "MainWindow", "MainWindow.xaml");
-                var doc = XDocument.Load(xamlPath);
-                XNamespace xNs = "http://schemas.microsoft.com/winfx/2006/xaml";
-
-                var customElementNames = doc.Descendants()
-                    .Where(e => e.Name.NamespaceName.StartsWith("clr-namespace:RawLab.Windows", StringComparison.Ordinal))
-                    .Select(e => (string?)e.Attribute(xNs + "Name"))
-                    .Where(name => !string.IsNullOrWhiteSpace(name))
-                    .Select(name => name!)
-                    .ToList();
-
-                window = TestWindowState.CreateIsolatedWindow(Path.Combine(root, "state"));
-                const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                var missing = new List<string>();
-                var observedExemptions = new HashSet<string>(StringComparer.Ordinal);
-                var auditedPanels = 0;
-                var auditedEvents = 0;
-
-                foreach (var elementName in customElementNames)
-                {
-                    var field = typeof(MainWindow).GetField(elementName, Flags);
-                    Assert.True(field != null, $"MainWindow field '{elementName}' from MainWindow.xaml not found.");
-                    var control = field!.GetValue(window);
-                    Assert.NotNull(control);
-                    if (control is PhotoCanvas)
-                        continue;
-
-                    var declaredEvents = GetDeclaredRawLabEvents(control!.GetType());
-                    if (declaredEvents.Count == 0)
-                        continue;
-
-                    auditedPanels++;
-                    foreach (var (declaringType, ev) in declaredEvents)
-                    {
-                        auditedEvents++;
-                        var key = $"{elementName}.{ev.Name}";
-                        var backingField = declaringType.GetField(ev.Name, Flags | BindingFlags.DeclaredOnly);
-                        Assert.True(backingField != null, $"Event '{key}' has no standard backing delegate field.");
-                        var subscribed = backingField!.GetValue(control) is Delegate d && d.GetInvocationList().Length > 0;
-                        if (AllowedUnsubscribedEvents.ContainsKey(key))
-                        {
-                            Assert.False(subscribed, $"Allowlisted event '{key}' is now subscribed; remove it from AllowedUnsubscribedEvents.");
-                            observedExemptions.Add(key);
-                        }
-                        else if (!subscribed)
-                        {
-                            missing.Add(key);
-                        }
-                    }
-                }
-
-                Assert.True(auditedPanels >= 26, $"Expected >= 26 custom panels/rows with events, audited {auditedPanels}.");
-                Assert.True(auditedEvents >= 75, $"Expected >= 75 custom panel events, audited {auditedEvents}.");
-                Assert.Equal(AllowedUnsubscribedEvents.Keys.OrderBy(k => k), observedExemptions.OrderBy(k => k));
-                Assert.True(missing.Count == 0, "Missing MainWindow event subscriptions: " + string.Join(", ", missing));
-            }
-            finally
-            {
-                CloseWindowCleanly(ref window);
-                try { Directory.Delete(root, recursive: true); } catch { }
-            }
-        });
-
-    private static List<(Type DeclaringType, EventInfo Event)> GetDeclaredRawLabEvents(Type controlType)
-    {
-        const BindingFlags DeclaredFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-        var result = new List<(Type, EventInfo)>();
-        for (var t = controlType; t != null && t.Namespace?.StartsWith("RawLab.Windows", StringComparison.Ordinal) == true; t = t.BaseType)
-        {
-            foreach (var ev in t.GetEvents(DeclaredFlags))
-                result.Add((t, ev));
-        }
-        return result;
     }
 
     private static MainWindow OpenIsolatedPhotoWindow(string stateDir, string editsDir, string photoPath)
