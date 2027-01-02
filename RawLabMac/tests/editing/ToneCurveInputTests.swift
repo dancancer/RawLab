@@ -704,6 +704,27 @@ import SwiftUI
             }
         }
 
+        // 坏字段里写的算法跟着作废：同请求的其他曲线项照常生效，照片原有的老曲线不许被换成新算法
+        for (label, changes, edit) in [
+            ("light.curve", ["light.curve": ["mode": "custom", "points": [[0.0, 0.0], [0.5, 1.8], [1.0, 1.0]], "algorithm": "hue_preserving"],
+                             "light.curve.parametric": ["highlights": 20.0]], { $0.parametric.highlights = 20 }),
+            ("light.curve.parametric", ["light.curve.parametric": ["highlight": 20.0, "algorithm": "hue_preserving"],
+                                        "light.curve.apply_to_luminosity": true], { $0.applyToLuminosity = true }),
+        ] as [(String, [String: Any], (inout ToneCurveSettings) -> Void)] {
+            var s = Adjustments(), film = "", leftOut: [String] = []
+            s.curveSettings = ToneCurveSettings(mode: .custom, points: [.init(x: 0, y: 0), .init(x: 0.5, y: 0.55), .init(x: 1, y: 1)])
+            var expected = s.curveSettings
+            edit(&expected)
+            do {
+                _ = try AgentV25ParameterMapper.applyChanges(changes, to: &s, filmID: &film, films: [], mode: "absolute", units: "ui", leftOut: &leftOut)
+                if s.curveSettings != expected || leftOut != [label] {
+                    batch2Failures.append("C.algorithm.\(label): got \(s.curveSettings), leftOut \(leftOut)")
+                }
+            } catch {
+                batch2Failures.append("C.algorithm.\(label).throw: \(error)")
+            }
+        }
+
         // E. ParameterRow 在 disabledHelp == nil 时不加外层变暗（0.45 透明度）与空悬停提示，保持其他 120 处滑杆原貌
         func maxPixelAlphaOrLuma(_ view: NSView) -> Double {
             view.layoutSubtreeIfNeeded()

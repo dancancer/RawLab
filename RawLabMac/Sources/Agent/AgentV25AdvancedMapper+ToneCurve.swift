@@ -114,26 +114,18 @@ extension AgentV25AdvancedMapper {
         let isHDR = settings.isHDREditing
         let beforeCurve = settings.editingCurveSettings
         let beforeLegacySCurve = isHDR ? ((settings.hdr?.toneSettings.curveStrength ?? 0) / 100.0) : settings.toneCurve
-        let header = try validateAndResolveCurveHeader(
-            canonicalRaw: canonicalRaw,
-            normalizedChanges: normalizedChanges,
-            beforeCurve: beforeCurve,
-            beforeLegacySCurve: beforeLegacySCurve,
-            isHDR: isHDR
-        )
-        let explicitAlgo = header.explicitAlgo
-        let resolvedAlgo = header.resolvedAlgo
-        let validSCurve = header.validSCurve
-
-        var validWholeCurve: ParsedWholeLightCurve? = nil
-        if let rawCurveVal = canonicalRaw["light.curve"] {
-            if let parsed = parseWholeLightCurve(rawCurveVal, algorithm: resolvedAlgo) {
-                validWholeCurve = parsed
-            } else {
-                leftOut.append("light.curve")
-            }
+        func resolveHeader() throws -> ValidatedCurveHeader {
+            try validateAndResolveCurveHeader(
+                canonicalRaw: canonicalRaw,
+                normalizedChanges: normalizedChanges,
+                beforeCurve: beforeCurve,
+                beforeLegacySCurve: beforeLegacySCurve,
+                isHDR: isHDR
+            )
         }
+        var header = try resolveHeader()
 
+        // 坏字段整项跳过时，里面写的算法也一起作废，不能再影响同请求的其他项和照片原有的曲线。
         var validStandaloneParam: ToneCurveParametric? = nil
         if let rawParamVal = canonicalRaw["light.curve.parametric"] {
             if let pDict = rawParamVal as? [String: Any],
@@ -142,8 +134,24 @@ extension AgentV25AdvancedMapper {
                 validStandaloneParam = p.parametric
             } else {
                 leftOut.append("light.curve.parametric")
+                canonicalRaw["light.curve.parametric"] = nil
+                header = try resolveHeader()
             }
         }
+
+        var validWholeCurve: ParsedWholeLightCurve? = nil
+        if let rawCurveVal = canonicalRaw["light.curve"] {
+            if let parsed = parseWholeLightCurve(rawCurveVal, algorithm: header.resolvedAlgo) {
+                validWholeCurve = parsed
+            } else {
+                leftOut.append("light.curve")
+                canonicalRaw["light.curve"] = nil
+                header = try resolveHeader()
+            }
+        }
+        let explicitAlgo = header.explicitAlgo
+        let resolvedAlgo = header.resolvedAlgo
+        let validSCurve = header.validSCurve
 
         var validStandaloneLum: Bool? = nil
         if let rawTopLum = canonicalRaw["light.curve.apply_to_luminosity"] {
