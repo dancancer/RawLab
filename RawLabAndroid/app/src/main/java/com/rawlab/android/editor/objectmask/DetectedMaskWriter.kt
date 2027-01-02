@@ -70,6 +70,7 @@ internal class DetectedMaskWriter(
         layerName: String,
         raster: RasterMask,
         source: Long,
+        inverted: Boolean = false,
         beforeWrite: () -> Unit = {},
         selectLayer: (AdjustmentDraft) -> Boolean,
     ): AddResult {
@@ -77,7 +78,7 @@ internal class DetectedMaskWriter(
         val draft = session.state.value.draft ?: return AddResult.Discarded
         if (session.sourceRevision != source) return AddResult.Discarded
         val component = LocalMaskComponent(kind = MaskComponentKind.RASTER, raster = raster)
-        val layer = LocalMaskLayer(name = layerName, components = listOf(component))
+        val layer = LocalMaskLayer(name = layerName, inverted = inverted, components = listOf(component))
         val stack = try {
             LocalMaskStackSettings(draft.value.localMasks.layers + layer)
         } catch (_: IllegalArgumentException) {
