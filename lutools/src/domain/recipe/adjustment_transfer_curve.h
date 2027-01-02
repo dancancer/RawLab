@@ -1,7 +1,6 @@
 #pragma once
 
 #include "domain/recipe/tone_curve_recipe.h"
-#include "domain/store/gui_store_tone_curve.h"
 #include "nlohmann/json.hpp"
 
 #include <algorithm>
@@ -77,9 +76,7 @@ inline bool hasConflictingTransferCurveAlgorithms(const Json& values) noexcept {
 }
 
 inline bool isNeutralTransferCurveShape(const Json& s) noexcept {
-    if (!s.is_object()) return true;
-    if (s.value("mode", std::string("legacy")) != "legacy") return false;
-    return !s.contains("points") || !s.at("points").is_array() || s.at("points").empty();
+    return recipe_detail::isNeutralToneCurveShapeJson(s);
 }
 
 inline bool isNeutralTransferCurveObj(const Json& c) noexcept {
@@ -94,14 +91,7 @@ inline bool isNeutralTransferCurveObj(const Json& c) noexcept {
 }
 
 inline bool isNeutralTransferParametricObj(const Json& p) noexcept {
-    if (!p.is_object()) return true;
-    return std::abs(p.value("highlights", 0.0)) <= 1e-12 &&
-           std::abs(p.value("lights", 0.0)) <= 1e-12 &&
-           std::abs(p.value("darks", 0.0)) <= 1e-12 &&
-           std::abs(p.value("shadows", 0.0)) <= 1e-12 &&
-           std::abs(p.value("split_shadow", 0.25) - 0.25) <= 1e-12 &&
-           std::abs(p.value("split_midtone", 0.50) - 0.50) <= 1e-12 &&
-           std::abs(p.value("split_highlight", 0.75) - 0.75) <= 1e-12;
+    return recipe_detail::isNeutralParametricCurveJson(p, 1e-12);
 }
 
 inline bool isTransferCurveBlockActive(const Json& values) noexcept {

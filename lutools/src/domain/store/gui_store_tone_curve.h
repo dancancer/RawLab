@@ -1,11 +1,13 @@
 #pragma once
 
+#include "domain/recipe/tone_curve_recipe.h"
 #include "domain/store/gui_store_internal.h"
 #include "domain/tone/photo_tone_curve.h"
 
 #include <array>
 #include <cmath>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -17,74 +19,19 @@ inline Json validateToneCurveShapeWithAlgo(
     const std::string& fieldName,
     ToneCurveAlgorithm algorithm
 ) {
-    using platform::StoreError;
-    using store::isFiniteNumberJson;
-    if (!obj.is_object() || obj.size() != 2 || !obj.contains("mode") || !obj.contains("points")) {
-        throw StoreError(2, "invalid_argument", fieldName + " must contain exactly mode and points");
+    try {
+        return recipe_detail::validateToneCurveShapeJson(obj, fieldName, algorithm);
+    } catch (const std::invalid_argument& err) {
+        throw platform::StoreError(2, "invalid_argument", err.what());
     }
-    if (!obj.at("mode").is_string()) {
-        throw StoreError(2, "invalid_argument", fieldName + ".mode must be legacy or custom");
-    }
-    const std::string mode = obj.at("mode").get<std::string>();
-    if (mode != "legacy" && mode != "custom") {
-        throw StoreError(2, "invalid_argument", fieldName + ".mode must be legacy or custom");
-    }
-    const Json& points = obj.at("points");
-    if (!points.is_array()) {
-        throw StoreError(2, "invalid_argument", fieldName + ".points must be an array");
-    }
-    if (mode == "legacy") {
-        if (!points.empty()) {
-            throw StoreError(2, "invalid_argument", fieldName + ".points must be empty when mode is legacy");
-        }
-        return Json{{"mode", "legacy"}, {"points", Json::array()}};
-    }
-    if (points.size() < 2 || points.size() > 33) {
-        throw StoreError(2, "invalid_argument", fieldName + ".points must contain 2..33 points when mode is custom");
-    }
-    Json outPoints = Json::array();
-    double prevX = -1.0;
-    double prevY = -1.0;
-    for (size_t i = 0; i < points.size(); ++i) {
-        const Json& pt = points[i];
-        if (!pt.is_array() || pt.size() != 2 || !isFiniteNumberJson(pt[0]) || !isFiniteNumberJson(pt[1])) {
-            throw StoreError(2, "invalid_argument", fieldName + ".points[" + std::to_string(i) + "] must be [x, y]");
-        }
-        const double x = pt[0].get<double>();
-        const double y = pt[1].get<double>();
-        if (x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) {
-            throw StoreError(2, "invalid_argument", fieldName + ".points[" + std::to_string(i) + "] coordinates must be in [0, 1]");
-        }
-        if (i > 0) {
-            if (x <= prevX) {
-                throw StoreError(2, "invalid_argument", fieldName + ".points x values must be strictly increasing");
-            }
-            if (algorithm == ToneCurveAlgorithm::PerChannel && y < prevY) {
-                throw StoreError(2, "invalid_argument", fieldName + ".points y values must be non-decreasing");
-            }
-        }
-        prevX = x;
-        prevY = y;
-        outPoints.push_back(Json::array({x, y}));
-    }
-    return Json{{"mode", "custom"}, {"points", std::move(outPoints)}};
 }
 
 inline bool isDefaultStoreParametricJson(const Json& p) noexcept {
-    if (!p.is_object()) return true;
-    return p.value("highlights", 0.0) == 0.0 &&
-           p.value("lights", 0.0) == 0.0 &&
-           p.value("darks", 0.0) == 0.0 &&
-           p.value("shadows", 0.0) == 0.0 &&
-           p.value("split_shadow", 0.25) == 0.25 &&
-           p.value("split_midtone", 0.50) == 0.50 &&
-           p.value("split_highlight", 0.75) == 0.75;
+    return recipe_detail::isNeutralParametricCurveJson(p);
 }
 
 inline bool isDefaultStoreCurveShapeJson(const Json& s) noexcept {
-    if (!s.is_object()) return true;
-    if (s.value("mode", std::string("legacy")) != "legacy") return false;
-    return !s.contains("points") || !s.at("points").is_array() || s.at("points").empty();
+    return recipe_detail::isNeutralToneCurveShapeJson(s);
 }
 
 inline bool toneCurveClearsLegacySCurve(const Json& tc) noexcept {
@@ -156,14 +103,11 @@ inline bool inspectExistingStoreToneCurve(
 }
 
 inline ToneCurveAlgorithm parseCurveAlgorithmString(const Json& val, const std::string& fieldName) {
-    using platform::StoreError;
-    if (!val.is_string()) {
-        throw StoreError(2, "invalid_argument", fieldName + " must be 'per_channel' or 'hue_preserving'");
+    try {
+        return recipe_detail::parseToneCurveAlgorithmJson(val, fieldName);
+    } catch (const std::invalid_argument& err) {
+        throw platform::StoreError(2, "invalid_argument", err.what());
     }
-    const std::string s = val.get<std::string>();
-    if (s == "per_channel") return ToneCurveAlgorithm::PerChannel;
-    if (s == "hue_preserving") return ToneCurveAlgorithm::HuePreserving;
-    throw StoreError(2, "invalid_argument", fieldName + " must be 'per_channel' or 'hue_preserving'");
 }
 
 struct ResolvedStoreToneCurveOptions {

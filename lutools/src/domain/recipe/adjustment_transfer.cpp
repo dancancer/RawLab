@@ -501,15 +501,15 @@ Json Refinement::invertCurve(const Json& effectiveCurveObj, double strength, con
     }
     const ToneCurveAlgorithm algo = detail::transferCurveObjAlgorithm(effectiveCurveObj);
     try {
-        (void)gui_store::validateToneCurveShapeWithAlgo(
+        (void)recipe_detail::validateToneCurveShapeJson(
             Json{{"mode", candidate.at("mode")}, {"points", candidate.at("points")}}, "light.curve", algo);
         if (candidate.contains("channels")) {
             for (const auto& kv : candidate.at("channels").items()) {
-                (void)gui_store::validateToneCurveShapeWithAlgo(
+                (void)recipe_detail::validateToneCurveShapeJson(
                     kv.value(), "light.curve.channels." + kv.key(), algo);
             }
         }
-    } catch (const platform::StoreError&) {
+    } catch (const std::invalid_argument&) {
         throw TransferError(TransferErrorReason::Unrepresentable, "light.curve");
     }
     if (!equivalent("light.curve", scaleCurve(candidate, strength), effectiveCurveObj)) {

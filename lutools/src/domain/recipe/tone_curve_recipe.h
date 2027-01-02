@@ -28,6 +28,98 @@ inline EditToneCurveAlgorithm toEditCurveAlgorithm(ToneCurveAlgorithm a) noexcep
         : EditToneCurveAlgorithm::PerChannel;
 }
 
+inline bool isFiniteToneCurveJsonNumber(const nlohmann::json& v) noexcept {
+    return v.is_number() && std::isfinite(v.get<double>());
+}
+
+inline bool isNeutralToneCurveShapeJson(const nlohmann::json& s) noexcept {
+    if (!s.is_object()) return true;
+    if (s.value("mode", std::string("legacy")) != "legacy") return false;
+    return !s.contains("points") || !s.at("points").is_array() || s.at("points").empty();
+}
+
+inline bool isNeutralParametricCurveJson(const nlohmann::json& p, double tol = 0.0) noexcept {
+    if (!p.is_object()) return true;
+    return std::abs(p.value("highlights", 0.0)) <= tol &&
+           std::abs(p.value("lights", 0.0)) <= tol &&
+           std::abs(p.value("darks", 0.0)) <= tol &&
+           std::abs(p.value("shadows", 0.0)) <= tol &&
+           std::abs(p.value("split_shadow", 0.25) - 0.25) <= tol &&
+           std::abs(p.value("split_midtone", 0.50) - 0.50) <= tol &&
+           std::abs(p.value("split_highlight", 0.75) - 0.75) <= tol;
+}
+
+inline ToneCurveAlgorithm parseToneCurveAlgorithmJson(
+    const nlohmann::json& val,
+    const std::string& fieldName
+) {
+    if (!val.is_string()) {
+        throw std::invalid_argument(fieldName + " must be 'per_channel' or 'hue_preserving'");
+    }
+    const std::string s = val.get<std::string>();
+    if (s == "per_channel") return ToneCurveAlgorithm::PerChannel;
+    if (s == "hue_preserving") return ToneCurveAlgorithm::HuePreserving;
+    throw std::invalid_argument(fieldName + " must be 'per_channel' or 'hue_preserving'");
+}
+
+inline nlohmann::json validateToneCurveShapeJson(
+    const nlohmann::json& obj,
+    const std::string& fieldName,
+    ToneCurveAlgorithm algorithm
+) {
+    if (!obj.is_object() || obj.size() != 2 || !obj.contains("mode") || !obj.contains("points")) {
+        throw std::invalid_argument(fieldName + " must contain exactly mode and points");
+    }
+    if (!obj.at("mode").is_string()) {
+        throw std::invalid_argument(fieldName + ".mode must be legacy or custom");
+    }
+    const std::string mode = obj.at("mode").get<std::string>();
+    if (mode != "legacy" && mode != "custom") {
+        throw std::invalid_argument(fieldName + ".mode must be legacy or custom");
+    }
+    const nlohmann::json& points = obj.at("points");
+    if (!points.is_array()) {
+        throw std::invalid_argument(fieldName + ".points must be an array");
+    }
+    if (mode == "legacy") {
+        if (!points.empty()) {
+            throw std::invalid_argument(fieldName + ".points must be empty when mode is legacy");
+        }
+        return nlohmann::json{{"mode", "legacy"}, {"points", nlohmann::json::array()}};
+    }
+    if (points.size() < 2 || points.size() > 33) {
+        throw std::invalid_argument(fieldName + ".points must contain 2..33 points when mode is custom");
+    }
+    nlohmann::json outPoints = nlohmann::json::array();
+    double prevX = -1.0;
+    double prevY = -1.0;
+    for (size_t i = 0; i < points.size(); ++i) {
+        const nlohmann::json& pt = points[i];
+        if (!pt.is_array() || pt.size() != 2 ||
+            !isFiniteToneCurveJsonNumber(pt[0]) || !isFiniteToneCurveJsonNumber(pt[1])) {
+            throw std::invalid_argument(fieldName + ".points[" + std::to_string(i) + "] must be [x, y]");
+        }
+        const double x = pt[0].get<double>();
+        const double y = pt[1].get<double>();
+        if (x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0) {
+            throw std::invalid_argument(
+                fieldName + ".points[" + std::to_string(i) + "] coordinates must be in [0, 1]");
+        }
+        if (i > 0) {
+            if (x <= prevX) {
+                throw std::invalid_argument(fieldName + ".points x values must be strictly increasing");
+            }
+            if (algorithm == ToneCurveAlgorithm::PerChannel && y < prevY) {
+                throw std::invalid_argument(fieldName + ".points y values must be non-decreasing");
+            }
+        }
+        prevX = x;
+        prevY = y;
+        outPoints.push_back(nlohmann::json::array({x, y}));
+    }
+    return nlohmann::json{{"mode", "custom"}, {"points", std::move(outPoints)}};
+}
+
 inline ToneCurveParametricConfig toCoreParametricCurve(const sony2fuji_tone_curve_parametric_config& src) noexcept {
     ToneCurveParametricConfig out;
     out.highlights = src.highlights;

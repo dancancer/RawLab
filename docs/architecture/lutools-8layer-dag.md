@@ -639,7 +639,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/store/gui_store_macos.cpp` | `lutools/src/domain/store/gui_store_macos.cpp` | Layer 4 (`domain`) | GUI store macOS path/identity integration |
 | `lutools/src/domain/store/gui_store_capture_sharpening.cpp` | `lutools/src/domain/store/gui_store_capture_sharpening.cpp` | Layer 4 (`domain`) | GUI store capture sharpening validation & canonicalization |
 | `lutools/src/domain/store/gui_store_capture_sharpening.h` | `lutools/src/domain/store/gui_store_capture_sharpening.h` | Layer 4 (`domain`) | GUI store capture sharpening validation & canonicalization |
-| `lutools/src/domain/store/gui_store_tone_curve.h` | `lutools/src/domain/store/gui_store_tone_curve.h` | Layer 4 (`domain`) | GUI store & transfer tone curve algorithm validation and new-curve resolution |
+| `lutools/src/domain/store/gui_store_tone_curve.h` | `lutools/src/domain/store/gui_store_tone_curve.h` | Layer 4 (`domain`) | GUI store tone curve algorithm validation and new-curve resolution |
 | `lutools/src/domain/store/gui_store_validation.cpp` | `lutools/src/domain/store/gui_store_validation.cpp` | Layer 4 (`domain`) | GUI store schema validation |
 | `lutools/src/domain/store/gui_store_windows.cpp` | `lutools/src/domain/store/gui_store_windows.cpp` | Layer 4 (`domain`) | GUI store Windows path integration |
 | `lutools/src/domain/tone/parametric_tables.h` | `lutools/src/domain/tone/parametric_tables.h` | Layer 4 (`domain`) | 16 smoothed 65-point single-band reference tables for hue-preserving parametric tone curves |
