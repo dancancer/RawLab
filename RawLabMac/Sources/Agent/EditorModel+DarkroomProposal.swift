@@ -162,7 +162,7 @@ extension EditorModel {
                 units: "ui",
                 asShotWB: settings.asShotWhiteBalance,
                 isRaster: file.map(RenderEngine.isRasterInput) ?? false,
-                disambiguateDiffTargets: false
+                disambiguateDiffTargets: false, aiDenoisePreparing: aiState.isRunning || aiManuallyRequested
             )
         }
 

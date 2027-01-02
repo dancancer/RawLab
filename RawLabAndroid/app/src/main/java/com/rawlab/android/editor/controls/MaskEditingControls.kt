@@ -1,13 +1,15 @@
 package com.rawlab.android.editor.controls
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -21,13 +23,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +75,7 @@ internal fun MaskEnabledButton(checked: Boolean, action: Int, enabled: Boolean, 
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MaskLayerChip(
     layer: LocalMaskLayer,
@@ -76,43 +84,88 @@ internal fun MaskLayerChip(
     enabled: Boolean,
     onSelect: () -> Unit,
     onToggleEnabled: () -> Unit,
+    isolated: Boolean = false,
+    dimmed: Boolean = false,
+    canDuplicate: Boolean = true,
+    onDuplicate: ((String, Boolean) -> Unit)? = null,
+    onToggleIsolate: ((String) -> Unit)? = null,
 ) {
+    var menuOpen by remember(layer.id) { mutableStateOf(false) }
     val adjusted = !layer.adjustments.isDefault
-    val status = stringResource(if (adjusted) R.string.hsl_adjusted else R.string.hsl_unadjusted)
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            MaskEnabledButton(
-                checked = layer.enabled,
-                action = if (layer.enabled) R.string.mask_layer_disable else R.string.mask_layer_enable,
-                enabled = enabled,
-                tag = "mask.layerEnabled.$index",
-                onToggle = onToggleEnabled,
-            )
-            Row(
-                Modifier
-                    .selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onSelect)
-                    .semantics { stateDescription = status }
-                    .testTag("mask.layerChip.$index")
-                    .heightIn(min = 48.dp)
-                    .padding(end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (adjusted) {
-                    Icon(AppIcons.Outlined.Tune, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
-                }
-                Text(
-                    layer.name.ifBlank { stringResource(R.string.mask_layer_default_name, index + 1) },
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = if (layer.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+    val adjustedLabel = stringResource(if (adjusted) R.string.hsl_adjusted else R.string.hsl_unadjusted)
+    val status = if (isolated) {
+        "${stringResource(R.string.mask_layer_show_only)}, $adjustedLabel"
+    } else adjustedLabel
+    val borderColor = when {
+        isolated -> IsolationAccentColor
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    Box {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(if (isolated) 1.5.dp else 1.dp, borderColor),
+            modifier = if (dimmed) Modifier.alpha(0.55f) else Modifier,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MaskEnabledButton(
+                    checked = layer.enabled,
+                    action = if (layer.enabled) R.string.mask_layer_disable else R.string.mask_layer_enable,
+                    enabled = enabled,
+                    tag = "mask.layerEnabled.$index",
+                    onToggle = onToggleEnabled,
                 )
+                Row(
+                    Modifier
+                        .combinedClickable(
+                            enabled = enabled,
+                            role = Role.Tab,
+                            onClick = onSelect,
+                            onLongClick = if (onDuplicate != null && onToggleIsolate != null) ({ menuOpen = true }) else null,
+                        )
+                        .semantics {
+                            this.selected = selected
+                            stateDescription = status
+                        }
+                        .testTag("mask.layerChip.$index")
+                        .heightIn(min = 48.dp)
+                        .padding(end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (isolated) {
+                        Icon(
+                            VisibilityIcons.On,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp).testTag("mask.layerIsolated.$index"),
+                            tint = IsolationAccentColor,
+                        )
+                    }
+                    if (adjusted) {
+                        Icon(AppIcons.Outlined.Tune, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(
+                        layer.name.ifBlank { stringResource(R.string.mask_layer_default_name, index + 1) },
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = if (layer.enabled || isolated) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
+        }
+        if (onDuplicate != null && onToggleIsolate != null) {
+            MaskLayerActionsDropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                layerId = layer.id,
+                canDuplicate = canDuplicate,
+                isIsolated = isolated,
+                onDuplicate = onDuplicate,
+                onToggleIsolate = onToggleIsolate,
+                tagPrefix = "mask.chipAction.$index",
+            )
         }
     }
 }

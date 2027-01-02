@@ -51,7 +51,9 @@ public:
         bool isRaster,
         std::optional<std::pair<double, double>> asShotWb,
         const QString& windowId,
-        const LocalMaskStackState* knownMasks
+        const LocalMaskStackState* knownMasks,
+        std::optional<bool> waveletAvailable = std::nullopt,
+        bool aiDenoisePreparing = false
     );
 
     // 不写进照片的推演（零写入预览）：直接在 inOutState 现有的蒙版上合并，不管 Agent 看过没有。
@@ -64,10 +66,12 @@ public:
         bool confirmLargeJump,
         bool isRaster,
         std::optional<std::pair<double, double>> asShotWb,
-        const QString& windowId
+        const QString& windowId,
+        std::optional<bool> waveletAvailable = std::nullopt,
+        bool aiDenoisePreparing = false
     ) {
         return applyChanges(rawChanges, inOutState, catalog, mode, units, confirmLargeJump, isRaster, asShotWb, windowId,
-                            &inOutState.params.localMasks);
+                            &inOutState.params.localMasks, waveletAvailable, aiDenoisePreparing);
     }
 
     // mask_stack 参数并入 changes；changes 里已有一份非空蒙版列表时两份都留下，由 applyChanges 一起拒绝。

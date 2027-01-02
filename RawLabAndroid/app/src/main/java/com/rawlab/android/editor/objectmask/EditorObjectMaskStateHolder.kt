@@ -147,6 +147,7 @@ internal class EditorObjectMaskStateHolder(
         val photo = currentPhoto(current) ?: return
         colorEyedropper.value = false
         dismissSubjectNotice()
+        session.actions.clearMaskLayerIsolation()
         val hasRoom = draft.value.localMasks.hasRoomForObjectMask
         mutableState.update { it.copy(panTipOpen = !preferences.getBoolean(PAN_TIP_HIDDEN_KEY, false)) }
         changeState { it.open(photo, hasRoom = hasRoom) }

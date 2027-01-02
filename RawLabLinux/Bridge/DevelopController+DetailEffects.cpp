@@ -301,13 +301,6 @@ void DevelopController::setTexture(double value, bool interactive) {
     applyDetailEffectsMutation(interactive, false, false);
 }
 
-void DevelopController::resetAtmosphere() {
-    if (state_.params.effects.isAtmosphereDefault()) return;
-    recordHistoryBefore(QStringLiteral("重置氛围"), {}, false);
-    state_.params.effects.resetAtmosphere();
-    applyDetailEffectsMutation(false, false, false);
-}
-
 void DevelopController::setVignetteAmount(double value, bool interactive) {
     float clamped = 0.0f;
     const QString gKey = QStringLiteral("effects.vignetteAmount");

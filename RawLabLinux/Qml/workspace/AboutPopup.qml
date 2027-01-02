@@ -25,31 +25,31 @@ Popup {
     padding: 18
 
     background: Rectangle {
-        color: "#292c32"
+        color: Theme.popupSurface
         border.width: 1
-        border.color: "#444449"
-        radius: 6
+        border.color: Theme.outline
+        radius: Theme.radiusPopup
     }
 
     contentItem: ColumnLayout {
         spacing: 8
         Text {
             text: root.controller.trKey("关于 RawLab")
-            color: "#eeeef2"
-            font.pixelSize: 15
+            color: Theme.foreground
+            font.pixelSize: Theme.titleSize
             font.weight: Font.DemiBold
         }
         Text {
             text: "RawLab Linux " + root.controller.appVersion
-            color: "#f2ce48"
+            color: Theme.accent
             font.family: "monospace"
-            font.pixelSize: 12
+            font.pixelSize: Theme.bodySize
         }
         Text {
             Layout.fillWidth: true
             text: "Qt 6.11 Quick (LGPL-3.0-only) · libsony2fuji C ABI"
-            color: "#b1b1bc"
-            font.pixelSize: 11
+            color: Theme.muted
+            font.pixelSize: Theme.captionSize
             wrapMode: Text.WordWrap
         }
         Rectangle {
@@ -57,7 +57,7 @@ Popup {
             Layout.topMargin: 4
             Layout.bottomMargin: 4
             implicitHeight: 1
-            color: "#444449"
+            color: Theme.divider
         }
         RowLayout {
             Layout.fillWidth: true
@@ -65,20 +65,21 @@ Popup {
             Text {
                 Layout.fillWidth: true
                 text: root.controller.trKey("自动检查更新")
-                color: "#eeeef2"
-                font.pixelSize: 12
+                color: Theme.foreground
+                font.pixelSize: Theme.bodySize
                 wrapMode: Text.WordWrap
             }
             DarkSwitch {
                 objectName: "updateAutomaticSwitch"
-                checkedState: root.updates.automatic
-                onToggled: root.updates.automatic = checked
+                checkedState: root.updates ? root.updates.automatic : false
+                onToggled: if (root.updates) root.updates.automatic = checked
             }
         }
         Text {
             objectName: "updateStatusText"
             Layout.fillWidth: true
             text: {
+                if (!root.updates) return ""
                 switch (root.updates.status) {
                 case UpdateController.Checking: return root.controller.trKey("正在检查更新…")
                 case UpdateController.Current: return root.controller.trKey("未发现适用于 Linux 的新版本")
@@ -87,7 +88,7 @@ Popup {
                 default: return root.controller.trKey("尚未检查更新")
                 }
             }
-            color: root.updates.status === UpdateController.Failed ? "#ffb09b" : "#b1b1bc"
+            color: (root.updates && root.updates.status === UpdateController.Failed) ? "#ffb09b" : "#b1b1bc"
             font.pixelSize: 11
             wrapMode: Text.WordWrap
         }
@@ -97,15 +98,15 @@ Popup {
             AiActionButton {
                 objectName: "updateDownloadButton"
                 primary: true
-                visible: root.updates.availableVersion.length > 0
-                text: root.controller.trKey("前往下载 {0}").replace("{0}", root.updates.availableVersion)
+                visible: root.updates !== null && root.updates.availableVersion.length > 0
+                text: root.updates ? root.controller.trKey("前往下载 {0}").replace("{0}", root.updates.availableVersion) : ""
                 onClicked: root.openReleasePage()
             }
             AiActionButton {
                 objectName: "updateCheckButton"
-                enabled: root.updates.status !== UpdateController.Checking
+                enabled: root.updates !== null && root.updates.status !== UpdateController.Checking
                 text: root.controller.trKey("检查更新")
-                onClicked: root.updates.check(true)
+                onClicked: if (root.updates) root.updates.check(true)
             }
         }
         Text {

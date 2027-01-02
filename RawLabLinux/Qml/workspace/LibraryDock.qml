@@ -23,7 +23,15 @@ Rectangle {
         return "transparent"
     }
 
-    color: "#232326"
+    function currentFolderName() {
+        const p = root.controller ? (root.controller.currentFolderPath || "") : ""
+        if (p.length === 0) return ""
+        const trimmed = p.replace(/[\/\\]+$/, "")
+        const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"))
+        return slash >= 0 ? trimmed.slice(slash + 1) : trimmed
+    }
+
+    color: Theme.treeSurface
     clip: true
 
     ColumnLayout {
@@ -41,8 +49,8 @@ Rectangle {
             Text {
                 Layout.fillWidth: true
                 text: root.controller.trKey("文件夹")
-                color: "#eeeef2"
-                font.pixelSize: 12
+                color: Theme.foreground
+                font.pixelSize: Theme.bodySize
                 font.weight: Font.DemiBold
                 verticalAlignment: Text.AlignVCenter
             }
@@ -86,8 +94,8 @@ Rectangle {
 
                     width: folderTreeView.width
                     height: 28
-                    radius: 4
-                    color: isSelected ? "#34332d" : (rowHover.hovered ? "#2f3137" : "transparent")
+                    radius: Theme.radiusSmall
+                    color: isSelected ? Theme.selectedSurface : (rowHover.hovered ? Theme.hoverSurface : "transparent")
 
                     HoverHandler {
                         id: rowHover
@@ -134,8 +142,8 @@ Rectangle {
                         Text {
                             Layout.fillWidth: true
                             text: modelData.name || ""
-                            color: isSelected ? "#f2ce48" : "#eeeef2"
-                            font.pixelSize: 12
+                            color: isSelected ? Theme.accent : Theme.foreground
+                            font.pixelSize: Theme.bodySize
                             font.weight: isSelected ? Font.DemiBold : Font.Normal
                             elide: Text.ElideRight
                             verticalAlignment: Text.AlignVCenter
@@ -143,9 +151,9 @@ Rectangle {
 
                         Text {
                             text: modelData.photoCount !== undefined ? modelData.photoCount : 0
-                            color: isSelected ? "#f2ce48" : "#848490"
+                            color: isSelected ? Theme.accent : Theme.subtle
                             font.family: "monospace"
-                            font.pixelSize: 11
+                            font.pixelSize: Theme.captionSize
                             verticalAlignment: Text.AlignVCenter
                         }
 
@@ -212,7 +220,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1
-                color: "#444449"
+                color: Theme.divider
             }
 
             ColumnLayout {
@@ -227,57 +235,59 @@ Rectangle {
                     Text {
                         Layout.fillWidth: true
                         text: root.controller.trKey("照片")
-                        color: "#eeeef2"
-                        font.pixelSize: 12
+                        color: Theme.foreground
+                        font.pixelSize: Theme.bodySize
                         font.weight: Font.DemiBold
                     }
 
-                    Button {
+                    FlatButton {
                         visible: root.wf && root.wf.hasActiveFilter
-                        implicitHeight: 18
+                        compact: true
+                        destructive: true
+                        implicitHeight: 20
                         leftPadding: 6
                         rightPadding: 6
-                        focusPolicy: Qt.NoFocus
+                        text: root.controller.trKey("重置筛选")
                         onClicked: if (root.wf) root.wf.clearFilters()
-                        contentItem: Text {
-                            text: root.controller.trKey("重置筛选")
-                            color: "#ffb09b"
-                            font.pixelSize: 9
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        background: Rectangle {
-                            radius: 3
-                            color: parent.hovered ? "#3b2a2b" : "#2b2122"
-                            border.width: 1
-                            border.color: "#7a4448"
-                        }
                     }
 
                     Text {
+                        objectName: "libraryPhotoCountLabel"
                         text: (root.wf && root.wf.hasActiveFilter)
-                            ? (root.controller.folderPhotos.length + "/" + root.wf.totalFolderPhotoCount)
-                            : root.controller.folderPhotos.length
-                        color: (root.wf && root.wf.hasActiveFilter) ? "#f2ce48" : "#b1b1bc"
-                        font.family: "monospace"
-                        font.pixelSize: 11
+                            ? (root.controller.folderPhotos.length + " / " + root.wf.totalFolderPhotoCount)
+                            : root.controller.trKey("{0} 张照片").replace("{0}", root.controller.folderPhotos.length)
+                        color: (root.wf && root.wf.hasActiveFilter) ? Theme.accent : Theme.muted
+                        font.pixelSize: Theme.captionSize
                     }
                 }
 
-                Text {
+                Item {
                     Layout.fillWidth: true
                     visible: root.controller.currentFolderPath.length > 0
-                    text: root.controller.currentFolderPath
-                    color: "#b1b1bc"
-                    font.family: "monospace"
-                    font.pixelSize: 10
-                    elide: Text.ElideMiddle
+                    implicitHeight: folderNameLabel.implicitHeight
+
+                    Text {
+                        id: folderNameLabel
+                        objectName: "libraryFolderNameLabel"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        text: root.currentFolderName()
+                        color: Theme.muted
+                        font.pixelSize: Theme.captionSize
+                        elide: Text.ElideRight
+                    }
+
+                    HoverHandler { id: folderPathHover }
+                    ToolTip.visible: folderPathHover.hovered && root.controller.currentFolderPath.length > 0
+                    ToolTip.delay: 400
+                    ToolTip.text: root.controller.currentFolderPath
                 }
             }
 
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1
-                color: "#444449"
+                color: Theme.divider
             }
 
             Item {

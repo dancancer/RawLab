@@ -594,10 +594,12 @@ QJsonObject AgentController::applyToOpenPhoto(const ApplyEditsRequest& request) 
     }
 
     const LocalMaskStackState* knownMasks = session_.readMasks(photoKey);
+    const bool aiPreparing = owner_->ai_ != nullptr &&
+        (owner_->ai_->phase() == AiDenoiseController::Phase::Preparing || owner_->ai_->requested());
     DarkroomState nextState = owner_->state_;
     const AgentApplyResult applied = AgentParameterMapper::applyChanges(
         effectiveChanges, nextState, owner_->catalog_, request.mode, request.units, request.confirmLargeJump,
-        owner_->isRasterPhoto_, asShot, session_.windowId(), knownMasks
+        owner_->isRasterPhoto_, asShot, session_.windowId(), knownMasks, std::nullopt, aiPreparing
     );
 
     const bool stateChanged = !(nextState.params == owner_->state_.params) ||

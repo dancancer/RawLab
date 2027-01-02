@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import RawLabLinux
 
 Switch {
     id: control
@@ -24,9 +25,9 @@ Switch {
         x: control.leftPadding
         y: (control.height - height) * 0.5
         radius: 9
-        color: control.checked ? "#f2ce48" : (control.hovered ? "#444750" : "#34363d")
+        color: control.checked ? Theme.accent : (control.hovered ? Theme.hoverSurface : Theme.raisedSurface)
         border.width: 1
-        border.color: control.checked ? "#f2ce48" : "#555760"
+        border.color: control.checked ? Theme.accent : Theme.outline
         opacity: control.enabled ? 1.0 : 0.45
 
         Rectangle {
@@ -35,7 +36,7 @@ Switch {
             width: 14
             height: 14
             radius: 7
-            color: control.checked ? "#1c1c1e" : "#d8d8e0"
+            color: control.checked ? Theme.canvasSurface : Theme.foreground
 
             Behavior on x {
                 NumberAnimation { duration: 100 }

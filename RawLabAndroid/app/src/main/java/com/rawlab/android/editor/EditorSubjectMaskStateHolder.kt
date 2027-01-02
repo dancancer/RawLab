@@ -60,13 +60,22 @@ internal class EditorSubjectMaskStateHolder(
     private val mutableState = MutableStateFlow(SubjectMaskUiState())
     val state: StateFlow<SubjectMaskUiState> = mutableState.asStateFlow()
 
+    /** 识别目标：主体（不反转）或背景（相同图像蒙版数据，图层反转打开）。 */
+    private enum class SubjectMaskTarget { SUBJECT, BACKGROUND }
+
     /** [before] 是点下按钮时的草稿，[limit] 是最多用到的档位，[tool] 是第几次打开蒙版工具。 */
-    private class Request(val tool: Int, val before: AdjustmentDraft, val limit: SubjectLevel)
+    private class Request(
+        val tool: Int,
+        val before: AdjustmentDraft,
+        val limit: SubjectLevel,
+        val target: SubjectMaskTarget = SubjectMaskTarget.SUBJECT,
+    )
 
     private var tool = 0
     private var detection: Job? = null
     private var downloading: Job? = null
     private var afterDownload: Request? = null
+    private var pendingTarget: SubjectMaskTarget = SubjectMaskTarget.SUBJECT
 
     // 取消后识别还要一会儿才真正停下，这时占着 1 GB 以上内存，也还在读模型文件。
     private val detecting = Mutex()
@@ -107,12 +116,16 @@ internal class EditorSubjectMaskStateHolder(
         }
     }
 
-    fun select() {
+    fun select() = startSelection(SubjectMaskTarget.SUBJECT)
+
+    fun selectBackground() = startSelection(SubjectMaskTarget.BACKGROUND)
+
+    private fun startSelection(target: SubjectMaskTarget) {
         val state = mutableState.value
         val current = session.state.value
         val draft = current.draft ?: return
         if (!current.maskToolOpen || !current.controlsEnabled || isObjectOpen() || !state.canSelect(draft)) return
-        detect(Request(tool, draft, state.level))
+        detect(Request(tool, draft, state.level, target))
     }
 
     /** 停下识别，或收起下载说明。 */
@@ -133,7 +146,7 @@ internal class EditorSubjectMaskStateHolder(
             return
         }
         // 只用刚下载的这一档：下载期间内存可能又够用原来那一档，那样会马上要求再下载一次。
-        afterDownload = Request(tool, draft, prompt.level)
+        afterDownload = Request(tool, draft, prompt.level, pendingTarget)
         mutableState.update {
             it.copy(phase = SubjectMaskPhase.Idle, notice = null, download = SubjectMaskDownload(prompt.level, 0, prompt.megabytes))
         }
@@ -162,6 +175,18 @@ internal class EditorSubjectMaskStateHolder(
 
     /** 用户转去「选择物体」时收起上一次的说明，不然关掉它以后又会出现。 */
     fun dismissNotice() = mutableState.update { it.copy(notice = null) }
+
+    /** 复制图层超额时在面板里复用「蒙版数据已达上限」说明，图层变化后自动收起。 */
+    fun reportStackFull() {
+        if (mutableState.value.phase == SubjectMaskPhase.Detecting) return
+        dropOnceMasksChange(SubjectMaskNotice.StackFull)
+        mutableState.update { it.copy(notice = SubjectMaskNotice.StackFull) }
+    }
+
+    /** 清理已过时的容量上限提示。 */
+    fun clearStackFullNotice() {
+        mutableState.update { if (it.notice == SubjectMaskNotice.StackFull) it.copy(notice = null) else it }
+    }
 
     /** 屏幕上有没有按着的手指。画布在按下时就记住整份草稿，抬手前加上的图层会被这一笔盖掉。 */
     fun setTouching(touching: Boolean) = maskWriter.setTouching(touching)
@@ -257,8 +282,9 @@ internal class EditorSubjectMaskStateHolder(
     }
 
     private fun askForModel(request: Request, level: SubjectLevel) {
+        pendingTarget = request.target
         if (mutableState.value.download?.level == level) {
-            afterDownload = Request(request.tool, request.before, level)
+            afterDownload = Request(request.tool, request.before, level, request.target)
             return finish(null)
         }
         val prompt = SubjectMaskPhase.NeedsModel(level, request.limit.takeIf { it != level },
@@ -270,10 +296,14 @@ internal class EditorSubjectMaskStateHolder(
         maskWriter.awaitReadyToAddLayer()
         val before = request.before
         val raster = mark.addTo(RasterMask(found.width, found.height, found.data, found.source))
+        val isBackground = request.target == SubjectMaskTarget.BACKGROUND
         val result = maskWriter.addLayer(
-            layerName = session.strings.text(R.string.subject_layer_name),
+            layerName = session.strings.text(
+                if (isBackground) R.string.subject_background_layer_name else R.string.subject_layer_name,
+            ),
             raster = raster,
             source = source,
+            inverted = isBackground,
             // 用户已经在做别的事时不能换掉选中的图层，否则下一笔会画到新图层上。
             selectLayer = { draft ->
                 !colorEyedropper.value && draft.value.localMasks == before.value.localMasks &&

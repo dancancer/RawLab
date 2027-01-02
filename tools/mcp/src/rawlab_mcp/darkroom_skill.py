@@ -88,7 +88,7 @@ _V25_OUTPUT_CONTRACT = (
     "Supported v25 field families in changes: looks.*, light.{exposure,contrast,highlights,shadows,s_curve,curve,curve.apply_to_luminosity,curve.parametric}, "
     "tone.{black_point,white_point}, color.{white_balance.*,vibrance,saturation,hsl.*,calibration.*,grading.{shadows,midtones,highlights,global,blending,balance},point_color,selective_color,bw.enabled,bw.mixer}, "
     "effects.{clarity,dehaze,texture,vignette.*,grain.*,halation.*,bloom.*}, "
-    "detail.{sharpening,sharpening.luminance_v2,sharpening.radius,sharpening.detail,sharpening.masking,denoise.*}, "
+    "detail.{sharpening,sharpening.luminance_v2,sharpening.radius,sharpening.detail,sharpening.masking,denoise.enabled,denoise.luma,denoise.chroma,denoise.coarse}, "
     "geometry.{straighten_degrees,crop.x,crop.y,crop.width,crop.height,perspective.horizontal,perspective.vertical,quarter_turns,flip_horizontal,flip_vertical,lens.defringe_*}.\n"
     "LOCAL MASKS RULE: current_ui_state lists the masks as local.masks; edit them only through mask_stack, never in changes. mask_stack is a differential list of layer changes — unnamed layers, components, sliders, and curves stay untouched, unknown or omitted ids add a new layer at the end, and deleting requires {'id':'...','remove':true}. "
     "Examples — change: [{'id':'mask-1','adjustments':{'light.exposure':-0.4}}]; add: [{'id':'sky','kind':'linear_gradient','adjustments':{'light.exposure':-0.5}}]; remove: [{'id':'mask-1','remove':true}].\n"

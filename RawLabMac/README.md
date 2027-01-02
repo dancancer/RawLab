@@ -6,7 +6,7 @@
 
 ## 1. 发行包、更新与依赖边界
 
-- **签名与更新**：使用固定自签名证书与 Sparkle EdDSA 签名（未公证，首次运行需在“系统设置 → 隐私与安全性”允许打开）。应用需位于当前用户可写目录；自动检查默认开启，自动下载和退出时安装需手动开启（从 `0.8.2` 升级需先手动安装 `0.9.0+`）。
+- **签名与更新**：使用固定自签名证书与 Sparkle EdDSA 签名（未公证，首次运行需在“系统设置 → 隐私与安全性”允许打开）。应用包在 `Contents/MacOS/sony2fuji` 随包附带同一次编译的命令行程序，并复用 `Contents/Frameworks` 动态库。应用需位于当前用户可写目录；自动检查默认开启，自动下载和退出时安装需手动开启（从 `0.8.2` 升级需先手动安装 `0.9.0+`）。
 - **AI 降噪（`rawlab-ai-denoise-v2`）**：Apple Silicon 正式包内置 Core ML / ONNX Runtime 推理运行时与 `ai-model-catalog.json`，**不**内置模型权重；首次启用时在应用内按需下载（`Fast` Ansel + `Quality` DualDn RAW + NAFNet，约 `~124 MB`，仅非商业用途，仅限硬件 GPU）。Intel 发布包不含 AI；开发构建可通过 `RAWLAB_DUALDN_MODEL_DIR` 携带本地测试包。详见 [AI 降噪参考](../lutools/tools/dualdn/README.md) 与 [桌面发布流程](../docs/process/desktop-release.md)。
 - **使用统计（RUM）**：`build.sh` 默认接入阿里云 RUM PC SDK `0.4.4`（`env=PROD`，可在“关于”关闭）；SDK 由 `scripts/rum/prepare-macos.sh` 下载至主工作区 `.cache/shared/aliyun-rum/` 并校验 SHA-256。传 `RAWLAB_RUM=0` 可构建离线无 SDK 包，由 `RawLabMac/tests/updates/bundle.sh` 校验。
 

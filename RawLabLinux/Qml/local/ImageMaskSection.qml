@@ -30,15 +30,15 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.topMargin: 4
         text: root.controller.trKey("手动修改选区")
-        color: "#eeeef2"
-        font.pixelSize: 11
+        color: Theme.foreground
+        font.pixelSize: Theme.bodySize
         font.weight: Font.DemiBold
     }
     Text {
         Layout.fillWidth: true
         text: root.controller.trKey("在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。")
-        color: "#888894"
-        font.pixelSize: 10
+        color: Theme.subtle
+        font.pixelSize: Theme.captionSize
         wrapMode: Text.WordWrap
     }
     Text {
@@ -46,8 +46,8 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: root.lt.imageMaskBrushFull
         text: root.controller.trKey("手动笔画已达上限。请先删除不需要的画笔组件。")
-        color: "#ffb09b"
-        font.pixelSize: 11
+        color: Theme.danger
+        font.pixelSize: Theme.captionSize
         wrapMode: Text.WordWrap
     }
 }

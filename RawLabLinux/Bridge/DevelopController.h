@@ -535,7 +535,6 @@ public:
     Q_INVOKABLE void setClarity(double value, bool interactive = false);
     Q_INVOKABLE void setDehaze(double value, bool interactive = false);
     Q_INVOKABLE void setTexture(double value, bool interactive = false);
-    Q_INVOKABLE void resetAtmosphere();
     Q_INVOKABLE void setVignetteAmount(double value, bool interactive = false);
     Q_INVOKABLE void setVignetteMidpoint(double value, bool interactive = false);
     Q_INVOKABLE void setVignetteRoundness(double value, bool interactive = false);

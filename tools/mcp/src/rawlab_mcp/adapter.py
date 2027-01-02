@@ -17,6 +17,7 @@ from .config import ServerConfig, default_data_dir
 from .errors import AdapterError
 from .gui_sync import NEW_PHOTO_PROCESSING_VERSION
 from .ipc_client import IpcClientError, IpcTakeoverClient
+from .takeover_spec import build_takeover_agent_spec_v25
 
 
 REQUIRED_COMMANDS = {"capabilities", "validate_recipe", "info", "preview", "export"}
@@ -48,16 +49,8 @@ VALID_ERROR_CODES = frozenset({
     "license_required",
 })
 IPC_ERROR_CODES = frozenset({
-    "user_revoked",
-    "permission_denied",
-    "unsupported",
-    "window_not_found",
-    "ambiguous_window",
-    "jump_confirmation_required",
-    "user_declined_jump",
-    "busy",
-    "invalid_params",
-    "method_not_found",
+    "user_revoked", "permission_denied", "unsupported", "window_not_found", "ambiguous_window",
+    "jump_confirmation_required", "user_declined_jump", "busy", "invalid_params", "method_not_found",
 })
 _ALL_ERROR_CODES = VALID_ERROR_CODES | IPC_ERROR_CODES
 BUNDLED_AGENT_SPEC_V25_PATH = Path(__file__).resolve().with_name("agent_spec_v25.json")
@@ -65,6 +58,11 @@ BUNDLED_AGENT_SPEC_V25_PATH = Path(__file__).resolve().with_name("agent_spec_v25
 
 def load_agent_spec_v25() -> dict:
     return json.loads(BUNDLED_AGENT_SPEC_V25_PATH.read_text(encoding="utf-8"))
+
+
+def load_takeover_agent_spec_v25() -> dict:
+    """加载窗口接管用参数表，仅将降噪项展开为四个桌面端单项名。"""
+    return build_takeover_agent_spec_v25(load_agent_spec_v25())
 MAX_JSON_BYTES = 4 * 1024 * 1024
 IO_ERROR_STATUS = 3
 logger = logging.getLogger(__name__)
@@ -684,7 +682,7 @@ class CliAdapter:
     async def takeover_capabilities(self, *, window_id: str | None = None, include_local_spec: bool = False):
         command = "takeover_capabilities"
         if include_local_spec and not self.config.enable_takeover:
-            return Envelope(command, True, load_agent_spec_v25())
+            return Envelope(command, True, load_takeover_agent_spec_v25())
         if not self.config.enable_takeover:
             return failure(command, AdapterError("Takeover tools require --enable-takeover", "unsupported"))
         try:

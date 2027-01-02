@@ -110,6 +110,12 @@ public enum AgentV25AdvancedMapper {
         params["geometry.lens.defringe_green_amount"] = .number(lens.defringeGreenAmount)
         params["geometry.lens.defringe_green_hue"] = .number(lens.defringeGreenHue)
 
+        let denoise = settings.waveletSettings
+        params["detail.denoise.enabled"] = .bool(denoise.enabled)
+        params["detail.denoise.luma"] = .number(round3(denoise.luma))
+        params["detail.denoise.chroma"] = .number(round3(denoise.chroma))
+        params["detail.denoise.coarse"] = .number(round3(denoise.coarse))
+
         let geom = settings.geometrySettings
         params["geometry.crop.x"] = .number(geom.cropX * 100.0)
         params["geometry.crop.y"] = .number(geom.cropY * 100.0)
@@ -150,6 +156,130 @@ public enum AgentV25AdvancedMapper {
         default:
             return nil
         }
+    }
+
+    public static let denoiseFieldIDs: Set<String> = [
+        "detail.denoise.enabled", "detail.denoise.luma", "detail.denoise.chroma", "detail.denoise.coarse",
+    ]
+
+    /// 校验并夹紧小波降噪四字段（表外字段，与 Windows 保持一致的 0–100 范围与 HDR 拦截）。
+    static func sanitizeDenoiseField(
+        _ fieldID: String,
+        rawVal: Any,
+        mode: String,
+        isHDREditing: Bool,
+        sanitized: inout [String: JSONValue],
+        nextState: inout [String: JSONValue],
+        clampedFields: inout [String]
+    ) -> Bool {
+        guard denoiseFieldIDs.contains(fieldID) else { return false }
+        if isHDREditing {
+            clampedFields.append(fieldID)
+            return true
+        }
+        if fieldID == "detail.denoise.enabled" {
+            if let b = AgentV25ParameterMapper.boolValue(rawVal) {
+                sanitized[fieldID] = .bool(b)
+                nextState[fieldID] = .bool(b)
+            } else {
+                clampedFields.append(fieldID)
+            }
+            return true
+        }
+        if AgentV25ParameterMapper.isNonFiniteInput(rawVal) {
+            clampedFields.append(fieldID)
+            return true
+        }
+        guard let num = AgentV25ParameterMapper.numericValue(rawVal), num.isFinite else {
+            clampedFields.append(fieldID)
+            return true
+        }
+        let defaultVal: Double = fieldID == "detail.denoise.luma" ? 0.0 : (fieldID == "detail.denoise.chroma" ? 46.0 : 50.0)
+        let cur = nextState[fieldID]?.numberValue ?? defaultVal
+        var target = (mode == "diff") ? (cur + num) : num
+        if target < 0.0 {
+            target = 0.0
+            clampedFields.append(fieldID)
+        } else if target > 100.0 {
+            target = 100.0
+            clampedFields.append(fieldID)
+        }
+        target = (target * 1_000_000).rounded() / 1_000_000
+        nextState[fieldID] = .number(target)
+        let outNum = (mode == "diff") ? (((target - cur) * 1_000_000).rounded() / 1_000_000) : target
+        sanitized[fieldID] = .number(outNum)
+        return true
+    }
+
+    static func canAdjustWaveletDenoise(
+        _ settings: Adjustments,
+        waveletAvailable: Bool,
+        aiDenoisePreparing: Bool = false
+    ) -> Bool {
+        !settings.isHDREditing && !settings.aiDenoiseEnabled && !aiDenoisePreparing && waveletAvailable
+    }
+
+    static func applyBatchFields(
+        from normalizedChanges: [String: Any],
+        to settings: inout Adjustments,
+        leftOut: inout [String],
+        waveletAvailable: Bool?,
+        aiDenoisePreparing: Bool
+    ) {
+        applyGeometryBatch(from: normalizedChanges, to: &settings)
+        applyDenoiseBatch(
+            from: normalizedChanges,
+            to: &settings,
+            leftOut: &leftOut,
+            waveletAvailable: waveletAvailable ?? RenderEngine.waveletDenoiseAvailable,
+            aiDenoisePreparing: aiDenoisePreparing
+        )
+    }
+
+    /// 统一处理小波降噪：先写数值、再以显式开关为准（未传开关时调数值顺带开启），避免依赖字段顺序。
+    static func applyDenoiseBatch(
+        from normalizedChanges: [String: Any],
+        to settings: inout Adjustments,
+        leftOut: inout [String],
+        waveletAvailable: Bool,
+        aiDenoisePreparing: Bool = false
+    ) {
+        let present = denoiseFieldIDs.filter { normalizedChanges[$0] != nil }.sorted()
+        guard !present.isEmpty else { return }
+        guard canAdjustWaveletDenoise(settings, waveletAvailable: waveletAvailable, aiDenoisePreparing: aiDenoisePreparing) else {
+            leftOut.append(contentsOf: present)
+            return
+        }
+        var touchedNumeric = false
+        let numericFields: [(String, DenoiseParameter)] = [
+            ("detail.denoise.luma", .luma),
+            ("detail.denoise.chroma", .chroma),
+            ("detail.denoise.coarse", .coarse),
+        ]
+        for (fieldID, param) in numericFields {
+            if let raw = normalizedChanges[fieldID], let v = AgentV25ParameterMapper.numericValue(raw) {
+                settings.setDenoiseParameter(param, to: clamp(v, 0.0, 100.0))
+                touchedNumeric = true
+            }
+        }
+        if touchedNumeric {
+            let w = settings.waveletNoiseReduction
+            settings.waveletNoiseReduction.preset = WaveletDenoiseSettings.computedPreset(
+                luma: w.luma, chroma: w.chroma, coarse: w.coarse
+            )
+        }
+        if let raw = normalizedChanges["detail.denoise.enabled"],
+           let explicitEnabled = AgentV25ParameterMapper.boolValue(raw) {
+            settings.setDenoiseEnabled(explicitEnabled)
+        } else if touchedNumeric {
+            settings.setDenoiseEnabled(true)
+        }
+    }
+
+    private static func round3(_ value: Double) -> Double {
+        guard value.isFinite else { return 0.0 }
+        let rounded = (value * 1000.0).rounded() / 1000.0
+        return rounded == 0.0 ? 0.0 : rounded
     }
 
     private static let geometryFieldIDs: Set<String> = [

@@ -27,18 +27,16 @@ Button {
             width: control.iconSize
             height: control.iconSize
             kind: control.iconKind
-            color: control.active ? "#f2ce48" : "#eeeef2"
+            color: control.active ? Theme.accent : Theme.foreground
         }
     }
 
     background: Rectangle {
-        radius: 5
+        radius: Theme.radiusControl
         color: control.down
-               ? "#515662"
+               ? Theme.pressedSurface
                : (control.active
-                  ? "#34332d"
-                  : (control.hovered ? "#41454d" : "transparent"))
-        border.width: control.active ? 1 : 0
-        border.color: control.active ? "#8cf2ce48" : "transparent"
+                  ? Theme.selectedSurface
+                  : (control.hovered ? Theme.hoverSurface : "transparent"))
     }
 }

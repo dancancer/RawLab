@@ -1242,7 +1242,7 @@ internal class EditorRenderer(
             work.photo.inputKind == PhotoInputKind.RASTER && !work.edits.isLegacyMasterRecipe -> work.edits
             else -> work.edits.copy(temperature = 6500f, tint = if (!work.edits.isLegacyMasterRecipe) 0f else work.edits.tint)
         }
-        val scope = if (lookDegraded || inputProfileDegraded || work.interactive || work.draft || !work.includeNeutral ||
+        val scope = if (lookDegraded || inputProfileDegraded || work.interactive || work.draft || work.isolatedMaskLayerId != null || !work.includeNeutral ||
             source == null || (lut != null && lutStamp == null) || (resolvedInputProfileFile != null && inputProfileStamp == null)) null
             else PreviewScope(work.photo, source, lutStamp, inputProfileStamp, edits, work.gpuMode, work.baselineCaptureSharpening.canonicalZeros())
         if (previewScope != scope) {

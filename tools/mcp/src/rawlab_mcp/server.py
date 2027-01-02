@@ -7,15 +7,17 @@ from mcp.server.stdio import stdio_server
 from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from .adapter import AdapterError, CliAdapter, Envelope, failure, load_agent_spec_v25
+from .adapter import AdapterError, CliAdapter, Envelope, failure, load_agent_spec_v25, load_takeover_agent_spec_v25
 from .config import ServerConfig
 from .gui_sync import NEW_PHOTO_PROCESSING_VERSION
 
 
 _AGENT_SPEC_V25 = load_agent_spec_v25()
+_TAKEOVER_SPEC_V25 = load_takeover_agent_spec_v25()
 MAX_PROCESSING_VERSION = 5
 _V25_CAPABILITIES = _AGENT_SPEC_V25["capabilities"]
 _V25_PARAMETERS = _AGENT_SPEC_V25["parameters"]
+_V25_TAKEOVER_PARAMETERS = _TAKEOVER_SPEC_V25["parameters"]
 _V25_TRANSFERABLE_FIELDS = tuple(
     fid for fid, desc in _V25_PARAMETERS.items() if desc.get("transferable")
 )
@@ -367,7 +369,7 @@ class TakeoverApplyEditsArguments(TakeoverWindowArguments):
     changes: dict[str, Any] = Field(
         min_length=1,
         description="Map of v25 field_id -> value (validated against agent_spec_v25.json parameter descriptors)",
-        json_schema_extra={"x_v25_parameters": sorted(_V25_PARAMETERS.keys())},
+        json_schema_extra={"x_v25_parameters": sorted(_V25_TAKEOVER_PARAMETERS.keys())},
     )
     mask_stack: list[dict[str, Any]] | None = Field(
         default=None,
