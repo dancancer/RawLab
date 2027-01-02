@@ -738,6 +738,69 @@ void testAdjustmentTransferRules() {
     REQUIRE(scaled["points"][2][1].get<double>() < scaled["points"][1][1].get<double>());
     const Json inverted = transfer::Refinement::invertCurve(scaled, 0.6, Json{{"mode", "legacy"}, {"points", Json::array()}});
     REQUIRE(transfer::Refinement::equivalent("light.curve", inverted, hpTargetCurve));
+
+    // 7. N2: 来源曲线字段全为默认值时不冲掉目标新曲线；整块显式回默认则剥离新字段；反向新换旧仍替换并提示
+    const Json hpTargetWithParam = {
+        {"kind", "sdr_raw"},
+        {"platform", "macos"},
+        {"values", {
+            {"light.curve", hpTargetCurve},
+            {"light.curve.parametric", fullPayload["values"]["light.curve.parametric"]},
+        }},
+    };
+    const Json neutralParam = {
+        {"highlights", 0.0}, {"lights", 0.0}, {"darks", 0.0}, {"shadows", 0.0},
+        {"split_shadow", 0.25}, {"split_midtone", 0.5}, {"split_highlight", 0.75},
+    };
+    auto makeLegacyPayload = [](const Json& vals) -> Json {
+        return {
+            {"payload_version", 1},
+            {"scope_version", 1},
+            {"source", {{"identifier", "legacy.dng"}, {"is_raw", true}, {"processing_version", 3}}},
+            {"values", vals},
+        };
+    };
+    // (a) 老预设只有 light.s_curve: 0，目标是新曲线 -> 曲线一个字节都不变，无提示
+    const Json sCurveZeroRes = transfer::prepareTransferJson(makeLegacyPayload({{"light.s_curve", 0.0}}), hpTargetWithParam);
+    REQUIRE(sCurveZeroRes["status"] == "unchanged");
+    REQUIRE(sCurveZeroRes["notices"].empty());
+    REQUIRE(sCurveZeroRes["state"]["light.curve"].dump() == hpTargetCurve.dump());
+    REQUIRE(sCurveZeroRes["state"]["light.curve.parametric"].dump() == fullPayload["values"]["light.curve.parametric"].dump());
+    // (b) 来源只带一部分默认值（只有参数曲线全 0）-> 只重置参数曲线，保留目标的新点曲线与优化饱和度，无提示
+    const Json partialDefaultRes = transfer::prepareTransferJson(
+        makeLegacyPayload({{"light.curve.parametric", neutralParam}}), hpTargetWithParam);
+    REQUIRE(partialDefaultRes["status"] == "applied");
+    REQUIRE(partialDefaultRes["notices"].empty());
+    REQUIRE(partialDefaultRes["state"]["light.curve"].dump() == hpTargetCurve.dump());
+    REQUIRE(partialDefaultRes["state"]["light.curve.parametric"]["highlights"].get<double>() == 0.0);
+    REQUIRE(partialDefaultRes["state"]["light.curve.parametric"]["algorithm"] == "hue_preserving");
+    // (c) 来源明确带整块曲线回到默认（白、红绿蓝、参数曲线、只改明度全在且全默认）-> 整块变默认并去掉新字段，无提示
+    const Json fullDefaultCurve = {
+        {"mode", "legacy"},
+        {"points", Json::array()},
+        {"channels", {
+            {"red", {{"mode", "legacy"}, {"points", Json::array()}}},
+            {"green", {{"mode", "legacy"}, {"points", Json::array()}}},
+            {"blue", {{"mode", "legacy"}, {"points", Json::array()}}},
+        }},
+    };
+    const Json fullResetRes = transfer::prepareTransferJson(makeLegacyPayload({
+        {"light.curve", fullDefaultCurve},
+        {"light.curve.parametric", neutralParam},
+        {"light.curve.apply_to_luminosity", false},
+    }), hpTargetWithParam);
+    REQUIRE(fullResetRes["status"] == "applied");
+    REQUIRE(fullResetRes["notices"].empty());
+    REQUIRE(!fullResetRes["state"]["light.curve"].contains("algorithm"));
+    REQUIRE(!fullResetRes["state"]["light.curve"].contains("refine_saturation"));
+    REQUIRE(!fullResetRes["state"]["light.curve.parametric"].contains("algorithm"));
+    // (d) 反向：来源是新算法，目标是老曲线（如旧 s_curve != 0）-> 照旧整块替换并发出提示
+    const Json hpOntoLegacySCurve = transfer::prepareTransferJson(
+        makeLegacyPayload({{"light.curve", hpTargetCurve}}),
+        {{"kind", "sdr_raw"}, {"platform", "macos"}, {"values", {{"light.s_curve", 0.35}}}});
+    REQUIRE(hpOntoLegacySCurve["notices"] == Json::array({"replaced_target_curve_algorithm"}));
+    REQUIRE(hpOntoLegacySCurve["state"]["light.s_curve"].get<double>() == 0.0);
+    REQUIRE(hpOntoLegacySCurve["state"]["light.curve"].dump() == hpTargetCurve.dump());
 }
 
 }  // namespace

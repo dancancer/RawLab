@@ -264,7 +264,7 @@ inline Json buildRecipeParametricTransferJson(const EditRecipe& recipe) {
 }
 
 inline void resolveSdrCurveAlgorithmPrepass(
-    const Json& initialState,
+    Json& initialState,
     const Json& srcValues,
     Json& state,
     bool& outTouched,
@@ -272,6 +272,8 @@ inline void resolveSdrCurveAlgorithmPrepass(
     bool& outEmitNotice,
     ToneCurveAlgorithm& outResolvedAlgo
 ) {
+    canonicalizePreparedCurveState(initialState, false, ToneCurveAlgorithm::PerChannel);
+    state = initialState;
     outTouched = touchesAnyToneCurveField(srcValues);
     outReplaced = false;
     outEmitNotice = false;
@@ -284,11 +286,11 @@ inline void resolveSdrCurveAlgorithmPrepass(
         : ToneCurveAlgorithm::PerChannel;
     const bool srcActive = isTransferCurveBlockActive(srcValues);
     const ToneCurveAlgorithm srcAlgo = effectiveTransferCurveAlgorithm(srcValues);
-    outResolvedAlgo = srcAlgo;
-    if (dstActive && srcAlgo != dstAlgo) {
+    outResolvedAlgo = srcActive ? srcAlgo : dstAlgo;
+    if (dstActive && srcActive && srcAlgo != dstAlgo) {
         outReplaced = true;
         resetTransferCurveFieldsToNeutral(state);
-        outEmitNotice = srcActive || !containsAllFourToneCurveFields(srcValues);
+        outEmitNotice = true;
     }
 }
 
