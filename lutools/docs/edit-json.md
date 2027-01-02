@@ -1,4 +1,4 @@
-# Edit JSON Recipe & Wire Params Reference (`schema_version` `1..29`)
+# Edit JSON Recipe & Wire Params Reference (`schema_version` `1..30`)
 
 Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/edit-json-v<N>.schema.json`), session state JSON (`CanonicalEditState`), binary TLV params (`RFB1`), and `sony2fuji` CLI agent interfaces.
 
@@ -23,7 +23,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 
 ---
 
-## 2. Schema Version Matrix (`1..29`)
+## 2. Schema Version Matrix (`1..30`)
 
 ### 2.1 SDR Schemas
 
@@ -47,6 +47,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `27` | `1..5` | + `edits.capture_sharpening` | Capture Sharpening v2 controls (`enabled`, `radius_mode`, `radius`, `threshold_mode`, `threshold`, `iterations`, `anti_ringing`, `corner_boost`; `raw` v4+ only) |
 | `28` | `1..5` | + `raster` component in `edits.local_masks` | Frozen 8-bit masks of the photo or of a part of it, stored with the edit ([Raster Masks](#raster-masks)); written only when a raster component is present |
 | `29` | `1..5` | Same root as `28` | + `edits.exposure.mode: "preview_display"`, see [Exposure Modes](#exposure-modes); written only when that mode is used |
+| `30` | `1..5` | Same root as `29` | + `edits.tone.curve.algorithm` (`"per_channel"\|"hue_preserving"`) and `edits.tone.curve.refine_saturation` (`0..100`), see [Hue-Preserving Tone Curves](#hue-preserving-tone-curves); written only when `algorithm == "hue_preserving"` |
 
 ### 2.2 HDR Schemas (`rawlab_hdr`)
 
@@ -64,7 +65,7 @@ Canonical reference for RawLab JSON edit recipes, schema files (`lutools/docs/ed
 | `16` | `9` | `FreeY` | Adds `tone.curve.parametric`, `color_grading` v2 (`global`, `blending`, `balance`), `output.output_sharpening` |
 | `19` | `10` | `Free` | Relaxes HDR tone & channel curve endpoints (`x` and `y` free) |
 
-Machine-readable JSON Schemas are co-located in [`lutools/docs/`](.) as `edit-json-v1.schema.json` through `edit-json-v29.schema.json`.
+Machine-readable JSON Schemas are co-located in [`lutools/docs/`](.) as `edit-json-v1.schema.json` through `edit-json-v30.schema.json`.
 
 ---
 
@@ -91,14 +92,14 @@ For SDR `schema_version >= 5`:
 
 ---
 
-## 4. Field Group Summary (SDR `v17..v29`)
+## 4. Field Group Summary (SDR `v17..v30`)
 
 | Object Path | Key Fields & Domains |
 | :--- | :--- |
 | `edits.exposure` | `mode`: `"scene"\|"preview"\|"sensor"`, (`v29+`) `"preview_display"`, see [Exposure Modes](#exposure-modes); `ev`: `[-20, 20]` (HDR `[-4, 4]`); `brightness`: `(0, +inf)`. Required for RAW (`input.type == "raw"` or omitted); optional for raster (`input.type == "raster"`), defaulting to `{"mode": "sensor", "ev": 0, "brightness": 1}`. |
 | `edits.white_balance` | RAW: `mode: "camera"\|"auto"\|"temperature"`, `temperature_kelvin` `[2000, 50000]`, `tint` `[-150, 150]`. Raster: `"none"\|"relative"` (`relative_temperature`, `relative_tint`). |
 | `edits.look` | `path` (`string\|null`), `strength` (`[0, 2]`, v1–3 `[0, 1]`) |
-| `edits.tone` | `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `black_point`, `white_point`, `s_curve`, `curve` (`mode`, `points`, `parametric`), `channels` (`r`, `g`, `b`), `apply_to_luminosity` |
+| `edits.tone` | `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `black_point`, `white_point`, `s_curve`, `curve` (`mode`, `points`, `parametric`, `v30+`: `algorithm`, `refine_saturation`), `channels` (`r`, `g`, `b`), `apply_to_luminosity` |
 | `edits.color` | `saturation`, `vibrance`, `calibration`, `point_color`, `selective_color` (`reds..blacks`), `bw` |
 | `edits.hsl` | `hue`, `saturation`, `lightness` (each 8-element array in `[-100, 100]` for R/O/Y/G/A/B/P/M) |
 | `edits.color_grading` | `shadows`, `midtones`, `highlights` (v9+/v17+: + `global`, `blending` `[0, 100]`, `balance` `[-100, 100]`) |
@@ -124,6 +125,21 @@ For SDR `schema_version >= 5`:
 | `preview_display` | `SONY2FUJI_EXPOSURE_PREVIEW_DISPLAY` (`3`) | The tone distribution **after** the neutral display curve is as close as possible to the embedded preview. Default for photos without a saved edit |
 
 Both preview modes use the `scene` baseline when the file has no usable embedded preview. A record without a mode keeps the meaning it had before `v29`. For raster inputs (`input.type == "raster"`), `edits.exposure` (and `edits.exposure.mode`) may be omitted and defaults to `{"mode": "sensor", "ev": 0, "brightness": 1}`; RAW inputs (`input.type == "raw"` or omitted) still require `edits.exposure` with an explicit `mode`.
+
+### Hue-Preserving Tone Curves
+
+`edits.tone.curve` (`v30+`, SDR `processing.version` `1..5` only) adds two optional fields shared across the photo's entire tone curve block (master, R/G/B channels, and parametric curve):
+
+| Field | Values | Default | Serialization Rule |
+| :--- | :--- | :--- | :--- |
+| `algorithm` | `"per_channel"` \| `"hue_preserving"` | Omitted = `"per_channel"` | Emitted **only** when `"hue_preserving"` and at least one curve in the block is non-default |
+| `refine_saturation` | `0..100` (finite number) | `100` | Emitted **only** when `algorithm == "hue_preserving"` and `refine_saturation != 100` |
+
+- **Invariants**:
+  - When `algorithm == "hue_preserving"`: `edits.tone.s_curve` must be `0`; `apply_to_luminosity` must be absent or `false`; control points in master and R/G/B custom curves require $2..33$ points in $[0, 1]^2$ with strictly increasing $x$ and **unrestricted (possibly decreasing) $y$** (natural $C^2$ cubic spline).
+  - When `algorithm == "per_channel"` (or omitted): `refine_saturation` is rejected; existing monotone-increasing-$y$ PCHIP rules apply unchanged.
+  - Returning the entire curve block to default strips both `algorithm` and `refine_saturation`, so records not using `hue_preserving` serialize with the exact pre-`v30` version and bytes.
+  - HDR recipes (`rawlab_hdr`) and local mask `tone_curve` adjustments reject `algorithm == "hue_preserving"` and `refine_saturation` with an explicit validation error.
 
 ### Raster Masks
 
@@ -151,7 +167,7 @@ A `raster` component (`v28+`, SDR only) stores the finished mask instead of a re
 - **Binary TLV wire format** (`sony2fuji_apply_params_binary`): Uses magic `"RFB1"` (version `1`, little-endian `{tag:u16, len:u32, payload}` in [`params_binary_tlv.h`](../src/domain/recipe/params_binary_tlv.h)):
   - `0x0001..0x0019`: Header, IO, and recipe metadata (`SchemaVersion`..`ExportColorSpace`, including `RawDetail` `0x000B`, `TiffCompression` `0x000C`, `ExportColorSpace` `0x000D`, `InputProfile*` `0x000E..0x0014`, and `CaptureSharpening*` `0x0015..0x0019`).
   - `0x0100..0x0107`: Looks (`LookPath` `0x0100`, `LookStrength` `0x0101`) and `MasterRecipe*` (`0x0102..0x0107`).
-  - `0x0200..0x020F`: Light, exposure, contrast, highlights/shadows, tone/channel curves, `ParametricCurve`, and `ColorVibrance`.
+  - `0x0200..0x0211`: Light, exposure, contrast, highlights/shadows, tone/channel curves, `ParametricCurve`, `ColorVibrance`, and (`v30+`, emitted only when active) `CurveAlgorithm` (`0x0210`) / `CurveRefineSaturation` (`0x0211`).
   - `0x0300..0x033B`: White balance, saturation, Color Grading, HSL, Calibration, `PointColor`, `SelectiveColor`, and B&W mixer.
   - `0x0400..0x0416`: Vignette, film grain, atmosphere (`clarity`/`dehaze`/`texture`), halation, and bloom.
   - `0x0500..0x0509`: Sharpening, `SharpenV2`, denoise (`raw_nr`/`chroma`/`wavelet`), and AI denoise (`AiDenoiseBlend` `0x0508`, `AiDenoiseMode` `0x0509`).
