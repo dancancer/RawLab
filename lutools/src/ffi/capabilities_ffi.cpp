@@ -17,6 +17,10 @@
 using sony2fuji::ffi_detail::toCoreGpuMode;
 using sony2fuji::ffi_detail::toCoreParametricCurveConfig;
 using sony2fuji::ffi_detail::toCoreToneCurveConfig;
+using sony2fuji::ffi_detail::toCoreToneCurveSetV3;
+
+static_assert(static_cast<int>(sony2fuji::ToneCurveAlgorithm::PerChannel) == SONY2FUJI_CURVE_ALGORITHM_PER_CHANNEL);
+static_assert(static_cast<int>(sony2fuji::ToneCurveAlgorithm::HuePreserving) == SONY2FUJI_CURVE_ALGORITHM_HUE_PRESERVING);
 
 static_assert(static_cast<int>(sony2fuji::GpuFallbackReason::VramBudget) == SONY2FUJI_GPU_FALLBACK_VRAM_BUDGET);
 static_assert(static_cast<int>(sony2fuji::GpuExecutionTier::Resident) == SONY2FUJI_GPU_TIER_RESIDENT);
@@ -377,6 +381,38 @@ sony2fuji_status sony2fuji_sample_tone_curve_v2(
     }
     return toFfiStatus(sony2fuji::Pipeline::sampleToneCurveV2(
         coreConfig, parametric ? &coreParametric : nullptr, x, y, count));
+}
+
+sony2fuji_tone_curve_algorithm sony2fuji_default_new_tone_curve_algorithm(void) {
+    return static_cast<sony2fuji_tone_curve_algorithm>(sony2fuji::defaultNewToneCurveAlgorithm());
+}
+
+sony2fuji_status sony2fuji_sample_tone_curve_v3(
+    const sony2fuji_tone_curve_set_v3_config* config,
+    uint32_t channel,
+    int32_t include_parametric,
+    const double* x,
+    double* y,
+    uint32_t count
+) {
+    if (!config || (include_parametric != 0 && include_parametric != 1)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    sony2fuji::ffi_detail::CoreToneCurveSetV3 coreSet;
+    if (!toCoreToneCurveSetV3(*config, coreSet)) {
+        return SONY2FUJI_STATUS_INVALID_ARGUMENT;
+    }
+    return toFfiStatus(sony2fuji::Pipeline::sampleToneCurveV3(
+        coreSet.curves,
+        coreSet.parametric,
+        coreSet.algorithm,
+        coreSet.applyToLuminosity,
+        coreSet.sCurve,
+        channel,
+        include_parametric != 0,
+        x,
+        y,
+        count));
 }
 
 sony2fuji_status sony2fuji_session_get_geometry_size(const sony2fuji_session* handle, uint32_t* width, uint32_t* height) {

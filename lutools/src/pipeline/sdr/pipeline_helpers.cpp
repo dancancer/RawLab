@@ -7,6 +7,7 @@
 #include "codecs/raster/image_header_probe.h"
 #include "codecs/raw/white_balance.h"
 #include "domain/color/lut_compatibility.h"
+#include "domain/color/scopes_tone_curve.h"
 #include "pipeline/sdr/photo_pipeline_stages.h"
 #include "domain/tone/photo_tone_curve.h"
 #include "domain/effects/photo_local_masks_brush_cache.h"
@@ -165,6 +166,62 @@ RenderStatus Pipeline::sampleToneCurveV2(
                 v = parametricEval.evaluate(v);
             }
             y[i] = curve.evaluate(v);
+        }
+        return RenderStatus::Ok;
+    } catch (const std::bad_alloc&) {
+        return RenderStatus::OutOfMemory;
+    } catch (...) {
+        return RenderStatus::ProcessingError;
+    }
+}
+
+RenderStatus Pipeline::sampleToneCurveV3(
+    const std::array<ToneCurveConfig, 4>& curves,
+    const ToneCurveParametricConfig& parametric,
+    ToneCurveAlgorithm algorithm,
+    bool applyToLuminosity,
+    float sCurve,
+    uint32_t channel,
+    bool includeParametric,
+    const double* x,
+    double* y,
+    uint32_t count
+) {
+    if (!x || !y || count == 0 || channel > 3u ||
+        (algorithm != ToneCurveAlgorithm::PerChannel && algorithm != ToneCurveAlgorithm::HuePreserving) ||
+        !std::isfinite(sCurve) || sCurve < -1.0f || sCurve > 1.0f || !parametric.valid()) {
+        return RenderStatus::InvalidArgument;
+    }
+    if (algorithm == ToneCurveAlgorithm::HuePreserving && (applyToLuminosity || sCurve != 0.0f)) {
+        return RenderStatus::InvalidArgument;
+    }
+    if (sCurve != 0.0f && curves[0].mode != ToneCurveMode::Legacy) {
+        return RenderStatus::InvalidArgument;
+    }
+    for (size_t i = 0; i < curves.size(); ++i) {
+        if (!validToneCurve(curves[i], ToneCurveEndpoints::Free, algorithm)) {
+            return RenderStatus::InvalidArgument;
+        }
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!std::isfinite(x[i])) return RenderStatus::InvalidArgument;
+    }
+    try {
+        const ToneCurve curve(curves[channel], ToneCurveEndpoints::Free, algorithm);
+        const ToneCurveParametric parametricEval = (channel == 0u && includeParametric)
+            ? ToneCurveParametric(parametric, algorithm)
+            : ToneCurveParametric{};
+        for (uint32_t i = 0; i < count; ++i) {
+            double v = std::clamp(x[i], 0.0, 1.0);
+            if (channel == 0u && parametricEval.active()) {
+                v = parametricEval.evaluate(v);
+            }
+            if (curve.custom()) {
+                v = curve.evaluate(v);
+            } else if (channel == 0u && std::abs(sCurve) > 1e-6f) {
+                v = scopes_detail::evaluateSdrLegacySCurve(v, sCurve);
+            }
+            y[i] = std::clamp(v, 0.0, 1.0);
         }
         return RenderStatus::Ok;
     } catch (const std::bad_alloc&) {

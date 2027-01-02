@@ -59,14 +59,9 @@ bool validateLayouts(const std::vector<StructLayout>& structs) {
 
 int main() {
     const std::vector<StructLayout> structs = {
-        {
-            "sony2fuji_blob",
-            sizeof(sony2fuji_blob),
-            {
-                ABI_FIELD(sony2fuji_blob, data),
-                ABI_FIELD(sony2fuji_blob, size_bytes),
-            },
-        },
+        {"sony2fuji_blob", sizeof(sony2fuji_blob), {
+            ABI_FIELD(sony2fuji_blob, data), ABI_FIELD(sony2fuji_blob, size_bytes),
+        }},
         {
             "sony2fuji_request",
             sizeof(sony2fuji_request),
@@ -121,15 +116,11 @@ int main() {
                 ABI_FIELD(sony2fuji_buffer, pixel_format),
             },
         },
-        {
-            "sony2fuji_gpu_config",
-            sizeof(sony2fuji_gpu_config),
-            {
-                ABI_FIELD(sony2fuji_gpu_config, version),
-                ABI_FIELD(sony2fuji_gpu_config, struct_size),
-                ABI_FIELD(sony2fuji_gpu_config, mode),
-            },
-        },
+        {"sony2fuji_gpu_config", sizeof(sony2fuji_gpu_config), {
+            ABI_FIELD(sony2fuji_gpu_config, version),
+            ABI_FIELD(sony2fuji_gpu_config, struct_size),
+            ABI_FIELD(sony2fuji_gpu_config, mode),
+        }},
         {
             "sony2fuji_wavelet_denoise_config",
             sizeof(sony2fuji_wavelet_denoise_config),
@@ -226,14 +217,9 @@ int main() {
                 ABI_FIELD(sony2fuji_color_grading_v2_config, balance),
             },
         },
-        {
-            "sony2fuji_curve_point",
-            sizeof(sony2fuji_curve_point),
-            {
-                ABI_FIELD(sony2fuji_curve_point, x),
-                ABI_FIELD(sony2fuji_curve_point, y),
-            },
-        },
+        {"sony2fuji_curve_point", sizeof(sony2fuji_curve_point), {
+            ABI_FIELD(sony2fuji_curve_point, x), ABI_FIELD(sony2fuji_curve_point, y),
+        }},
         {
             "sony2fuji_tone_curve_config",
             sizeof(sony2fuji_tone_curve_config),
@@ -280,6 +266,15 @@ int main() {
                 ABI_FIELD(sony2fuji_tone_curve_set_v2_config, reserved),
                 ABI_FIELD(sony2fuji_tone_curve_set_v2_config, curves),
                 ABI_FIELD(sony2fuji_tone_curve_set_v2_config, parametric),
+            },
+        },
+        {
+            "sony2fuji_tone_curve_set_v3_config",
+            sizeof(sony2fuji_tone_curve_set_v3_config),
+            {
+                ABI_FIELD(sony2fuji_tone_curve_set_v3_config, base),
+                ABI_FIELD(sony2fuji_tone_curve_set_v3_config, algorithm),
+                ABI_FIELD(sony2fuji_tone_curve_set_v3_config, s_curve),
             },
         },
         {

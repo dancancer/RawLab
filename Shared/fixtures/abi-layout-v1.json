@@ -230,6 +230,15 @@
       ]
     },
     {
+      "name": "sony2fuji_tone_curve_set_v3_config",
+      "size": 2240,
+      "fields": [
+        {"name": "base", "offset": 0, "size": 2232},
+        {"name": "algorithm", "offset": 2232, "size": 4},
+        {"name": "s_curve", "offset": 2236, "size": 4}
+      ]
+    },
+    {
       "name": "sony2fuji_geometry_config",
       "size": 40,
       "fields": [
@@ -2080,6 +2089,18 @@
       "return_type": "sony2fuji_status",
       "params": ["const sony2fuji_tone_curve_config*", "const sony2fuji_tone_curve_parametric_config*", "const double*", "double*", "uint32_t"],
       "symbol": "sony2fuji_sample_tone_curve_v2"
+    },
+    {
+      "name": "sony2fuji_default_new_tone_curve_algorithm",
+      "return_type": "sony2fuji_tone_curve_algorithm",
+      "params": [],
+      "symbol": "sony2fuji_default_new_tone_curve_algorithm"
+    },
+    {
+      "name": "sony2fuji_sample_tone_curve_v3",
+      "return_type": "sony2fuji_status",
+      "params": ["const sony2fuji_tone_curve_set_v3_config*", "uint32_t", "int32_t", "const double*", "double*", "uint32_t"],
+      "symbol": "sony2fuji_sample_tone_curve_v3"
     },
     {
       "name": "sony2fuji_session_set_geometry",
@@ -4124,6 +4145,14 @@
       "values": [
         {"name": "SONY2FUJI_CURVE_LEGACY", "value": 0},
         {"name": "SONY2FUJI_CURVE_CUSTOM", "value": 1}
+      ]
+    },
+    {
+      "enum": "sony2fuji_tone_curve_algorithm",
+      "size": 4,
+      "values": [
+        {"name": "SONY2FUJI_CURVE_ALGORITHM_PER_CHANNEL", "value": 0},
+        {"name": "SONY2FUJI_CURVE_ALGORITHM_HUE_PRESERVING", "value": 1}
       ]
     },
     {

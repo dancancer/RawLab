@@ -371,6 +371,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/base/simd_float.h` | `lutools/src/base/simd_float.h` | Layer 1 (`base`) | SIMD strip partition & row-convolution facade |
 | `lutools/src/base/simd_ops.h` | `lutools/src/base/simd_ops.h` | Layer 1 (`base`) | Sink 4: Highway SDR SIMD primitive interface (implemented by backends/cpu_hwy/simd_hwy.cpp) |
 | `lutools/src/base/simulated_vram.h` | `lutools/src/base/simulated_vram.h` | Layer 1 (`base`) | Sink 1: SONY2FUJI_SIMULATED_VRAM_BYTES env/test override |
+| `lutools/src/base/tone_curve_switch.h` | `lutools/src/base/tone_curve_switch.h` | Layer 1 (`base`) | Single-source default new tone curve algorithm switch & test scope |
 | `lutools/src/cli/agent_commands.cpp` | `lutools/src/cli/agent_commands.cpp` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/agent_commands.h` | `lutools/src/cli/agent_commands.h` | Layer 8 (`cli`) | CLI shell (include/sony2fuji/ public headers only) |
 | `lutools/src/cli/agent_commands_ai.cpp` | `lutools/src/cli/agent_commands_ai.cpp` | Layer 8 (`cli`) | `--ai-denoise` preparation, progress, error mapping, and capture sharpening report helpers |
@@ -427,6 +428,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/codecs/raster/tiff_metadata.h` | `lutools/src/codecs/raster/tiff_metadata.h` | Layer 3 (`codecs`) | TIFF/EXIF metadata parser |
 | `lutools/src/codecs/raster/tiff_raster_decoder.h` | `lutools/src/codecs/raster/tiff_raster_decoder.h` | Layer 3 (`codecs`) | TIFF raster decoder helper |
 | `lutools/src/codecs/raster/xmp_import.cpp` | `lutools/src/codecs/raster/xmp_import.cpp` | Layer 3 (`codecs`) | XMP sidecar parser |
+| `lutools/src/codecs/raster/xmp_import_curve.h` | `lutools/src/codecs/raster/xmp_import_curve.h` | Layer 3 (`codecs`) | XMP tone curve & CurveRefineSaturation parser helpers |
 | `lutools/src/codecs/raster/xmp_import.h` | `lutools/src/codecs/raster/xmp_import.h` | Layer 3 (`codecs`) | XMP sidecar parser |
 | `lutools/src/codecs/raw/capture_sharpening.cpp` | `lutools/src/codecs/raw/capture_sharpening.cpp` | Layer 3 (`codecs`) | v4 capture sharpening DSP operator |
 | `lutools/src/codecs/raw/capture_sharpening.h` | `lutools/src/codecs/raw/capture_sharpening.h` | Layer 3 (`codecs`) | v4 capture sharpening DSP operator |
@@ -502,6 +504,7 @@ Every file under `lutools/src/` (568 C/C++/ObjC++ files + `analog/CMakeLists.txt
 | `lutools/src/domain/color/photo_selective_color.h` | `lutools/src/domain/color/photo_selective_color.h` | Layer 4 (`domain`) | Selective color domain operator |
 | `lutools/src/domain/color/scopes.cpp` | `lutools/src/domain/color/scopes.cpp` | Layer 4 (`domain`) | RGB/Luma waveform & vectorscope computation |
 | `lutools/src/domain/color/scopes.h` | `lutools/src/domain/color/scopes.h` | Layer 4 (`domain`) | RGB/Luma waveform & vectorscope computation |
+| `lutools/src/domain/color/scopes_tone_curve.h` | `lutools/src/domain/color/scopes_tone_curve.h` | Layer 4 (`domain`) | Scope tone curve evaluation & non-monotone inversion helpers |
 | `lutools/src/domain/effects/chroma_denoise.h` | `lutools/src/domain/effects/chroma_denoise.h` | Layer 4 (`domain`) | Chroma denoise options & diagnostics contract |
 | `lutools/src/domain/effects/denoise_tiling.h` | `lutools/src/domain/effects/denoise_tiling.h` | Layer 4 (`domain`) | Denoise tile geometry helper |
 | `lutools/src/domain/effects/eaw_denoise_impl.h` | `lutools/src/domain/effects/eaw_denoise_impl.h` | Layer 4 (`domain`) | Edge-avoiding wavelet CPU implementation |

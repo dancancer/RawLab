@@ -1,6 +1,7 @@
 #include "test_harness.h"
 
 #include "base/sha256.h"
+#include "base/tone_curve_switch.h"
 #include "codecs/raster/xmp_import.h"
 #include "domain/recipe/edit_recipe_params.h"
 #include "pipeline/sdr/pipeline.h"
@@ -1397,6 +1398,95 @@ void testV5IncrementalWbConflictAndEndToEndRender() {
           "v5 preset on v4 target emits retained_target_processing_version notice");
 }
 
+void testHuePreservingCurveSwitchAndRefineSaturation() {
+    TempDirGuard guard("rawlab-xmp-hue-preserving");
+    const std::string dataDir = (guard.dir / "appdata").u8string();
+
+    const std::string dipXmp = wrapXmp(
+        "    crs:Name=\"DipCurve\" crs:CurveRefineSaturation=\"45\"\n"
+        "    crs:ParametricShadows=\"+20\">\n"
+        "   <crs:ToneCurvePV2012><rdf:Seq>"
+        "<rdf:li>0, 0</rdf:li>"
+        "<rdf:li>88, 188</rdf:li>"
+        "<rdf:li>168, 76</rdf:li>"
+        "<rdf:li>255, 255</rdf:li>"
+        "</rdf:Seq></crs:ToneCurvePV2012>\n");
+
+    // 1. 默认开关（per_channel）：下降点被抬平并报近似警告，CurveRefineSaturation 记入 skipped_items，不写新字段
+    {
+        const XmpOutcome pcOut = inspectXmpBytes(dipXmp.data(), dipXmp.size(), "dip-pc.xmp");
+        require(pcOut.ok, "per_channel XMP inspect ok");
+        const Json pcReport = Json::parse(pcOut.value.reportJson);
+        const Json& pcVals = pcReport.at("preset_payload").at("values");
+        check(!pcVals.at("light.curve").contains("algorithm"), "per_channel XMP omits light.curve.algorithm");
+        check(!pcVals.at("light.curve").contains("refine_saturation"), "per_channel XMP omits refine_saturation");
+        check(!pcVals.at("light.curve.parametric").contains("algorithm"), "per_channel XMP omits parametric.algorithm");
+        const auto& pts = pcVals.at("light.curve").at("points");
+        check(isNear(pts[2][1].get<double>(), 188.0 / 255.0), "per_channel XMP clamps decreasing y to previous y");
+        bool sawApprox = false;
+        for (const auto& w : pcReport.at("warning_items")) {
+            if (w.value("code", "") == "tone_curve_adjusted_approximate") sawApprox = true;
+        }
+        check(sawApprox, "per_channel XMP emits tone_curve_adjusted_approximate on decreasing y");
+    }
+
+    // 2. 切到 hue_preserving：保留下降点且无近似警告，读取 CurveRefineSaturation=45，并可存入预设库
+    {
+        ScopedNewToneCurveAlgorithmForTesting hpScope(ToneCurveAlgorithm::HuePreserving);
+        const XmpOutcome hpOut = inspectXmpBytes(dipXmp.data(), dipXmp.size(), "dip-hp.xmp");
+        require(hpOut.ok, "hue_preserving XMP inspect ok");
+        const Json hpReport = Json::parse(hpOut.value.reportJson);
+        const Json& hpVals = hpReport.at("preset_payload").at("values");
+        check(hpVals.at("light.curve").at("algorithm") == "hue_preserving",
+              "hue_preserving XMP stamps light.curve.algorithm");
+        check(isNear(hpVals.at("light.curve").at("refine_saturation").get<double>(), 45.0),
+              "hue_preserving XMP maps CurveRefineSaturation=45");
+        check(hpVals.at("light.curve.parametric").at("algorithm") == "hue_preserving",
+              "hue_preserving XMP stamps light.curve.parametric.algorithm");
+        const auto& pts = hpVals.at("light.curve").at("points");
+        check(isNear(pts[2][1].get<double>(), 76.0 / 255.0),
+              "hue_preserving XMP preserves decreasing y point (168, 76)");
+        for (const auto& w : hpReport.at("warning_items")) {
+            check(w.value("code", "") != "tone_curve_adjusted_approximate",
+                  "hue_preserving XMP does not warn on decreasing y");
+        }
+        for (const auto& sk : hpReport.at("skipped_items")) {
+            check(sk.value("key", "") != "crs:CurveRefineSaturation",
+                  "hue_preserving XMP does not skip crs:CurveRefineSaturation");
+        }
+
+        const Json saveReq = {
+            {"data_dir", dataDir},
+            {"name", "Dip Hue Preserving"},
+            {"values", hpVals},
+            {"is_raw", false},
+            {"processing_version", 5},
+            {"overwrite", true},
+        };
+        const GuiStoreResult savedRes = savePresetFromRequestJson(saveReq.dump());
+        check(savedRes.ok, "hue_preserving XMP values save cleanly into presets store: " + savedRes.message);
+
+        // CurveRefineSaturation="0" 必须写出 0，而 "100" 必须省略
+        const std::string zeroRefineXmp = wrapXmp(
+            "    crs:Name=\"ZeroRefine\" crs:CurveRefineSaturation=\"0\">\n"
+            "   <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>128, 160</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012>\n");
+        const XmpOutcome zOut = inspectXmpBytes(zeroRefineXmp.data(), zeroRefineXmp.size(), "zero.xmp");
+        require(zOut.ok, "CurveRefineSaturation=0 XMP inspect ok");
+        const Json zCurve = Json::parse(zOut.value.reportJson).at("preset_payload").at("values").at("light.curve");
+        check(zCurve.contains("refine_saturation") && isNear(zCurve.at("refine_saturation").get<double>(), 0.0),
+              "CurveRefineSaturation=0 maps to explicit refine_saturation=0.0");
+
+        const std::string defRefineXmp = wrapXmp(
+            "    crs:Name=\"DefRefine\" crs:CurveRefineSaturation=\"100\">\n"
+            "   <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>128, 160</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012>\n");
+        const XmpOutcome dOut = inspectXmpBytes(defRefineXmp.data(), defRefineXmp.size(), "def100.xmp");
+        require(dOut.ok, "CurveRefineSaturation=100 XMP inspect ok");
+        const Json dCurve = Json::parse(dOut.value.reportJson).at("preset_payload").at("values").at("light.curve");
+        check(!dCurve.contains("refine_saturation"),
+              "CurveRefineSaturation=100 omits refine_saturation");
+    }
+}
+
 }
 
 TEST_MAIN(
@@ -1411,4 +1501,5 @@ TEST_MAIN(
     testDcTitleAndStructuredWarnings();
     testNonWbAndAsShotRasterCompatibility();
     testV5IncrementalWbConflictAndEndToEndRender();
+    testHuePreservingCurveSwitchAndRefineSaturation();
 )

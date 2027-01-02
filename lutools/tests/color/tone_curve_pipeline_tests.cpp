@@ -1,5 +1,6 @@
 #include "sony2fuji/ffi/sony2fuji_c.h"
 
+#include "base/tone_curve_switch.h"
 #include "domain/recipe/params_binary_tlv.h"
 #include "native_gpu_test_support.h"
 #include "nlohmann/json.hpp"
@@ -547,6 +548,147 @@ void testGpuFallbackAndForceRejection(sony2fuji_session* s) {
     require(sony2fuji_session_set_gpu_config(s, &off) == SONY2FUJI_STATUS_OK, "restore GPU Off");
 }
 
+void testAbiSwitchSamplingAndScopes() {
+    require(
+        sony2fuji_default_new_tone_curve_algorithm() == SONY2FUJI_CURVE_ALGORITHM_PER_CHANNEL,
+        "default new tone curve algorithm starts at per_channel");
+    {
+        sony2fuji::ScopedNewToneCurveAlgorithmForTesting guard(sony2fuji::ToneCurveAlgorithm::HuePreserving);
+        require(
+            sony2fuji_default_new_tone_curve_algorithm() == SONY2FUJI_CURVE_ALGORITHM_HUE_PRESERVING,
+            "scoped override switches C ABI default_new_tone_curve_algorithm to hue_preserving");
+    }
+    require(
+        sony2fuji_default_new_tone_curve_algorithm() == SONY2FUJI_CURVE_ALGORITHM_PER_CHANNEL,
+        "scoped override restores per_channel on exit");
+
+    sony2fuji_tone_curve_set_v3_config v3{};
+    v3.base.version = SONY2FUJI_TONE_CURVE_SET_V3_CONFIG_VERSION;
+    v3.base.struct_size = sizeof(v3);
+    v3.base.apply_to_luminosity = 0;
+    for (int i = 0; i < 4; ++i) {
+        v3.base.curves[i].version = SONY2FUJI_TONE_CURVE_CONFIG_VERSION;
+        v3.base.curves[i].struct_size = sizeof(v3.base.curves[i]);
+        v3.base.curves[i].mode = SONY2FUJI_CURVE_LEGACY;
+    }
+    v3.base.parametric.version = SONY2FUJI_TONE_CURVE_PARAMETRIC_CONFIG_VERSION;
+    v3.base.parametric.struct_size = sizeof(v3.base.parametric);
+    v3.base.parametric.split_shadow = 0.25f;
+    v3.base.parametric.split_midtone = 0.50f;
+    v3.base.parametric.split_highlight = 0.75f;
+    v3.algorithm = SONY2FUJI_CURVE_ALGORITHM_HUE_PRESERVING;
+    v3.s_curve = 0.0f;
+
+    // 先升后降曲线：(0,0)(88,188)(168,76)(255,255)，核对第 3 节采样值
+    v3.base.curves[0].mode = SONY2FUJI_CURVE_CUSTOM;
+    v3.base.curves[0].count = 4;
+    v3.base.curves[0].points[0] = {0.0, 0.0};
+    v3.base.curves[0].points[1] = {88.0 / 255.0, 188.0 / 255.0};
+    v3.base.curves[0].points[2] = {168.0 / 255.0, 76.0 / 255.0};
+    v3.base.curves[0].points[3] = {1.0, 1.0};
+
+    v3.base.curves[1].mode = SONY2FUJI_CURVE_CUSTOM;
+    v3.base.curves[1].count = 3;
+    v3.base.curves[1].points[0] = {0.0, 0.0};
+    v3.base.curves[1].points[1] = {0.5, 0.25};
+    v3.base.curves[1].points[2] = {1.0, 1.0};
+
+    const std::array<double, 4> xs = {0.20, 0.35, 0.50, 0.65};
+    std::array<double, 4> ys{};
+    require(
+        sony2fuji_sample_tone_curve_v3(&v3, 0u, 0, xs.data(), ys.data(), 4u) == SONY2FUJI_STATUS_OK,
+        "sample_tone_curve_v3 decreasing hue_preserving master succeeds");
+    require(std::abs(ys[0] - 0.588286) <= 1e-5, "sample_tone_curve_v3 x=0.20 matches Section 3");
+    require(std::abs(ys[1] - 0.735592) <= 1e-5, "sample_tone_curve_v3 x=0.35 matches Section 3");
+    require(std::abs(ys[2] - 0.522635) <= 1e-5, "sample_tone_curve_v3 x=0.50 matches Section 3");
+    require(std::abs(ys[3] - 0.301641) <= 1e-5, "sample_tone_curve_v3 x=0.65 matches Section 3");
+
+    double redX = 0.5, redY = -1.0;
+    require(
+        sony2fuji_sample_tone_curve_v3(&v3, 1u, 0, &redX, &redY, 1u) == SONY2FUJI_STATUS_OK &&
+        std::abs(redY - 0.25) <= 1e-6,
+        "sample_tone_curve_v3 channel 1 (Red) evaluates natural cubic spline");
+
+    // 带参数曲线叠加 vs 仅点曲线
+    v3.base.parametric.lights = 40.0f;
+    double masterOnlyY = 0.0, combinedY = 0.0;
+    const double midX = 0.60;
+    require(
+        sony2fuji_sample_tone_curve_v3(&v3, 0u, 0, &midX, &masterOnlyY, 1u) == SONY2FUJI_STATUS_OK &&
+        sony2fuji_sample_tone_curve_v3(&v3, 0u, 1, &midX, &combinedY, 1u) == SONY2FUJI_STATUS_OK &&
+        std::abs(masterOnlyY - combinedY) > 1e-3,
+        "sample_tone_curve_v3 include_parametric toggles 260p parametric composition");
+
+    // 非法组合必须报错且不污染输出数组
+    double sentinel = 42.0;
+    auto badAlgo = v3;
+    badAlgo.algorithm = SONY2FUJI_CURVE_ALGORITHM_PER_CHANNEL;
+    require(
+        sony2fuji_sample_tone_curve_v3(&badAlgo, 0u, 1, &midX, &sentinel, 1u) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+        sentinel == 42.0,
+        "per_channel rejects decreasing y in sample_tone_curve_v3 without touching output");
+    auto badLum = v3;
+    badLum.base.apply_to_luminosity = 1;
+    require(
+        sony2fuji_sample_tone_curve_v3(&badLum, 0u, 1, &midX, &sentinel, 1u) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+        sentinel == 42.0,
+        "hue_preserving rejects apply_to_luminosity=1 in sample_tone_curve_v3");
+    auto badS = v3;
+    badS.base.curves[0].mode = SONY2FUJI_CURVE_LEGACY;
+    badS.base.curves[0].count = 0;
+    badS.s_curve = 0.35f;
+    require(
+        sony2fuji_sample_tone_curve_v3(&badS, 0u, 1, &midX, &sentinel, 1u) == SONY2FUJI_STATUS_INVALID_ARGUMENT &&
+        sentinel == 42.0,
+        "hue_preserving rejects non-zero s_curve in sample_tone_curve_v3");
+
+    // per_channel 旧 S 曲线采样
+    auto pcSCurve = badS;
+    pcSCurve.algorithm = SONY2FUJI_CURVE_ALGORITHM_PER_CHANNEL;
+    pcSCurve.base.parametric.lights = 0.0f;
+    double sCurveX = 0.25, sCurveY = 0.0;
+    require(
+        sony2fuji_sample_tone_curve_v3(&pcSCurve, 0u, 0, &sCurveX, &sCurveY, 1u) == SONY2FUJI_STATUS_OK &&
+        sCurveY < 0.25,
+        "per_channel legacy positive s_curve lowers x=0.25 shadow shoulder");
+
+    // sony2fuji_scopes_project_rgb & sony2fuji_compute_scopes 支持 &v3.base（含先升后降曲线反求）
+    v3.base.parametric.lights = 0.0f;
+    sony2fuji_scope_probe_result_v1 probeIn{}, probeOut{};
+    require(
+        sony2fuji_scopes_project_rgb(
+            0.35f, 0.35f, 0.35f, 0.5f, &v3.base,
+            SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_INPUT, &probeIn) == SONY2FUJI_STATUS_OK,
+        "scopes_project_rgb INPUT mode with hue_preserving v3 succeeds");
+    require(
+        std::abs(probeIn.tone_curve_y[0] - 0.735592) <= 1e-4,
+        "scopes_project_rgb INPUT mode matches hue_preserving spline at 0.35");
+
+    require(
+        sony2fuji_scopes_project_rgb(
+            0.65f, 0.25f, 0.50f, 0.5f, &v3.base,
+            SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_OUTPUT, &probeOut) == SONY2FUJI_STATUS_OK,
+        "scopes_project_rgb OUTPUT mode with non-monotone hue_preserving v3 succeeds");
+    const double invMasterX = static_cast<double>(probeOut.tone_curve_x[0]);
+    double checkMasterY = 0.0;
+    require(
+        sony2fuji_sample_tone_curve_v3(&v3, 0u, 1, &invMasterX, &checkMasterY, 1u) == SONY2FUJI_STATUS_OK &&
+        std::abs(checkMasterY - static_cast<double>(probeOut.tone_curve_y[0])) <= 1e-4,
+        "scopes_project_rgb OUTPUT mode inverse on non-monotone master satisfies f(x) == y");
+    const double invRedX = static_cast<double>(probeOut.tone_curve_x[1]);
+    double checkRedY = 0.0;
+    require(
+        sony2fuji_sample_tone_curve_v3(&v3, 1u, 0, &invRedX, &checkRedY, 1u) == SONY2FUJI_STATUS_OK &&
+        std::abs(checkRedY - static_cast<double>(probeOut.tone_curve_y[1])) <= 1e-4,
+        "scopes_project_rgb OUTPUT mode inverse on red channel satisfies f_R(x) == y");
+
+    require(
+        sony2fuji_scopes_project_rgb(
+            0.5f, 0.5f, 0.5f, 0.5f, &badLum.base,
+            SONY2FUJI_SCOPE_TONE_CURVE_SAMPLE_IS_INPUT, &probeIn) == SONY2FUJI_STATUS_INVALID_ARGUMENT,
+        "scopes_project_rgb rejects hue_preserving with apply_to_luminosity=1");
+}
+
 } // namespace
 
 int main() {
@@ -561,6 +703,7 @@ int main() {
         testSessionPatchesAndCacheUpdates(session);
         testTilePreviewAndExportParity(session);
         testGpuFallbackAndForceRejection(session);
+        testAbiSwitchSamplingAndScopes();
 
         sony2fuji_session_destroy(session);
         std::cout << "tone_curve_pipeline_tests: PASS\n";

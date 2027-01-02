@@ -138,7 +138,11 @@ int handleCapabilitiesCommand(const AgentCommandOptions& opts) {
     versions.push_back(17);
     versions.push_back(18);
     if (hdrAvailable()) versions.push_back(19);
-    for (int version : {20, 21, 22, 23, 24, 25, 26, 27, 28, 29}) versions.push_back(version);
+    for (int version : {20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30}) versions.push_back(version);
+    const char* defaultNewCurveAlgo =
+        (sony2fuji_default_new_tone_curve_algorithm() == SONY2FUJI_CURVE_ALGORITHM_HUE_PRESERVING)
+            ? "hue_preserving"
+            : "per_channel";
     std::cout << machineJson(envelope(opts.command, {{"recipe_versions", versions},
         {"commands", {"capabilities", "validate_recipe", "info", "preview", "export", "analyze", "auto_adjust", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles", "save_preset", "sync_photo_edit", "takeover", "snapshots_list", "snapshots_create", "snapshots_get", "snapshots_rename", "snapshots_delete"}},
         {"worker_protocol", 1}, {"v25_capabilities", buildV25CapabilitiesJson()},
@@ -172,9 +176,14 @@ int handleCapabilitiesCommand(const AgentCommandOptions& opts) {
             {"hue_degrees", {{"minimum", 0}, {"exclusive_maximum", 360}}}, {"saturation_range", {0, 100}},
             {"luminance_range", {-100, 100}}, {"blending_range", {0, 100}}, {"balance_range", {-100, 100}}}},
         {"tone_curve", {{"version", 2}, {"recipe_min_version", 5}, {"v2_recipe_min_version", 17},
+            {"v30_recipe_min_version", 30},
             {"modes", {"legacy", "custom"}},
             {"channels", {"red", "green", "blue"}}, {"max_points", 33}, {"interpolation", "pchip"},
             {"fixed_endpoints", false}, {"monotone", true}, {"apply_to_luminosity", true},
+            {"fields", {"algorithm", "refine_saturation"}},
+            {"algorithms", {"per_channel", "hue_preserving"}},
+            {"default_new_algorithm", defaultNewCurveAlgo},
+            {"refine_saturation_range", {0, 100}},
             {"parametric", {"highlights", "lights", "darks", "shadows", "split_shadow", "split_midtone", "split_highlight"}}}},
         {"output_sharpening", {"off", "low", "standard", "high"}},
         {"atmosphere", {{"version", 1}, {"recipe_min_version", 5}, {"range", {-1, 1}},

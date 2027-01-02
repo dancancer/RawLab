@@ -1,27 +1,12 @@
 #include "domain/tone/photo_tone_curve.h"
 #include "domain/tone/parametric_tables.h"
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 
-#ifndef SONY2FUJI_DEFAULT_NEW_CURVE_HUE_PRESERVING
-#define SONY2FUJI_DEFAULT_NEW_CURVE_HUE_PRESERVING 0
-#endif
-
 namespace sony2fuji {
 namespace {
-
-std::atomic<int> gNewToneCurveAlgorithmOverrideForTesting{-1};
-
-constexpr ToneCurveAlgorithm compiledDefaultNewToneCurveAlgorithm() noexcept {
-#if SONY2FUJI_DEFAULT_NEW_CURVE_HUE_PRESERVING
-    return ToneCurveAlgorithm::HuePreserving;
-#else
-    return ToneCurveAlgorithm::PerChannel;
-#endif
-}
 
 double productRatio(double a, double b, double c) {
     if (a == 0 || b == 0) return 0;
@@ -51,25 +36,6 @@ double endTangent(double h0, double h1, double dy0, double dy1) {
     return std::clamp(tangent, 0.0, 3 * dy0);
 }
 
-}
-
-ToneCurveAlgorithm defaultNewToneCurveAlgorithm() noexcept {
-    const int overrideVal = gNewToneCurveAlgorithmOverrideForTesting.load(std::memory_order_relaxed);
-    if (overrideVal == static_cast<int>(ToneCurveAlgorithm::PerChannel)) {
-        return ToneCurveAlgorithm::PerChannel;
-    }
-    if (overrideVal == static_cast<int>(ToneCurveAlgorithm::HuePreserving)) {
-        return ToneCurveAlgorithm::HuePreserving;
-    }
-    return compiledDefaultNewToneCurveAlgorithm();
-}
-
-ScopedNewToneCurveAlgorithmForTesting::ScopedNewToneCurveAlgorithmForTesting(ToneCurveAlgorithm algorithm) noexcept
-    : previous_(gNewToneCurveAlgorithmOverrideForTesting.exchange(
-          static_cast<int>(algorithm), std::memory_order_relaxed)) {}
-
-ScopedNewToneCurveAlgorithmForTesting::~ScopedNewToneCurveAlgorithmForTesting() noexcept {
-    gNewToneCurveAlgorithmOverrideForTesting.store(previous_, std::memory_order_relaxed);
 }
 
 bool ToneCurveParametricConfig::valid() const noexcept {

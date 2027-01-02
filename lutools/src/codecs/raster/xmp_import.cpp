@@ -1,4 +1,5 @@
 #include "codecs/raster/xmp_import.h"
+#include "codecs/raster/xmp_import_curve.h"
 
 #include "base/pinned_source_file.h"
 #include "base/sha256.h"
@@ -1452,67 +1453,14 @@ bool isIdentityCurveObj(const Json& curveObj) {
     return true;
 }
 
-bool parseCurvePoints(const std::vector<std::string>& seqItems, Json& outCurveObj, bool& outApproximate) {
-    outApproximate = false;
-    if (seqItems.size() < 2u) {
-        return false;
-    }
-    std::vector<std::pair<double, double>> parsed;
-    parsed.reserve(seqItems.size());
-    double prevX = -1.0;
-    double prevY = 0.0;
-    for (const std::string& item : seqItems) {
-        const size_t comma = item.find(',');
-        if (comma == std::string::npos) return false;
-        double xRaw = 0.0, yRaw = 0.0;
-        if (!parseDoubleStrict(std::string_view(item).substr(0, comma), xRaw) ||
-            !parseDoubleStrict(std::string_view(item).substr(comma + 1), yRaw)) {
-            return false;
-        }
-        const double x = clamp01(xRaw / 255.0);
-        if (x <= prevX) {
-            return false;
-        }
-        const double rawYNorm = clamp01(yRaw / 255.0);
-        double y = rawYNorm;
-        if (rawYNorm < prevY) {
-            y = prevY;
-            outApproximate = true;
-        }
-        prevX = x;
-        prevY = y;
-        parsed.emplace_back(x, y);
-    }
-
-    if (parsed.size() > 33u) {
-        outApproximate = true;
-        std::vector<std::pair<double, double>> decimated;
-        decimated.reserve(33u);
-        const size_t n = parsed.size();
-        size_t lastIdx = 0;
-        decimated.push_back(parsed.front());
-        for (size_t k = 1; k < 32u; ++k) {
-            size_t idx = static_cast<size_t>(std::llround(
-                static_cast<double>(k) * static_cast<double>(n - 1u) / 32.0));
-            if (idx <= lastIdx) idx = lastIdx + 1u;
-            const size_t remainingSlots = 32u - k;
-            if (idx + remainingSlots >= n) idx = (n - 1u) - remainingSlots;
-            lastIdx = idx;
-            decimated.push_back(parsed[idx]);
-        }
-        decimated.push_back(parsed.back());
-        parsed = std::move(decimated);
-    }
-
-    Json pts = Json::array();
-    for (const auto& pt : parsed) {
-        pts.push_back(Json::array({pt.first, pt.second}));
-    }
-    outCurveObj = {
-        {"mode", "custom"},
-        {"points", std::move(pts)},
-    };
-    return true;
+bool parseCurvePoints(
+    const std::vector<std::string>& seqItems,
+    Json& outCurveObj,
+    bool& outApproximate,
+    bool allowDecreasingY
+) {
+    return curve_detail::parseXmpCurvePoints(
+        seqItems, allowDecreasingY, parseDoubleStrict, clamp01, outCurveObj, outApproximate);
 }
 
 XmpOutcome runImportPipeline(
@@ -2000,13 +1948,15 @@ XmpOutcome runImportPipeline(
         values["color.grading.balance"] = std::clamp(num, -100.0, 100.0);
     }
 
+    const bool useHuePreserving =
+        (defaultNewToneCurveAlgorithm() == ToneCurveAlgorithm::HuePreserving);
+    bool hasCompositeCurve = false;
     {
         Json curveObj;
-        bool hasCompositeCurve = false;
         bool curveApprox = false;
         if (const auto it = listMap.find("ToneCurvePV2012"); it != listMap.end()) {
             bool approx = false;
-            if (!parseCurvePoints(it->second, curveObj, approx)) {
+            if (!parseCurvePoints(it->second, curveObj, approx, useHuePreserving)) {
                 addSkipped("ToneCurvePV2012", "unsupported_value", "Invalid ToneCurvePV2012 sequence");
             } else if (!isIdentityCurveObj(curveObj)) {
                 hasCompositeCurve = true;
@@ -2023,7 +1973,7 @@ XmpOutcome runImportPipeline(
             if (const auto it = listMap.find(cc.first); it != listMap.end()) {
                 Json chObj;
                 bool approx = false;
-                if (!parseCurvePoints(it->second, chObj, approx)) {
+                if (!parseCurvePoints(it->second, chObj, approx, useHuePreserving)) {
                     addSkipped(cc.first, "unsupported_value", "Invalid channel curve sequence");
                 } else if (!isIdentityCurveObj(chObj)) {
                     channels[cc.second] = std::move(chObj);
@@ -2052,40 +2002,9 @@ XmpOutcome runImportPipeline(
                 "ToneCurvePV2012 adjusted (approximate: >33-point decimation or monotone overshoot clamping)");
         }
     }
-    {
-        double ph = 0.0, pl = 0.0, pd = 0.0, ps = 0.0;
-        double sShadow = 0.25, sMid = 0.50, sHigh = 0.75;
-        bool hasParam = false;
-        if (hasNonZeroNumber("ParametricHighlights", num)) { ph = std::clamp(num, -100.0, 100.0); hasParam = true; }
-        if (hasNonZeroNumber("ParametricLights", num)) { pl = std::clamp(num, -100.0, 100.0); hasParam = true; }
-        if (hasNonZeroNumber("ParametricDarks", num)) { pd = std::clamp(num, -100.0, 100.0); hasParam = true; }
-        if (hasNonZeroNumber("ParametricShadows", num)) { ps = std::clamp(num, -100.0, 100.0); hasParam = true; }
-        if (hasNonZeroNumber("ParametricShadowSplit", num)) { sShadow = std::clamp(num / 100.0, 0.05, 0.45); hasParam = true; }
-        if (hasNonZeroNumber("ParametricMidtoneSplit", num)) { sMid = std::clamp(num / 100.0, 0.25, 0.75); hasParam = true; }
-        if (hasNonZeroNumber("ParametricHighlightSplit", num)) { sHigh = std::clamp(num / 100.0, 0.55, 0.95); hasParam = true; }
-        if (hasParam) {
-            sMid = std::max(sMid, sShadow + 0.02);
-            if (sMid > 0.75) {
-                sMid = 0.75;
-                sShadow = std::min(sShadow, sMid - 0.02);
-            }
-            sHigh = std::max(sHigh, sMid + 0.02);
-            if (sHigh > 0.95) {
-                sHigh = 0.95;
-                sMid = std::min(sMid, sHigh - 0.02);
-                sShadow = std::min(sShadow, sMid - 0.02);
-            }
-            values["light.curve.parametric"] = {
-                {"highlights", ph},
-                {"lights", pl},
-                {"darks", pd},
-                {"shadows", ps},
-                {"split_shadow", sShadow},
-                {"split_midtone", sMid},
-                {"split_highlight", sHigh},
-            };
-        }
-    }
+    const bool hasParam = curve_detail::parseXmpParametricCurve(hasNonZeroNumber, values);
+    curve_detail::applyHuePreservingXmpMetadata(
+        useHuePreserving, hasCompositeCurve, hasParam, scalarMap, parseDoubleStrict, addSkipped, values);
 
     if (hasNonZeroNumber("PostCropVignetteAmount", num)) {
         values["effects.vignette.amount"] = std::clamp(num, -100.0, 100.0);
@@ -2242,6 +2161,7 @@ XmpOutcome runImportPipeline(
             continue;
         }
         if (kMetadataOnlyKeys.count(entry.key) > 0) continue;
+        if (useHuePreserving && entry.key == "CurveRefineSaturation") continue;
         if (kCameraProfileKeys.count(entry.key) > 0) {
             addSkipped(entry.key, "unsupported_adobe_camera_profile", "Adobe CameraProfile metadata is not mapped");
             continue;

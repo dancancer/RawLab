@@ -1,5 +1,7 @@
 #pragma once
 
+#include "base/tone_curve_switch.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,26 +12,6 @@ namespace sony2fuji {
 
 inline constexpr uint32_t kToneCurveMaxPoints = 33u;
 inline constexpr int kToneCurveLutSize = 4096;
-
-enum class ToneCurveAlgorithm : uint32_t {
-    PerChannel = 0,
-    HuePreserving = 1
-};
-
-// 返回新建曲线应当使用的算法（唯一总开关，仅可通过编译参数或内部测试作用域覆盖，不读取环境变量）
-ToneCurveAlgorithm defaultNewToneCurveAlgorithm() noexcept;
-
-// 仅供内部单元测试在同一测试进程内覆盖总开关的两种状态
-class ScopedNewToneCurveAlgorithmForTesting {
-public:
-    explicit ScopedNewToneCurveAlgorithmForTesting(ToneCurveAlgorithm algorithm) noexcept;
-    ~ScopedNewToneCurveAlgorithmForTesting() noexcept;
-    ScopedNewToneCurveAlgorithmForTesting(const ScopedNewToneCurveAlgorithmForTesting&) = delete;
-    ScopedNewToneCurveAlgorithmForTesting& operator=(const ScopedNewToneCurveAlgorithmForTesting&) = delete;
-
-private:
-    int previous_ = -1;
-};
 
 enum class ToneCurveMode : uint32_t {
     Legacy = 0,

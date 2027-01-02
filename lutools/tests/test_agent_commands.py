@@ -152,7 +152,7 @@ class AgentCommands(unittest.TestCase):
         else:
             expected_gpu_backend, expected_gpu_force = "cpu", "unsupported"
         expected = {
-            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25, 26, 27, 28, 29],
+            "recipe_versions": [1, 2, 3, 4, 5] + ([6] if hdr else []) + [7] + ([8, 9, 10, 11, 12, 13, 14, 15, 16] if hdr else []) + [17, 18] + ([19] if hdr else []) + [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
             "commands": [
                 "capabilities", "validate_recipe", "info", "preview", "export",
                 "analyze", "auto_adjust", "print_transfer", "import_xmp", "probe_input_profile", "list_dng_profiles",
@@ -240,9 +240,14 @@ class AgentCommands(unittest.TestCase):
                 })
                 self.assertEqual(result["result"]["tone_curve"], {
                     "version": 2, "recipe_min_version": 5, "v2_recipe_min_version": 17,
+                    "v30_recipe_min_version": 30,
                     "modes": ["legacy", "custom"],
                     "channels": ["red", "green", "blue"], "max_points": 33, "interpolation": "pchip",
                     "fixed_endpoints": False, "monotone": True, "apply_to_luminosity": True,
+                    "fields": ["algorithm", "refine_saturation"],
+                    "algorithms": ["per_channel", "hue_preserving"],
+                    "default_new_algorithm": "per_channel",
+                    "refine_saturation_range": [0, 100],
                     "parametric": ["highlights", "lights", "darks", "shadows", "split_shadow", "split_midtone", "split_highlight"],
                 })
                 self.assertEqual(result["result"]["output_sharpening"], ["off", "low", "standard", "high"])

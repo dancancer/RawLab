@@ -424,6 +424,18 @@ typedef struct sony2fuji_tone_curve_set_v2_config {
     sony2fuji_tone_curve_parametric_config parametric;
 } sony2fuji_tone_curve_set_v2_config;
 
+typedef enum sony2fuji_tone_curve_algorithm {
+    SONY2FUJI_CURVE_ALGORITHM_PER_CHANNEL = 0,
+    SONY2FUJI_CURVE_ALGORITHM_HUE_PRESERVING = 1
+} sony2fuji_tone_curve_algorithm;
+
+#define SONY2FUJI_TONE_CURVE_SET_V3_CONFIG_VERSION 3u
+typedef struct sony2fuji_tone_curve_set_v3_config {
+    sony2fuji_tone_curve_set_v2_config base; // version 3, struct_size sizeof(v3).
+    sony2fuji_tone_curve_algorithm algorithm;
+    float s_curve; // -1..1 legacy S-curve (must be 0 when master mode is CUSTOM or algorithm is HUE_PRESERVING).
+} sony2fuji_tone_curve_set_v3_config;
+
 #define SONY2FUJI_GEOMETRY_CONFIG_VERSION 1u
 typedef struct sony2fuji_geometry_config {
     uint32_t version;
@@ -1166,21 +1178,15 @@ sony2fuji_status sony2fuji_session_set_tone_controls(
 // working pixels at the full-source analysis scale. GPU Auto uses CPU for the
 // whole render; Force returns UNSUPPORTED. Invalid configs
 // retain previous state. Reused sessions must set both fields, including zero.
-sony2fuji_status sony2fuji_session_set_atmosphere(
-    sony2fuji_session* session, const sony2fuji_atmosphere_config* config
-);
+sony2fuji_status sony2fuji_session_set_atmosphere(sony2fuji_session* session, const sony2fuji_atmosphere_config* config);
 
 // Display-linear grading after HSL, before chroma denoise. All saturation zero
 // bypasses exactly. Invalid values retain prior state. Set all zones on each
 // request, including identity when reusing a session for an ungraded photo.
-sony2fuji_status sony2fuji_session_set_color_grading(
-    sony2fuji_session* session, const sony2fuji_color_grading_config* config
-);
+sony2fuji_status sony2fuji_session_set_color_grading(sony2fuji_session* session, const sony2fuji_color_grading_config* config);
 
 // Additive v2 color grading setter (per-zone luminance, global wheel, blending, balance).
-sony2fuji_status sony2fuji_session_set_color_grading_v2(
-    sony2fuji_session* session, const sony2fuji_color_grading_v2_config* config
-);
+sony2fuji_status sony2fuji_session_set_color_grading_v2(sony2fuji_session* session, const sony2fuji_color_grading_v2_config* config);
 
 // Legacy mode has count=0 and uses request.tone_curve unchanged. Custom mode
 // requires 2..33 finite normalized points, fixed (0,0)/(1,1), increasing x and
@@ -1188,32 +1194,28 @@ sony2fuji_status sony2fuji_session_set_color_grading_v2(
 // PCHIP runs after highlights/shadows, before contrast/saturation. Invalid
 // setters retain state; configure every reused session, including legacy reset.
 // Precision-limited custom curves use CPU Auto; Force returns UNSUPPORTED.
-sony2fuji_status sony2fuji_session_set_tone_curve(
-    sony2fuji_session* session, const sony2fuji_tone_curve_config* config
-);
+sony2fuji_status sony2fuji_session_set_tone_curve(sony2fuji_session* session, const sony2fuji_tone_curve_config* config);
 // Atomically replaces all four curves. The single-curve setter clears R/G/B.
 // Independent channels follow the master and currently require CPU rendering.
-sony2fuji_status sony2fuji_session_set_tone_curves(
-    sony2fuji_session* session, const sony2fuji_tone_curve_set_config* config);
+sony2fuji_status sony2fuji_session_set_tone_curves(sony2fuji_session* session, const sony2fuji_tone_curve_set_config* config);
 // Stateless custom-curve samples for editor canvases; same evaluator as render.
 // Custom mode, nonzero count and finite x are required. Invalid input leaves y
 // untouched. x and y may be the same array; no session/render lock is needed.
-sony2fuji_status sony2fuji_sample_tone_curve(const sony2fuji_tone_curve_config* config,
-    const double* x, double* y, uint32_t count);
+sony2fuji_status sony2fuji_sample_tone_curve(const sony2fuji_tone_curve_config* config, const double* x, double* y, uint32_t count);
 
 // Additive v2 tone curve setter (free endpoints y0/y1 in [0,1], luminosity mode, parametric bands).
-sony2fuji_status sony2fuji_session_set_tone_curves_v2(
-    sony2fuji_session* session, const sony2fuji_tone_curve_set_v2_config* config
-);
+sony2fuji_status sony2fuji_session_set_tone_curves_v2(sony2fuji_session* session, const sony2fuji_tone_curve_set_v2_config* config);
 
 // Stateless evaluator supporting free-endpoint custom curves + optional parametric curve (NULL = none).
-sony2fuji_status sony2fuji_sample_tone_curve_v2(
-    const sony2fuji_tone_curve_config* config,
-    const sony2fuji_tone_curve_parametric_config* parametric,
-    const double* x,
-    double* y,
-    uint32_t count
-);
+sony2fuji_status sony2fuji_sample_tone_curve_v2(const sony2fuji_tone_curve_config* config, const sony2fuji_tone_curve_parametric_config* parametric, const double* x, double* y, uint32_t count);
+
+// Single-source switch returning which algorithm newly drawn curves should use.
+sony2fuji_tone_curve_algorithm sony2fuji_default_new_tone_curve_algorithm(void);
+
+// Stateless evaluator accepting algorithm and all curve parameters other than refine_saturation
+// (master, R, G, B, parametric, apply_to_luminosity, and legacy s_curve). channel: 0=master, 1=R, 2=G, 3=B.
+// include_parametric: 0 or 1 (applies parametric on channel 0). Allows decreasing y under HUE_PRESERVING.
+sony2fuji_status sony2fuji_sample_tone_curve_v3(const sony2fuji_tone_curve_set_v3_config* config, uint32_t channel, int32_t include_parametric, const double* x, double* y, uint32_t count);
 
 // Additive API; request v2 is unchanged. Identity is an exact bypass.
 // Already-oriented pixels rotate, flip, apply perspective, straighten within a
@@ -1224,9 +1226,7 @@ sony2fuji_status sony2fuji_sample_tone_curve_v2(
 // half-size RAW; a viewport preview may reduce the source, while FINAL and file
 // outputs keep the exact source. Geometry is CPU-only: GPU Auto may render
 // color on GPU, but the mixed result reports CPU; Force returns UNSUPPORTED.
-sony2fuji_status sony2fuji_session_set_geometry(
-    sony2fuji_session* session, const sony2fuji_geometry_config* config
-);
+sony2fuji_status sony2fuji_session_set_geometry(sony2fuji_session* session, const sony2fuji_geometry_config* config);
 
 // Additive API; request v2 and geometry config v1 are unchanged. Changes only
 // perspective, preserving crop/turns/flips/straightening. The geometry setter
@@ -1238,9 +1238,7 @@ sony2fuji_status sony2fuji_session_set_geometry(
 // bilinearly; zero perspective retains the exact existing geometry path.
 // Invalid values preserve all state. Success clears the last geometry size.
 // Active perspective has the same viewport and GPU semantics as geometry.
-sony2fuji_status sony2fuji_session_set_perspective(
-    sony2fuji_session* session, const sony2fuji_perspective_config* config
-);
+sony2fuji_status sony2fuji_session_set_perspective(sony2fuji_session* session, const sony2fuji_perspective_config* config);
 
 // Native canvas from the last successful process, after geometry and before
 // output resizing. Viewport previews and active geometry report the full-source
@@ -1248,16 +1246,12 @@ sony2fuji_status sony2fuji_session_set_perspective(
 // Successful geometry/perspective setters and every new process clear the size.
 // Failed processes, including output I/O failures, leave the size unavailable.
 // Returns UNSUPPORTED when unset; all errors zero any supplied output pointers.
-sony2fuji_status sony2fuji_session_get_geometry_size(
-    const sony2fuji_session* session, uint32_t* width, uint32_t* height
-);
+sony2fuji_status sony2fuji_session_get_geometry_size(const sony2fuji_session* session, uint32_t* width, uint32_t* height);
 
 // One-shot absolute user EV in [-4,4], not a delta from current exposure.
 // Meters exact RAW/current WB and exposure mode, or a tagged raster buffer,
 // before user EV/LUT/display controls. Errors leave exposure_ev unchanged.
-sony2fuji_status sony2fuji_session_estimate_auto_exposure(
-    sony2fuji_session* session, const sony2fuji_request* request, float* exposure_ev
-);
+sony2fuji_status sony2fuji_session_estimate_auto_exposure(sony2fuji_session* session, const sony2fuji_request* request, float* exposure_ev);
 
 // Capability of the last successfully decoded RAW: 0 unsupported, 1 supported.
 sony2fuji_status sony2fuji_session_get_raw_noise_reduction_support(
@@ -3313,7 +3307,7 @@ typedef struct sony2fuji_scopes_config_v1 {
     uint32_t parade_rows;       /* 1..512 when RGB_PARADE enabled */
     uint32_t vectorscope_size;  /* 1..512 when VECTORSCOPE enabled */
     sony2fuji_scope_tone_curve_sample_mode tone_curve_sample_mode;
-    const sony2fuji_tone_curve_set_v2_config* tone_curve; /* nullable; NULL = identity curve */
+    const sony2fuji_tone_curve_set_v2_config* tone_curve; /* nullable; NULL = identity; accepts v2 or &v3.base */
     uint32_t anchor_count;      /* 0..SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS */
     uint32_t reserved0;         /* must be 0 */
     sony2fuji_scope_probe_query_v1 anchors[SONY2FUJI_SCOPES_MAX_PINNED_ANCHORS];
@@ -3353,7 +3347,7 @@ typedef struct sony2fuji_scopes_result_v1 {
 /* Stateless, thread-safe read-only scope evaluation (RGB8, RGBA8, BGRA8, RGBA16). */
 sony2fuji_status sony2fuji_compute_scopes(const sony2fuji_buffer* image, const sony2fuji_scopes_config_v1* config, sony2fuji_scopes_result_v1* out_result);
 
-/* Stateless, thread-safe single-color projection onto Waveform, Parade, Vectorscope, and Tone Curve. */
+/* Stateless, thread-safe single-color projection onto Waveform, Parade, Vectorscope, and Tone Curve (tone_curve accepts v2 or &v3.base). */
 sony2fuji_status sony2fuji_scopes_project_rgb(float r, float g, float b, float norm_x, const sony2fuji_tone_curve_set_v2_config* tone_curve, sony2fuji_scope_tone_curve_sample_mode sample_mode, sony2fuji_scope_probe_result_v1* out_probe);
 
 typedef enum sony2fuji_scope_trace_kind {
