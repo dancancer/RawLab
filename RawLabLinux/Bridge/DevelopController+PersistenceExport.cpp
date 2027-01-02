@@ -290,6 +290,7 @@ void DevelopController::startExport(
         return;
     }
 
+    if (autoAdjust_) autoAdjust_->cancel();
     exitCropToolInternal(true);
     (void)flushPendingSave();
     QDir().mkpath(QFileInfo(cleanOut).absolutePath());

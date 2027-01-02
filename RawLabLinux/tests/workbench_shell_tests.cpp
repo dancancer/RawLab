@@ -1302,6 +1302,7 @@ private:
         return {
             {QStringLiteral("撤销"), {exposure, 0.0, brighten}},
             {QStringLiteral("重做"), {exposure, 1.0, [&w, brighten] { brighten(); w.photo->undo(); }}},
+            {QStringLiteral("自动调整"), {[&w] { return w.photo->undoActionText().contains(QStringLiteral("自动调整")); }, true, [&w] { QTRY_VERIFY_WITH_TIMEOUT(w.photo->autoAdjust()->canRun(), 10000); }}},
             {QStringLiteral("重置全部调整"), {[&w] { return w.photo->hasModifiedAdjustments(); }, false, [&w, brighten] { brighten(); w.photo->setContrast(0.4, false); }}},
             {QStringLiteral("裁切与几何"), {[&w] { return w.photo->cropToolActive(); }, true}},
             {QStringLiteral("笔刷蒙版"), {maskKind, 2}},
