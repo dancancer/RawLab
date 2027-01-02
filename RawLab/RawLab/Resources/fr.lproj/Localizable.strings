@@ -156,6 +156,7 @@
 "不限" = "Sans limite";
 "东京雨夜 · 电青炽橘" = "Nuit pluvieuse à Tokyo · cyan électrique et orange ardent";
 "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Néon de nuit pluvieuse à Tokyo, contraste franc, tons cyan électrique froids et lumières rouge-orange ardentes";
+"中对比度" = "Contraste moyen";
 "中性" = "Neutre";
 "中性显影" = "Développement neutre";
 "中性显影与调整后对比" = "Comparer le développement neutre et les réglages";
@@ -280,6 +281,7 @@
 "全部日期" = "Toutes les dates";
 "全部清除" = "Tout effacer";
 "全部调整" = "Tous les réglages";
+"全部重置" = "Tout réinitialiser";
 "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。" = "La teinte, la saturation et la luminosité des huit couleurs reviendront à 0. Les autres réglages resteront inchangés.";
 "共 %d 个相机原件，占用 %@。" = "%d originaux de l’appareil photo occupant %@";
 "关" = "Désactivé";
@@ -415,6 +417,7 @@
 "在参考视图中对比" = "Comparer dans la vue de référence";
 "在照片上取色并上下拖动" = "Prélevez une couleur dans la photo, puis faites glisser vers le haut ou le bas";
 "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Peignez sur la photo pour modifier la sélection : Peindre ajoute, Effacer retire.";
+"在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。" = "Faites glisser vers le haut ou le bas dans le graphique pour régler la région ; déplacez les triangles du bas pour ajuster les séparateurs ou double-cliquez pour réinitialiser.";
 "在相机上选择单张拍摄，并将原件同时保留在存储卡。手机收到的取景图和缩略图不是原件保存成功的凭据。" = "Sélectionnez la prise de vue unique et conservez les originaux sur la carte mémoire. Les images de visée et miniatures ne confirment pas l’enregistrement des originaux.";
 "在相机打开智能手机连接，查看机身显示的 Wi-Fi 名称和密码。你也可以先在系统 Wi-Fi 设置中连接，再返回继续。" = "Ouvrez Connexion smartphone sur l’appareil et consultez son nom Wi-Fi et son mot de passe. Vous pouvez aussi vous connecter dans les réglages Wi-Fi du système, puis revenir.";
 "在系统 Wi-Fi 设置连接" = "Connexion via Réglages Wi-Fi";
@@ -634,6 +637,7 @@
 "开始导出 %@ 张" = "Lancer l’exportation (%@)";
 "开始新的增量导入" = "Lancer une nouvelle importation incrémentielle";
 "开始新的联机" = "Démarrer une nouvelle prise de vue connectée";
+"强对比度" = "Contraste fort";
 "强度" = "Intensité";
 "强度为 0，其他参数会保留。" = "L’intensité est à 0. Les autres réglages sont conservés.";
 "当前" = "Actif";
@@ -1102,6 +1106,7 @@
 "滤镜" = "Filtre";
 "滨田英明" = "Hideaki Hamada";
 "点击“新建蒙版”添加渐变、画笔或范围选区，对局部区域进行独立调色。" = "Touchez « Nouveau masque » pour ajouter un dégradé, un pinceau ou une plage.";
+"点击曲线添加或拖动控制点；按住 Option 慢速微调；双击、拖出画布或按 Delete 删除控制点。" = "Cliquez sur la courbe pour ajouter ou déplacer un point ; maintenez Option pour un réglage fin ; double-cliquez, glissez hors du cadre ou appuyez sur Suppr pour supprimer.";
 "点击添加控制点；双击控制点或拖出画布可删除。" = "Cliquez ou touchez pour ajouter un point ; double-cliquez dessus ou glissez-le hors du cadre pour le supprimer.";
 "点已经够多了。先按「完成」，再用画笔修改。" = "Vous avez atteint le nombre maximal de points. Choisissez Terminé, puis corrigez le reste au pinceau.";
 "点按照片取样亮度范围" = "Touchez la photo pour échantillonner la luminance";
@@ -1247,6 +1252,7 @@
 "纯预览" = "Aperçu";
 "纹理" = "Texture";
 "纽约电影 · 戏剧光影" = "Cinéma new-yorkais · lumière dramatique";
+"线性" = "Linéaire";
 "线性 sRGB" = "sRGB linéaire";
 "线性渐变" = "Dégradé linéaire";
 "细节" = "Détail";
@@ -1437,6 +1443,7 @@
 "轻度" = "Doux";
 "轻微" = "Léger";
 "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。" = "Touchez ou glissez sur les défauts à corriger ; déplacez l’anneau vert pour la source manuelle.";
+"输入" = "Entrée";
 "输入 Wi-Fi 名称与密码" = "Saisir le nom et le mot de passe Wi-Fi";
 "输入参考" = "Référence en entrée";
 "输入坐标" = "Entrée";
@@ -1534,11 +1541,14 @@
 "重置为直线" = "Rétablir une droite";
 "重置全部 HSL…" = "Réinitialiser tous les réglages HSL…";
 "重置全部 HSL？" = "Réinitialiser tous les réglages HSL ?";
+"重置全部曲线" = "Réinitialiser toutes les courbes";
 "重置全部调整" = "Réinitialiser tous les réglages";
 "重置全部调整…" = "Réinitialiser tous les réglages…";
 "重置全部调整？" = "Réinitialiser tous les réglages ?";
+"重置分割点" = "Réinitialiser les séparateurs";
 "重置分割线" = "Réinitialiser la séparation";
 "重置参数曲线" = "Réinitialiser la courbe paramétrique";
+"重置四段" = "Réinitialiser les régions";
 "重置局部蒙版？" = "Réinitialiser les masques locaux ?";
 "重置当前分区" = "Réinitialiser la plage actuelle";
 "重置当前颜色" = "Réinitialiser la couleur actuelle";
@@ -1548,6 +1558,7 @@
 "重置本工具" = "Réinitialiser cet outil";
 "重置污点修复？" = "Réinitialiser le correcteur localisé ?";
 "重置调整" = "Réinitialiser les réglages";
+"重置这条曲线" = "Réinitialiser cette courbe";
 "重置镜头校正" = "Réinitialiser la correction optique";
 "重置降噪" = "Réinitialiser la réduction du bruit";
 "重置颜色分级" = "Réinitialiser l’étalonnage des couleurs";

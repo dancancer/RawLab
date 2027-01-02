@@ -156,6 +156,7 @@
 "不限" = "Sin límite";
 "东京雨夜 · 电青炽橘" = "Noche lluviosa en Tokio · cian eléctrico y naranja intenso";
 "东京雨夜霓虹，扎实高反差与电光青冷调，配炽热橘红灯光" = "Neón nocturno lluvioso en Tokio, contraste sólido, tonos cian eléctrico fríos y luces rojo anaranjado intensas";
+"中对比度" = "Contraste medio";
 "中性" = "Neutro";
 "中性显影" = "Revelado neutro";
 "中性显影与调整后对比" = "Comparar el revelado neutro y los ajustes";
@@ -280,6 +281,7 @@
 "全部日期" = "Todas las fechas";
 "全部清除" = "Borrar todo";
 "全部调整" = "Todos los ajustes";
+"全部重置" = "Restablecer todo";
 "八个色域的色相、饱和度和明度都会恢复为 0。其他调整保持不变。" = "El tono, la saturación y la luminosidad de los ocho colores volverán a 0. Los demás ajustes no cambiarán.";
 "共 %d 个相机原件，占用 %@。" = "%d originales de la cámara ocupan %@";
 "关" = "Desactivado";
@@ -415,6 +417,7 @@
 "在参考视图中对比" = "Comparar en la vista de referencia";
 "在照片上取色并上下拖动" = "Toma una muestra en la foto y arrastra hacia arriba o abajo";
 "在照片上涂抹即可修改选区：绘制会加入，擦除会去掉。" = "Pinta sobre la foto para cambiar la selección: Pintar añade y Borrar quita.";
+"在画布内上下拖动调节对应明暗段；拖动底边三角调节分割位置，双击三角复位。" = "Arrastra arriba o abajo en el gráfico para ajustar esa región tonal; arrastra los triángulos inferiores para mover los divisores o haz doble clic para restablecerlos.";
 "在相机上选择单张拍摄，并将原件同时保留在存储卡。手机收到的取景图和缩略图不是原件保存成功的凭据。" = "Selecciona disparo único y guarda también los originales en la tarjeta. La vista en directo y las miniaturas no confirman que se hayan guardado los originales.";
 "在相机打开智能手机连接，查看机身显示的 Wi-Fi 名称和密码。你也可以先在系统 Wi-Fi 设置中连接，再返回继续。" = "Abre la conexión con el smartphone en la cámara y consulta su nombre Wi-Fi y contraseña. También puedes conectarte en los ajustes Wi-Fi del sistema y volver.";
 "在系统 Wi-Fi 设置连接" = "Conectar en Ajustes de Wi-Fi";
@@ -634,6 +637,7 @@
 "开始导出 %@ 张" = "Iniciar exportación (%@)";
 "开始新的增量导入" = "Iniciar otra importación incremental";
 "开始新的联机" = "Iniciar un nuevo disparo conectado";
+"强对比度" = "Contraste fuerte";
 "强度" = "Intensidad";
 "强度为 0，其他参数会保留。" = "La intensidad es 0. Los demás ajustes se conservan.";
 "当前" = "Actual";
@@ -1102,6 +1106,7 @@
 "滤镜" = "Filtro";
 "滨田英明" = "Hideaki Hamada";
 "点击“新建蒙版”添加渐变、画笔或范围选区，对局部区域进行独立调色。" = "Toca «Nueva máscara» para añadir un degradado, pincel o rango para ajustes locales.";
+"点击曲线添加或拖动控制点；按住 Option 慢速微调；双击、拖出画布或按 Delete 删除控制点。" = "Haz clic en la curva para añadir o arrastrar un punto; mantén pulsada Opción para ajuste fino; haz doble clic, arrastra fuera o pulsa Eliminar para borrar un punto.";
 "点击添加控制点；双击控制点或拖出画布可删除。" = "Haz clic o toca para añadir un punto; haz doble clic sobre él o arrástralo fuera para eliminarlo.";
 "点已经够多了。先按「完成」，再用画笔修改。" = "Has llegado al máximo de puntos. Pulsa Listo y corrige el resto con el pincel.";
 "点按照片取样亮度范围" = "Toca la foto para muestrear luminancia";
@@ -1247,6 +1252,7 @@
 "纯预览" = "Vista previa";
 "纹理" = "Textura";
 "纽约电影 · 戏剧光影" = "Cine neoyorquino · luz dramática";
+"线性" = "Lineal";
 "线性 sRGB" = "sRGB lineal";
 "线性渐变" = "Degradado lineal";
 "细节" = "Detalle";
@@ -1437,6 +1443,7 @@
 "轻度" = "Leve";
 "轻微" = "Leve";
 "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。" = "Toca o arrastra sobre imperfecciones para corregir; arrastra el anillo verde para el origen manual.";
+"输入" = "Entrada";
 "输入 Wi-Fi 名称与密码" = "Introducir nombre y contraseña Wi-Fi";
 "输入参考" = "Referencia de entrada";
 "输入坐标" = "Entrada";
@@ -1534,11 +1541,14 @@
 "重置为直线" = "Restablecer línea recta";
 "重置全部 HSL…" = "Restablecer todos los valores HSL…";
 "重置全部 HSL？" = "¿Restablecer todos los valores HSL?";
+"重置全部曲线" = "Restablecer todas las curvas";
 "重置全部调整" = "Restablecer todos los ajustes";
 "重置全部调整…" = "Restablecer todos los ajustes…";
 "重置全部调整？" = "¿Restablecer todos los ajustes?";
+"重置分割点" = "Restablecer divisores";
 "重置分割线" = "Restablecer división";
 "重置参数曲线" = "Restablecer curva paramétrica";
+"重置四段" = "Restablecer regiones";
 "重置局部蒙版？" = "¿Restablecer máscaras locales?";
 "重置当前分区" = "Restablecer el rango actual";
 "重置当前颜色" = "Restablecer color actual";
@@ -1548,6 +1558,7 @@
 "重置本工具" = "Restablecer esta herramienta";
 "重置污点修复？" = "¿Restablecer corrección puntual?";
 "重置调整" = "Restablecer ajustes";
+"重置这条曲线" = "Restablecer esta curva";
 "重置镜头校正" = "Restablecer corrección de lente";
 "重置降噪" = "Restablecer la reducción de ruido";
 "重置颜色分级" = "Restablecer la gradación de color";

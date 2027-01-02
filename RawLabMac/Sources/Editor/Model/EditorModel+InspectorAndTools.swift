@@ -217,6 +217,10 @@ extension EditorModel {
         get { toolState.curveTargetChannel }
         set { toolState.curveTargetChannel = newValue }
     }
+    var curveTargetParametric: Bool {
+        get { toolState.curveTargetParametric }
+        set { toolState.curveTargetParametric = newValue }
+    }
     var curveTargetInteraction: CurveTargetInteraction {
         get { toolState.curveTargetInteraction }
         set { toolState.curveTargetInteraction = newValue }

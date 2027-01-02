@@ -266,5 +266,61 @@ struct AnalogDarkroomLayoutTests {
             exit(1)
         }
         print("PASS: MacAnalogDarkroomControls fits default \(Int(inspectorWidth))pt inspector (\(Int(usableWidth))pt usable) across all \(checkedCases) combinations (6 languages x print/scan x standard/extra format x advanced)")
+
+        // 验证曲线面板在目标调整开启时切换照片：目标工具保持开启，目标通道与参数标记跟随新照片默认分栏
+        var curveSettings = ToneCurveSettings(
+            mode: .custom,
+            points: ToneCurveShape.identity.points,
+            channels: ToneCurveChannels(red: ToneCurveShape(mode: .custom, points: [.init(x: 0, y: 0.1), .init(x: 1, y: 1)]))
+        )
+        var curveLegacy = 0.0
+        var targetOn = true
+        var activeCh: ToneCurveChannel = .red
+        var activeParam = false
+        var sourceID = "photo-1"
+        func makeCurveHost() -> NSHostingView<MacToneCurveControls> {
+            NSHostingView(rootView: MacToneCurveControls(
+                settings: Binding(get: { curveSettings }, set: { curveSettings = $0 }),
+                legacy: Binding(get: { curveLegacy }, set: { curveLegacy = $0 }),
+                source: sourceID,
+                isCurrent: { true },
+                onEditingChanged: { _ in },
+                onCancelled: {},
+                activeChannel: Binding(get: { activeCh }, set: { activeCh = $0 }),
+                activeParametric: Binding(get: { activeParam }, set: { activeParam = $0 }),
+                targetEnabled: Binding(get: { targetOn }, set: { targetOn = $0 })
+            ))
+        }
+        let curveWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 480), styleMask: [.borderless], backing: .buffered, defer: false)
+        curveWindow.isReleasedWhenClosed = false
+        defer { curveWindow.contentView = nil; curveWindow.close() }
+        let curveHost = makeCurveHost()
+        curveWindow.contentView = curveHost
+        curveHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+
+        // 切到仅改过参数曲线的照片：targetOn 仍为 true，通道切为 rgb 且 activeParam == true
+        activeCh = .red
+        curveSettings = ToneCurveSettings(parametric: ToneCurveParametric(darks: -20))
+        sourceID = "photo-2"
+        curveHost.rootView = makeCurveHost().rootView
+        curveHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        guard targetOn && activeCh == .rgb && activeParam else {
+            fputs("FAIL: Switching to parametric-edited photo must keep targetOn and sync activeParametric=true\n", stderr)
+            exit(1)
+        }
+
+        // 再切到未改曲线的新照片：targetOn 仍为 true，默认页回到白色点曲线（rgb, activeParam == false）
+        curveSettings = ToneCurveSettings()
+        sourceID = "photo-3"
+        curveHost.rootView = makeCurveHost().rootView
+        curveHost.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+        guard targetOn && activeCh == .rgb && !activeParam else {
+            fputs("FAIL: Switching to unedited photo must keep targetOn and sync activeChannel=.rgb, activeParametric=false\n", stderr)
+            exit(1)
+        }
+        print("PASS: MacToneCurveControls preserves targetEnabled across photo switches and syncs channel/parametric to new photo default tab")
     }
 }

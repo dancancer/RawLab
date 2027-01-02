@@ -98,7 +98,11 @@ extension EditorView {
                     if !showInspector && model.hslTargetActive {
                         HSLTargetCanvasControls(axis: model.hslTargetAxis, onExit: exitHSLTarget).padding(8)
                     } else if !showInspector && model.curveTargetActive {
-                        CurveTargetCanvasControls(channel: model.curveTargetChannel, onExit: exitCurveTarget).padding(8)
+                        CurveTargetCanvasControls(
+                            channel: model.curveTargetChannel,
+                            isParametric: model.curveTargetParametric,
+                            onExit: exitCurveTarget
+                        ).padding(8)
                     } else if !showInspector && model.wbProbeActive {
                         WBProbeCanvasControls(onExit: exitWBProbe).padding(8)
                     } else if !showInspector && model.pointColorEyedropperActive {
@@ -344,9 +348,13 @@ extension EditorView {
     }
 
     private var curveTargetInput: HSLTargetCanvasInput {
-        let source = model.sourceRevision, channel = model.curveTargetChannel, hdr = model.settings.isHDREditing
-        func current() -> Bool { model.sourceRevision == source && model.curveTargetChannel == channel && model.settings.isHDREditing == hdr }
-        return HSLTargetCanvasInput(scope: "curve-\(source)-\(channel.rawValue)-\(hdr)",
+        let source = model.sourceRevision, channel = model.curveTargetChannel
+        let isParam = model.curveTargetParametric, hdr = model.settings.isHDREditing
+        func current() -> Bool {
+            model.sourceRevision == source && model.curveTargetChannel == channel &&
+                model.curveTargetParametric == isParam && model.settings.isHDREditing == hdr
+        }
+        return HSLTargetCanvasInput(scope: "curve-\(source)-\(channel.rawValue)-\(isParam)-\(hdr)",
             begin: { if current() { model.beginCurveTarget($0) } },
             change: { if current() { model.moveCurveTarget($0) } },
             end: { if current() { model.endCurveTarget() } }, cancel: { if current() { model.cancelCurveTarget() } },

@@ -61,6 +61,7 @@ extension EditorModel {
                     }
                 }
                 if oldValue.editingCurveSettings != newValue.editingCurveSettings ||
+                   oldValue.toneCurve != newValue.toneCurve ||
                    oldValue.geometrySettings != newValue.geometrySettings {
                     refreshScopesIfNeeded()
                 }

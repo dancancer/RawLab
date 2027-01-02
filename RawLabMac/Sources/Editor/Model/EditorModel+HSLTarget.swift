@@ -85,19 +85,40 @@ extension EditorModel {
               let work = hslAcceptedRequest?.value, let revision = hslTargetRevision, settings == hslAcceptedSettings,
               work.source == file.map(referenceSource) else { curveTargetNotice = .stale; return }
         cancelCurveTarget()
-        let before = settings, source = sourceRevision, channel = curveTargetChannel
+        let before = settings, source = sourceRevision
+        let isParametric = curveTargetParametric
+        let channel: ToneCurveChannel = isParametric ? .rgb : curveTargetChannel
         let curve = before.editingCurveSettings
-        let sampledCurve = curve.sampledPoints(channel: channel)
-        let parametricEval: ((Double) -> Double)? = channel == .rgb && !curve.parametric.isIdentity
+        let isRaw = file.map { !RenderEngine.isRasterInput($0) } ?? true
+        let legacySpec = AdjustmentParameter.toneCurve.spec(for: before, isRaw: isRaw)
+        let legacyPct = legacySpec.displayValue(AdjustmentParameter.toneCurve.value(from: before))
+        let sampledCurve = curve.sampledDisplayPoints(
+            channel: channel,
+            includeParametric: channel == .rgb,
+            legacyPercent: channel == .rgb ? legacyPct : 0,
+            isHDR: before.isHDREditing
+        )
+        let parametricEval: ((Double) -> Double)? = !isParametric && channel == .rgb && !curve.parametric.isIdentity
             ? { curve.sampledParametricValue(at: $0) }
             : nil
+        let pointEval: ((ToneCurveShape, Double) -> Double) = { shape, x in
+            curve.replacing(channel, with: shape).sampledPointCurveValue(
+                at: x,
+                channel: channel,
+                legacyPercent: 0,
+                isHDR: before.isHDREditing
+            )
+        }
         let token = curveTargetInteraction.begin(
             before: curve,
             channel: channel,
             revision: revision,
             sampledCurve: sampledCurve,
             isHDR: before.isHDREditing,
-            parametricEvaluator: parametricEval
+            isParametric: isParametric,
+            legacyPercent: channel == .rgb ? legacyPct : 0,
+            parametricEvaluator: parametricEval,
+            pointCurveEvaluator: pointEval
         )
         curveTargetPoint = point; curveTargetNotice = nil
         if let keyDelta { curveTargetInteraction.move(delta: keyDelta); curveTargetInteraction.end() }
@@ -116,22 +137,35 @@ extension EditorModel {
             DispatchQueue.main.async {
                 guard self.curveTargetInteraction.matches(token) else { return }
                 guard self.sourceRevision == source, self.settings == before, self.curveTargetActive,
-                      self.curveTargetChannel == channel else { self.cancelCurveTarget(); self.curveTargetNotice = .stale; return }
+                      self.curveTargetParametric == isParametric,
+                      (isParametric || self.curveTargetChannel == channel) else {
+                    self.cancelCurveTarget(); self.curveTargetNotice = .stale; return
+                }
                 let next = self.curveTargetInteraction.accept(sample, token: token, currentRevision: self.hslTargetRevision)
                 guard let next else {
-                    self.curveTargetNotice = self.curveTargetInteraction.selection == sample ? sample.availability : .stale
+                    self.hslTargetNoticeIfNeeded(sample)
                     return
                 }
                 self.setInteracting(true)
                 self.curveTargetHistoryActive = true
+                if self.curveTargetInteraction.activeConvertedLegacy {
+                    self.settings.set(.toneCurve, to: 0)
+                }
                 self.settings.editingCurveSettings = next
                 if !self.curveTargetInteraction.isDragging { self.endCurveTarget() }
             }
         }
     }
 
+    private func hslTargetNoticeIfNeeded(_ sample: HSLTargetSample) {
+        curveTargetNotice = curveTargetInteraction.selection == sample ? sample.availability : .stale
+    }
+
     func moveCurveTarget(_ delta: Double) {
         guard curveTargetActive, let next = curveTargetInteraction.move(delta: delta), curveTargetHistoryActive else { return }
+        if curveTargetInteraction.activeConvertedLegacy {
+            settings.set(.toneCurve, to: 0)
+        }
         settings.editingCurveSettings = next
     }
 
