@@ -126,6 +126,7 @@
 "一键云端上传" = "In die Cloud hochladen";
 "三分网格" = "Drittelraster";
 "三线性" = "Trilinear";
+"上一个控制点" = "Vorheriger Kontrollpunkt";
 "上一张" = "Vorheriges Foto";
 "上下拖动调整，方向键微调，Esc 取消" = "Zum Anpassen nach oben oder unten ziehen, mit Pfeiltasten feinjustieren, mit Esc abbrechen";
 "上传成功，请复制诊断码发送给开发者。" = "Upload erfolgreich. Kopieren Sie den Diagnosecode und teilen Sie ihn dem Entwickler mit.";
@@ -135,6 +136,7 @@
 "上次导入未完成" = "Der letzte Import wurde nicht abgeschlossen";
 "上次预览" = "Letzte Vorschau";
 "上移图层" = "Ebene nach oben";
+"下一个控制点" = "Nächster Kontrollpunkt";
 "下一张" = "Nächstes Foto";
 "下移图层" = "Ebene nach unten";
 "下载失败（HTTP %@），请稍后重试。" = "Download fehlgeschlagen (HTTP %@). Bitte versuche es später erneut.";
@@ -165,6 +167,7 @@
 "中断发生在写入照片图库时，请核对后选择，避免重复生成。" = "Beim Schreiben in Fotos ist eine Unterbrechung aufgetreten. Prüfen Sie das Ergebnis, bevor Sie fortfahren, um doppelte Exporte zu vermeiden.";
 "中点" = "Mittelpunkt";
 "中间调" = "Mitteltöne";
+"中间调拆分" = "Mitteltöne-Trennpunkt";
 "临时选择" = "Vorläufige Auswahl";
 "为统计活跃设备数，应用会在本机保存一个随机生成的安装标识，不含个人信息；关闭统计时一并删除。" = "Um aktive Geräte zu zählen, speichert die App eine zufällig erzeugte Installations-ID auf diesem Gerät. Sie enthält keine personenbezogenen Daten und wird gelöscht, wenn Sie die Analyse deaktivieren.";
 "主体" = "Motiv";
@@ -1442,6 +1445,7 @@
 "转换 XMP 文件时发生错误。" = "Beim Konvertieren der XMP-Datei ist ein Fehler aufgetreten.";
 "轻度" = "Mild";
 "轻微" = "Leicht";
+"轻点或拖动曲线添加并调整控制点；双击或拖出画布删除控制点；长按打开重置菜单。" = "Auf die Kurve tippen oder ziehen, um Punkte hinzuzufügen und anzupassen; Doppeltippen oder Herausziehen löscht einen Punkt; lange drücken für Zurücksetzen-Optionen.";
 "轻触或涂抹照片中的瑕疵以创建修复点；拖动边缘绿环可手动设置取样源。" = "Auf Makel tippen oder streichen; den grünen Ring ziehen für eine manuelle Quelle.";
 "输入" = "Eingabe";
 "输入 Wi-Fi 名称与密码" = "WLAN-Name & Passwort eingeben";
@@ -1592,6 +1596,7 @@
 "防振铃" = "Anti-Ringing";
 "阴天" = "Bewölkt";
 "阴影" = "Schatten";
+"阴影拆分" = "Schatten-Trennpunkt";
 "阴影色调" = "Tiefen-Farbton";
 "阿里云隐私政策" = "Datenschutzerklärung von Aliyun";
 "降噪" = "Rauschreduzierung";
@@ -1649,6 +1654,7 @@
 "高" = "Hoch";
 "高光" = "Lichter";
 "高光保护" = "Highlight-Schutz";
+"高光拆分" = "Lichter-Trennpunkt";
 "高光色相恢复" = "Spitzlicht-Farbwiederherstellung";
 "高光辉光增强" = "Spitzlicht-Glühverstärkung";
 "高度" = "Höhe";

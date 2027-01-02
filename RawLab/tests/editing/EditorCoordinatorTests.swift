@@ -355,6 +355,7 @@ struct EditorCoordinatorTests {
         testInteractiveSliderSchedulingUsesZeroDelay()
         testCaptureSharpeningV2ControlsAndLifecycle()
         testNeutralComparisonSettingsMatchesAutoCaptureSharpeningBaseline()
+        testToneCurveLegacySingleStepUndoParametricTargetAndPhotoSwitch()
         print("PASS: all EditorCoordinator unit tests passed")
     }
 
@@ -1753,5 +1754,125 @@ struct EditorCoordinatorTests {
         check(RawEditorViewModel.neutralComparisonSettings(for: sensorEdit).exposureMode == .previewDisplay,
               "iOS neutralComparisonSettings keeps preview_display baseline for sensor edits")
         print("PASS: iOS neutralComparisonSettings aligns with Auto Capture Sharpening baseline")
+    }
+
+    static func testToneCurveLegacySingleStepUndoParametricTargetAndPhotoSwitch() {
+        let backend = MockCoordinatorBackend()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("coord-curve-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let coordinator = EditorCoordinator(backend: backend, draftStoreProvider: { EditorToolDraftStore(directory: tempDir) })
+
+        // 1. 旧 S 曲线照片在草稿中首次改动换算为 5 个控制点并清零旧 S 曲线：一步撤销同时恢复原 S 曲线数值与 legacy 模式
+        coordinator.settings.toneCurve = 0.40
+        coordinator.settings.curveSettings = ToneCurveSettings()
+        coordinator.selectEditorTool(.adjustment(.toneCurve))
+        check(abs(AdjustmentKind.toneCurve.value(from: coordinator.workingSettings) - 40.0) < 1e-9 &&
+              coordinator.workingSettings.editingCurveSettings.mode == .legacy,
+              "Tone curve draft opens with legacy S-curve intact before any edit")
+
+        let converted5 = ToneCurveShape.fromLegacySCurve(percent: 40.0, isHDR: false)
+        let moved5 = converted5.moving(index: 1, x: 0.25, y: converted5.points[1].y + 0.06)
+        coordinator.setSliderEditing(true)
+        AdjustmentKind.toneCurve.setValue(0, in: &coordinator.workingSettings)
+        coordinator.workingSettings.editingCurveSettings = coordinator.workingSettings.editingCurveSettings.replacing(.rgb, with: moved5)
+        coordinator.setSliderEditing(false)
+
+        check(coordinator.workingSettings.toneCurve == 0 &&
+              coordinator.workingSettings.editingCurveSettings.mode == .custom &&
+              coordinator.workingSettings.editingCurveSettings.points.count == 5 &&
+              coordinator.canUndoEditorDraft,
+              "Interactive legacy S-curve conversion writes 5-point custom curve and clears scalar S-curve")
+
+        coordinator.undoEditorDraft()
+        check(abs(coordinator.workingSettings.toneCurve - 0.40) < 1e-9 &&
+              coordinator.workingSettings.editingCurveSettings.mode == .legacy &&
+              coordinator.workingSettings.editingCurveSettings.points.isEmpty &&
+              !coordinator.canUndoEditorDraft,
+              "Single undo step restores both legacy S-curve scalar and mode == .legacy")
+
+        // 2. 目标工具在旧 S 曲线上拖动后再拖回起点 (delta = 0)，保持 5 点换算状态不退回直线；一步撤销回原样
+        coordinator.curveTargetEnabled = true
+        coordinator.curveTargetChannel = .rgb
+        coordinator.curveTargetParametric = false
+        check(coordinator.curveTargetActive, "curveTargetActive is true in point curve mode")
+
+        let rev = HSLTargetRevision(source: 1, request: 1)
+        let yAtNode1 = ToneCurveShape.evaluateSDRLegacySCurve(at: 0.25, percent: 40.0)
+        let sampleNode1 = HSLTargetSample(
+            revision: rev, availability: .nearGray,
+            rgb: [yAtNode1, yAtNode1, yAtNode1], weights: [Double](repeating: 0, count: 8), preview: false
+        )
+        let sdrSamples = (0...256).map { i -> ToneCurvePoint in
+            let x = Double(i) / 256.0
+            return ToneCurvePoint(x: x, y: ToneCurveShape.evaluateSDRLegacySCurve(at: x, percent: 40.0))
+        }
+        let tok = coordinator.curveTargetInteraction.begin(
+            before: coordinator.workingSettings.editingCurveSettings,
+            channel: .rgb,
+            revision: rev,
+            sampledCurve: sdrSamples,
+            legacyPercent: 40.0
+        )
+        if let accepted = coordinator.curveTargetInteraction.accept(sampleNode1, token: tok, currentRevision: rev) {
+            coordinator.setSliderEditing(true)
+            coordinator.curveTargetHistoryActive = true
+            var u0 = coordinator.workingSettings
+            if coordinator.curveTargetInteraction.activeConvertedLegacy { AdjustmentKind.toneCurve.setValue(0, in: &u0) }
+            u0.editingCurveSettings = accepted
+            coordinator.workingSettings = u0
+        }
+        if let moved = coordinator.curveTargetInteraction.move(delta: 24.0) {
+            var u1 = coordinator.workingSettings
+            if coordinator.curveTargetInteraction.activeConvertedLegacy { AdjustmentKind.toneCurve.setValue(0, in: &u1) }
+            u1.editingCurveSettings = moved
+            coordinator.workingSettings = u1
+        }
+        if let backToOrigin = coordinator.curveTargetInteraction.move(delta: 0.0) {
+            var u2 = coordinator.workingSettings
+            if coordinator.curveTargetInteraction.activeConvertedLegacy { AdjustmentKind.toneCurve.setValue(0, in: &u2) }
+            u2.editingCurveSettings = backToOrigin
+            coordinator.workingSettings = u2
+        }
+        coordinator.curveTargetInteraction.end()
+        coordinator.curveTargetHistoryActive = false
+        coordinator.setSliderEditing(false)
+
+        check(coordinator.workingSettings.toneCurve == 0 &&
+              coordinator.workingSettings.editingCurveSettings.mode == .custom &&
+              coordinator.workingSettings.editingCurveSettings.points == converted5.points,
+              "Target tool dragged back to origin preserves 5-point converted S-curve instead of collapsing to straight line")
+        coordinator.undoEditorDraft()
+        check(abs(coordinator.workingSettings.toneCurve - 0.40) < 1e-9 &&
+              coordinator.workingSettings.editingCurveSettings.mode == .legacy &&
+              !coordinator.canUndoEditorDraft,
+              "Single undo after target-tool return-to-origin restores original legacy S-curve")
+
+        // 3. 切到参数曲线时不关闭目标工具，目标工具可调节对应明暗段；换照片遵循既有生命周期
+        coordinator.curveTargetParametric = true
+        check(coordinator.curveTargetEnabled && coordinator.curveTargetActive,
+              "Switching to parametric curve keeps curveTargetEnabled and curveTargetActive enabled")
+        let pTok = coordinator.curveTargetInteraction.begin(
+            before: coordinator.workingSettings.editingCurveSettings,
+            channel: .rgb,
+            revision: rev,
+            sampledCurve: sdrSamples,
+            isParametric: true
+        )
+        let darkSample = HSLTargetSample(
+            revision: rev, availability: .nearGray,
+            rgb: [0.35, 0.35, 0.35], weights: [Double](repeating: 0, count: 8), preview: false
+        )
+        check(coordinator.curveTargetInteraction.accept(darkSample, token: pTok, currentRevision: rev) != nil &&
+              coordinator.curveTargetInteraction.selectedParametricBand == .darks,
+              "Parametric target tool selects darks band for mid-dark luminance sample")
+        if let paramMoved = coordinator.curveTargetInteraction.move(delta: -36.0) {
+            check(abs(paramMoved.parametric.darks - (-18.0)) < 1e-9,
+                  "Parametric target tool drag adjusts darks band by delta * 0.5")
+        }
+        coordinator.resetForNewSource()
+        check(!coordinator.toolWorkspaceOpen && !coordinator.curveTargetInteraction.isWaiting &&
+              coordinator.curveTargetPoint == nil,
+              "resetForNewSource cleans up curve target interaction state cleanly on photo switch")
+        print("PASS: iOS Tone Curve legacy 1-step undo, return-to-origin target latch, parametric target, and photo switch")
     }
 }

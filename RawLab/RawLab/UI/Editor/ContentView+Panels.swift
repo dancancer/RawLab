@@ -1014,7 +1014,8 @@ extension ContentView {
         case .film: return selectedFilmName
         case .recipe: return settings.masterRecipe?.title ?? L10n.text("无配方")
         case .adjustment(.toneCurve) where !settings.editingCurveSettings.isDefault:
-            return L10n.format("多点曲线（%d 个控制点）", settings.editingCurveSettings.labeledPoints.count)
+            let n = settings.editingCurveSettings.labeledPoints.count
+            return n > 0 ? L10n.format("多点曲线（%d 个控制点）", n) : L10n.text("已调整")
         case .adjustment(let adjustment):
             return DisplayV5RelativeWhiteBalance.accessibilityLabel(for: adjustment, in: settings, isRaw: viewModel.sourceKind == .raw)
         case .hdrPeakLimit, .hdrSDRExposure, .hdrSDRContrast, .hdrSDRSaturation:
