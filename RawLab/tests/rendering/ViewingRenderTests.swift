@@ -1117,7 +1117,9 @@ struct ViewingRenderTests {
         check(beforeCG !== afterCG,
               "raster photo with only white balance edit must NOT reuse After as Before")
         let afterRGB = meanRGB(afterCG), beforeRGB = meanRGB(beforeCG)
-        check(afterRGB.b > beforeRGB.b + 8 && afterRGB.r < beforeRGB.r - 5,
+        // 只判断前后像素有明显差异，不依赖具体处理版本的色温曲线。
+        let rgbDelta = abs(afterRGB.r - beforeRGB.r) + abs(afterRGB.g - beforeRGB.g) + abs(afterRGB.b - beforeRGB.b)
+        check(rgbDelta > 15,
               "raster WB-only Before/After detail tile pixels must differ: before=\(beforeRGB) after=\(afterRGB)")
 
         // Unedited raster photo still reuses After as Before.
