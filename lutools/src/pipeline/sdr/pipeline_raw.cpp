@@ -381,7 +381,7 @@ RAWProcessOptions Pipeline::rawWhiteBalanceOptions(const RenderParams& params) c
     RAWProcessOptions options;
     options.processingVersion = static_cast<int>(state_->processingVersion);
     options.legacySonyCrop = sony2fuji::usesLegacySonyCrop(state_->processingVersion);
-    options.bayerDemosaic = bayerDemosaicFor(state_->processingVersion);
+    options.bayerDemosaic = bayerDemosaicFor(state_->processingVersion); options.xTransDemosaic = xTransDemosaicFor(state_->processingVersion);
     options.useCameraWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Camera;
     options.useAutoWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Auto;
     options.useCustomWhiteBalance = params.wbMode == RenderWhiteBalanceMode::Custom;

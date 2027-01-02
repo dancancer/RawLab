@@ -439,4 +439,16 @@ if(NOT IOS AND NOT ANDROID)
         LIBRARIES sony2fuji_core ${LIBRAW_LIBRARY} ${DNGSDK_LIBRARY}
         LABELS raw ci_macos_arm64 ci_macos_x86_64 ci_windows
     )
+    set(xtrans_demosaic_defs TEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    if(SONY2FUJI_ENABLE_LENSFUN)
+        list(APPEND xtrans_demosaic_defs SONY2FUJI_ENABLE_LENSFUN)
+    endif()
+    rawlab_add_test(
+        NAME xtrans_demosaic
+        SOURCES tests/codecs/xtrans_demosaic_tests.cpp
+        INCLUDES tests src third_party
+        DEFINES ${xtrans_demosaic_defs}
+        LIBRARIES sony2fuji_core
+        LABELS raw core ci_macos_arm64 ci_macos_x86_64 ci_windows
+    )
 endif()
