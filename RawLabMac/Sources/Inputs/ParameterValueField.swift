@@ -25,6 +25,7 @@ struct ParameterValueField: NSViewRepresentable {
     let identifier: String
     var defaultValue: Double = 0
     var fontSize: CGFloat = 13
+    var minWidth: CGFloat = 72
     var inputScope = ""
     var onValidationMessage: (String?) -> Void = { _ in }
     var resetRevision = 0
@@ -109,7 +110,7 @@ struct ParameterValueField: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NumericTextField, context: Context) -> CGSize? {
-        let naturalWidth = max(72, (precision.text(value, signed: signed) as NSString).size(withAttributes: [.font: nsView.font!]).width + 24)
+        let naturalWidth = max(minWidth, (precision.text(value, signed: signed) as NSString).size(withAttributes: [.font: nsView.font!]).width + 20)
         return CGSize(width: proposal.width.map { max($0, naturalWidth) } ?? naturalWidth, height: max(26, fontSize + 13))
     }
 
@@ -277,6 +278,12 @@ struct ParameterValueField: NSViewRepresentable {
                 if commandSelector == #selector(NSResponder.moveUp(_:)) || commandSelector == #selector(NSResponder.moveDown(_:)) {
                     _ = step(commandSelector == #selector(NSResponder.moveUp(_:)) ? 1 : -1,
                              fine: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+                    return true
+                }
+            } else if parent.precision == .curveByte {
+                if commandSelector == #selector(NSResponder.moveUp(_:)) || commandSelector == #selector(NSResponder.moveDown(_:)) {
+                    let coarse = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+                    _ = step(commandSelector == #selector(NSResponder.moveUp(_:)) ? 1 : -1, fine: !coarse)
                     return true
                 }
             }

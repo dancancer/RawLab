@@ -92,6 +92,7 @@ final class EditorModel {
         var pointColorEyedropperEnabled = false
         var curveTargetEnabled = false
         var curveTargetChannel: ToneCurveChannel = .rgb
+        var curveTargetParametric = false
         var curveTargetInteraction = CurveTargetInteraction()
         var curveTargetPoint: CGPoint?
         var curveTargetNotice: HSLTargetAvailability?

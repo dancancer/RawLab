@@ -61,6 +61,7 @@ extension EditorModel {
                     }
                 }
                 if oldValue.editingCurveSettings != newValue.editingCurveSettings ||
+                   oldValue.toneCurve != newValue.toneCurve ||
                    oldValue.geometrySettings != newValue.geometrySettings {
                     refreshScopesIfNeeded()
                 }
@@ -293,6 +294,7 @@ extension EditorModel {
             canvasState.detailScale = 1
             sourceNativeSize = nil
             wbEyedropperEnabled = false; wbProbeSampling = false; wbProbeNotice = nil
+            cancelCurveTarget(); curveTargetEnabled = false; curveTargetChannel = .rgb; curveTargetParametric = false
             cancelAutoAdjust()
             pointColorEyedropperEnabled = false; selectedPointColorSwatchIndex = 0
             resetLocalEditsForNewSource()

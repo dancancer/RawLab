@@ -84,9 +84,11 @@ struct HSLTargetCanvasControls: View {
 
 struct CurveTargetCanvasControls: View {
     let channel: ToneCurveChannel
+    var isParametric = false
     let onExit: () -> Void
 
     private var channelTitle: String {
+        if isParametric { return L10n.text("参数曲线") }
         switch channel {
         case .rgb: return "RGB"
         case .red: return L10n.text("红")
