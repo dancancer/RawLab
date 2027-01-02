@@ -65,7 +65,7 @@ RawLab edits your photos completely offline and never touches the original files
 | Rebuilt basic sliders, curves, color tools & DCP camera profiles | Yes | Yes | Yes | Yes | Yes |
 | Analog Darkroom (20 film stocks, 22 diffusion filters, Negative Scan) | Yes | Yes | Yes | Yes | Yes |
 | Local masks & Spot Heal / Clone (SDR) | Yes | Yes | Yes | Yes | Yes |
-| **Select Subject** (creates an editable mask, hardware graphics required) | Yes | Not tested | Yes (~82 MB model) | Yes (ARM64 only, ~82 MB model) | Yes |
+| **Select Subject / Select Background** (creates an editable mask, hardware graphics required) | Yes | Not tested | Yes (~82 MB model) | Yes (ARM64 only, ~82 MB model) | Yes |
 | **Select Object** (box or clicks, hardware graphics required) | macOS 14.4+ (~85 MB model) | Not included | Yes (~73 MB model) | Yes (ARM64 only, ~73 MB model) | Yes (~85 MB model) |
 | Desktop scopes (Waveform / RGB Parade / Vectorscope + 4 curve probes) | Yes | Yes | Yes | Not included | Not included |
 | Built-in Darkroom Assistant | Yes | Yes | Yes | Not included | Not included |
@@ -83,7 +83,7 @@ The Linux beta was introduced in 0.19.0 and is not included in the table above. 
 
 - **Phone HDR photos**: Photos with a gain map open, edit, and export as ordinary SDR photos, and the status bar shows `HDR → SDR`. PQ and HLG HEIF files do not open yet.
 - **Not available yet**: HDR editing and HDR export; White Balance eyedropper, Camera Calibration, Point Color, Selective Color, and B&W Mixer; dragging directly on the photo to adjust HSL or the tone curve; DCP camera profiles; desktop scopes, color sampling, Side-by-Side, Reference Split View, and visual overlays; named snapshots and Session History; Darkroom Assistant; importing `.cube` / `.rlook` / `.dcp` / `.xmp` files; PNG and DNG export; resuming a batch export or retrying single photos; diagnostic logging; and the Settings window. The Linux client collects no usage statistics.
-- **Select Subject and Select Object**: Included (see [Section 8.2](#82-select-subject--select-object-automatic-masks)); requires a graphics card with a Vulkan driver.
+- **Select Subject, Select Background, and Select Object**: Included (see [Section 8.2](#82-select-subject--select-object-automatic-masks)); requires a graphics card with a Vulkan driver.
 - **Star ratings**: Press `Alt+0` to `Alt+5`. `1` zooms to 100%, just like Mac and Windows. Press `?` anytime to view all shortcuts.
 - **Where your data lives**: Edits, presets, and marks (stars, pick/reject flags, color labels) are stored in `~/.local/share/RawLab/` (or `$XDG_DATA_HOME/RawLab/`). Marks are kept in its `Marks` folder.
 - **`.xmp` sidecars**: Existing `.xmp` marks are read automatically, while new marks stay inside RawLab by default. Turn on **File → Also Save New Ratings and Labels to .xmp** if you want RawLab to write marks back to `.xmp` files too.
@@ -379,7 +379,7 @@ Adjust only the sky, the subject, or a single distracting object without touchin
 ### 8.1 Non-Destructive Local Masking
 
 1. Open **Local → Local Masks**, or jump straight in with **`M`** (Linear Gradient), **`Shift+M`** (Radial Gradient), or **`K`** (Brush, with **Auto Mask** to hug edges automatically). You can also add **Luminance Range** or **Color Range** masks with **Low-Sat Protect** so neutral clouds stay clean.
-2. Combine tools inside a layer using **Add**, **Subtract**, **Intersect**, or **Invert** (up to 16 layers per photo). On Mac, click the **⋯** button at the right of a layer row (or right-click the row) to **Duplicate Layer**, **Duplicate and Invert** (inverts the mask and resets local adjustments to 100% amount so you can grade the background separately), or **Show Only This Layer** to temporarily solo its effect on the canvas without affecting exports or saved edits.
+2. Combine tools inside a layer using **Add**, **Subtract**, **Intersect**, or **Invert** (up to 16 layers per photo). Click the **⋯** button of a layer to **Duplicate Layer**, **Duplicate and Invert** (inverts the mask and resets local adjustments to 100% amount so you can grade the background separately), or **Show Only This Layer** to temporarily solo its effect on the canvas without affecting exports or saved edits. On a computer you can also right-click the layer row; on a phone or tablet, touch and hold the layer.
 3. Press **`O`** to show or hide the temporary magenta mask overlay (it never appears in exports).
 4. Press `[` / `]` to resize the brush and `Shift+[` / `Shift+]` to adjust feather in 5% steps.
 5. Tune local **Exposure**, **Temperature**, **Tint**, **Contrast**, **Highlights**, **Shadows**, **Whites**, **Blacks**, **Tone Curve**, **Dehaze**, **Clarity**, **Texture**, **Saturation**, **Hue**, **Denoise**, or **Sharpening** — all using the rebuilt 0.20 slider response. Press `Cmd/Ctrl+Z` to undo any stroke or slider change, or uncheck a layer's checkmark to hide it.
@@ -393,9 +393,9 @@ Adjust only the sky, the subject, or a single distracting object without touchin
 
 These buttons sit at the top of the **Local Masks** panel (**Masks** on Android). Everything runs locally on your device and never uploads your photos. Each selection creates a normal mask layer that one Undo (`Cmd/Ctrl+Z`) removes.
 
-**Select Subject / Select Background**: Pick the main subject in one click, or click **Select Background** (currently available on Mac) to mask everything outside the subject.
+**Select Subject / Select Background**: Pick the main subject in one click, or click **Select Background** to mask everything outside the subject.
 
-1. Click **Select Subject** (or **Select Background** on Mac). On Windows, the Linux beta, and Android, the first run prompts to download a ~82 MB model — click **Download and Select**. Mac, iPhone, and iPad use Apple's built-in detection and need no download.
+1. Click **Select Subject** (or **Select Background**). On Windows, the Linux beta, and Android, the first run prompts to download a ~82 MB model — click **Download and Select**. Mac, iPhone, and iPad use Apple's built-in detection and need no download.
 2. A layer named **Subject** appears (or an inverted **Background** layer when using **Select Background**) with a magenta overlay over the detected area. Move the local sliders to brighten, warm, or sharpen just that region.
 3. On Android, pick a detail level beside the button: **Fast**, **Balanced** (default), or **Detailed** (finer edges use more time and memory, and each level downloads separately). Windows and Linux start with the finest level and step down if graphics memory runs low.
 
