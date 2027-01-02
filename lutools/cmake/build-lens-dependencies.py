@@ -214,6 +214,16 @@ def lensfun_path_map_args(target, base):
     return ["-DCMAKE_C_FLAGS=" + map_flag, "-DCMAKE_CXX_FLAGS=" + map_flag]
 
 
+def glib_compile_env(env, target, base):
+    if target != "windows":
+        return env
+    # 通过 MSVC CL 环境变量传入 /d1trimfile，避免 Meson/Ninja 转义导致头文件 __FILE__ 未裁剪。
+    updated = env.copy()
+    trim_arg = "/d1trimfile:" + str(base).replace("/", "\\").rstrip("\\")
+    updated["CL"] = (updated.get("CL", "") + " " + trim_arg).strip()
+    return updated
+
+
 def find_library(prefix, stem):
     directory = Path(prefix) / "lib"
     candidates = [directory / ("lib" + stem + ".dylib")]
@@ -312,7 +322,8 @@ def main():
     configure += glib_setup_flags(glib_build, setup_record, setup_inputs)
     run(configure, env)
     setup_record.write_text(setup_inputs, encoding="utf-8")
-    run([*meson, "compile", "-C", glib_build, "-j", args.jobs, "glib-2.0", "pcre2-8", "intl"], env)
+    run([*meson, "compile", "-C", glib_build, "-j", args.jobs, "glib-2.0", "pcre2-8", "intl"],
+        glib_compile_env(env, args.platform, base))
     if args.platform == "macos":
         run([*meson, "install", "-C", glib_build], env)
         libraries = {name: str(find_library(glib_prefix, name))

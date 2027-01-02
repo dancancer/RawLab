@@ -293,8 +293,10 @@ try {
     if(Test-Path -LiteralPath $smokeWork){throw "smoke-windows-gpu.ps1 leaked WorkRoot: $smokeWork"}
 
     $noCatPkgDir=Join-Path $tempRoot 'pkg-no-catalog'
-    New-Item -ItemType Directory -Force (Join-Path $noCatPkgDir 'ExifTool') | Out-Null
-    foreach($f in @('RawLab.exe','sony2fuji.dll','sony2fuji.exe','onnxruntime.dll','DirectML.dll','ExifTool/ExifTool.exe')) {
+    New-Item -ItemType Directory -Force (Join-Path $noCatPkgDir 'ExifTool/exiftool_files') | Out-Null
+    foreach($f in @('RawLab.exe','sony2fuji.dll','sony2fuji.exe','onnxruntime.dll','DirectML.dll',
+                    'ExifTool/ExifTool.exe','ExifTool/exiftool_files/LICENSE',
+                    'ExifTool/exiftool_files/Licenses_Strawberry_Perl.zip','ExifTool/exiftool_files/readme_windows.txt')) {
         [IO.File]::WriteAllText((Join-Path $noCatPkgDir $f),'x')
     }
     $noCatZip=Join-Path $tempRoot 'bad-nocat.zip'
