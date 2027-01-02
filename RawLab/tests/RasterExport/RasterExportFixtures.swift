@@ -64,7 +64,8 @@ final class RasterExportFixture {
                        settings: RawSettings = .default, longEdge: Int? = nil) throws -> Data {
         let output = try model.processor.processBuffer(buffer: buffer, settings: settings,
             previewLongEdge: nil, lutURL: nil, exportLongEdge: longEdge)
-        return try model.processor.makeJPEGData(from: output, sourceURL: source, orientation: .up, quality: 0.92)
+        return try model.processor.makeJPEGData(from: output, sourceURL: source, orientation: .up,
+                                                quality: CGFloat(ExportJPEGQuality.defaultQuality) / 100.0)
     }
 
     func referenceDNG(buffer: Sony2FujiProcessor.Buffer, settings: RawSettings = .default,
