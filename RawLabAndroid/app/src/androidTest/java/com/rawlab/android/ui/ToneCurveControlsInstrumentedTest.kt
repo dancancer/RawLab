@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -112,9 +111,13 @@ class ToneCurveControlsInstrumentedTest {
         compose.onNodeWithTag("curve-menu-delete-point").assertIsNotEnabled()
         compose.onNodeWithTag("curve-menu-reset-channel").assertIsEnabled()
 
-        // 切到参数曲线页，通过画布长按菜单点击“全部重置”：只重置参数曲线四段与分割点，不动白点曲线与红色曲线！
+        // 切到参数曲线页，验证分割点无障碍进度调节，再通过画布长按菜单点击“全部重置”：只重置参数曲线四段与分割点，不动白点曲线与红色曲线！
         compose.onNodeWithTag("curve-mode-parametric").performClick()
         compose.waitForIdle()
+        compose.onNodeWithTag("curve-split-shadow")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.35f) }
+        compose.waitForIdle()
+        assertEquals(0.35, settings.parametric.splitShadow, 1e-6)
         compose.onNodeWithTag("curve-canvas").performTouchInput {
             longClick(center)
         }
@@ -168,11 +171,15 @@ class ToneCurveControlsInstrumentedTest {
         compose.onNodeWithTag("curve-preset").assertIsDisplayed()
         compose.onNodeWithTag("curve-luminosity-only").assertIsDisplayed()
 
-        // TalkBack 自定义动作：在最大空当处添加控制点 -> 选中中间点 -> 删除控制点
+        // TalkBack 自定义动作：在最大空当处添加控制点
         val globalCanvas = compose.onAllNodes(androidx.compose.ui.test.hasTestTag("curve-canvas"))[0]
-        val customActions = globalCanvas.fetchSemanticsNode().config[SemanticsProperties.CustomActions]
+        val customActions = globalCanvas.fetchSemanticsNode().config[SemanticsActions.CustomActions]
         assertTrue("Expected TalkBack custom actions on point curve canvas", customActions.size >= 3)
-        val addAction = customActions.first { it.action.invoke().also { compose.waitForIdle() }; settings.points.size == 3 }
+        val addAction = customActions.first { act ->
+            compose.runOnUiThread { act.action.invoke() }
+            compose.waitForIdle()
+            settings.points.size == 3
+        }
         assertEquals(3, settings.points.size)
         assertEquals(0.5, settings.points[1].x, 1e-6)
         assertTrue(addAction.label.isNotBlank())

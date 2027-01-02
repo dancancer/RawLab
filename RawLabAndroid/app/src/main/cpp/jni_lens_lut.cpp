@@ -1,4 +1,5 @@
 #include "jni_internal.h"
+#include <algorithm>
 
 using namespace rawlab::jni;
 
