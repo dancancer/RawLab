@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -364,17 +365,18 @@ inline void testLensLookupZeroResampleAndHardening(const rawlab::test::dng::Temp
     (void)dir;
 #endif
 
-    // Item 5: 12 槽抽头上限、入口参数校验、64 位黑位相加无溢出。
+    // Item 5: 12 槽抽头上限、入口参数校验、64 位黑位相加无溢出（堆分配避免两份 ~493 KB 表在 Windows 1 MB 默认线程栈溢出）。
     uint8_t allRed[6][6]{}, allBlue[6][6]{};
     std::memset(allRed, 0, sizeof(allRed));
     std::memset(allBlue, 2, sizeof(allBlue));
-    xtrans::XTransRefinedLslcTables tabR, tabB;
-    xtrans::buildXTransRefinedLslcTables(allRed, tabR);
-    xtrans::buildXTransRefinedLslcTables(allBlue, tabB);
+    auto tabR = std::make_unique<xtrans::XTransRefinedLslcTables>();
+    auto tabB = std::make_unique<xtrans::XTransRefinedLslcTables>();
+    xtrans::buildXTransRefinedLslcTables(allRed, *tabR);
+    xtrans::buildXTransRefinedLslcTables(allBlue, *tabB);
     bool tapsBounded = true;
     for (int i = 0; i < 36; ++i) {
-        if (tabR.pass1Taps[size_t(i)].redCount != 12 || tabR.pass2Taps[size_t(i)].redCount != 12 ||
-            tabB.pass1Taps[size_t(i)].blueCount != 12 || tabB.pass2Taps[size_t(i)].blueCount != 12) {
+        if (tabR->pass1Taps[size_t(i)].redCount != 12 || tabR->pass2Taps[size_t(i)].redCount != 12 ||
+            tabB->pass1Taps[size_t(i)].blueCount != 12 || tabB->pass2Taps[size_t(i)].blueCount != 12) {
             tapsBounded = false;
         }
     }

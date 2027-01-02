@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <memory>
 #include <new>
 #include <stdexcept>
 #include <vector>
@@ -456,11 +457,11 @@ XTransRadialCaModel estimateXTransRadialCaFromRaw(const XTransRawMosaicView& vie
     }
     if (activePatches.size() < 10) return model;
 
-    XTransGreenOnlyTables matchedTables;
-    buildXTransGreenOnlyTables(view.xtrans, true, matchedTables);
+    auto matchedTables = std::make_unique<XTransGreenOnlyTables>();
+    buildXTransGreenOnlyTables(view.xtrans, true, *matchedTables);
 
     std::vector<MeasuredShiftSample> listR, listB;
-    evaluateCandidatePatches(view, satGate, matchedTables, activePatches, cx, cy,
+    evaluateCandidatePatches(view, satGate, *matchedTables, activePatches, cx, cy,
                              minEdgeEnergy, model.noiseSigmaG, listR, listB);
 
     processingCancellation.check();

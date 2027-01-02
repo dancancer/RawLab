@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -400,14 +401,14 @@ void populateAlignedBandInput(
     int height,
     const uint8_t xtrans[6][6],
     const XTransRadialCaModel& caModel,
-    const XTransGreenOnlyTables& greenTables,
+    const XTransGreenOnlyTables* greenTables,
     const float sat[3],
     std::vector<float>& buf0,
     std::vector<float>& buf1,
     std::vector<float>& buf2
 ) {
     constexpr float kInv65535 = 1.0f / 65535.0f;
-    if (!caModel.applied) {
+    if (!caModel.applied || !greenTables) {
         ensureBandCapacity(buf2, alHi - alLo, width);
         parallelRowRanges(alHi - alLo, width, [&](int r0, int r1) {
             for (int ri = r0; ri < r1; ++ri) {
@@ -448,7 +449,7 @@ void populateAlignedBandInput(
                 const int ry = phaseSafeCoord(y + ky - kGreenRadius, height);
                 rawRowPtrs[ky] = buf0.data() + size_t(ry - rawLo) * size_t(width);
             }
-            evalXTransGreenOnlyRow(rawRowPtrs, width, y % 6, xtrans, greenTables,
+            evalXTransGreenOnlyRow(rawRowPtrs, width, y % 6, xtrans, *greenTables,
                                    buf1.data() + size_t(ri) * size_t(width));
         }
     });
@@ -468,7 +469,8 @@ uint64_t estimateXTransAlignedDemosaicWorkBytes(int width, int height) noexcept 
     const uint64_t rows0 = uint64_t(std::min(height + 48, kMaxBuf0Rows));
     const uint64_t rows1 = uint64_t(std::min(height + 36, kMaxBuf1Rows));
     const uint64_t rows2 = uint64_t(std::min(height + 26, kMaxBuf2Rows));
-    return (rows0 + rows1 + rows2) * uint64_t(width) * sizeof(float) + 256ull * 1024ull;
+    return (rows0 + rows1 + rows2) * uint64_t(width) * sizeof(float) +
+           sizeof(XTransGreenOnlyTables) + sizeof(XTransRefinedLslcTables);
 }
 
 void demosaicXTransAlignedIntoImage(
@@ -502,12 +504,14 @@ void demosaicXTransAlignedIntoImage(
     std::vector<float> buf1(size_t(std::min(height + 36, kMaxBuf1Rows)) * size_t(width));
     std::vector<float> buf2(size_t(std::min(height + 26, kMaxBuf2Rows)) * size_t(width));
 
-    XTransGreenOnlyTables greenTables;
+    // Windows 默认线程栈仅 1 MB，两份相位核表（约 288 KB + 493 KB）统一放堆上，若内存不足同样在改写 image 前走 bad_alloc 回退。
+    std::unique_ptr<XTransGreenOnlyTables> greenTables;
     if (caModel.applied) {
-        buildXTransGreenOnlyTables(xtrans, false, greenTables);
+        greenTables = std::make_unique<XTransGreenOnlyTables>();
+        buildXTransGreenOnlyTables(xtrans, false, *greenTables);
     }
-    XTransRefinedLslcTables lslcTables;
-    buildXTransRefinedLslcTables(xtrans, lslcTables);
+    auto lslcTables = std::make_unique<XTransRefinedLslcTables>();
+    buildXTransRefinedLslcTables(xtrans, *lslcTables);
 
     // 原子无抛异常地将原始单通道马赛克样本暂存至 image[i][3]，并立即交由 RAII 守卫负责失败时的无条件精确还原。
     for (int y = 0; y < height; ++y) {
@@ -542,7 +546,7 @@ void demosaicXTransAlignedIntoImage(
         alLo = std::min(alLo, s0Lo);
         alHi = std::max(alHi, s0Hi);
 
-        populateAlignedBandInput(image, alLo, alHi, width, height, xtrans, caModel, greenTables, sat, buf0, buf1, buf2);
+        populateAlignedBandInput(image, alLo, alHi, width, height, xtrans, caModel, greenTables.get(), sat, buf0, buf1, buf2);
 
         // 复用 buf1 存放阶段 1 的 g0Band，复用 buf0 存放阶段 2A 的 g1Band。
         ensureBandCapacity(buf1, s0Hi - s0Lo, width);
@@ -554,17 +558,17 @@ void demosaicXTransAlignedIntoImage(
                     const int ry = phaseSafeCoord(y + ky - kLslcRadius, height);
                     alRowPtrs[ky] = buf2.data() + size_t(ry - alLo) * size_t(width);
                 }
-                evalXTransStage1LslcRow(alRowPtrs, width, y % 6, xtrans, lslcTables,
+                evalXTransStage1LslcRow(alRowPtrs, width, y % 6, xtrans, *lslcTables,
                                         buf1.data() + size_t(ri) * size_t(width));
             }
         });
 
         ensureBandCapacity(buf0, s1Hi - s1Lo, width);
         refineStage2AGreenBand(buf2.data(), alLo, buf1.data(), s0Lo, s1Lo, s1Hi,
-                               width, height, xtrans, lslcTables, caModel.noiseSigmaG, buf0.data());
+                               width, height, xtrans, *lslcTables, caModel.noiseSigmaG, buf0.data());
 
         finalizeStage2BImageBand(buf2.data(), alLo, buf0.data(), s1Lo, y0, y1,
-                                 width, height, xtrans, lslcTables, caModel.noiseSigmaG, image);
+                                 width, height, xtrans, *lslcTables, caModel.noiseSigmaG, image);
     }
 
     if (onProgress) onProgress(numBands, numBands);
