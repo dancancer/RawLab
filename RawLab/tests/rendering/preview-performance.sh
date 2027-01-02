@@ -30,19 +30,21 @@ git -C "$ROOT" check-ignore -q "$OUT/" || {
     echo "Output must be git-ignored in this checkout (for example build/performance/baseline)." >&2
     exit 1
 }
-PROCESSOR_ROOT="${RAWLAB_PROCESSOR_SOURCE_ROOT:-$ROOT/RawLab/RawLab/Core/RawProcessing}"
+DEFAULT_PROCESSOR_ROOT="$ROOT/RawLab/RawLab/Core/RawProcessing"
+PROCESSOR_ROOT="${RAWLAB_PROCESSOR_SOURCE_ROOT:-$DEFAULT_PROCESSOR_ROOT}"
 PROCESSOR_ROOT="$(cd "$PROCESSOR_ROOT" && pwd)"
-PROCESSOR_SOURCES=("$PROCESSOR_ROOT/Sony2FujiProcessor.swift"
-                   "$PROCESSOR_ROOT/Sony2FujiProcessor+SessionPool.swift"
-                   "$PROCESSOR_ROOT/Sony2FujiProcessor+HDRExport.swift"
-                   "$PROCESSOR_ROOT/Sony2FujiProcessor+PreviewOutput.swift"
-                   "$PROCESSOR_ROOT/Sony2FujiProcessor+WBAndStats.swift"
-                   "$PROCESSOR_ROOT/Sony2FujiProcessor+AutoAdjust.swift"
-                   "$PROCESSOR_ROOT/Errors/ProcessorError.swift"
-                   "$PROCESSOR_ROOT/Sony2FujiProcessor+Helpers.swift"
-                   "$PROCESSOR_ROOT/Sony2FujiProcessor+CaptureSharpening.swift"
-                   "$PROCESSOR_ROOT/Sony2FujiProcessor+Lens.swift")
-source "$ROOT/Shared/tests/hdr-native-sources.sh"
+rawlab_ios_processor_export_sources PROCESSOR_SOURCES hdr
+if [[ "$PROCESSOR_ROOT" != "$DEFAULT_PROCESSOR_ROOT" ]]; then
+    _REWRITTEN_SOURCES=()
+    for _src in "${PROCESSOR_SOURCES[@]}"; do
+        if [[ "$_src" == "$DEFAULT_PROCESSOR_ROOT/"* ]]; then
+            _REWRITTEN_SOURCES+=("$PROCESSOR_ROOT/${_src#"$DEFAULT_PROCESSOR_ROOT/"}")
+        else
+            _REWRITTEN_SOURCES+=("$_src")
+        fi
+    done
+    PROCESSOR_SOURCES=("${_REWRITTEN_SOURCES[@]}")
+fi
 DEFINES=()
 rawlab_ios_make_temp_dir TEMP rawlab-preview-performance
 HARNESS="$TEMP/PreviewPerformanceTests.app"
@@ -53,8 +55,7 @@ rawlab_ios_sim_swiftc "${RAWLABNATIVE_SWIFTC_FLAGS[@]}" -parse-as-library -O \
     ${DEFINES[@]+"${DEFINES[@]}"} -module-cache-path "$TEMP/module-cache" \
     -import-objc-header "$ROOT/RawLab/RawLab/Support/RawLab-Bridging-Header.h" \
     -Xcc -I"$ROOT/lutools/include" \
-    "$ROOT/Shared/RawLabAppleUI/ProcessingMigrationNative.swift" "$ROOT/Shared/RawLabAppleUI/HSLTargetNative.swift" \
-    "${HDR_SWIFT_SOURCES[@]}" "${PROCESSOR_SOURCES[@]}" "$ROOT/RawLab/tests/rendering/PreviewPerformanceTests.swift" "$TEMP/bridge.o" \
+    "${PROCESSOR_SOURCES[@]}" "$ROOT/RawLab/tests/rendering/PreviewPerformanceTests.swift" "$TEMP/bridge.o" \
     -F "$HARNESS/Frameworks" -framework sony2fuji -lc++ \
     -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$HARNESS/preview-performance"
 codesign --force --deep --sign - "$HARNESS" >/dev/null
