@@ -28,11 +28,14 @@ ColumnLayout {
         readonly property int subtitleFontSize: 10
     }
 
+    // 小图不拉伸，它们的宽度就是面板的最小宽度。只按面板自己的宽度算，面板被长文字撑宽或窗口变窄以后就再也缩不回来，
+    // 所以不能超过外层给的宽度。
     readonly property real gridAvailableWidth: Math.max(
         previewMetrics.columns * 48 + previewMetrics.columnSpacing * (previewMetrics.columns - 1),
-        root.width
+        root.parent ? Math.min(root.width, root.parent.width) : root.width
     )
-    readonly property real tileWidth: (gridAvailableWidth - previewMetrics.columnSpacing * (previewMetrics.columns - 1)) / previewMetrics.columns
+    // 布局会把每格的宽度向上取整，不先去掉小数，三格加起来就比面板宽 2 像素。
+    readonly property real tileWidth: Math.floor((gridAvailableWidth - previewMetrics.columnSpacing * (previewMetrics.columns - 1)) / previewMetrics.columns)
     readonly property real tilePreviewWidth: Math.max(32, tileWidth - previewMetrics.cardPadding * 2)
     readonly property real tilePreviewHeight: Math.round(tilePreviewWidth / previewMetrics.aspectRatio)
     readonly property string neutralPreviewId: (controller && controller.lookPreviews)

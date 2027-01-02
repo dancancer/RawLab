@@ -331,6 +331,53 @@ private slots:
         window->close();
         SharedEditStore::releaseForDataDir(dataDir);
     }
+
+    // 右边栏由宽变窄（窗口窄于 1180）或面板里出现长说明时，外观面板要跟着栏宽走，不能把内容撑到栏外。
+    void testLooksPanelFollowsTheDockWidth() {
+        QTemporaryDir tmp;
+        const QString dataDir = tmp.filePath(QStringLiteral("data"));
+        DevelopController ctrl;
+        ctrl.setDataDir(dataDir);
+        ctrl.setGpuMode(SONY2FUJI_GPU_OFF);
+        ctrl.setAutoSaveTimerEnabled(false);
+
+        QQmlEngine engine;
+        QQmlComponent comp(&engine);
+        comp.setData(
+            "import QtQuick\nimport QtQuick.Layouts\nimport RawLabLinux\nWindow {\n"
+            "  id: win\n"
+            "  width: 600; height: 520; visible: true\n"
+            "  required property var controller\n"
+            "  ColumnLayout {\n"
+            "    objectName: \"dock\"\n"
+            "    width: 284\n"
+            "    LooksPanel { Layout.fillWidth: true; panelActive: true; controller: win.controller }\n"
+            "    Text { objectName: \"longNote\"; Layout.fillWidth: true; visible: false; wrapMode: Text.WordWrap; text: \"long words \".repeat(20) }\n"
+            "  }\n"
+            "}\n",
+            QUrl(QStringLiteral("qrc:/test_look_browser_dock_width.qml"))
+        );
+        QVERIFY2(comp.isReady(), qPrintable(comp.errorString()));
+        std::unique_ptr<QObject> winObj(comp.createWithInitialProperties({
+            {QStringLiteral("controller"), QVariant::fromValue(&ctrl)}
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(winObj.get());
+        QVERIFY(window != nullptr);
+        auto* dock = findByName(window->contentItem(), QStringLiteral("dock"));
+        auto* panel = findByName(window->contentItem(), QStringLiteral("looksPanel"));
+        auto* grid = findByName(window->contentItem(), QStringLiteral("bundledLooksGrid"));
+        QVERIFY(dock && panel && grid);
+        QTRY_COMPARE(panel->width(), 284.0);
+
+        for (const double width : {260.0, 420.0, 284.0}) {
+            dock->setWidth(width);
+            QTRY_COMPARE(panel->width(), width);
+            QTRY_VERIFY2(grid->childrenRect().right() <= width, qPrintable(QString::number(grid->childrenRect().right())));
+        }
+
+        window->close();
+        SharedEditStore::releaseForDataDir(dataDir);
+    }
 };
 
 QTEST_MAIN(LookBrowserTests)
