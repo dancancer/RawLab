@@ -93,6 +93,61 @@ void scaleCameraMatrix(const float (*cameraMatrix)[4], float green, float outCam
 
 } // namespace
 
+struct RAWProcessor::Impl::SavedProcessReportState {
+    RAWProcessor::Impl& self;
+    DualDemosaicRun dualRun;
+    RAWDualDemosaicReport dualReport;
+    XTransDemosaicRun xTransRun;
+    RAWXTransDemosaicReport xTransReport;
+    RAWInputProfileReport inputReport;
+    bool demosaicValid;
+    std::array<std::array<float, 3>, 3> demosaicRgbCam;
+    std::array<float, 3> demosaicWb;
+    bool calValid;
+    std::array<std::array<float, 3>, 3> rgbCam;
+    std::array<float, 3> wb;
+    bool camSrgbValid;
+    std::array<std::array<float, 3>, 3> camSrgb;
+    bool appliedWbValid;
+    std::array<float, 3> appliedWb;
+
+    explicit SavedProcessReportState(RAWProcessor::Impl& impl)
+        : self(impl),
+          dualRun(impl.lastDualRun_),
+          dualReport(impl.lastDualDemosaic_),
+          xTransRun(impl.lastXTransRun_),
+          xTransReport(impl.lastXTransDemosaic_),
+          inputReport(impl.lastInputProfile_),
+          demosaicValid(impl.lastDemosaicMatrixValid_),
+          demosaicRgbCam(impl.lastDemosaicRgbCam_),
+          demosaicWb(impl.lastDemosaicWbUsed_),
+          calValid(impl.lastCalibrationValid_),
+          rgbCam(impl.lastRgbCam_),
+          wb(impl.lastWbUsed_),
+          camSrgbValid(impl.cameraToSrgbValid_),
+          camSrgb(impl.cameraToSrgb_),
+          appliedWbValid(impl.lastAppliedWbValid_),
+          appliedWb(impl.lastAppliedWbMul_) {}
+
+    void restore() const {
+        self.lastDualRun_ = dualRun;
+        self.lastDualDemosaic_ = dualReport;
+        self.lastXTransRun_ = xTransRun;
+        self.lastXTransDemosaic_ = xTransReport;
+        self.lastInputProfile_ = inputReport;
+        self.lastDemosaicMatrixValid_ = demosaicValid;
+        self.lastDemosaicRgbCam_ = demosaicRgbCam;
+        self.lastDemosaicWbUsed_ = demosaicWb;
+        self.lastCalibrationValid_ = calValid;
+        self.lastRgbCam_ = rgbCam;
+        self.lastWbUsed_ = wb;
+        self.cameraToSrgbValid_ = camSrgbValid;
+        self.cameraToSrgb_ = camSrgb;
+        self.lastAppliedWbValid_ = appliedWbValid;
+        self.lastAppliedWbMul_ = appliedWb;
+    }
+};
+
 ErrorCode RAWProcessor::Impl::renderMaskPreviewFromCache(
     const CaptureSharpeningParams& csParams,
     int orientedRoiX0,
@@ -166,23 +221,9 @@ ErrorCode RAWProcessor::Impl::renderMaskPreviewColdDecode(
     const ErrorCode memoryStatus = admitDemosaicMemory(maskOptions, false);
     if (memoryStatus != ErrorCode::Success) return memoryStatus;
 
-    const DualDemosaicRun savedDualRun = lastDualRun_; const RAWDualDemosaicReport savedDualReport = lastDualDemosaic_;
-    const XTransDemosaicRun savedXTransRun = lastXTransRun_; const RAWXTransDemosaicReport savedXTransReport = lastXTransDemosaic_;
-    const bool savedMosaicTca = lastMosaicTcaApplied_; const RAWInputProfileReport savedInputReport = lastInputProfile_;
-    const bool savedDemosaicValid = lastDemosaicMatrixValid_; const auto savedDemosaicRgbCam = lastDemosaicRgbCam_;
-    const auto savedDemosaicWb = lastDemosaicWbUsed_; const bool savedCalValid = lastCalibrationValid_;
-    const auto savedRgbCam = lastRgbCam_; const auto savedWb = lastWbUsed_;
-    const bool savedCamSrgbValid = cameraToSrgbValid_; const auto savedCamSrgb = cameraToSrgb_;
-    const bool savedAppliedWbValid = lastAppliedWbValid_; const auto savedAppliedWb = lastAppliedWbMul_;
+    const SavedProcessReportState savedReports(*this);
     auto restoreSavedReports = [&]() {
-        lastDualRun_ = savedDualRun; lastDualDemosaic_ = savedDualReport;
-        lastXTransRun_ = savedXTransRun; lastXTransDemosaic_ = savedXTransReport;
-        lastMosaicTcaApplied_ = savedMosaicTca; lastInputProfile_ = savedInputReport;
-        lastDemosaicMatrixValid_ = savedDemosaicValid; lastDemosaicRgbCam_ = savedDemosaicRgbCam;
-        lastDemosaicWbUsed_ = savedDemosaicWb; lastCalibrationValid_ = savedCalValid;
-        lastRgbCam_ = savedRgbCam; lastWbUsed_ = savedWb;
-        cameraToSrgbValid_ = savedCamSrgbValid; cameraToSrgb_ = savedCamSrgb;
-        lastAppliedWbValid_ = savedAppliedWbValid; lastAppliedWbMul_ = savedAppliedWb;
+        savedReports.restore();
     };
 
     int width = 0, height = 0, channels = 0;

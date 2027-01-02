@@ -22,6 +22,33 @@ constexpr int kMaxBuf0Rows = kXTransBandRows + 48; // rawBand，随后复用为 
 constexpr int kMaxBuf1Rows = kXTransBandRows + 36; // gPureBand，随后复用为 stage1 g0Band
 constexpr int kMaxBuf2Rows = kXTransBandRows + 26; // alignedBand
 
+thread_local int gFailBandForTesting = -1;
+
+struct ImageRollbackGuard {
+    uint16_t (*image)[4] = nullptr;
+    int width = 0;
+    int height = 0;
+    const uint8_t (*xtrans)[6] = nullptr;
+    bool committed = false;
+
+    ~ImageRollbackGuard() noexcept {
+        if (committed || !image) return;
+        for (int y = 0; y < height; ++y) {
+            const int py = y % 6;
+            uint16_t (*row)[4] = image + size_t(y) * size_t(width);
+            for (int x = 0; x < width; ++x) {
+                const uint8_t ch = xtrans[py][x % 6] < 3 ? xtrans[py][x % 6] : 1;
+                const uint16_t orig = row[x][3];
+                row[x][0] = 0;
+                row[x][1] = 0;
+                row[x][2] = 0;
+                row[x][3] = 0;
+                row[x][ch] = orig;
+            }
+        }
+    }
+};
+
 inline int mirrorCoord(int idx, int limit) noexcept {
     if (limit <= 1) return 0;
     while (idx < 0 || idx >= limit) {
@@ -343,6 +370,10 @@ void finalizeStage2BImageBand(
 
 } // namespace
 
+void setXTransFailBandForTesting(int bandIndex) noexcept {
+    gFailBandForTesting = bandIndex;
+}
+
 uint64_t estimateXTransAlignedDemosaicWorkBytes(int width, int height) noexcept {
     if (width <= 0 || height <= 0) return 0;
     const uint64_t rows0 = uint64_t(std::min(height + 48, kMaxBuf0Rows));
@@ -378,23 +409,25 @@ void demosaicXTransAlignedIntoImage(
     XTransRefinedLslcTables lslcTables;
     buildXTransRefinedLslcTables(xtrans, lslcTables);
 
-    // 将原始单通道马赛克样本暂存至未使用的第 4 通道 image[i][3]（零额外内存开销）。
-    parallelRowRanges(height, width, [&](int y0, int y1) {
-        for (int y = y0; y < y1; ++y) {
-            const int py = y % 6;
-            uint16_t (*row)[4] = image + size_t(y) * size_t(width);
-            for (int x = 0; x < width; ++x) {
-                const uint8_t ch = xtrans[py][x % 6];
-                row[x][3] = row[x][ch];
-            }
+    // 原子无抛异常地将原始单通道马赛克样本暂存至 image[i][3]，并立即交由 RAII 守卫负责失败时的无条件精确还原。
+    for (int y = 0; y < height; ++y) {
+        const int py = y % 6;
+        uint16_t (*row)[4] = image + size_t(y) * size_t(width);
+        for (int x = 0; x < width; ++x) {
+            const uint8_t ch = xtrans[py][x % 6];
+            row[x][3] = row[x][ch];
         }
-    });
+    }
+    ImageRollbackGuard rollbackGuard{image, width, height, xtrans, false};
 
     constexpr float kInv65535 = 1.0f / 65535.0f;
     const int numBands = (height + kXTransBandRows - 1) / kXTransBandRows;
     for (int band = 0; band < numBands; ++band) {
         if (onProgress) onProgress(band, numBands);
         processingCancellation.check();
+        if (gFailBandForTesting == band) {
+            throw std::bad_alloc();
+        }
 
         const int y0 = band * kXTransBandRows;
         const int y1 = std::min(height, y0 + kXTransBandRows);
@@ -483,13 +516,12 @@ void demosaicXTransAlignedIntoImage(
 
     if (onProgress) onProgress(numBands, numBands);
 
-    // 全部行带成功写回后，清零暂存槽 image[i][3]。
-    parallelRowRanges(height, width, [&](int y0, int y1) {
-        for (int y = y0; y < y1; ++y) {
-            uint16_t (*row)[4] = image + size_t(y) * size_t(width);
-            for (int x = 0; x < width; ++x) row[x][3] = 0;
-        }
-    });
+    // 全部行带成功写回后，无异常地清零暂存槽 image[i][3] 并标记提交完成。
+    for (int y = 0; y < height; ++y) {
+        uint16_t (*row)[4] = image + size_t(y) * size_t(width);
+        for (int x = 0; x < width; ++x) row[x][3] = 0;
+    }
+    rollbackGuard.committed = true;
 }
 
 } // namespace sony2fuji::xtrans

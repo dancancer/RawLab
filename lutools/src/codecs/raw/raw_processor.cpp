@@ -283,7 +283,6 @@ void RAWProcessor::Impl::invalidateState() {
     lastDualRun_ = {};
     lastXTransDemosaic_ = {};
     lastXTransRun_ = {};
-    lastMosaicTcaApplied_ = false;
     cachedXTransCa_ = {};
     cachedXTransCaGreenScale_ = 1.0f;
     cachedXTransCaReady_ = false;
@@ -577,7 +576,8 @@ CameraCorrection RAWProcessor::Impl::cameraCorrection(
     if (gainMap && !(width == gainMap->width() && height == gainMap->height()) &&
         !(width == (gainMap->width() + 1) / 2 && height == (gainMap->height() + 1) / 2)) gainMap.reset();
     return CameraCorrection(options.lensDatabase, lensMetadata(*rawProcessor_, sdkStage3_), options.lensCorrection,
-        width, height, channels, std::move(gainMap), wbUsed, lastMosaicTcaApplied_);
+        width, height, channels, std::move(gainMap), wbUsed,
+        lastXTransDemosaic_.redCaApplied, lastXTransDemosaic_.blueCaApplied);
 }
 
 float RAWProcessor::Impl::measureBaselineEV(

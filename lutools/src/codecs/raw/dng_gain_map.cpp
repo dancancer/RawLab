@@ -291,18 +291,34 @@ std::array<float, 3> DngGainMap::at(float x, float y) const {
 }
 
 namespace {
-LensCorrectionOptions effectiveCameraLensOptions(LensCorrectionOptions options, bool mosaicTcaApplied) noexcept {
-    if (mosaicTcaApplied) options.tca = false;
+LensCorrectionOptions effectiveCameraLensOptions(
+    LensCorrectionOptions options,
+    bool mosaicRedTcaApplied,
+    bool mosaicBlueTcaApplied,
+    int channels
+) noexcept {
+    if (channels == 3 && mosaicRedTcaApplied && mosaicBlueTcaApplied) {
+        options.tca = false;
+    }
     return options;
 }
 }
 
 CameraCorrection::CameraCorrection(std::shared_ptr<const LensCorrectionDatabase> database,
     const LensMetadata& metadata, const LensCorrectionOptions& options, int width, int height, int channels,
-    std::shared_ptr<const DngGainMap> fileGain, const std::array<float, 3>& wbUsed, bool mosaicTcaApplied)
-    : lens_(std::move(database), metadata, effectiveCameraLensOptions(options, mosaicTcaApplied), width, height, channels),
+    std::shared_ptr<const DngGainMap> fileGain, const std::array<float, 3>& wbUsed,
+    bool mosaicRedTcaApplied, bool mosaicBlueTcaApplied)
+    : lens_(std::move(database), metadata,
+            effectiveCameraLensOptions(options, mosaicRedTcaApplied, mosaicBlueTcaApplied, channels),
+            width, height, channels),
       report_(lens_.report()), fileGain_(std::move(fileGain)),
-      lensVignetting_(report_.appliedVignetting && !fileGain_), lensTca_(report_.appliedTCA) {
+      lensVignetting_(report_.appliedVignetting && !fileGain_), lensTca_(report_.appliedTCA),
+      mosaicRedTcaApplied_(channels == 3 && mosaicRedTcaApplied),
+      mosaicBlueTcaApplied_(channels == 3 && mosaicBlueTcaApplied) {
+    const bool lensAppliedTca = report_.appliedTCA;
+    const bool tcaCovered = options.tca && channels == 3 &&
+        (mosaicRedTcaApplied_ || lensAppliedTca) && (mosaicBlueTcaApplied_ || lensAppliedTca);
+    report_.appliedTCA = tcaCovered;
     if (fileGain_) {
         // 半尺寸解码的一个像素是全尺寸的 2x2。
         step_ = width == fileGain_->width() ? 1.f : 2.f;
@@ -310,15 +326,32 @@ CameraCorrection::CameraCorrection(std::shared_ptr<const LensCorrectionDatabase>
         if (options.vignetting) {
             // 用户要的暗角校正已由文件完成，镜头库里有没有这支镜头都算成功。
             report_.appliedVignetting = true;
-            if (!options.distortion && (!options.tca || mosaicTcaApplied)) report_.state = LensCorrectionState::Matched;
         }
     }
-    if (mosaicTcaApplied && options.tca && channels == 3) {
-        // 横向色差已在 X-Trans 马赛克对齐阶段完成，屏蔽镜头库重复 TCA 并记为已应用。
-        report_.appliedTCA = true;
+    if ((fileGain_ && options.vignetting) || tcaCovered) {
         const bool distortionOk = !options.distortion || report_.appliedDistortion;
+        const bool tcaOk = !options.tca || report_.appliedTCA;
         const bool vignettingOk = !options.vignetting || report_.appliedVignetting;
-        if (distortionOk && vignettingOk) report_.state = LensCorrectionState::Matched;
+        if (distortionOk && tcaOk && vignettingOk) {
+            report_.state = LensCorrectionState::Matched;
+        }
+    }
+}
+
+void CameraCorrection::map(int x, int y, int width, int height, float* coordinates) const {
+    lens_.map(x, y, width, height, coordinates);
+    if (!lensTca_ || (!mosaicRedTcaApplied_ && !mosaicBlueTcaApplied_)) return;
+    const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+    for (size_t i = 0; i < pixels; ++i) {
+        float* c = coordinates + i * 6;
+        if (mosaicRedTcaApplied_) {
+            c[0] = c[2];
+            c[1] = c[3];
+        }
+        if (mosaicBlueTcaApplied_) {
+            c[4] = c[2];
+            c[5] = c[3];
+        }
     }
 }
 

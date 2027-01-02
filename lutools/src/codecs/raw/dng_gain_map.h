@@ -63,16 +63,14 @@ private:
 class CameraCorrection {
 public:
     // wbUsed 是以绿色归一化的白平衡倍数，用来判断像素是否已被 LibRaw 当作过曝处理。
-    // mosaicTcaApplied 为真时表示横向色差已在 X-Trans 马赛克对齐阶段校正，此处屏蔽镜头库的重复 TCA。
+    // mosaicRedTcaApplied / mosaicBlueTcaApplied 分别表示红、蓝通道是否已在 X-Trans 马赛克阶段对齐。
     CameraCorrection(std::shared_ptr<const LensCorrectionDatabase> database, const LensMetadata& metadata,
         const LensCorrectionOptions& options, int width, int height, int channels,
         std::shared_ptr<const DngGainMap> fileGain, const std::array<float, 3>& wbUsed,
-        bool mosaicTcaApplied = false);
+        bool mosaicRedTcaApplied = false, bool mosaicBlueTcaApplied = false);
 
     bool hasGeometry() const { return lens_.hasGeometry(); }
-    void map(int x, int y, int width, int height, float* coordinates) const {
-        lens_.map(x, y, width, height, coordinates);
-    }
+    void map(int x, int y, int width, int height, float* coordinates) const;
     const LensCorrectionReport& report() const { return report_; }
     // 逐像素循环在外面先问一次有没有增益。两种增益不会同时出现。
     bool hasGains() const { return fileGain_ != nullptr || lensVignetting_; }
@@ -99,6 +97,7 @@ private:
     LensCorrectionReport report_;
     std::shared_ptr<const DngGainMap> fileGain_;
     bool lensVignetting_ = false, lensTca_ = false;
+    bool mosaicRedTcaApplied_ = false, mosaicBlueTcaApplied_ = false;
     float step_ = 1;
     float white_ = 1;
 };

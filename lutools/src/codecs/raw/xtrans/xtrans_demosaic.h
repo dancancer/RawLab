@@ -25,8 +25,8 @@ inline constexpr std::array<std::array<uint8_t, 6>, 6> kCanonicalXTransPattern =
     {{1, 0, 1, 1, 2, 1}},
 }};
 
-// 最小有效整幅尺寸（需容纳 24x24 盲估绿块或 7x7 周期边界回卷）。
-inline constexpr int kMinXTransAlignedDim = 24;
+// 最小有效整幅尺寸（LibRaw 原版 Markesteijn 要求 >= 512，新方法要求 >= 528 以保证分块色差盲估与周期回卷；不足时回退 Markesteijn）。
+inline constexpr int kMinXTransAlignedDim = 528;
 // 行带处理的单带输出行数（128 行带总辅助缓冲在 40MP 下约 13.4 MB，远低于 Markesteijn 的 8 B/px = 318 MB）。
 inline constexpr int kXTransBandRows = 128;
 // 径向横向色差最大允许亚像素位移幅度（像素），严格约束分带垂直光晕半径。
@@ -103,7 +103,11 @@ uint64_t estimateXTransAlignedDemosaicWorkBytes(int width, int height) noexcept;
 
 using XTransProgressFn = std::function<void(int step, int steps)>;
 
-// 在 LibRaw imgdata.image (uint16_t[4]) 上按 128 行带执行单遍红蓝对齐 + 精修候选一去马赛克并原位写回。
+// 仅用于故障注入测试：在指定行带号（>=0）抛出 std::bad_alloc，验证中途失败时的精确还原与回退。
+void setXTransFailBandForTesting(int bandIndex) noexcept;
+
+// 在 LibRaw imgdata.image (uint16_t[4]) 上按 128 行带执行单遍红蓝对齐 + 精修候选一去马赛克并原位写回；
+// 若中途因取消或异常退出，函数内部无条件将 image 精确还原为进入时的单通道马赛克状态。
 void demosaicXTransAlignedIntoImage(
     uint16_t (*image)[4],
     int width,

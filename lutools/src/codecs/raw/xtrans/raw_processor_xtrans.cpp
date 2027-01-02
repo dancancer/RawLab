@@ -8,36 +8,6 @@
 
 namespace sony2fuji {
 
-namespace {
-
-void restoreStashedXTransImageIfNeeded(uint16_t (*image)[4], int width, int height, const uint8_t xtrans[6][6]) noexcept {
-    if (!image || width <= 0 || height <= 0) return;
-    bool hasStash = false;
-    const size_t probeCount = std::min<size_t>(size_t(width) * size_t(height), 128);
-    for (size_t i = 0; i < probeCount; ++i) {
-        if (image[i][3] != 0) {
-            hasStash = true;
-            break;
-        }
-    }
-    if (!hasStash) return;
-    for (int y = 0; y < height; ++y) {
-        const int py = y % 6;
-        uint16_t (*row)[4] = image + size_t(y) * size_t(width);
-        for (int x = 0; x < width; ++x) {
-            const uint8_t ch = xtrans[py][x % 6] < 3 ? xtrans[py][x % 6] : 1;
-            const uint16_t orig = row[x][3];
-            row[x][0] = 0;
-            row[x][1] = 0;
-            row[x][2] = 0;
-            row[x][3] = 0;
-            row[x][ch] = orig;
-        }
-    }
-}
-
-} // namespace
-
 void RawLabLibRaw::setXTransDemosaic(XTransDemosaicRun* run) {
     xTrans_ = run;
     callbacks.interpolate_xtrans_cb = run ? &RawLabLibRaw::interpolateXTrans : nullptr;
@@ -109,33 +79,35 @@ void RawLabLibRaw::xTransInterpolate() {
     if (run.caFixedGreenScale > 1e-4f) {
         effectiveModel.noiseSigmaG *= (channelSat[1] / run.caFixedGreenScale);
     }
+    if (run.replacementBlend > 0.0f) {
+        // AI 降噪替换马赛克已经去除散粒噪声，按残余混合比例缩小门控噪声并保留极小底噪下限，避免二次抹平细节。
+        constexpr float kMinDenoisedSigmaG = 1.5e-4f;
+        const float residualScale = 1.0f - std::clamp(run.replacementBlend, 0.0f, 1.0f);
+        effectiveModel.noiseSigmaG = std::min(
+            effectiveModel.noiseSigmaG,
+            std::max(kMinDenoisedSigmaG, effectiveModel.noiseSigmaG * residualScale));
+    }
+    run.effectiveNoiseSigmaG = effectiveModel.noiseSigmaG;
 
     try {
         xtrans::demosaicXTransAlignedIntoImage(
             imgdata.image, width, height, xtransPat, effectiveModel, channelSat,
             [this](int step, int steps) { reportProgress(step, steps); });
         run.applied = true;
-        run.mosaicTcaApplied = effectiveModel.applied;
         run.fallbackReason = XTransFallbackReason::None;
     } catch (const ProcessingCancelled&) {
         throw;
     } catch (const LibRaw_exceptions& ex) {
         if (ex == LIBRAW_EXCEPTION_CANCELLED_BY_CALLBACK) throw;
-        restoreStashedXTransImageIfNeeded(imgdata.image, width, height, xtransPat);
         run.applied = false;
-        run.mosaicTcaApplied = false;
         run.fallbackReason = XTransFallbackReason::InternalError;
         xtrans_interpolate(3);
     } catch (const std::bad_alloc&) {
-        restoreStashedXTransImageIfNeeded(imgdata.image, width, height, xtransPat);
         run.applied = false;
-        run.mosaicTcaApplied = false;
         run.fallbackReason = XTransFallbackReason::OutOfMemory;
         xtrans_interpolate(3);
     } catch (...) {
-        restoreStashedXTransImageIfNeeded(imgdata.image, width, height, xtransPat);
         run.applied = false;
-        run.mosaicTcaApplied = false;
         run.fallbackReason = XTransFallbackReason::InternalError;
         xtrans_interpolate(3);
     }
@@ -268,14 +240,13 @@ void RAWProcessor::Impl::reportXTransDemosaic(const RAWProcessOptions& options) 
     auto& rep = lastXTransDemosaic_;
     rep = {};
     rep.requested = (options.xTransDemosaic == XTransDemosaicMethod::AlignedFreqLslc);
-    lastMosaicTcaApplied_ = false;
     if (!lastXTransRun_.ran) return;
 
     rep.applied = lastXTransRun_.applied;
     rep.reusedCaEstimate = lastXTransRun_.reusedCa;
     rep.fallbackReason = lastXTransRun_.fallbackReason;
     const auto& m = lastXTransRun_.caModel;
-    rep.noiseSigmaG = m.noiseSigmaG;
+    rep.noiseSigmaG = lastXTransRun_.effectiveNoiseSigmaG > 0.0f ? lastXTransRun_.effectiveNoiseSigmaG : m.noiseSigmaG;
     rep.redInliers = m.redInliers;
     rep.blueInliers = m.blueInliers;
     rep.redSplitDiff071 = m.redSplitDiff071;
@@ -291,7 +262,6 @@ void RAWProcessor::Impl::reportXTransDemosaic(const RAWProcessOptions& options) 
         rep.redA3 = m.redApplied ? m.redA3 : 0.0f;
         rep.blueA1 = m.blueApplied ? m.blueA1 : 0.0f;
         rep.blueA3 = m.blueApplied ? m.blueA3 : 0.0f;
-        lastMosaicTcaApplied_ = lastXTransRun_.mosaicTcaApplied;
     }
 }
 

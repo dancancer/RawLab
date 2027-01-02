@@ -426,7 +426,6 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
     lastDualDemosaic_.requested = options.bayerDemosaic == BayerDemosaicMethod::DualAAHDVNG;
     lastXTransDemosaic_ = {};
     lastXTransDemosaic_.requested = options.xTransDemosaic == XTransDemosaicMethod::AlignedFreqLslc;
-    lastMosaicTcaApplied_ = false;
     lastInputProfile_ = {};
     lastInputProfile_.requested = options.inputProfile != nullptr;
 
@@ -502,7 +501,7 @@ ErrorCode RAWProcessor::Impl::process(const RAWProcessOptions& options, ImageDat
         runResult = runDcrawProcess(options, dcrawRequest, width, height, channels, green);
         dcrawGuard.markCompleted();
     }
-    if (runResult != ErrorCode::Success) return runResult;
+    if (runResult != ErrorCode::Success) { reportXTransDemosaic(options); return runResult; }
     detail::markViewportFastDemosaicApplied(fastViewportAhd);
 
     struct ImageGuard {
@@ -712,6 +711,7 @@ ErrorCode RAWProcessor::Impl::runDcrawProcess(
     bool enableXTrans = false;
     // 在 BayerOverrideScope 覆盖 raw_image 之前从原始未改采样估计并缓存径向色差，确保白平衡/AI/裁切绝不影响曲线。
     prepareXTransDemosaicRun(options, params.half_size != 0, request.fastAhdDemosaic, xTransRun, enableXTrans);
+    if (request.replacement) xTransRun.replacementBlend = std::clamp(request.replacement->blend, 0.0f, 1.0f);
     BayerOverrideScope overrideScope(*rawProcessor_, bayerMetadataReady_ ? bayerMetadata_ : cfaMetadata_, request.replacement);
     DualDemosaicScope dualScope(*rawProcessor_, dual ? &dualRun : nullptr);
     XTransDemosaicScope xTransScope(*rawProcessor_, enableXTrans ? &xTransRun : nullptr);

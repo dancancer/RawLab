@@ -68,7 +68,6 @@ struct PostDemosaicCaptureCache {
     CaptureSharpeningPsfEstimate psfEstimate{};
     RAWDualDemosaicReport dualDemosaicReport{};
     RAWXTransDemosaicReport xTransDemosaicReport{};
-    bool mosaicTcaApplied = false;
     RAWInputProfileReport inputProfileReport{};
     bool demosaicMatrixValid = false;
     std::array<std::array<float, 3>, 3> demosaicRgbCam{};
@@ -169,10 +168,11 @@ struct DualDemosaicRun {
 struct XTransDemosaicRun {
     xtrans::XTransRadialCaModel caModel{};
     float caFixedGreenScale = 1.0f;
+    float replacementBlend = 0.0f;
+    float effectiveNoiseSigmaG = 0.0f;
     bool reusedCa = false;
     bool ran = false;
     bool applied = false;
-    bool mosaicTcaApplied = false;
     XTransFallbackReason fallbackReason = XTransFallbackReason::None;
 };
 
@@ -556,6 +556,7 @@ private:
         int& outWidth,
         int& outHeight
     );
+    struct SavedProcessReportState;
 
     ErrorCode validateAndPrepareRoiMatrix(
         const RAWProcessOptions& options,
@@ -669,7 +670,6 @@ private:
     ProfileCompatibilitySnapshot profileSourceSnapshot_;
     DualDemosaicRun lastDualRun_;
     XTransDemosaicRun lastXTransRun_;
-    bool lastMosaicTcaApplied_ = false;
     xtrans::XTransRadialCaModel cachedXTransCa_{};
     float cachedXTransCaGreenScale_ = 1.0f;
     bool cachedXTransCaReady_ = false;

@@ -108,7 +108,6 @@ void PostDemosaicCaptureCache::reset() noexcept {
     psfEstimate = {};
     dualDemosaicReport = {};
     xTransDemosaicReport = {};
-    mosaicTcaApplied = false;
     inputProfileReport = {};
     demosaicMatrixValid = false;
     demosaicRgbCam = {};
@@ -244,7 +243,6 @@ void RAWProcessor::Impl::tryPopulateCaptureCache(
     captureCache_.clipMask = clipMask;
     captureCache_.dualDemosaicReport = lastDualDemosaic_;
     captureCache_.xTransDemosaicReport = lastXTransDemosaic_;
-    captureCache_.mosaicTcaApplied = lastMosaicTcaApplied_;
     captureCache_.inputProfileReport = lastInputProfile_;
     captureCache_.demosaicMatrixValid = lastDemosaicMatrixValid_;
     captureCache_.demosaicRgbCam = lastDemosaicRgbCam_;
@@ -301,7 +299,6 @@ ErrorCode RAWProcessor::Impl::unpackCaptureCacheToWorking(
 void RAWProcessor::Impl::restoreCachedProcessMetadata() {
     lastDualDemosaic_ = captureCache_.dualDemosaicReport;
     lastXTransDemosaic_ = captureCache_.xTransDemosaicReport;
-    lastMosaicTcaApplied_ = captureCache_.mosaicTcaApplied;
     lastInputProfile_ = captureCache_.inputProfileReport;
     lastDemosaicMatrixValid_ = captureCache_.demosaicMatrixValid;
     lastDemosaicRgbCam_ = captureCache_.demosaicRgbCam;
