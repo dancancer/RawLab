@@ -20,7 +20,7 @@ Free Apple Accounts **expire every 7 days** (max 3 sideloaded apps per device, 1
 
 Sideloadly is a third-party desktop tool that signs IPAs with your Apple Account. Enter passwords, 2FA codes, and passcodes yourself — never share them with an AI agent.
 
-1. **Download**: Get the `*iOS*unsigned.ipa` from [GitHub Releases](https://github.com/dancancer/RawLab/releases/latest) and install [Sideloadly](https://sideloadly.io/) (no third-party mirrors or web signers). On Windows, Sideloadly requires the **web-download** versions of iTunes and iCloud, not Microsoft Store builds.
+1. **Download**: Get the `*iOS*unsigned.ipa` from [GitHub Releases](https://github.com/dancancer/RawLab/releases/tag/v0.20.0) and install [Sideloadly](https://sideloadly.io/) (no third-party mirrors or web signers). On Windows, Sideloadly requires the **web-download** versions of iTunes and iCloud, not Microsoft Store builds.
 2. **Connect**: Plug in iPhone via USB, unlock, tap **Trust** if prompted, and select your iPhone in Sideloadly (not your Apple Silicon Mac).
 3. **Sign & Install**: Drag the `.ipa` into Sideloadly, enter your Apple ID, keep default normal install mode, click **Start**, and complete 2FA. Do not modify minimum iOS version, inject plugins, or strip embedded frameworks.
 4. **Enable Developer Mode**: On iPhone, open **Settings > Privacy & Security > Developer Mode**, enable, restart, and tap **Enable** ([Apple guide](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)). If the toggle is missing, start device pairing in Xcode or let Sideloadly begin installing a dev-signed app first.

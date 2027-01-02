@@ -278,6 +278,26 @@ public partial class MainWindow : Window
 
     private void WireToneAndEffectSubEditors()
     {
+        CurveEditor.Changed += (value, dragging) =>
+        {
+            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.ToneCurve);
+            documentController.Settings.EditingCurve = value;
+            documentController.Interacting = dragging;
+            RefreshControls();
+            MarkEdited();
+            Schedule();
+        };
+        CurveEditor.LegacyChanged += (value, dragging) =>
+        {
+            if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
+            PromoteActiveToolForEdit(EditorAdjustmentTool.ToneCurve);
+            documentController.Settings.Set(Parameter.ToneCurve, ParameterSpec.All[(int)Parameter.ToneCurve].ToCanonical(value));
+            documentController.Interacting = dragging;
+            RefreshControls();
+            MarkEdited();
+            Schedule();
+        };
         DenoiseEditor.Changed += (value, dragging) =>
         {
             if (!documentController.Ready || documentController.Syncing || documentController.Exporting || canvasController.Transform.Active) return;
