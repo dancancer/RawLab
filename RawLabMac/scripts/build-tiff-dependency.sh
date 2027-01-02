@@ -13,6 +13,7 @@ SDK="$(xcrun --sdk macosx --show-sdk-path)"
 cmake -S "$SOURCE" -B "$BASE/$ARCH/tiff" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
     -DCMAKE_OSX_SYSROOT="$SDK" \
+    -DCMAKE_C_FLAGS="-ffile-prefix-map=$SOURCE=/rawlab-deps/tiff" \
     -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" \
     -DCMAKE_INSTALL_PREFIX="$PREFIX" -DBUILD_SHARED_LIBS=OFF \
     -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF -Dtiff-docs=OFF -Dtiff-cxx=OFF \

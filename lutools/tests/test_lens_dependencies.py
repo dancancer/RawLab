@@ -125,6 +125,18 @@ class LensDependencyContracts(unittest.TestCase):
         self.assertIn("'-mmacosx-version-min=14.0'", cross)
         self.assertIn("'-isysroot', '/Applications/Xcode.app/SDKs/MacOSX.sdk'", cross)
 
+    def test_cross_file_adds_build_path_prefix_remapping_when_build_dir_is_set(self):
+        mac = self.mac_args()
+        mac.build = Path("/tmp/rawlab-lens-build")
+        mac_cross = BUILDER.cross_file(mac)
+        self.assertIn("-ffile-prefix-map=", mac_cross)
+        win = argparse.Namespace(
+            platform="windows", arch="x86_64", cc="cl", cxx="cl", ar="lib",
+            sysroot="", minimum="10", build=Path("/tmp/rawlab-lens-win"),
+        )
+        win_cross = BUILDER.cross_file(win)
+        self.assertIn("/d1trimfile:", win_cross)
+
     def test_macos_glib_build_is_shared_and_pins_shared_fallbacks(self):
         options = BUILDER.glib_options("macos")
 

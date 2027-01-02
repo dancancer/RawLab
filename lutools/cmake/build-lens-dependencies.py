@@ -159,6 +159,14 @@ def cross_file(args):
         prefix = args.build.resolve() / "install"
         flags = ["-I" + str(prefix / "include")]
         link_flags = ["-L" + str(prefix / "lib")]
+    build_dir = getattr(args, "build", None)
+    if build_dir is not None:
+        resolved_build = str(Path(build_dir).resolve())
+        if system == "windows":
+            # 不带尾随反斜杠，避免 Ninja 对含冒号参数加双引号时把 \" 解析成转义引号。
+            flags += ["/d1trimfile:" + resolved_build.replace("/", "\\").rstrip("\\")]
+        else:
+            flags += ["-ffile-prefix-map=" + resolved_build + "=/rawlab-build/lens"]
     cpu = "aarch64" if args.arch in ("arm64", "arm64-v8a") else "x86_64"
     lines = ["[host_machine]", "system = " + repr(system), "cpu_family = " + repr(cpu),
              "cpu = " + repr(cpu), "endian = 'little'", "", "[binaries]"]
@@ -196,6 +204,14 @@ def archive_sources(target, sources, cache):
 
 def cmake_fresh_args(target):
     return ["--fresh"] if target == "macos" else []
+
+
+def lensfun_path_map_args(target, base):
+    if target == "windows":
+        trim_flag = "/d1trimfile:" + str(base).replace("/", "\\").rstrip("\\")
+        return ["-DCMAKE_C_FLAGS=" + trim_flag, "-DCMAKE_CXX_FLAGS=" + trim_flag]
+    map_flag = "-ffile-prefix-map=" + str(base) + "=/rawlab-build/lens"
+    return ["-DCMAKE_C_FLAGS=" + map_flag, "-DCMAKE_CXX_FLAGS=" + map_flag]
 
 
 def find_library(prefix, stem):
@@ -352,6 +368,7 @@ def main():
     elif args.platform == "windows":
         configure += ["-DPLATFORM_WINDOWS=ON",
                       "-DCMAKE_INSTALL_DATAROOTDIR=" + str(prefix / "share")]
+    configure.extend(lensfun_path_map_args(args.platform, base))
     run(configure, env)
     run([args.cmake, "--build", lens_build, "--parallel", args.jobs], env)
     run([args.cmake, "--install", lens_build], env)

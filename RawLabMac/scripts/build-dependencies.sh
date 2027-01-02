@@ -48,6 +48,8 @@ cmake --build "$BUILD/jpeg" -j "$JOBS"
 cmake --install "$BUILD/jpeg"
 
 cmake -S "$SOURCES/openmp-21.1.8.src" -B "$BUILD/openmp" "${COMMON[@]}" \
+    -DCMAKE_C_FLAGS="-ffile-prefix-map=$SOURCES=/rawlab-deps/sources" \
+    -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$SOURCES=/rawlab-deps/sources" \
     -DOPENMP_ENABLE_LIBOMPTARGET=OFF -DOPENMP_ENABLE_OMPT_TOOLS=OFF
 cmake --build "$BUILD/openmp" -j "$JOBS"
 cmake --install "$BUILD/openmp"
