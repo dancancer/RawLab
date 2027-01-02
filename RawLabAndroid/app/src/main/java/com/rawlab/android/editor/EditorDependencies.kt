@@ -199,6 +199,9 @@ internal class EditorDependencies(
     val curveParametricSampler: (com.rawlab.android.settings.ToneCurveSettings, Double) -> Double = { settings, x ->
         com.rawlab.android.engine.ToneCurveSampling.sampleParametricValue(settings, x)
     },
+    val curvePointSampler: (com.rawlab.android.settings.ToneCurveSettings, com.rawlab.android.settings.ToneCurveChannel, Double) -> Double = { settings, channel, x ->
+        com.rawlab.android.engine.ToneCurveSampling.sampledPointCurveValue(settings, x, channel)
+    },
     val viewportTilePlanner: ViewportTilePlanner = NativeViewportTilePlanner,
     val lookPreviewDispatcher: CoroutineDispatcher = Dispatchers.Default,
     val lookPreviewDebounceMs: Long = LookPreviewPlanner.REFRESH_DEBOUNCE_MS,

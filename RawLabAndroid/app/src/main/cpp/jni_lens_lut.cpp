@@ -344,6 +344,21 @@ Java_com_rawlab_android_engine_ToneCurveSampling_nativeSamples(
 }
 
 extern "C" JNIEXPORT jdouble JNICALL
+Java_com_rawlab_android_engine_ToneCurveSampling_nativeSamplePointValue(
+    JNIEnv* env, jclass, jdoubleArray points, jdouble x) {
+    try {
+        const auto config = curveConfig(env, SONY2FUJI_CURVE_CUSTOM, points);
+        double input = std::clamp(static_cast<double>(x), 0.0, 1.0);
+        double output = input;
+        check(sony2fuji_sample_tone_curve_v2(&config, nullptr, &input, &output, 1));
+        return static_cast<jdouble>(output);
+    } catch (const std::exception& error) {
+        throwJava(env, "java/lang/IllegalArgumentException", error.what());
+        return x;
+    }
+}
+
+extern "C" JNIEXPORT jdouble JNICALL
 Java_com_rawlab_android_engine_ToneCurveSampling_nativeSampleParametricValue(
     JNIEnv* env, jclass, jdoubleArray parametric, jdouble x) {
     try {

@@ -3,7 +3,13 @@ package com.rawlab.android.settings
 import com.rawlab.android.adjustments.AdjustmentFieldSpec
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.pow
 
 enum class ToneCurveMode(val id: String, val nativeValue: Int) { LEGACY("legacy", 0), CUSTOM("custom", 1) }
 data class ToneCurvePoint(val x: Double, val y: Double)
@@ -118,6 +124,61 @@ class ToneCurveShape(val mode: ToneCurveMode = ToneCurveMode.LEGACY, points: Lis
     override fun hashCode() = 31 * mode.hashCode() + points.hashCode()
     companion object {
         val identity = ToneCurveShape(ToneCurveMode.CUSTOM, listOf(ToneCurvePoint(0.0, 0.0), ToneCurvePoint(1.0, 1.0)))
+
+        /** 将旧 S 曲线百分比（-100..100）换算成 5 个控制点（首次编辑时延迟落盘，不加额外拟合点）。 */
+        fun fromLegacySCurve(percent: Double, isHdr: Boolean = false): ToneCurveShape {
+            if (!percent.isFinite() || abs(percent) <= 1e-6) return identity
+            if (isHdr) {
+                val clamped = percent.coerceIn(-100.0, 100.0)
+                val offset = clamped / 1600.0
+                return ToneCurveShape(
+                    ToneCurveMode.CUSTOM,
+                    listOf(
+                        ToneCurvePoint(0.0, 0.0),
+                        ToneCurvePoint(0.25, (0.25 - offset).coerceIn(0.0, 1.0)),
+                        ToneCurvePoint(0.5, 0.5),
+                        ToneCurvePoint(0.75, (0.75 + offset).coerceIn(0.0, 1.0)),
+                        ToneCurvePoint(1.0, 1.0),
+                    ),
+                )
+            }
+            val t = (percent / 100.0).coerceIn(-1.0, 1.0)
+            val cs = (if (t >= 0.0) 1.0 else -1.0) * abs(t).pow(1.2)
+            val lift = cs * 0.2
+            val mid = cs * 0.05
+            val p1 = (0.25 - lift).coerceIn(0.0, 1.0)
+            val p2 = (0.5 + mid).coerceIn(0.0, 1.0).coerceIn(p1, 1.0)
+            val p3 = (0.75 + lift).coerceIn(0.0, 1.0).coerceIn(p2, 1.0)
+            return ToneCurveShape(
+                ToneCurveMode.CUSTOM,
+                listOf(
+                    ToneCurvePoint(0.0, 0.0),
+                    ToneCurvePoint(0.25, p1),
+                    ToneCurvePoint(0.5, p2),
+                    ToneCurvePoint(0.75, p3),
+                    ToneCurvePoint(1.0, 1.0),
+                ),
+            )
+        }
+
+        /** 未换算前在画布上显示 SDR 旧 S 曲线形状（与核心 4 段折线一致，不改写编辑数据）。 */
+        fun evaluateSdrLegacySCurve(x: Double, percent: Double): Double {
+            val v = x.coerceIn(0.0, 1.0)
+            if (!percent.isFinite() || abs(percent) <= 1e-6) return v
+            val t = (percent / 100.0).coerceIn(-1.0, 1.0).toFloat()
+            val sign = if (t >= 0f) 1f else -1f
+            val cs = sign * abs(t).toDouble().pow(1.2).toFloat()
+            val p1 = (0.25f - cs * 0.2f).coerceIn(0f, 1f).toDouble()
+            val p2 = (0.50f + cs * 0.05f).coerceIn(0f, 1f).toDouble()
+            val p3 = (0.75f + cs * 0.2f).coerceIn(0f, 1f).toDouble()
+            return when {
+                v <= 0.25 -> p1 * (v / 0.25)
+                v <= 0.50 -> p1 + (p2 - p1) * ((v - 0.25) / 0.25)
+                v <= 0.75 -> p2 + (p3 - p2) * ((v - 0.50) / 0.25)
+                else -> p3 + (1.0 - p3) * ((v - 0.75) / 0.25)
+            }
+        }
+
         fun decode(json: JSONObject): ToneCurveShape {
             require(json.keys().asSequence().toSet() == setOf("mode", "points"))
             val mode = ToneCurveMode.entries.single { it.id == json.get("mode") }
@@ -133,6 +194,88 @@ class ToneCurveShape(val mode: ToneCurveMode = ToneCurveMode.LEGACY, points: Lis
 }
 
 enum class ToneCurveChannel { RGB, RED, GREEN, BLUE }
+
+/** 白色点曲线预设（对齐 Lightroom 的线性 / 中对比度 / 强对比度 / 自定义）。 */
+enum class ToneCurvePointPreset {
+    LINEAR,
+    MEDIUM_CONTRAST,
+    STRONG_CONTRAST,
+    CUSTOM;
+
+    val shape: ToneCurveShape?
+        get() = when (this) {
+            LINEAR -> ToneCurveShape()
+            MEDIUM_CONTRAST -> mediumContrastShape
+            STRONG_CONTRAST -> strongContrastShape
+            CUSTOM -> null
+        }
+
+    companion object {
+        val selectableEntries = listOf(LINEAR, MEDIUM_CONTRAST, STRONG_CONTRAST)
+
+        val mediumContrastShape = ToneCurveShape(
+            ToneCurveMode.CUSTOM,
+            listOf(
+                ToneCurvePoint(0.0 / 255.0, 0.0 / 255.0),
+                ToneCurvePoint(32.0 / 255.0, 22.0 / 255.0),
+                ToneCurvePoint(64.0 / 255.0, 56.0 / 255.0),
+                ToneCurvePoint(128.0 / 255.0, 128.0 / 255.0),
+                ToneCurvePoint(192.0 / 255.0, 196.0 / 255.0),
+                ToneCurvePoint(255.0 / 255.0, 255.0 / 255.0),
+            ),
+        )
+
+        val strongContrastShape = ToneCurveShape(
+            ToneCurveMode.CUSTOM,
+            listOf(
+                ToneCurvePoint(0.0 / 255.0, 0.0 / 255.0),
+                ToneCurvePoint(32.0 / 255.0, 16.0 / 255.0),
+                ToneCurvePoint(64.0 / 255.0, 50.0 / 255.0),
+                ToneCurvePoint(128.0 / 255.0, 128.0 / 255.0),
+                ToneCurvePoint(192.0 / 255.0, 202.0 / 255.0),
+                ToneCurvePoint(255.0 / 255.0, 255.0 / 255.0),
+            ),
+        )
+
+        fun detect(shape: ToneCurveShape, legacyPercent: Double = 0.0): ToneCurvePointPreset {
+            if (shape.mode == ToneCurveMode.LEGACY) {
+                return if (abs(legacyPercent) <= 1e-6) LINEAR else CUSTOM
+            }
+            if (shape.points.size == 2 && shape.isIdentity) return LINEAR
+            if (pointsMatch(shape.points, mediumContrastShape.points)) return MEDIUM_CONTRAST
+            if (pointsMatch(shape.points, strongContrastShape.points)) return STRONG_CONTRAST
+            return CUSTOM
+        }
+
+        private fun pointsMatch(a: List<ToneCurvePoint>, b: List<ToneCurvePoint>, tolerance: Double = 1e-6): Boolean =
+            a.size == b.size && a.indices.all { i ->
+                abs(a[i].x - b[i].x) <= tolerance && abs(a[i].y - b[i].y) <= tolerance
+            }
+    }
+}
+
+enum class ToneCurveParametricBand(val nominalAmplitude: Double) {
+    SHADOWS(0.12),
+    DARKS(0.15),
+    LIGHTS(0.15),
+    HIGHLIGHTS(0.12),
+}
+
+enum class ToneCurveParametricSplit {
+    SHADOW,
+    MIDTONE,
+    HIGHLIGHT;
+
+    val defaultValue: Double
+        get() {
+            val sub = AdjustmentFieldSpec.SubFields.LightCurveParametric
+            return when (this) {
+                SHADOW -> sub.splitShadowDefault
+                MIDTONE -> sub.splitMidtoneDefault
+                HIGHLIGHT -> sub.splitHighlightDefault
+            }
+        }
+}
 data class ToneCurveChannels(
     val red: ToneCurveShape = ToneCurveShape(),
     val green: ToneCurveShape = ToneCurveShape(),
@@ -182,7 +325,103 @@ data class ToneCurveParametric(
         splitHighlight == AdjustmentFieldSpec.SubFields.LightCurveParametric.splitHighlightDefault
 
     val isIdentity get() = highlights == 0.0 && lights == 0.0 && darks == 0.0 && shadows == 0.0
+    val areSplitsDefault: Boolean
+        get() {
+            val sub = AdjustmentFieldSpec.SubFields.LightCurveParametric
+            return splitShadow == sub.splitShadowDefault &&
+                splitMidtone == sub.splitMidtoneDefault &&
+                splitHighlight == sub.splitHighlightDefault
+        }
     val progress get() = maxOf(abs(highlights), abs(lights), abs(darks), abs(shadows)) / 100.0
+
+    fun bandAt(x: Double): ToneCurveParametricBand = when {
+        x < splitShadow -> ToneCurveParametricBand.SHADOWS
+        x < splitMidtone -> ToneCurveParametricBand.DARKS
+        x < splitHighlight -> ToneCurveParametricBand.LIGHTS
+        else -> ToneCurveParametricBand.HIGHLIGHTS
+    }
+
+    fun bandInterval(band: ToneCurveParametricBand): ClosedFloatingPointRange<Double> = when (band) {
+        ToneCurveParametricBand.SHADOWS -> 0.0..splitShadow
+        ToneCurveParametricBand.DARKS -> splitShadow..splitMidtone
+        ToneCurveParametricBand.LIGHTS -> splitMidtone..splitHighlight
+        ToneCurveParametricBand.HIGHLIGHTS -> splitHighlight..1.0
+    }
+
+    fun valueFor(band: ToneCurveParametricBand): Double = when (band) {
+        ToneCurveParametricBand.SHADOWS -> shadows
+        ToneCurveParametricBand.DARKS -> darks
+        ToneCurveParametricBand.LIGHTS -> lights
+        ToneCurveParametricBand.HIGHLIGHTS -> highlights
+    }
+
+    fun settingBand(band: ToneCurveParametricBand, value: Double): ToneCurveParametric {
+        if (!value.isFinite()) return this
+        val sub = AdjustmentFieldSpec.SubFields.LightCurveParametric
+        val clamped = value.coerceIn(sub.bandMin, sub.bandMax).canonicalZero()
+        return when (band) {
+            ToneCurveParametricBand.SHADOWS -> copy(shadows = clamped)
+            ToneCurveParametricBand.DARKS -> copy(darks = clamped)
+            ToneCurveParametricBand.LIGHTS -> copy(lights = clamped)
+            ToneCurveParametricBand.HIGHLIGHTS -> copy(highlights = clamped)
+        }
+    }
+
+    fun valueFor(split: ToneCurveParametricSplit): Double = when (split) {
+        ToneCurveParametricSplit.SHADOW -> splitShadow
+        ToneCurveParametricSplit.MIDTONE -> splitMidtone
+        ToneCurveParametricSplit.HIGHLIGHT -> splitHighlight
+    }
+
+    fun allowedRange(split: ToneCurveParametricSplit): ClosedFloatingPointRange<Double> {
+        val sub = AdjustmentFieldSpec.SubFields.LightCurveParametric
+        val gap = sub.splitMinGap
+        return when (split) {
+            ToneCurveParametricSplit.SHADOW -> {
+                val high = maxOf(sub.splitShadowMin, minOf(sub.splitShadowMax, splitMidtone - gap))
+                sub.splitShadowMin..high
+            }
+            ToneCurveParametricSplit.MIDTONE -> {
+                val low = minOf(sub.splitMidtoneMax, maxOf(sub.splitMidtoneMin, splitShadow + gap))
+                val high = maxOf(low, minOf(sub.splitMidtoneMax, splitHighlight - gap))
+                low..high
+            }
+            ToneCurveParametricSplit.HIGHLIGHT -> {
+                val low = minOf(sub.splitHighlightMax, maxOf(sub.splitHighlightMin, splitMidtone + gap))
+                low..sub.splitHighlightMax
+            }
+        }
+    }
+
+    fun settingSplit(split: ToneCurveParametricSplit, value: Double): ToneCurveParametric {
+        if (!value.isFinite()) return this
+        val range = allowedRange(split)
+        val clamped = value.coerceIn(range.start, range.endInclusive).canonicalZero()
+        return runCatching {
+            when (split) {
+                ToneCurveParametricSplit.SHADOW -> copy(splitShadow = clamped)
+                ToneCurveParametricSplit.MIDTONE -> copy(splitMidtone = clamped)
+                ToneCurveParametricSplit.HIGHLIGHT -> copy(splitHighlight = clamped)
+            }
+        }.getOrDefault(this)
+    }
+
+    fun resettingSplit(split: ToneCurveParametricSplit): ToneCurveParametric =
+        settingSplit(split, split.defaultValue)
+
+    fun resettingBands(): ToneCurveParametric = copy(
+        highlights = 0.0,
+        lights = 0.0,
+        darks = 0.0,
+        shadows = 0.0,
+    )
+
+    fun resettingSplits(): ToneCurveParametric = ToneCurveParametric(
+        highlights = highlights,
+        lights = lights,
+        darks = darks,
+        shadows = shadows,
+    )
 
     fun scaled(strength: Double): ToneCurveParametric {
         if (strength == 1.0) return this
@@ -286,6 +525,10 @@ class ToneCurveSettings(
     }
     companion object {
         val identity = ToneCurveSettings(ToneCurveMode.CUSTOM, ToneCurveShape.identity.points)
+        const val HDR_MIN_EV = -8.0
+        const val HDR_MAX_EV = 8.0
+        const val HDR_SPAN_EV = 16.0
+
         fun decode(json: JSONObject): ToneCurveSettings {
             val keys = json.keys().asSequence().toSet()
             val allowed = setOf("mode", "points", "channels", "apply_to_luminosity", "parametric")
@@ -305,5 +548,44 @@ class ToneCurveSettings(
                 applyToLuminosity, parametric,
             )
         }
+    }
+}
+
+/** 曲线面板 0–255 / HDR EV / 参数曲线百分比与带符号整数读数换算（无界面纯函数）。 */
+object ToneCurveCoordinates {
+    fun sdrByteFromNorm(norm: Double): Int =
+        floor(norm.coerceIn(0.0, 1.0) * 255.0 + 0.5).toInt()
+
+    fun normFromSdrByte(byteValue: Double): Double =
+        (byteValue / 255.0).coerceIn(0.0, 1.0)
+
+    fun hdrEvFromNorm(norm: Double): Double =
+        ToneCurveSettings.HDR_MIN_EV + norm.coerceIn(0.0, 1.0) * ToneCurveSettings.HDR_SPAN_EV
+
+    fun normFromHdrEv(ev: Double): Double =
+        ((ev - ToneCurveSettings.HDR_MIN_EV) / ToneCurveSettings.HDR_SPAN_EV).coerceIn(0.0, 1.0)
+
+    fun formatHdrEv(norm: Double, signedPositive: Boolean = false, locale: Locale = Locale.US): String {
+        val ev = hdrEvFromNorm(norm)
+        val clean = if (abs(ev) < 0.005) 0.0 else ev
+        val rounded = BigDecimal.valueOf(clean).setScale(2, RoundingMode.HALF_UP)
+        val normalized = if (rounded.compareTo(BigDecimal.ZERO) == 0) BigDecimal.ZERO.setScale(2) else rounded
+        val sign = if (signedPositive && normalized.signum() > 0) "+" else ""
+        val text = normalized.toPlainString().replace('.', DecimalFormatSymbols.getInstance(locale).decimalSeparator)
+        return sign + text
+    }
+
+    fun formatHdrEvWithUnit(norm: Double, signedPositive: Boolean = true, locale: Locale = Locale.US): String =
+        "${formatHdrEv(norm, signedPositive = signedPositive, locale = locale)} EV"
+
+    fun formatParametricBandValue(value: Double): String {
+        if (!value.isFinite()) return "0"
+        val rounded = if (value >= 0.0) floor(value + 0.5).toInt() else -floor(-value + 0.5).toInt()
+        return if (rounded > 0) "+$rounded" else rounded.toString()
+    }
+
+    fun formatParametricSplitPercent(split: Double): String {
+        val pct = floor(split.coerceIn(0.0, 1.0) * 100.0 + 0.5).toInt()
+        return "$pct%"
     }
 }

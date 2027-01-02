@@ -707,6 +707,7 @@ class EditorViewModel internal constructor(
     }
     fun setHslTargetAxis(axis: Int) = hslHolder.setAxis(axis)
     fun setCurveTargetChannel(channel: ToneCurveChannel) = hslHolder.setCurveChannel(channel)
+    fun setCurveTargetParametric(parametric: Boolean) = hslHolder.setCurveParametric(parametric)
     fun beginHslTarget(x: Float, y: Float, keyDelta: Float? = null) = hslHolder.begin(x, y, keyDelta)
     fun moveHslTarget(delta: Float) = hslHolder.move(delta)
     fun endHslTarget() = hslHolder.end()
