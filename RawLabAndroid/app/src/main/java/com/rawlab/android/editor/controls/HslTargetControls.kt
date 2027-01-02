@@ -16,7 +16,7 @@ data class HslTargetActions(val state: HslTargetState = HslTargetState(),
     val enabled: (Boolean) -> Unit = {}, val axis: (Int) -> Unit = {},
     val begin: (Float, Float) -> Unit = { _, _ -> }, val move: (Float) -> Unit = {},
     val end: () -> Unit = {}, val cancel: () -> Unit = {}, val key: (Float) -> Unit = {}, val reject: () -> Unit = {},
-    val curveChannel: (ToneCurveChannel) -> Unit = {}) {
+    val curveChannel: (ToneCurveChannel) -> Unit = {}, val curveParametric: (Boolean) -> Unit = {}) {
     fun guarded(current: () -> Boolean) = copy(
         begin = { x, y -> if (current()) begin(x, y) }, move = { if (current()) move(it) },
         end = { if (current()) end() }, cancel = { if (current()) cancel() },
@@ -61,11 +61,15 @@ internal fun HslTargetControls(target: HslTargetActions, enabled: Boolean) {
 @Composable
 internal fun HslTargetCanvasControls(target: HslTargetActions, modifier: Modifier = Modifier) {
     val label = if (target.state.curveMode) {
-        when (target.state.curveChannel) {
-            ToneCurveChannel.RGB -> "RGB"
-            ToneCurveChannel.RED -> stringResource(R.string.hsl_red)
-            ToneCurveChannel.GREEN -> stringResource(R.string.hsl_green)
-            ToneCurveChannel.BLUE -> stringResource(R.string.hsl_blue)
+        if (target.state.curveParametric) {
+            stringResource(R.string.curve_parametric_mode)
+        } else {
+            when (target.state.curveChannel) {
+                ToneCurveChannel.RGB -> stringResource(R.string.curve_point_mode)
+                ToneCurveChannel.RED -> stringResource(R.string.hsl_red)
+                ToneCurveChannel.GREEN -> stringResource(R.string.hsl_green)
+                ToneCurveChannel.BLUE -> stringResource(R.string.hsl_blue)
+            }
         }
     } else {
         stringResource(listOf(R.string.hsl_hue, R.string.saturation, R.string.hsl_lightness)[target.state.axis])

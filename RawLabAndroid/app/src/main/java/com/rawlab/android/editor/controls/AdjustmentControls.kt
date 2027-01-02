@@ -54,9 +54,16 @@ internal val LocalAdjustmentCancellation = staticCompositionLocalOf<(() -> Unit)
 internal val LocalAdjustmentFocus = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 internal val LocalAdjustmentHapticGate = staticCompositionLocalOf { AdjustmentHapticGate() }
 
+internal data class EditorViewportMetrics(
+    val widthDp: Float = 0f,
+    val heightDp: Float = 0f,
+    val sideDock: Boolean = false,
+)
+
 internal val LocalAdjustmentSession = staticCompositionLocalOf<Any?> { null }
 internal val LocalAdjustmentFine = staticCompositionLocalOf { false }
 internal val LocalCompactAdjustmentRows = staticCompositionLocalOf { false }
+internal val LocalEditorViewportMetrics = staticCompositionLocalOf { EditorViewportMetrics() }
 
 @Composable
 internal fun NumericControl(label: Int, value: Float, range: ClosedFloatingPointRange<Float>, unit: String,

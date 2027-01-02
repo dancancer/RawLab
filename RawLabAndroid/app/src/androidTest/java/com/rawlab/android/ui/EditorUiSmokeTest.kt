@@ -126,8 +126,11 @@ class EditorUiSmokeTest {
     }
 
     @Test fun advancedControlsToneCurveHslGradingDenoiseEffectsLensSmoke() {
-        val source = File(compose.activity.cacheDir, "controls-${UUID.randomUUID()}.RAW")
-        InstrumentationRegistry.getInstrumentation().context.assets.open("sample.RAW").use { input ->
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets.list("").orEmpty()
+        val assetName = if ("sample.RAW" in assets) "sample.RAW" else "bayer-demosaic.dng"
+        val ext = if (assetName.endsWith(".dng", ignoreCase = true)) ".dng" else ".RAW"
+        val source = File(compose.activity.cacheDir, "controls-${UUID.randomUUID()}$ext")
+        InstrumentationRegistry.getInstrumentation().context.assets.open(assetName).use { input ->
             source.outputStream().use { input.copyTo(it) }
         }
         val model = compose.activity.model
@@ -137,7 +140,10 @@ class EditorUiSmokeTest {
 
             compose.openWorkbenchTool(6)
             compose.onNodeWithTag("curve-channel-red").performScrollTo().performClick()
-            compose.onNodeWithTag("curve-edit-point").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("curve-canvas").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("curve-x").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("curve-mode-parametric").performScrollTo().performClick()
+            compose.onNodeWithTag("curve-parametric-readout").performScrollTo().assertIsDisplayed()
             compose.cancelWorkbenchDraft(model)
 
             compose.openWorkbenchTool(14)

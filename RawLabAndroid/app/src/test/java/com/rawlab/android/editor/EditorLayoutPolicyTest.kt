@@ -3,13 +3,22 @@ package com.rawlab.android.editor
 import android.net.TestUri
 import com.rawlab.android.R
 import com.rawlab.android.editor.controls.EDITOR_SIDE_DOCK_WIDTH
+import com.rawlab.android.editor.controls.EDITOR_BOTTOM_DOCK_VERTICAL_INSET
+import com.rawlab.android.editor.controls.EDITOR_DOCK_ACTION_BAR_HEIGHT
+import com.rawlab.android.editor.controls.TONE_CURVE_MIN_GRAPH_SIDE
+import com.rawlab.android.editor.controls.TONE_CURVE_TOOL_ID
 import com.rawlab.android.editor.controls.editorAdaptiveGridHeight
 import com.rawlab.android.editor.controls.editorAdaptiveHomeDockHeight
 import com.rawlab.android.editor.controls.editorDockLayout
 import com.rawlab.android.editor.controls.editorGridColumns
 import com.rawlab.android.editor.controls.editorGridHeight
 import com.rawlab.android.editor.controls.editorHomeDockHeight
+import com.rawlab.android.editor.controls.editorLocalMaskCurveGraphSide
+import com.rawlab.android.editor.controls.editorResolvedDockLayout
+import com.rawlab.android.editor.controls.editorToneCurvePortraitMetrics
 import com.rawlab.android.editor.controls.editorUsesSideDock
+import com.rawlab.android.editor.controls.toneCurveHeaderButtonWidth
+import com.rawlab.android.editor.controls.toneCurveHeaderRows
 import com.rawlab.android.editor.panels.hasNonDefaultGrainFineAdjustments
 import com.rawlab.android.editor.ui.editorPhotoInfoModeLabelRes
 import com.rawlab.android.editor.ui.editorToolIcons
@@ -251,5 +260,95 @@ class EditorLayoutPolicyTest {
         assertTrue(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainRoughness = 65f), isHDREditing = false))
         assertTrue(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainToneCurve = GrainToneCurve.NEGATIVE_ASYMMETRIC), isHDREditing = false))
         assertFalse(hasNonDefaultGrainFineAdjustments(PhotoEffectsSettings(grainToneCurve = GrainToneCurve.NEGATIVE_ASYMMETRIC), isHDREditing = true))
+    }
+
+    @Test fun toneCurvePortraitDockExpandsGraphKeepsFortyPercentPhotoAndLeavesOtherToolsUnchanged() {
+        val screens = listOf(410f to 854f, 360f to 640f, 320f to 448f)
+        val fontScales = listOf(1.0f, 1.3f, 2.0f)
+
+        for ((width, height) in screens) {
+            for (scale in fontScales) {
+                val regular = editorDockLayout(
+                    availableHeight = (height - EDITOR_BOTTOM_DOCK_VERTICAL_INSET).coerceAtLeast(0f),
+                    fontScale = scale,
+                    sideDock = false,
+                    expanded = true,
+                ).height
+                // 251 旧版高度上限：min(regular, max(220, (height + 48) * 0.60 - 53))
+                val old251Height = minOf(regular, ((height + 48f) * 0.60f - 53f).coerceAtLeast(220f))
+
+                val resolved = editorResolvedDockLayout(
+                    editorWidth = width,
+                    editorHeight = height,
+                    fontScale = scale,
+                    sideDock = false,
+                    expanded = true,
+                    toolOpen = true,
+                    quickPresetsVisible = false,
+                    tool = TONE_CURVE_TOOL_ID,
+                )
+                val metrics = editorToneCurvePortraitMetrics(width, height, scale)
+                assertEquals(metrics.dockHeight, resolved.height, 0f)
+                assertEquals("320dp and wider must stay single-row header", 1, metrics.headerRows)
+                assertTrue(
+                    "Photo area must stay >= 40% of editorHeight on ${width}x${height} @ ${scale}x (was ${metrics.photoHeight})",
+                    metrics.photoHeight + 0.001f >= height * 0.40f,
+                )
+                assertTrue(
+                    "New curve dock (${metrics.dockHeight}) must never be shorter than 251 height ($old251Height) on ${width}x${height} @ ${scale}x",
+                    metrics.dockHeight >= old251Height,
+                )
+                assertTrue(metrics.graphSide >= TONE_CURVE_MIN_GRAPH_SIDE)
+                val viewport = metrics.dockHeight - EDITOR_DOCK_ACTION_BAR_HEIGHT
+                assertTrue(
+                    "Entire square curve graph (${metrics.graphSide}) + header (${metrics.headerHeight}) must fit without scrolling in viewport ($viewport)",
+                    metrics.headerHeight + metrics.verticalSpacing + metrics.graphSide <= viewport + 0.001f,
+                )
+
+                // 其他工具、快速预设、未打开工具、收起状态、侧栏模式高度必须保持原值不变
+                for (otherTool in listOf(0, 2, 14, 33)) {
+                    val other = editorResolvedDockLayout(width, height, scale, sideDock = false, expanded = true, toolOpen = true, quickPresetsVisible = false, tool = otherTool)
+                    assertEquals(regular, other.height, 0f)
+                    if (scale == 1.0f) assertEquals(332f, other.height, 0f)
+                }
+                assertEquals(
+                    regular,
+                    editorResolvedDockLayout(width, height, scale, sideDock = false, expanded = true, toolOpen = true, quickPresetsVisible = true, tool = TONE_CURVE_TOOL_ID).height,
+                    0f,
+                )
+                assertEquals(
+                    48f * scale,
+                    editorResolvedDockLayout(width, height, scale, sideDock = false, expanded = false, toolOpen = true, quickPresetsVisible = false, tool = TONE_CURVE_TOOL_ID).height,
+                    0f,
+                )
+            }
+        }
+
+        // 410x854 @ 1.0x：图放大至 300 dp，且输入/输出行（48 dp）与下一行露出（12..16 dp）一并无需滚动可见
+        val phone410 = editorToneCurvePortraitMetrics(410f, 854f, 1.0f)
+        assertEquals(300f, phone410.graphSide, 0f)
+        assertEquals(477f, phone410.dockHeight, 0f)
+        val peek410 = (phone410.dockHeight - EDITOR_DOCK_ACTION_BAR_HEIGHT) - (phone410.headerHeight + 6f + phone410.graphSide + 6f + 48f + 6f)
+        assertTrue("Expected 12..16 dp peek of next row, got $peek410", peek410 in 12f..16f)
+
+        // 360x640 @ 1.0x：图放大至 274 dp（超过 iPhone SE 的 267 pt），高于旧版 224 dp
+        val phone360 = editorToneCurvePortraitMetrics(360f, 640f, 1.0f)
+        assertEquals(274f, phone360.graphSide, 0f)
+        assertTrue(phone360.dockHeight > 332f)
+
+        // 320dp 单行顶栏按钮宽度 >= 44 dp；< 308 dp 时才换两行并按两行顶栏扣减图高
+        assertEquals(1, toneCurveHeaderRows(320f))
+        assertTrue(toneCurveHeaderButtonWidth(320f) in 44f..48f)
+        assertEquals(2, toneCurveHeaderRows(280f))
+        val ultraNarrow = editorToneCurvePortraitMetrics(280f, 640f, 1.0f)
+        assertEquals(96f, ultraNarrow.headerHeight, 0f)
+        assertTrue(ultraNarrow.headerHeight + ultraNarrow.verticalSpacing + ultraNarrow.graphSide <= ultraNarrow.dockHeight - EDITOR_DOCK_ACTION_BAR_HEIGHT)
+
+        // 局部蒙版底栏保持 332 dp，410x930（编辑区 854）与 320x780（编辑区 702）手机上蒙版曲线整图在可见区（283 dp）内完整放下
+        for ((w, h) in listOf(410f to 854f, 320f to 702f)) {
+            val maskGraph = editorLocalMaskCurveGraphSide(availableWidth = w - 16f, editorHeight = h, fontScale = 1.0f, sideDock = false)
+            assertTrue(maskGraph >= TONE_CURVE_MIN_GRAPH_SIDE)
+            assertTrue("Local mask curve graph ($maskGraph) must fit unclipped inside 283dp mask viewport", maskGraph <= 332f - EDITOR_DOCK_ACTION_BAR_HEIGHT)
+        }
     }
 }

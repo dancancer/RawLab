@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rawlab.android.R
 import com.rawlab.android.editor.AdjustmentDraft
+import com.rawlab.android.engine.RgbHistogram
 import com.rawlab.android.settings.*
 import kotlin.math.hypot
 
@@ -43,6 +44,7 @@ internal fun LocalMasksControls(
     onToggleColorEyedropper: (Boolean) -> Unit,
     subjectMask: SubjectMaskActions = SubjectMaskActions(),
     comparing: Boolean = false,
+    histogram: RgbHistogram? = null,
     onUpdateDraft: (AdjustmentDraft, Boolean) -> Unit,
 ) {
     val stack = draft.value.localMasks
@@ -777,9 +779,11 @@ internal fun LocalMasksControls(
                         )
                     }
                     MaskAdjustmentSection.CURVE -> {
-                        LocalMaskToneCurveEditor(
+                        MaskToneCurveSection(
+                            layerId = activeLayer.id,
                             curve = adj.toneCurve,
                             enabled = enabled,
+                            histogram = histogram,
                             onChange = { nextCurve, dragging -> updateAdj(dragging) { it.copy(toneCurve = nextCurve) } },
                         )
                     }
@@ -848,110 +852,43 @@ internal fun LocalMasksControls(
     }
 }
 
+/**
+ * 局部蒙版的曲线调整区入口。
+ *
+ * 复用全局同款 1:1 正方形白色点曲线画布、直方图背景及 0–255 输入/输出栏；
+ * 不再显示旧版“点曲线”启用开关，控制点回到对角直线即代表当前蒙版层无曲线调整。
+ */
 @Composable
-private fun LocalMaskToneCurveEditor(
+private fun MaskToneCurveSection(
+    layerId: String,
     curve: LocalMaskToneCurve,
     enabled: Boolean,
+    histogram: RgbHistogram?,
     onChange: (LocalMaskToneCurve, Boolean) -> Unit,
 ) {
-    val shape = curve.asShape()
-    var selected by remember { mutableIntStateOf(0) }
-    val clampedSelected = selected.coerceIn(0, shape.points.lastIndex)
-    val latestShape by rememberUpdatedState(shape)
-
-    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = !curve.isDefault,
-                onClick = {
-                    val next = if (curve.isDefault) LocalMaskToneCurve.IDENTITY_CUSTOM else LocalMaskToneCurve()
-                    onChange(next, false)
-                },
-                enabled = enabled,
-                label = { Text(stringResource(R.string.curve_point_mode), style = MaterialTheme.typography.labelSmall) },
-            )
-            Spacer(Modifier.weight(1f))
-            if (!curve.isDefault) {
-                TextButton(
-                    onClick = { onChange(LocalMaskToneCurve(), false) },
-                    enabled = enabled,
-                ) { Text(stringResource(R.string.curve_reset_identity), style = MaterialTheme.typography.labelSmall) }
-            }
-        }
-        val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        val gridColor = MaterialTheme.colorScheme.outlineVariant
-        val lineColor = MaterialTheme.colorScheme.primary
-        Canvas(
-            Modifier
-                .fillMaxWidth()
-                .height(140.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(surfaceColor)
-                .pointerInput(enabled) {
-                    if (!enabled) return@pointerInput
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val w = size.width.toFloat().coerceAtLeast(1f)
-                        val h = size.height.toFloat().coerceAtLeast(1f)
-                        val cur = if (latestShape.mode == ToneCurveMode.LEGACY) ToneCurveShape.identity else latestShape
-                        var activeIndex = cur.points.indices.minByOrNull { idx ->
-                            val px = cur.points[idx].x.toFloat() * w
-                            val py = (1f - cur.points[idx].y.toFloat()) * h
-                            hypot(down.position.x - px, down.position.y - py)
-                        }?.takeIf { idx ->
-                            val px = cur.points[idx].x.toFloat() * w
-                            val py = (1f - cur.points[idx].y.toFloat()) * h
-                            hypot(down.position.x - px, down.position.y - py) <= 24.dp.toPx()
-                        }
-                        if (activeIndex == null) {
-                            val nx = (down.position.x / w).toDouble().coerceIn(0.0, 1.0)
-                            val ny = (1.0 - down.position.y / h).toDouble().coerceIn(0.0, 1.0)
-                            val inserted = cur.inserting(nx, ny)
-                            activeIndex = inserted.points.indexOfFirst { it.x == nx }.takeIf { it >= 0 }
-                            if (activeIndex != null) {
-                                selected = activeIndex
-                                onChange(LocalMaskToneCurve(ToneCurveMode.CUSTOM, inserted.points), true)
-                            }
-                        } else {
-                            selected = activeIndex
-                        }
-                        if (activeIndex == null) return@awaitEachGesture
-                        var working = latestShape
-                        do {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: continue
-                            if (change.pressed) {
-                                val nx = (change.position.x / w).toDouble().coerceIn(0.0, 1.0)
-                                val ny = (1.0 - change.position.y / h).toDouble().coerceIn(0.0, 1.0)
-                                working = working.moving(activeIndex, nx, ny)
-                                onChange(LocalMaskToneCurve(ToneCurveMode.CUSTOM, working.points), true)
-                                change.consume()
-                            } else {
-                                onChange(LocalMaskToneCurve.fromShape(working), false)
-                            }
-                        } while (event.changes.any { it.pressed })
-                    }
-                },
-        ) {
-            for (i in 1..3) {
-                val x = size.width * i / 4f
-                val y = size.height * i / 4f
-                drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1f)
-                drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1f)
-            }
-            val path = Path()
-            shape.points.forEachIndexed { idx, pt ->
-                val x = pt.x.toFloat() * size.width
-                val y = (1f - pt.y.toFloat()) * size.height
-                if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            drawPath(path, lineColor, style = Stroke(2.dp.toPx()))
-            shape.points.forEachIndexed { idx, pt ->
-                val c = Offset(pt.x.toFloat() * size.width, (1f - pt.y.toFloat()) * size.height)
-                drawCircle(if (idx == clampedSelected) lineColor else Color.White, if (idx == clampedSelected) 6.dp.toPx() else 4.dp.toPx(), c)
-                drawCircle(Color.Black, 6.dp.toPx(), c, style = Stroke(1.5.dp.toPx()))
-            }
-        }
+    val normalizedCurve = remember(curve) {
+        curve.canonicalZeros()
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = 2.dp,
+                vertical = 2.dp,
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        LocalMaskToneCurveEditor(
+            layerId = layerId,
+            curve = normalizedCurve,
+            enabled = enabled,
+            histogram = histogram,
+            onChange = { nextCurve, dragging ->
+                onChange(nextCurve.canonicalZeros(), dragging)
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

@@ -392,7 +392,7 @@ private fun RawLabApp(
             hslTarget = HslTargetActions(hslTarget, model::setHslTargetEnabled, model::setHslTargetAxis,
                 { x, y -> model.beginHslTarget(x, y) }, model::moveHslTarget, model::endHslTarget,
                 model::cancelHslTarget, model::keyHslTarget, model::rejectHslTarget,
-                model::setCurveTargetChannel),
+                model::setCurveTargetChannel, model::setCurveTargetParametric),
             wbProbe = WbProbeActions(wbProbe, model::setWbProbeEnabled, model::beginWbProbe,
                 model::cancelWbProbe, model::rejectWbProbe),
             pointColorProbe = PointColorProbeActions(pointColorEyedropper, model::setPointColorEyedropperEnabled,

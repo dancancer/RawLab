@@ -209,4 +209,101 @@ class EditorCurveTargetTest {
         assertEquals(AdjustmentFailure.UNREPRESENTABLE, thrown.reason)
         assertEquals(AdjustmentField.CURVE_PARAMETRIC.id, thrown.field)
     }
+
+    @Test
+    fun curveTargetSupportsParametricBandDraggingAndLatchedLegacySCurveSingleUndo() {
+        EditorViewModelTestHarness().use { harness ->
+            val (file, uri) = harness.createTempPhoto("curve-param-legacy.raw")
+            val photo = ImportedPhoto(uri, file.name, file, PhotoIdentity("photo-2"), PhotoInputKind.RAW)
+            val legacyEdits = EditSettings(toneCurve = 0.50f)
+            val previewPair = TestBitmaps.pair(800, 600)
+            val session = EditorDocumentSession(harness.createDependencies(), harness.scope).apply {
+                mutable.value = EditorState(
+                    photo = photo,
+                    edits = legacyEdits,
+                    preview = previewPair,
+                    exact = true,
+                    draft = AdjustmentDraft.begin(AdjustmentGroup.CURVE, legacyEdits, 4f / 3f, 4f / 3f),
+                )
+                incrementSourceRevision()
+                updateCurrentRevision(1L)
+            }
+            val revision = HslTargetRevision(1L, 1L)
+            var submittedProbe: Work.HslProbe? = null
+            session.actions.submitRender = { work -> submittedProbe = work as Work.HslProbe; 2L }
+            session.actions.changeDraft = { next, interactive ->
+                session.mutable.value = session.mutable.value.copy(draft = session.mutable.value.draft?.update(next, interactive))
+            }
+
+            val holder = EditorHslEyedropperStateHolder(session = session)
+            val previewWork = Work.Preview(photo, legacyEdits, interactive = false, gpuMode = 0, edge = 800, draft = true)
+            holder.recordAcceptedPreview(previewWork, legacyEdits, 1L, 1L)
+            holder.setEnabled(true)
+
+            // 1) 参数曲线目标工具：在暗部亮度区域取样并向下拖 (-40 -> darks = -20)，不关闭目标工具也不切回点曲线
+            holder.setCurveParametric(true)
+            assertTrue(holder.state.value.enabled)
+            assertTrue(holder.state.value.curveParametric)
+            holder.begin(0.3f, 0.5f)
+            val paramProbe = requireNotNull(submittedProbe)
+            val darkSampleY = ToneCurveShape.evaluateSdrLegacySCurve(0.35, 50.0).toFloat()
+            holder.accept(
+                WorkResult.HslProbe(
+                    paramProbe,
+                    HslTargetSample(revision, HslTargetAvailability.AVAILABLE, listOf(darkSampleY, darkSampleY, darkSampleY), listOf(1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f), true),
+                ),
+            )
+            assertEquals(com.rawlab.android.settings.ToneCurveParametricBand.DARKS, holder.state.value.curveParametricBand)
+            holder.move(-40f)
+            holder.end()
+            assertEquals(-20.0, session.mutable.value.visibleEdits.curve.parametric.darks, 1e-6)
+            assertEquals("Parametric target drag leaves legacy S-curve untouched", 0.50f, session.mutable.value.visibleEdits.toneCurve, 0f)
+
+            // 撤销回到纯旧 S 曲线状态
+            session.mutable.value = session.mutable.value.copy(draft = session.mutable.value.draft!!.undo())
+            assertEquals(legacyEdits, session.mutable.value.visibleEdits)
+
+            // 2) 点曲线模式下旧 S 曲线目标工具：点在节点 (x = 0.25) 上未拖动即松手，不换算也不记撤销
+            holder.setCurveParametric(false)
+            holder.recordAcceptedPreview(previewWork, legacyEdits, 1L, 1L)
+            val node1Y = ToneCurveShape.evaluateSdrLegacySCurve(0.25, 50.0).toFloat()
+            holder.begin(0.25f, 0.5f)
+            holder.accept(
+                WorkResult.HslProbe(
+                    requireNotNull(submittedProbe),
+                    HslTargetSample(revision, HslTargetAvailability.AVAILABLE, listOf(node1Y, node1Y, node1Y), listOf(1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f), true),
+                ),
+            )
+            holder.end()
+            assertEquals(ToneCurveMode.LEGACY, session.mutable.value.visibleEdits.curve.mode)
+            assertEquals(0.50f, session.mutable.value.visibleEdits.toneCurve, 0f)
+            assertEquals(0, session.mutable.value.draft!!.undoSteps.size)
+
+            // 3) 一旦拖动换算为 5 个点，即便中途拖回起点 (delta = 0) 也必须保持 5 点形状（不能变回直线），且松手后一步撤销恢复原 S 曲线
+            holder.recordAcceptedPreview(previewWork, legacyEdits, 1L, 1L)
+            holder.begin(0.25f, 0.5f)
+            holder.accept(
+                WorkResult.HslProbe(
+                    requireNotNull(submittedProbe),
+                    HslTargetSample(revision, HslTargetAvailability.AVAILABLE, listOf(node1Y, node1Y, node1Y), listOf(1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f), true),
+                ),
+            )
+            holder.move(20f)
+            assertEquals(ToneCurveMode.CUSTOM, session.mutable.value.visibleEdits.curve.mode)
+            assertEquals(0f, session.mutable.value.visibleEdits.toneCurve, 0f)
+
+            holder.move(0f)
+            assertEquals(ToneCurveMode.CUSTOM, session.mutable.value.visibleEdits.curve.mode)
+            assertEquals(5, session.mutable.value.visibleEdits.curve.points.size)
+            assertEquals(0.16294494, session.mutable.value.visibleEdits.curve.points[1].y, 1e-6)
+            assertEquals(0f, session.mutable.value.visibleEdits.toneCurve, 0f)
+            holder.end()
+
+            assertEquals("Legacy S-curve materialization + drag must be a single undo step", 1, session.mutable.value.draft!!.undoSteps.size)
+            val undone = session.mutable.value.draft!!.undo()
+            assertEquals(ToneCurveMode.LEGACY, undone.value.curve.mode)
+            assertTrue(undone.value.curve.points.isEmpty())
+            assertEquals(0.50f, undone.value.toneCurve, 0f)
+        }
+    }
 }
