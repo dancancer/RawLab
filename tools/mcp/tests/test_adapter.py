@@ -1772,11 +1772,26 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             preset_schema["properties"]["values"]["x_v30_tone_curve_optional_keys"],
             ["algorithm", "refine_saturation"],
         )
+        by_algo = preset_schema["properties"]["values"]["x_v30_tone_curve_by_algorithm"]
+        self.assertEqual(by_algo["per_channel"]["interpolation"], "pchip")
+        self.assertTrue(by_algo["per_channel"]["monotone"])
+        self.assertEqual(by_algo["hue_preserving"]["interpolation"], "natural_cubic_spline")
+        self.assertTrue(by_algo["hue_preserving"]["allows_decreasing"])
+        self.assertFalse(by_algo["hue_preserving"]["apply_to_luminosity"])
+        self.assertTrue(by_algo["hue_preserving"]["refine_saturation"])
+
         sync_schema = SyncPhotoEditArguments.model_json_schema()
         self.assertEqual(
             sync_schema["properties"]["adjustments"]["x_v30_tone_curve_algorithms"],
             ["per_channel", "hue_preserving"],
         )
+        self.assertEqual(
+            sync_schema["properties"]["adjustments"]["x_v30_tone_curve_by_algorithm"]["hue_preserving"]["interpolation"],
+            "natural_cubic_spline",
+        )
+        sync_desc = sync_schema["properties"]["adjustments"]["description"]
+        self.assertIn("natural cubic spline", sync_desc)
+        self.assertIn("s_curve", sync_desc)
         snap_args = CreateEditSnapshotArguments.model_validate({
             "photo_key": str(self.input_path),
             "rendition": "sdr",
