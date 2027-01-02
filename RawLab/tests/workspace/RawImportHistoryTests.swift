@@ -171,12 +171,15 @@ struct RawImportHistoryTests {
         try drainPendingPreview(model, deliveries: deliveries)
         if let url = model.sourceFile?.withReadAccess({ $0 }) { ownedCacheURLs.insert(url) }
         let neutralProcessor = Sony2FujiProcessor()
+        // 未编辑过的新 RAW 使用当前处理版本的默认参数（含默认轻度彩色降噪与捕获锐化）。
+        let neutralDefault = try neutralProcessor.defaultSettings(for: raw, isRaw: true)
         let neutralReference = try neutralProcessor.processRaw(
-            url: raw, settings: .default, previewLongEdge: 1280, lutURL: nil, viewportPreview: true)
+            url: raw, settings: neutralDefault, previewLongEdge: 1280, lutURL: nil, viewportPreview: true)
         let neutralReferenceImage = neutralProcessor.makeUIImage(
             from: neutralReference.buffer, orientation: neutralReference.orientation)
-        try check(model.sourceIdentity == c && cCallbacks == [.default] &&
-                  model.restoredSettings == .default && model.editSaveState == .idle &&
+        try check(model.sourceIdentity == c && cCallbacks == [neutralDefault] &&
+                  model.restoredSettings == neutralDefault && model.editSaveState == .idle &&
+                  neutralDefault.lutID == nil && neutralDefault.masterRecipeID == nil &&
                   neutralReferenceImage?.pngData() == model.previewImage?.pngData(),
                   "unseen RAW import renders the neutral default without a film or recipe")
 
@@ -400,7 +403,8 @@ struct RawImportHistoryTests {
                   "default progressive RAW import runs Stage 1 + deduplicated Stage 2 (calls=\(rawlabImportCounterProcessCalls()) decode=\(rawlabImportCounterCoreDecode()))")
 
         let geomLensID = PhotoIdentity(resourceIdentifier: "decode-geom-lens-\(UUID().uuidString)")
-        var geomLens = RawSettings.default
+        // 从当前处理版本的 RAW 默认基线出发，只改几何与镜头校正，确认仍复用同一次 processRaw。
+        var geomLens = try Sony2FujiProcessor().defaultSettings(for: raw, isRaw: true)
         geomLens.geometrySettings.cropWidth = 0.75
         geomLens.geometrySettings.perspectiveHorizontal = 0.2
         geomLens.lensCorrection = LensCorrectionSettings(distortion: true, tca: true)

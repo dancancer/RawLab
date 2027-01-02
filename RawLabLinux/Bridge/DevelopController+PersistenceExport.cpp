@@ -1,4 +1,5 @@
 #include "DevelopController.h"
+#include "Ui/ParameterInputGuard.h"
 #include "LocalizedText.h"
 #include "../Workspace/ThumbnailCache.h"
 
@@ -31,6 +32,7 @@ void DevelopController::setDataDir(const QString& dirPath) {
     if (agent_) agent_->setDataDir(editStore_.dataDir());
     if (ai_) ai_->setDataDir(editStore_.dataDir());
     if (lookPreviews_) lookPreviews_->setDataDir(editStore_.dataDir());
+    if (lookBrowser_) lookBrowser_->setDataDir(editStore_.dataDir());
     if (photoIdentity_) photoIdentity_->activateCurrentStore();
     emit persistenceChanged();
     emit folderChanged();
@@ -290,6 +292,7 @@ void DevelopController::startExport(
         return;
     }
 
+    ParameterInputGuard::commitPendingInputs();
     if (autoAdjust_) autoAdjust_->cancel();
     exitCropToolInternal(true);
     (void)flushPendingSave();

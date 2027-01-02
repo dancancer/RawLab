@@ -1,4 +1,5 @@
 #include "DevelopController.h"
+#include "Ui/ParameterInputGuard.h"
 #include "DisplayV5RelativeWhiteBalance.h"
 #include "Recipes/MasterRecipeHelpers.h"
 
@@ -62,6 +63,7 @@ void DevelopController::undo() {
     if (!hasPhoto_ || (agent_ && agent_->takeoverLocked()) || editingBlockedByIdentityDecision()) {
         return;
     }
+    ParameterInputGuard::cancelPendingInputs();
     const EditableSnapshot before = EditableSnapshot::fromState(state_);
     std::vector<std::string> prevLayerIds;
     prevLayerIds.reserve(state_.params.localMasks.layers.size());
@@ -107,6 +109,7 @@ void DevelopController::redo() {
     if (!hasPhoto_ || (agent_ && agent_->takeoverLocked()) || editingBlockedByIdentityDecision()) {
         return;
     }
+    ParameterInputGuard::cancelPendingInputs();
     const EditableSnapshot before = EditableSnapshot::fromState(state_);
     std::vector<std::string> prevLayerIds;
     prevLayerIds.reserve(state_.params.localMasks.layers.size());
@@ -403,6 +406,7 @@ void DevelopController::applyBundledLook(const QString& lookId) {
     state_.lookId = look->id;
     state_.params.lookPath = look->lutPath.toStdString();
     // 保留当前外观强度（从中性切来时本来就是 1.0），让点选结果与外观强度非 100% 时的实时小图一致。
+    if (lookBrowser_) lookBrowser_->recordRecentLook(look->id);
     setErrorMessage({});
     finalizeHistoryAfter();
     emit adjustmentsChanged();
@@ -578,6 +582,7 @@ void DevelopController::setX3fMode(int mode) {
 
 void DevelopController::resetAdjustments() {
     if ((agent_ && agent_->takeoverLocked()) || editingBlockedByIdentityDecision()) return;
+    ParameterInputGuard::cancelPendingInputs();
     ai_->resetPhotoTask();
     SdrDevelopParams reset{};
     reset.processingVersion = state_.params.processingVersion;

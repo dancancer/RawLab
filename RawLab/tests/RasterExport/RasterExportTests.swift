@@ -151,7 +151,8 @@ struct RasterExportTests {
         let result = try model.processor.processRaw(url: source, settings: .default,
             previewLongEdge: nil, lutURL: nil, exportLongEdge: 64)
         let expectedJPEG = try model.processor.makeJPEGData(from: result.buffer, sourceURL: source,
-                                                            orientation: result.orientation, quality: 0.92)
+                                                            orientation: result.orientation,
+                                                            quality: CGFloat(ExportJPEGQuality.defaultQuality) / 100.0)
         let reference = fixture.directory.appendingPathComponent("raw-reference.dng")
         defer { try? FileManager.default.removeItem(at: reference) }
         try model.processor.exportDNG(url: source, settings: .default, lutURL: nil,

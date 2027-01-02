@@ -1,4 +1,5 @@
 #include "DevelopController.h"
+#include "Ui/ParameterInputGuard.h"
 #include "Generated/AdjustmentFieldSpec.g.h"
 #include "Generated/Version.g.h"
 #include "../Workspace/ThumbnailCache.h"
@@ -144,6 +145,8 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     ai_->setDataDir(editStore_.dataDir());
     lookPreviews_ = std::make_unique<LookPreviewController>(this);
     lookPreviews_->setDataDir(editStore_.dataDir());
+    lookBrowser_ = std::make_unique<LookBrowserController>(this);
+    lookBrowser_->setDataDir(editStore_.dataDir());
     photoIdentity_ = std::make_unique<PhotoIdentityController>(this);
     autoAdjust_ = std::make_unique<AutoAdjustController>(this);
     localTools_->connectOwnerSignals();
@@ -154,6 +157,7 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
         }
     });
     connect(this, &DevelopController::catalogChanged, lookPreviews_.get(), &LookPreviewController::onCatalogChanged);
+    connect(this, &DevelopController::catalogChanged, lookBrowser_.get(), &LookBrowserController::onCatalogChanged);
     connect(loupe_.get(), &LoupeController::colorProfileChanged, lookPreviews_.get(), &LookPreviewController::onDisplayColorChanged);
     connect(this, &DevelopController::geometryUiChanged, this, [this] {
         if (!lookPreviews_) return;
@@ -274,6 +278,8 @@ void DevelopController::openFile(const QString& path) {
     const QString trimmed = path.trimmed();
     if (trimmed.isEmpty()) return;
 
+    // 换照片前先收尾当前数字框：有效输入提交到原照片再存盘，非法草稿恢复原值，绝不写进下一张。
+    ParameterInputGuard::commitPendingInputs();
     // 等待用户决断期间换照片：先关闭弹窗并当没选，旧记录不动。
     if (photoIdentity_) photoIdentity_->cancelOpenDecisionIfActive();
     endPointerDrag(viewport_);
@@ -451,6 +457,7 @@ void DevelopController::setGpuMode(int mode) {
 
 void DevelopController::clearPhoto() {
     if (agent_ && agent_->takeoverLocked()) return;
+    ParameterInputGuard::commitPendingInputs();
     if (photoIdentity_) photoIdentity_->cancelOpenDecisionIfActive();
     endPointerDrag(viewport_);
     (void)flushPendingSave();

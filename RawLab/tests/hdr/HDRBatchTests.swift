@@ -268,13 +268,23 @@ import UIKit
         check(before==remaining,"failed target preparation leaked its new private input copy")
 
         var inResultDelivery = false
+        // RawEditorViewModel 已迁移至 @Observable，直接在回调投递后记录进度变化。
+        var observedProgress = [Double]()
+        var exportEditorRef: RawEditorViewModel?
+        func recordProgress() {
+            if let value = exportEditorRef?.hdrExportProgress, observedProgress.last != value {
+                observedProgress.append(value)
+            }
+        }
         let exportEditor = RawEditorViewModel(editPersistence: store, resultDelivery: { work in
             DispatchQueue.main.async {
                 inResultDelivery = true
                 defer { inResultDelivery = false }
                 work()
+                recordProgress()
             }
         })
+        exportEditorRef = exportEditor
         let importSem = DispatchSemaphore(value: 0)
         exportEditor.importImage(from: .raster(input), identity: aID, settings: settings, onImported: {
             importSem.signal()
@@ -285,12 +295,6 @@ import UIKit
         }
         check(!exportEditor.isBusy && !exportEditor.previewFailed, "HDR ViewModel test failed to import sample")
 
-        var observedProgress = [Double]()
-        let progressSubscription = exportEditor.$hdrExportProgress.sink { value in
-            if let value, observedProgress.last != value {
-                observedProgress.append(value)
-            }
-        }
         let photoSem = DispatchSemaphore(value: 0)
         var photoResult: Result<Data, Error>?
         var photoCompletedViaResultDelivery = false
@@ -299,6 +303,7 @@ import UIKit
             photoResult = $0
             photoSem.signal()
         }
+        recordProgress()
         check(exportEditor.isExportingHDR && exportEditor.hdrExportProgress != nil, "exportPhoto did not enter HDR progress state")
         let photoDeadline = Date().addingTimeInterval(30)
         while photoSem.wait(timeout: .now()) != .success && Date() < photoDeadline {
@@ -348,6 +353,7 @@ import UIKit
             dngResult = $0
             dngSem.signal()
         }
+        recordProgress()
         check(exportEditor.isExportingHDR && exportEditor.hdrExportProgress != nil, "exportDNG did not enter HDR progress state")
         let dngDeadline = Date().addingTimeInterval(30)
         while dngSem.wait(timeout: .now()) != .success && Date() < dngDeadline {
@@ -359,7 +365,6 @@ import UIKit
         check(observedProgress.count >= 3 && observedProgress.first == 0.0 && observedProgress.last == 1.0 &&
               zip(observedProgress, observedProgress.dropFirst()).allSatisfy { $0.1 > $0.0 },
               "ViewModel exportDNG hdrExportProgress must start at 0, strictly increase to 1.0: \(observedProgress)")
-        progressSubscription.cancel()
         check(FileManager.default.fileExists(atPath: dngOut.path), "ViewModel exportDNG did not produce output file")
         check(!exportEditor.isExportingHDR && !exportEditor.isStoppingHDRExport && exportEditor.hdrExportProgress == nil,
             "ViewModel did not reset HDR export state after DNG export")

@@ -617,15 +617,15 @@ public struct CurveTargetDrag {
         convertedFromLegacy && (insertedNewPoint || (delta.isFinite && abs(delta) > 1e-12))
     }
 
-    public func value(delta: Double) -> ToneCurveSettings {
-        guard delta.isFinite else { return before }
+    public func value(delta: Double, keepConvertedLegacy: Bool = false) -> ToneCurveSettings {
+        guard delta.isFinite else { return keepConvertedLegacy && convertedFromLegacy ? initial : before }
         if isParametric, let band = parametricBand {
             var next = initial
             let base = initial.parametric.value(for: band)
             next.parametric = initial.parametric.settingBand(band, to: base + delta * 0.5)
             return next
         }
-        if convertedFromLegacy && !insertedNewPoint && abs(delta) <= 1e-12 {
+        if convertedFromLegacy && !insertedNewPoint && !keepConvertedLegacy && abs(delta) <= 1e-12 {
             return before
         }
         let shape = initial.shape(channel)
@@ -705,8 +705,10 @@ public struct CurveTargetInteraction {
         guard delta.isFinite, pending?.released == false else { return nil }
         pending?.delta = delta
         if let drag = pending?.drag {
-            activeConvertedLegacy = drag.clearsLegacy(delta: delta)
-            return drag.value(delta: delta)
+            if drag.clearsLegacy(delta: delta) {
+                activeConvertedLegacy = true
+            }
+            return drag.value(delta: delta, keepConvertedLegacy: activeConvertedLegacy)
         }
         return nil
     }
@@ -735,10 +737,12 @@ public struct CurveTargetInteraction {
         ) else {
             pending = nil; activeConvertedLegacy = false; return nil
         }
-        activeConvertedLegacy = drag.clearsLegacy(delta: active.delta)
+        if drag.clearsLegacy(delta: active.delta) {
+            activeConvertedLegacy = true
+        }
         active.drag = drag
         pending = active.released ? nil : active
-        return drag.value(delta: active.delta)
+        return drag.value(delta: active.delta, keepConvertedLegacy: activeConvertedLegacy)
     }
 
     public mutating func end() {

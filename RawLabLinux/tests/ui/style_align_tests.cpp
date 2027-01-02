@@ -252,6 +252,45 @@ private slots:
             tabRects.push_back(r);
         }
 
+        // 检查最窄 280px 调整栏下外观面板（下拉、搜索框、空状态）与光线面板数字框在 6 种语言下均不超出右边界且不截断。
+        auto checkDockPanelNoOverflow = [&](const QString& group, const QString& panelName) {
+            dock->setProperty("activeGroup", group);
+            QTest::qWait(40);
+            auto* panel = findItem(dock, panelName);
+            QVERIFY2(panel != nullptr && panel->isVisible(), qPrintable(panelName));
+            const qreal dockRight = dock->mapToScene(QPointF(dock->width(), 0)).x();
+            std::function<void(QQuickItem*)> walk = [&](QQuickItem* item) {
+                if (!item || !item->isVisible()) return;
+                if (item->width() > 0.5 && item->height() > 0.5 && !item->inherits("QQuickFlickable")) {
+                    const qreal right = item->mapToScene(QPointF(item->width(), 0)).x();
+                    QVERIFY2(right <= dockRight + 2.5,
+                             qPrintable(QStringLiteral("%1[%2] child %3 overflows dock (%4 > %5)")
+                                            .arg(panelName, locale,
+                                                 item->objectName().isEmpty() ? QString::fromLatin1(item->metaObject()->className()) : item->objectName())
+                                            .arg(right, 0, 'f', 1).arg(dockRight, 0, 'f', 1)));
+                }
+                if (!item->clip()) {
+                    for (QQuickItem* child : item->childItems()) walk(child);
+                }
+            };
+            walk(panel);
+        };
+        checkDockPanelNoOverflow(QStringLiteral("looks"), QStringLiteral("looksPanel"));
+        // 切到最长分类项（德文 “Zuletzt verwendet”）检查下拉显示文本不截断。
+        ctrl->lookBrowser()->setCategory(QStringLiteral("recent"));
+        QTest::qWait(30);
+        auto* catCombo = findItem(dock, QStringLiteral("lookCategoryCombo"));
+        auto* searchField = findItem(dock, QStringLiteral("lookSearchField"));
+        QVERIFY(catCombo != nullptr && searchField != nullptr);
+        if (auto* comboText = catCombo->property("contentItem").value<QQuickItem*>()) {
+            QVERIFY2(!comboText->property("truncated").toBool(),
+                     qPrintable(QStringLiteral("lookCategoryCombo truncated in %1: %2")
+                                    .arg(locale, comboText->property("text").toString())));
+        }
+        checkDockPanelNoOverflow(QStringLiteral("looks"), QStringLiteral("looksPanel"));
+        ctrl->lookBrowser()->setCategory(QStringLiteral("all"));
+        checkDockPanelNoOverflow(QStringLiteral("light"), QStringLiteral("lightPanel"));
+
         // 检查本次改过样式的对话框与浮层在 6 种语言下均不超出右边界。
         auto checkPopupNoRightOverflow = [&](const char* prop, const char* openMethod) {
             QObject* popup = window->property(prop).value<QObject*>();

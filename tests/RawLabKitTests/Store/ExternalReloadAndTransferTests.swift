@@ -59,10 +59,121 @@ final class ExternalReloadAndTransferTests: XCTestCase {
         )
         let data = try payload.encodeTransferJSONData(prettyPrinted: true)
         let decoded = try AdjustmentTransferPayload.decodeTransferJSON(data)
-        XCTAssertEqual(decoded, payload)
+        XCTAssertEqual(decoded.source.identifier, "example.dng")
+        XCTAssertEqual(decoded.values, payload.values)
         XCTAssertEqual(decoded[.curveApplyToLuminosity], .boolean(true))
         XCTAssertEqual(decoded[.gradingBlending]?.number, 62)
         XCTAssertEqual(decoded[.gradingBalance]?.number, -15)
+
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(text.contains("/tmp/"))
+        XCTAssertFalse(text.contains("\\/"))
+
+        var bareContext = context
+        bareContext.identifier = "example.dng"
+        let barePayload = try MacAdjustmentTransfer.capture(
+            scope: .custom(AdjustmentTransferField.legacyFields),
+            snapshot: snapshot,
+            context: bareContext
+        )
+        XCTAssertEqual(data, try barePayload.encodeTransferJSONData(prettyPrinted: true))
+    }
+
+    func testExportTransferJSONSanitizesPathsAndPreservesInAppSourceExclusion() throws {
+        var settings = Adjustments()
+        settings.exposure = 0.85
+        settings.contrast = 1.15
+        let snapshot = MacPhotoEditState(settings: settings, filmID: "")
+
+        // POSIX 路径、中文名、表情符号、Windows 反斜杠与盘符、UNC 与退化路径都要只留文件名。
+        let cases: [(input: String, expected: String, forbidden: [String])] = [
+            ("/Volumes/alice_secret/Pictures/DSC06271.ARW", "DSC06271.ARW", ["alice_secret", "Pictures", "/", "\\"]),
+            ("/Volumes/小王/旅行照片/摄影样片_🌅.ARW", "摄影样片_🌅.ARW", ["小王", "旅行照片", "/", "\\"]),
+            ("C:\\bob_secret\\照片\\日落🌅.DNG", "日落🌅.DNG", ["bob_secret", "C:", "照片", "/", "\\"]),
+            ("D:sample_中文🌅.ARW", "sample_中文🌅.ARW", ["D:", "/", "\\"]),
+            ("\\\\server\\share\\folder\\shot.ARW", "shot.ARW", ["server", "share", "/", "\\"]),
+            ("/", "photo", ["/", "\\"]),
+            ("C:\\", "photo", ["C:", "/", "\\"]),
+            ("..", "photo", ["..", "/", "\\"]),
+        ]
+        for testCase in cases {
+            let fullCtx = MacAdjustmentTransferContext(identifier: testCase.input, isRaw: true, defaultExposureMode: .preview)
+            let bareCtx = MacAdjustmentTransferContext(identifier: testCase.expected, isRaw: true, defaultExposureMode: .preview)
+            let fullPayload = try MacAdjustmentTransfer.capture(scope: .custom([.exposure, .contrast]), snapshot: snapshot, context: fullCtx)
+            let barePayload = try MacAdjustmentTransfer.capture(scope: .custom([.exposure, .contrast]), snapshot: snapshot, context: bareCtx)
+
+            // 内存里的 payload 保留完整路径。
+            XCTAssertEqual(fullPayload.source.identifier, testCase.input)
+
+            // 导出的 JSON 只改 identifier，其余字节逐字节一致。
+            let exported = try fullPayload.encodeTransferJSONData(prettyPrinted: true)
+            let bareExported = try barePayload.encodeTransferJSONData(prettyPrinted: true)
+            XCTAssertEqual(exported, bareExported)
+
+            let jsonText = String(decoding: exported, as: UTF8.self)
+            for token in testCase.forbidden {
+                XCTAssertFalse(jsonText.contains(token), "exported JSON leaked \(token) for \(testCase.input)")
+            }
+            let decoded = try AdjustmentTransferPayload.decodeTransferJSON(exported)
+            XCTAssertEqual(decoded.source.identifier, testCase.expected)
+            XCTAssertEqual(decoded[.exposure]?.number, 0.85)
+            XCTAssertEqual(decoded[.contrast]?.number, 1.15)
+        }
+
+        // 旧格式完整路径文件照旧可读。
+        let legacyJSON = Data(#"{"payload_version":1,"scope_version":1,"source":{"identifier":"/Volumes/old_user/DSC06271.ARW","is_raw":true,"processing_version":3},"values":{"light.exposure":0.75}}"#.utf8)
+        let legacyDecoded = try AdjustmentTransferPayload.decodeTransferJSON(legacyJSON)
+        XCTAssertEqual(legacyDecoded.source.identifier, "/Volumes/old_user/DSC06271.ARW")
+        XCTAssertEqual(legacyDecoded[.exposure]?.number, 0.75)
+
+        // 导入只有文件名的 JSON 且碰巧和当前照片同名时，不能误当成来源跳过；应用内复制同步仍排除来源照片。
+        let editsDir = temporaryRoot.appendingPathComponent("EditsSanitize", isDirectory: true)
+        let store = try MacEditPersistence(directory: editsDir)
+        let session = AdjustmentTransferSession(store: store)
+        let photoA = temporaryRoot.appendingPathComponent("DSC06271.png")
+        let photoB = temporaryRoot.appendingPathComponent("other_1.png")
+        let photoC = temporaryRoot.appendingPathComponent("other_2.png")
+        for url in [photoA, photoB, photoC] {
+            try Data("png-stub-\(url.lastPathComponent)".utf8).write(to: url)
+        }
+
+        var rasterAdj = Adjustments()
+        rasterAdj.exposureMode = .sensor
+        rasterAdj.exposure = 0.9
+        let rasterState = MacPhotoEditState(settings: rasterAdj, filmID: "")
+        let sourceCtx = MacAdjustmentTransferContext(identifier: photoA.resolvingSymlinksInPath().standardizedFileURL.path,
+                                                     isRaw: false, defaultExposureMode: .sensor)
+        let copied = try session.copy(scope: .custom([.exposure]), snapshot: rasterState, context: sourceCtx)
+        XCTAssertEqual(copied.source.identifier, sourceCtx.identifier)
+
+        // 应用内同步给“来源照片 + 另外两张”，来源照旧被排除，另外两张都生效。
+        let makeTarget: (URL) -> AdjustmentTransferTarget = { url in
+            var base = Adjustments(); base.exposureMode = .sensor
+            return AdjustmentTransferTarget(
+                url: url,
+                defaultState: MacPhotoEditState(settings: base, filmID: ""),
+                context: MacAdjustmentTransferContext(identifier: url.resolvingSymlinksInPath().standardizedFileURL.path,
+                                                      isRaw: false, defaultExposureMode: .sensor)
+            )
+        }
+        let syncOp = try session.prepare(payload: copied, targets: [makeTarget(photoA), makeTarget(photoB), makeTarget(photoC)], action: .synchronize)
+        XCTAssertEqual(syncOp.targets.count, 2)
+        XCTAssertFalse(syncOp.targets.contains { $0.id == sourceCtx.identifier })
+        let syncOutcomes = session.apply(syncOp)
+        XCTAssertEqual(syncOutcomes.map(\.status), [.applied, .applied])
+        XCTAssertNil(try store.readState(for: photoA).state)
+        XCTAssertEqual(try store.readState(for: photoB).state?.settings.exposure ?? 0, 0.9, accuracy: 1e-6)
+        XCTAssertEqual(try store.readState(for: photoC).state?.settings.exposure ?? 0, 0.9, accuracy: 1e-6)
+
+        // 把导出的同名文件（仅含 "DSC06271.png"）导入到 photoA，不能因同名被跳过。
+        let exportedBytes = try copied.encodeTransferJSONData(prettyPrinted: true)
+        let importedPayload = try AdjustmentTransferPayload.decodeTransferJSON(exportedBytes)
+        XCTAssertEqual(importedPayload.source.identifier, "DSC06271.png")
+        let importOp = try session.prepare(payload: importedPayload, targets: [makeTarget(photoA)], action: .paste)
+        XCTAssertEqual(importOp.targets.count, 1)
+        let importOutcomes = session.apply(importOp)
+        XCTAssertEqual(importOutcomes.map(\.status), [.applied])
+        XCTAssertEqual(try store.readState(for: photoA).state?.settings.exposure ?? 0, 0.9, accuracy: 1e-6)
     }
 
     func testTransferJSONDecodeRejectsCorruptOrUnsupportedPayload() throws {
