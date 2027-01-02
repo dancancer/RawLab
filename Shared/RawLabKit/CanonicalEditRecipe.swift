@@ -243,7 +243,7 @@ public enum CanonicalEditRecipe {
         }
         let hasV12Features = state.toneCurve.hasV2Extensions || state.colorGrading.hasV2Extensions ||
             state.outputSharpening != .off || rasterRelativeActive
-        let schemaVersion = effectiveExposureMode == "preview_display" ? 29 : (state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsNegativeScan ? 26 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7)))))))))
+        let schemaVersion = state.toneCurve.usesHuePreserving ? 30 : (effectiveExposureMode == "preview_display" ? 29 : (state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsNegativeScan ? 26 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : hasV12Features ? 17 : (state.isRaster ? 5 : 7))))))))))
         let effectiveX3fMode: String? = state.isRaster ? nil : (state.sendsInputProfile ? X3fMode.legacy.rawValue : state.x3fMode.rawValue)
         let inputProfilePayload = state.sendsInputProfile ? state.inputProfile.map { InputProfilePayload($0, path: state.inputProfilePath) } : nil
 
@@ -282,13 +282,7 @@ public enum CanonicalEditRecipe {
                     sCurve: 0,
                     blackPoint: state.toneControls.blackPoint / 100.0,
                     whitePoint: state.toneControls.whitePoint / 100.0,
-                    curve: .init(
-                        mode: state.toneCurve.mode.rawValue,
-                        points: state.toneCurve.points.map { [$0.x, $0.y] },
-                        channels: channels,
-                        applyToLuminosity: state.toneCurve.applyToLuminosity ? true : nil,
-                        parametric: state.toneCurve.parametric.isDefault ? nil : CurveParametricPayload(state.toneCurve.parametric)
-                    )
+                    curve: CurvePayload(state.toneCurve, channels: channels)
                 ),
                 color: .init(state: state, vibrance: state.toneControls.vibrance / 100.0),
                 colorGrading: .init(
@@ -622,11 +616,30 @@ public enum CanonicalEditRecipe {
         let channels: CurveChannelsPayload?
         let applyToLuminosity: Bool?
         let parametric: CurveParametricPayload?
+        let algorithm: String?
+        let refineSaturation: Double?
+
+        init(_ curve: ToneCurveSettings, channels: CurveChannelsPayload?) {
+            let clean = curve.normalized()
+            mode = clean.mode.rawValue
+            points = clean.points.map { [$0.x, $0.y] }
+            self.channels = channels
+            applyToLuminosity = clean.applyToLuminosity ? true : nil
+            parametric = clean.parametric.isDefault ? nil : CurveParametricPayload(clean.parametric)
+            if clean.usesHuePreserving {
+                algorithm = ToneCurveAlgorithm.huePreserving.rawValue
+                refineSaturation = clean.refineSaturation != ToneCurveSettings.defaultRefineSaturation ? clean.refineSaturation : nil
+            } else {
+                algorithm = nil
+                refineSaturation = nil
+            }
+        }
 
         enum CodingKeys: String, CodingKey {
             case mode, points, channels
             case applyToLuminosity = "apply_to_luminosity"
-            case parametric
+            case parametric, algorithm
+            case refineSaturation = "refine_saturation"
         }
     }
 
@@ -915,7 +928,7 @@ public enum CanonicalEditRecipe {
     ) throws -> String {
         guard state.toneControls.isValid else { throw CanonicalEditRecipeError.invalidToneControls }
         guard state.atmosphere.isValid else { throw CanonicalEditRecipeError.invalidAtmosphere }
-        guard state.toneCurve.isValid else { throw CanonicalEditRecipeError.invalidToneCurve }
+        guard state.toneCurve.isValid, !(state.toneCurve.algorithm == .huePreserving && resolved.toneCurve != 0) else { throw CanonicalEditRecipeError.invalidToneCurve }
         guard state.colorGrading.isValid else { throw CanonicalEditRecipeError.invalidColorGrading }
         guard state.hsl.isValid else { throw CanonicalEditRecipeError.invalidHSL }
         guard state.geometry.isValid else { throw CanonicalEditRecipeError.invalidGeometry }
@@ -999,7 +1012,7 @@ public enum CanonicalEditRecipe {
         let sessionInputProfilePayload = state.sendsInputProfile ? state.inputProfile.map { InputProfilePayload($0, path: state.inputProfilePath) } : nil
         let sessionX3fMode: String? = state.isRaster ? nil : (state.sendsInputProfile ? X3fMode.legacy.rawValue : state.x3fMode.rawValue)
         var payload = Payload(
-            schemaVersion: effectiveExposureMode == "preview_display" ? 29 : (state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsNegativeScan ? 26 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17)))))))),
+            schemaVersion: state.toneCurve.usesHuePreserving ? 30 : (effectiveExposureMode == "preview_display" ? 29 : (state.localMasks.containsRaster ? 28 : state.sendsCaptureSharpeningV27 ? 27 : (state.sendsNegativeScan ? 26 : (state.sendsInputProfile ? 25 : (state.hasV24OutputOptions ? 24 : (state.sendsRawDetailOff ? 23 : state.hasV22Features ? 22 : (state.hasV21Features ? 21 : (state.hasV14Features ? 20 : (state.toneCurve.hasFreeEndpointX ? 18 : 17))))))))),
             x3fMode: sessionX3fMode,
             processing: .init(family: "rawlab", version: state.processing.version, quality: state.processing.quality),
             input: .init(path: nil, type: state.isRaster ? "raster" : "raw"),
@@ -1035,13 +1048,7 @@ public enum CanonicalEditRecipe {
                     sCurve: Double(resolved.toneCurve),
                     blackPoint: state.toneControls.blackPoint / 100.0,
                     whitePoint: state.toneControls.whitePoint / 100.0,
-                    curve: .init(
-                        mode: state.toneCurve.mode.rawValue,
-                        points: state.toneCurve.points.map { [$0.x, $0.y] },
-                        channels: channels,
-                        applyToLuminosity: state.toneCurve.applyToLuminosity ? true : nil,
-                        parametric: state.toneCurve.parametric.isDefault ? nil : CurveParametricPayload(state.toneCurve.parametric)
-                    )
+                    curve: CurvePayload(state.toneCurve, channels: channels)
                 ),
                 color: .init(state: state, vibrance: state.toneControls.vibrance / 100.0),
                 colorGrading: .init(

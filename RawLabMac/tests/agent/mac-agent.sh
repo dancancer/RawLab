@@ -10,6 +10,7 @@ rawlab_mac_compile_native full-app "$OUT/swiftpm" "$OUT/test" -- \
     "$ROOT/RawLabMac/tests/agent/MacAgentTests.swift" \
     "$ROOT/RawLabMac/tests/agent/AgentRightPhotoTests.swift" \
     "$ROOT/RawLabMac/tests/agent/AgentDenoiseTests.swift" \
+    "$ROOT/RawLabMac/tests/agent/AgentToneCurveTests.swift" \
     -Xlinker -rpath -Xlinker "$(pkg-config --variable=libdir opencv4)"
 
 cp -R "$ROOT"/RawLabMac/Resources/*.lproj "$OUT/"

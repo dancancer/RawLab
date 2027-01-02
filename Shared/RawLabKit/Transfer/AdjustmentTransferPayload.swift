@@ -171,6 +171,7 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
             guard look["id"]?.string == source.recipe?.id else { throw AdjustmentTransferError.invalidPayload("recipe.look") }
         }
         try validateWhiteBalance()
+        try validateToneCurveFields()
         if !source.isRaw {
             guard self[.exposureMode] == nil || self[.exposureMode] == .string("sensor"),
                   self[.rawDenoise] == nil || self[.rawDenoise] == .number(0),
@@ -227,6 +228,34 @@ public struct AdjustmentTransferPayload: Codable, Equatable {
         if mode == "camera" && (self[.temperature]?.number != nil || !legacyRecipe && self[.tint]?.number != nil)
             || mode == "temperature" && (self[.temperature] == .null || self[.tint] == .null) {
             throw AdjustmentTransferError.invalidPayload("white_balance values conflict with mode")
+        }
+    }
+
+    private func validateToneCurveFields() throws {
+        let curveVal = self[.curve]
+        let paramVal = self[.curveParametric]
+        if source.isHDR {
+            if let curveObj = curveVal?.object,
+               curveObj["algorithm"] != nil || curveObj["refine_saturation"] != nil {
+                throw AdjustmentTransferError.invalidPayload("light.curve")
+            }
+            if let paramObj = paramVal?.object, paramObj["algorithm"] != nil {
+                throw AdjustmentTransferError.invalidPayload("light.curve.parametric")
+            }
+        }
+        if let curveVal, let paramVal, curveVal.transferCurveAlgorithm != paramVal.transferCurveAlgorithm {
+            throw AdjustmentTransferError.invalidPayload("light.curve.algorithm")
+        }
+        let effectiveAlgo: ToneCurveAlgorithm =
+            (curveVal?.transferCurveAlgorithm == .huePreserving || paramVal?.transferCurveAlgorithm == .huePreserving)
+            ? .huePreserving : .perChannel
+        if effectiveAlgo == .huePreserving {
+            if self[.curveApplyToLuminosity]?.boolean == true {
+                throw AdjustmentTransferError.invalidPayload("light.curve.apply_to_luminosity")
+            }
+            if let sCurve = self[.sCurve]?.number, sCurve != 0 {
+                throw AdjustmentTransferError.invalidPayload("light.s_curve")
+            }
         }
     }
 

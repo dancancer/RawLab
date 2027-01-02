@@ -502,6 +502,7 @@ public enum RawLabCoreBackends {
     private static var _xmpImport: CoreXmpImportBackend?
     private static var _fileDetect: CoreFileDetectBackend?
     private static var _waveletDenoiseAvailableProvider: (() -> Bool)?
+    private static var _defaultNewToneCurveAlgorithmProvider: (() -> ToneCurveAlgorithm)?
 
     public static var waveletDenoiseAvailableProvider: (() -> Bool)? {
         get { lock.lock(); defer { lock.unlock() }; return _waveletDenoiseAvailableProvider }
@@ -511,6 +512,30 @@ public enum RawLabCoreBackends {
     public static var waveletDenoiseAvailable: Bool {
         let provider: (() -> Bool)? = { lock.lock(); defer { lock.unlock() }; return _waveletDenoiseAvailableProvider }()
         return provider?() ?? true
+    }
+
+    public static var defaultNewToneCurveAlgorithmProvider: (() -> ToneCurveAlgorithm)? {
+        get { lock.lock(); defer { lock.unlock() }; return _defaultNewToneCurveAlgorithmProvider }
+        set { lock.lock(); defer { lock.unlock() }; _defaultNewToneCurveAlgorithmProvider = newValue }
+    }
+
+    public static var defaultNewToneCurveAlgorithm: ToneCurveAlgorithm {
+        let provider: (() -> ToneCurveAlgorithm)? = {
+            lock.lock(); defer { lock.unlock() }
+            return _defaultNewToneCurveAlgorithmProvider
+        }()
+        return provider?() ?? .perChannel
+    }
+
+    /// 供测试或离屏预览在作用域内临时覆盖新建曲线默认算法开关，退出后自动还原。
+    public static func withDefaultNewToneCurveAlgorithm<T>(
+        _ algorithm: ToneCurveAlgorithm,
+        _ body: () throws -> T
+    ) rethrows -> T {
+        let previous = defaultNewToneCurveAlgorithmProvider
+        defaultNewToneCurveAlgorithmProvider = { algorithm }
+        defer { defaultNewToneCurveAlgorithmProvider = previous }
+        return try body()
     }
 
     public static var editStore: CoreEditStoreFactory? {

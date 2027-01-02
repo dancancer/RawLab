@@ -145,7 +145,7 @@ extension MacEditPersistence {
             photoKey: photoKey,
             rendition: rendition,
             name: chosenName,
-            schemaVersion: 25,
+            schemaVersion: EditSnapshotEntry.recommendedSchemaVersion(for: baselineState, rendition: rendition, defaultVersion: 25),
             payloadData: payloadData
         )
         do {

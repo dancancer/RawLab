@@ -2,6 +2,9 @@ import Foundation
 
 public struct ToneCurveParametricInputConfiguration {
     public let read: () -> ToneCurveParametric
+    public let readBlockSettings: (() -> ToneCurveSettings)?
+    public let readLegacyPercent: () -> Double
+    public let isHDR: Bool
     public let selectedSplit: ToneCurveParametricSplit?
     public let scope: String
     public let fine: Bool
@@ -12,6 +15,7 @@ public struct ToneCurveParametricInputConfiguration {
     public let selectSplit: (ToneCurveParametricSplit?) -> Void
     public let activeBandChanged: (ToneCurveParametricBand?) -> Void
     public let change: (ToneCurveParametric) -> Void
+    public let changeWithAlgorithm: ((ToneCurveParametric, ToneCurveAlgorithm) -> Void)?
     public let end: () -> Void
     public let cancel: () -> Void
 
@@ -21,16 +25,23 @@ public struct ToneCurveParametricInputConfiguration {
         scope: String,
         fine: Bool,
         enabled: Bool,
+        isHDR: Bool = false,
+        readBlockSettings: (() -> ToneCurveSettings)? = nil,
+        readLegacyPercent: @escaping () -> Double = { 0 },
         isCurrent: @escaping () -> Bool,
         prepare: @escaping () -> Bool,
         begin: @escaping () -> Bool,
         selectSplit: @escaping (ToneCurveParametricSplit?) -> Void,
         activeBandChanged: @escaping (ToneCurveParametricBand?) -> Void = { _ in },
         change: @escaping (ToneCurveParametric) -> Void,
+        changeWithAlgorithm: ((ToneCurveParametric, ToneCurveAlgorithm) -> Void)? = nil,
         end: @escaping () -> Void,
         cancel: @escaping () -> Void
     ) {
         self.read = read
+        self.readBlockSettings = readBlockSettings
+        self.readLegacyPercent = readLegacyPercent
+        self.isHDR = isHDR
         self.selectedSplit = selectedSplit
         self.scope = scope
         self.fine = fine
@@ -41,8 +52,27 @@ public struct ToneCurveParametricInputConfiguration {
         self.selectSplit = selectSplit
         self.activeBandChanged = activeBandChanged
         self.change = change
+        self.changeWithAlgorithm = changeWithAlgorithm
         self.end = end
         self.cancel = cancel
+    }
+
+    internal func resolveAlgorithm(fallbackParametric: ToneCurveParametric) -> ToneCurveAlgorithm {
+        let block = readBlockSettings?() ?? ToneCurveSettings(parametric: fallbackParametric)
+        return ToneCurveSettings.resolveAlgorithmForInteraction(
+            before: block,
+            legacySCurve: readLegacyPercent() / 100.0,
+            isHDR: isHDR,
+            isLocalMask: false
+        )
+    }
+
+    internal func applyChange(_ next: ToneCurveParametric, algorithm: ToneCurveAlgorithm) {
+        if let changeWithAlgorithm {
+            changeWithAlgorithm(next, algorithm)
+        } else {
+            change(next)
+        }
     }
 }
 
@@ -64,6 +94,7 @@ public final class ToneCurveParametricSession {
     private struct Drag {
         let config: ToneCurveParametricInputConfiguration
         let initial: ToneCurveParametric
+        let resolvedAlgorithm: ToneCurveAlgorithm
         let target: DragTarget
         let startX: Double
         let startY: Double
@@ -159,6 +190,7 @@ public final class ToneCurveParametricSession {
         let armed = armedReset
         armedReset = nil
         let original = config.read()
+        let resolvedAlgorithm = config.resolveAlgorithm(fallbackParametric: original)
         let effectiveFine = fine || config.fine
 
         if let split = hitSplit(x: x, y: y, toleranceX: toleranceX, splitHitMaxY: splitHitMaxY) {
@@ -168,7 +200,7 @@ public final class ToneCurveParametricSession {
                 config.selectSplit(split)
                 if reset != original {
                     guard config.begin() else { config.cancel(); return false }
-                    config.change(reset)
+                    config.applyChange(reset, algorithm: resolvedAlgorithm)
                     config.end()
                 }
                 return false
@@ -180,6 +212,7 @@ public final class ToneCurveParametricSession {
             active = Drag(
                 config: config,
                 initial: original,
+                resolvedAlgorithm: resolvedAlgorithm,
                 target: .split(split),
                 startX: x,
                 startY: y,
@@ -203,6 +236,7 @@ public final class ToneCurveParametricSession {
         active = Drag(
             config: config,
             initial: original,
+            resolvedAlgorithm: resolvedAlgorithm,
             target: .band(band),
             startX: x,
             startY: y,
@@ -239,17 +273,18 @@ public final class ToneCurveParametricSession {
 
         switch drag.target {
         case .band(let band):
-            let deltaBand = ((y - drag.anchorPointer) / band.nominalAmplitude) * 100.0 * drag.scale
+            let amp = band.nominalAmplitude(for: drag.resolvedAlgorithm)
+            let deltaBand = ((y - drag.anchorPointer) / amp) * 100.0 * drag.scale
             let next = drag.initial.settingBand(band, to: drag.anchorValue + deltaBand)
             drag.latestValue = next.value(for: band)
             active = drag
-            drag.config.change(next)
+            drag.config.applyChange(next, algorithm: drag.resolvedAlgorithm)
         case .split(let split):
             let deltaSplit = (x - drag.anchorPointer) * drag.scale
             let next = drag.initial.settingSplit(split, to: drag.anchorValue + deltaSplit)
             drag.latestValue = next.value(for: split)
             active = drag
-            drag.config.change(next)
+            drag.config.applyChange(next, algorithm: drag.resolvedAlgorithm)
         }
     }
 
@@ -286,10 +321,11 @@ public final class ToneCurveParametricSession {
               let split = config.selectedSplit,
               config.prepare() else { return false }
         let original = config.read()
+        let resolvedAlgorithm = config.resolveAlgorithm(fallbackParametric: original)
         let step = coarse ? Self.coarseSplitKeyStep : Self.normalSplitKeyStep
         let next = original.settingSplit(split, to: original.value(for: split) + horizontal * step)
         guard next != original, config.begin() else { return false }
-        config.change(next)
+        config.applyChange(next, algorithm: resolvedAlgorithm)
         config.end()
         return true
     }

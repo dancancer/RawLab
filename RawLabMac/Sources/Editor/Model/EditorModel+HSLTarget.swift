@@ -116,7 +116,7 @@ extension EditorModel {
             sampledCurve: sampledCurve,
             isHDR: before.isHDREditing,
             isParametric: isParametric,
-            legacyPercent: channel == .rgb ? legacyPct : 0,
+            legacyPercent: legacyPct,
             parametricEvaluator: parametricEval,
             pointCurveEvaluator: pointEval
         )

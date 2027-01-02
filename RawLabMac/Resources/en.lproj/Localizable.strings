@@ -247,6 +247,7 @@
 "任务未保存：%@" = "Task not saved: %@";
 "任务结束后安装" = "Install after tasks finish";
 "仿制" = "Clone";
+"优化饱和度" = "Refine Saturation";
 "传感器基准" = "Sensor reference";
 "传统曲线" = "Legacy Curve";
 "伪红外模式暂不支持自动调整。" = "Auto-adjust is not supported in legacy X3F mode.";
@@ -312,6 +313,7 @@
 "先处理每张照片的未保存调整，再检查最终设置。跳过只影响本次导出。" = "Resolve each photo’s unsaved adjustments, then review the final settings. Skipping only affects this export.";
 "先开启畸变、横向色差或暗角校正" = "Enable Distortion, Lateral Chromatic Aberration, or Vignetting Correction First";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Compare candidate results before importing. Candidates include assumptions and do not prove that the author's look has been reproduced.";
+"先调整点曲线" = "Adjust the point curve first";
 "光学暗房" = "Analog Darkroom";
 "光晕" = "Halation";
 "光晕半径" = "Halation Radius";
@@ -1616,6 +1618,7 @@
 "这个位置的照片内容变了：可能被别的软件改写过，也可能换成了另一张照片。" = "The photo at this location has different contents: it may have been modified by another app, or replaced with another photo.";
 "这些修改尚未应用。应用并离开，放弃修改，或继续编辑。" = "These changes have not been applied. Apply them and leave, discard them, or keep editing.";
 "这台 Mac 不支持选择主体。" = "Select Subject is not supported on this Mac.";
+"这张照片的曲线用的是旧版算法。想用新版效果，请先重置全部曲线再调。" = "This photo’s curve uses the legacy calculation. Reset all curves first to use the new look.";
 "这次的边缘没有修细，可以用画笔修整。" = "The edges weren’t refined this time. You can touch them up with the brush.";
 "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "This only erases what this brush painted. To erase the automatic selection, select the image mask component first.";
 "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。" = "No clear object here. Try another spot, or drag a box around it.";

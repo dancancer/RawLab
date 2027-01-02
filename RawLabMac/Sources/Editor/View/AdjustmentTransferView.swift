@@ -269,6 +269,9 @@ struct AdjustmentTransferView: View {
                 ForEach((model.adjustmentSession?.transactions ?? []).filter { focusedHistory == nil || $0.id == focusedHistory }.reversed(), id: \.id) { transaction in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(transaction.action.title).fontWeight(.medium)
+                        if let refineSummary = transaction.curveRefineSaturationHistorySummary() {
+                            Text(refineSummary).font(.caption).foregroundStyle(.secondary)
+                        }
                         Text(transaction.parts.map { URL(fileURLWithPath: $0.identity.path).lastPathComponent }.joined(separator: "、"))
                             .font(.callout).lineLimit(3)
                         HStack {

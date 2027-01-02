@@ -98,7 +98,7 @@ extension RawEditorViewModel {
                 for: identity,
                 rendition: rendition,
                 name: name,
-                schemaVersion: 23,
+                schemaVersion: EditSnapshotEntry.recommendedSchemaVersion(for: captured, rendition: rendition, defaultVersion: 23),
                 payloadData: payloadData
             )
             snapshotActionError = nil

@@ -512,7 +512,7 @@ extension Sony2FujiProcessor {
             : Float(settings.tint)
         request.highlights = Float(settings.highlights)
         request.shadows = Float(settings.shadows)
-        request.tone_curve = settings.curveSettings.mode == .custom ? 0 : Float(settings.toneCurve)
+        request.tone_curve = (settings.curveSettings.mode == .custom || settings.curveSettings.algorithm == .huePreserving) ? 0 : Float(settings.toneCurve)
         request.noise_reduction = 0
         request.sharpening = Float(settings.sharpening)
         return request

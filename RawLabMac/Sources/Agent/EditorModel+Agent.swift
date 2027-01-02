@@ -291,7 +291,7 @@ extension EditorModel: AgentWindowRpcHandler {
         sourceTimestampMs: Int64? = nil,
         knownMasks: LocalMaskStackSettings?,
         undoGroupLabel: String? = nil, disambiguateDiffTargets: Bool = true
-    ) throws -> (baselineSnapshot: EditSnapshotEntry?, appliedFields: [String], clampedFields: [String], maskEdit: [String: Any]?, uiRefusal: String?, heldMasks: LocalMaskStackSettings) {
+    ) throws -> (baselineSnapshot: EditSnapshotEntry?, appliedFields: [String], clampedFields: [String], maskEdit: [String: Any]?, uiRefusal: String?, heldMasks: LocalMaskStackSettings, notes: [String]) {
         guard let file else {
             throw AgentRpcError(code: .invalidParams, message: "No photo is currently open")
         }
@@ -335,21 +335,15 @@ extension EditorModel: AgentWindowRpcHandler {
             }
         }
 
-        var nextSettings = settings
-        var nextFilmID = selectedFilmID
-        var leftOut: [String] = []
-        let appliedClamped = try AgentV25ParameterMapper.applyChanges(
-            maskResolution.changes,
-            to: &nextSettings,
-            filmID: &nextFilmID,
-            films: films,
-            mode: mode,
-            units: units,
-            asShotWB: settings.asShotWhiteBalance,
-            isRaster: RenderEngine.isRasterInput(file),
-            disambiguateDiffTargets: disambiguateDiffTargets,
-            leftOut: &leftOut, aiDenoisePreparing: aiState.isRunning || aiManuallyRequested
-        )
+        var nextSettings = settings, nextFilmID = selectedFilmID, leftOut: [String] = [], notes: [String] = []
+        let appliedClamped = try withUnsafeMutablePointer(to: &notes) { notesPtr in
+            try AgentV25ParameterMapper.applyChanges(
+                maskResolution.changes, to: &nextSettings, filmID: &nextFilmID, films: films, mode: mode, units: units,
+                asShotWB: settings.asShotWhiteBalance, isRaster: RenderEngine.isRasterInput(file),
+                disambiguateDiffTargets: disambiguateDiffTargets, leftOut: &leftOut,
+                aiDenoisePreparing: aiState.isRunning || aiManuallyRequested, notesOut: notesPtr
+            )
+        }
         if !maskResolution.isRefused, maskResolution.hasChanges, let nextMasks = maskResolution.stack {
             nextSettings.localMaskSettings = nextMasks
         }
@@ -366,7 +360,8 @@ extension EditorModel: AgentWindowRpcHandler {
                 finalClamped,
                 maskResolution.replyObject,
                 maskResolution.uiRefusal,
-                storedMasks
+                storedMasks,
+                notes
             )
         }
 
@@ -432,7 +427,8 @@ extension EditorModel: AgentWindowRpcHandler {
             finalClamped,
             maskResolution.replyObject,
             maskResolution.uiRefusal,
-            storedMasks
+            storedMasks,
+            notes
         )
     }
 
@@ -855,7 +851,8 @@ extension EditorModel: AgentWindowRpcHandler {
                 undoGroupLabel: undoLabel
             )
             agentController.recordAgentEdit(photo: photo, before: applied.heldMasks, after: settings.localMasks ?? .init())
-            reportAgentEdit(sourceNote: sourceNote, fields: applied.appliedFields, notice: applied.uiRefusal)
+            let stepNotice = applied.uiRefusal ?? (applied.notes.isEmpty ? nil : applied.notes.joined(separator: " · "))
+            reportAgentEdit(sourceNote: sourceNote, fields: applied.appliedFields, notice: stepNotice)
             let isRaw = file.map { !RenderEngine.isRasterInput($0) } ?? false
             let state = AgentV25ParameterMapper.snapshotUIState(
                 from: settings,
@@ -880,9 +877,8 @@ extension EditorModel: AgentWindowRpcHandler {
                 ],
                 "state": state,
             ]
-            if let maskEdit = applied.maskEdit {
-                response["mask_edit"] = maskEdit
-            }
+            if let maskEdit = applied.maskEdit { response["mask_edit"] = maskEdit }
+            if !applied.notes.isEmpty { response["notes"] = applied.notes }
             return response
         } catch {
             let reason = (error as? AgentRpcError)?.uiMessage ?? L10n.text("AI 助手的修改没有应用。")

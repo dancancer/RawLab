@@ -23,10 +23,21 @@ public struct Adjustments: Equatable, Codable {
     public static let `default` = Adjustments()
 
     public var toneCurveConfig: ToneCurveSettings?
-    public var curveSettings: ToneCurveSettings { get { toneCurveConfig ?? ToneCurveSettings() } set { toneCurveConfig = newValue.isDefault ? nil : newValue } }
+    public var curveSettings: ToneCurveSettings {
+        get { (toneCurveConfig ?? ToneCurveSettings()).normalized(legacySCurve: toneCurve) }
+        set { let clean = newValue.normalized(legacySCurve: toneCurve); toneCurveConfig = clean.isDefault ? nil : clean }
+    }
     public var editingCurveSettings: ToneCurveSettings {
         get { isHDREditing ? hdr!.toneSettings.curve : curveSettings }
-        set { guard newValue.isValid else { return }; if isHDREditing { hdr?.toneSettings.curve = newValue } else { curveSettings = newValue } }
+        set {
+            guard newValue.isValid else { return }
+            if isHDREditing {
+                guard newValue.algorithm == .perChannel, newValue.refineSaturation == ToneCurveSettings.defaultRefineSaturation else { return }
+                hdr?.toneSettings.curve = newValue.normalized()
+            } else {
+                curveSettings = newValue
+            }
+        }
     }
 
     public var colorGrading: ColorGradingSettings?
@@ -156,7 +167,15 @@ public struct Adjustments: Equatable, Codable {
     public var exposure = 0.0, temperature = 6500.0, tint = 0.0
     public var whiteBalanceMode = WhiteBalanceMode.camera
     public private(set) var asShotWhiteBalance: WhiteBalance?
-    public var strength = 1.0, contrast = 1.0, highlights = 0.0, shadows = 0.0, toneCurve = 0.0, saturation = 1.0, sharpening = 0.0
+    public var strength = 1.0, contrast = 1.0, highlights = 0.0, shadows = 0.0, saturation = 1.0, sharpening = 0.0
+    public var toneCurve = 0.0 {
+        didSet {
+            if let cfg = toneCurveConfig {
+                let clean = cfg.normalized(legacySCurve: toneCurve)
+                toneCurveConfig = clean.isDefault ? nil : clean
+            }
+        }
+    }
     public var rawNoiseReduction = 0.0, chromaNoiseReduction = 0
     public var waveletNoiseReduction = WaveletDenoiseSettings()
     public var aiDenoiseEnabled = false
@@ -490,6 +509,7 @@ public struct Adjustments: Equatable, Codable {
     }
 
     public func resolvedRenderValues() -> ResolvedRenderValues {
+        let suppressLegacyCurve = curveSettings.mode == .custom || curveSettings.algorithm == .huePreserving
         if hasActiveRecipeOverlay {
             let scale = recipeScale, cameraWB = usesAsShotWhiteBalance
             return ResolvedRenderValues(
@@ -497,7 +517,7 @@ public struct Adjustments: Equatable, Codable {
                 temperature: cameraWB ? 6500 : Float(temperature), tint: cameraWB ? 0 : Float(tint),
                 contrast: Float(1 + (contrast - 1) * scale), saturation: Float(1 + (saturation - 1) * scale),
                 highlights: Float(highlights), shadows: Float(shadows),
-                toneCurve: curveSettings.mode == .custom ? 0 : Float(min(1, max(-1, toneCurve * refinementScale))),
+                toneCurve: suppressLegacyCurve ? 0 : Float(min(1, max(-1, toneCurve * refinementScale))),
                 sharpening: Float(sharpening)
             )
         }
@@ -510,7 +530,7 @@ public struct Adjustments: Equatable, Codable {
             tint: temperatureWB ? Float(recipeActive ? min(150, max(-150, effectiveTint)) : effectiveTint) : 0,
             contrast: Float(1 + (contrast - 1) * scale), saturation: Float(1 + (saturation - 1) * scale),
             highlights: Float(highlights * scale), shadows: Float(shadows * scale),
-            toneCurve: curveSettings.mode == .custom ? 0 : Float(min(1, max(-1, toneCurve * refinementScale))),
+            toneCurve: suppressLegacyCurve ? 0 : Float(min(1, max(-1, toneCurve * refinementScale))),
             sharpening: Float(sharpening)
         )
     }
@@ -683,6 +703,7 @@ public struct Adjustments: Equatable, Codable {
         }
         guard PhotoEffectParameter.allCases.allSatisfy({ let v = effectSettings[keyPath: $0.keyPath]; return v.isFinite && $0.range.contains(v) }),
               hslSettings.isValid, geometrySettings.isValid, atmosphereSettings.isValid, gradingSettings.isValid, curveSettings.isValid,
+              !(curveSettings.algorithm == .huePreserving && toneCurve != 0),
               calibrationSettings.isValid, pointColorSettings.isValid, selectiveColorSettings.isValid, bwMixerSettings.isValid,
               sharpenV2Settings.isValid, filmOpticsSettings.isValid, opticalDiffusionSettings.isValid, filmEmulsionSettings.isValid, lensSettings.isValid,
               localMaskSettings.isValid, spotHealSettings.isValid, captureSharpening.isValid else {
@@ -735,6 +756,9 @@ public struct Adjustments: Equatable, Codable {
             out.append(s.mode == .custom ? 1 : 0)
             out += s.points.flatMap { [Float($0.x), Float($0.y)] }
         }
+        out += [Float(curve.algorithm == .huePreserving ? 1 : 0), Float(curve.refineSaturation), Float(curve.applyToLuminosity ? 1 : 0),
+                Float(curve.parametric.highlights), Float(curve.parametric.lights), Float(curve.parametric.darks), Float(curve.parametric.shadows),
+                Float(curve.parametric.splitShadow), Float(curve.parametric.splitMidtone), Float(curve.parametric.splitHighlight)]
         return out
     }
 
@@ -866,11 +890,8 @@ public struct Adjustments: Equatable, Codable {
         let storedRawDetail = try v.decodeIfPresent(Bool.self, forKey: .rawDetail)
         let storedCS = try v.decodeIfPresent(CaptureSharpeningSettings.self, forKey: .captureSharpening)
         captureSharpening = try CaptureSharpeningSettings.resolveDecoded(processingVersion: processing.version, storedRawDetail: storedRawDetail, storedSettings: storedCS, container: v, key: .captureSharpening)
-        if processing.supportsRawFrontEndV4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid {
-            inputProfile = decodedIP
-        } else {
-            inputProfile = nil
-        }
+        if processing.supportsRawFrontEndV4, let decodedIP = try? v.decodeIfPresent(CameraInputProfileSettings.self, forKey: .inputProfile), decodedIP.isValid { inputProfile = decodedIP }
+        else { inputProfile = nil }
         hdr = try v.decodeIfPresent(HDRSettings.self, forKey: .hdr); proRAWDecodeVersion = try v.decodeIfPresent(Int.self, forKey: .proRAWDecodeVersion)
         toneCurveConfig = try v.decodeIfPresent(ToneCurveSettings.self, forKey: .toneCurveConfig); if toneCurveConfig?.isDefault == true { toneCurveConfig = nil }
         colorGrading = try v.decodeIfPresent(ColorGradingSettings.self, forKey: .colorGrading); if colorGrading?.isDefault == true { colorGrading = nil }
@@ -903,6 +924,9 @@ public struct Adjustments: Equatable, Codable {
             saturation = rawSaturation.map { 1 + $0 / 100 } ?? 1; sharpening = rawSharpening.map { $0 / 100 } ?? 0; lutID = nil
         }
         if highlights == 0 { highlights = 0 }; if shadows == 0 { shadows = 0 }; if toneCurve == 0 { toneCurve = 0 }; if sharpening == 0 { sharpening = 0 }
+        if toneCurveConfig?.algorithm == .huePreserving && toneCurve != 0 {
+            throw DecodingError.dataCorruptedError(forKey: .toneCurveConfig, in: v, debugDescription: "hue_preserving curve requires toneCurve == 0")
+        }
         rawNoiseReduction = try v.decodeIfPresent(Double.self, forKey: .rawNoiseReduction) ?? 0
         if let rawChroma = try v.decodeIfPresent(Double.self, forKey: .chromaNoiseReduction) ?? (try v.decodeIfPresent(Double.self, forKey: .displayChromaDenoise)) {
             guard rawChroma.isFinite, (0...2).contains(rawChroma), rawChroma.rounded() == rawChroma else {

@@ -213,6 +213,7 @@
 "任务操作" = "Actions de la tâche";
 "任务未保存：%@" = "Tâche non enregistrée : %@";
 "仿制" = "Cloner";
+"优化饱和度" = "Affiner la saturation";
 "传感器基准" = "Référence du capteur";
 "传统曲线" = "Courbe classique";
 "传输格式" = "Format de transfert";
@@ -268,6 +269,7 @@
 "元数据隐私" = "Confidentialité des métadonnées";
 "先检查每张照片的草稿和已保存调整，再确认冻结任务。" = "Vérifiez le brouillon et les réglages enregistrés de chaque photo, puis confirmez pour figer la tâche.";
 "先比较候选效果，再选择导入。候选包含推测，不能证明已还原作者效果。" = "Comparez les résultats proposés avant l’importation. Ils reposent sur des hypothèses et ne prouvent pas que le rendu de l’auteur a été reproduit.";
+"先调整点曲线" = "Ajustez d’abord la courbe à points";
 "光圈" = "Ouverture";
 "光学暗房" = "Chambre noire analogique";
 "光晕" = "Halo";
@@ -1474,6 +1476,7 @@
 "返回调整后" = "Revenir à après";
 "还是不对？可以重新画框，或者退回到开头，直接点物体。" = "Toujours pas bon ? Tracez un nouveau cadre, ou revenez au début et touchez l’objet.";
 "还没有导入记录" = "Aucun historique d’importation pour le moment";
+"这张照片的曲线用的是旧版算法。想用新版效果，请先重置全部曲线再调。" = "La courbe de cette photo utilise l’ancien calcul. Réinitialisez d’abord toutes les courbes pour utiliser le nouveau rendu.";
 "这次的边缘没有修细，可以用画笔修整。" = "Les contours n’ont pas été affinés cette fois. Vous pouvez les retoucher au pinceau.";
 "这里只擦除此画笔画过的区域。要擦除自动选区，请先选中图像蒙版组件。" = "Ceci n’efface que ce que ce pinceau a peint. Pour effacer la sélection automatique, sélectionnez d’abord le masque image.";
 "这里没有找到清楚的物体。换个地方点，或拖一个框把它圈进去。" = "Aucun objet net ici. Essayez un autre endroit, ou tracez un cadre autour de l’objet.";

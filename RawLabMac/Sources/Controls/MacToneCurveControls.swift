@@ -76,10 +76,56 @@ struct MacToneCurveControls: View {
     @State private var selectedSplit: ToneCurveParametricSplit? = nil
     @State private var hoverX: Double? = nil
     @State private var activeBand: ToneCurveParametricBand? = nil
+    @State private var sliderInteractionAlgorithm: ToneCurveAlgorithm? = nil
     @Environment(\.isEnabled) private var isEnabled
 
+    /// 是否在白色点曲线页展示“优化饱和度”滑杆（替代“仅作用于明度”勾选框）。
+    static func showsRefineSaturation(
+        settings: ToneCurveSettings,
+        legacyPercent: Double,
+        isHDR: Bool,
+        isLocalMask: Bool = false
+    ) -> Bool {
+        guard !isHDR && !isLocalMask else { return false }
+        let legacySCurve = legacyPercent / 100.0
+        if settings.isBlockDefault(legacySCurve: legacySCurve) {
+            return ToneCurveSettings.defaultNewCurveAlgorithm() == .huePreserving
+        }
+        return settings.algorithm == .huePreserving
+    }
+
+    /// “优化饱和度”滑杆在白色点曲线为直线（未改点曲线且无旧 S 曲线）时置灰禁用。
+    static func isRefineSaturationEnabled(
+        settings: ToneCurveSettings,
+        legacyPercent: Double
+    ) -> Bool {
+        !settings.shape(.rgb).isIdentity || (settings.mode == .legacy && abs(legacyPercent) > 1e-6)
+    }
+
+    /// 总开关开启时，已有旧算法曲线的照片在“仅作用于明度”勾选框上给出重置提示；开关为 0 或 HDR/蒙版不显示。
+    static func legacyLuminosityTooltip(
+        settings: ToneCurveSettings,
+        legacyPercent: Double,
+        isHDR: Bool,
+        isLocalMask: Bool = false
+    ) -> String? {
+        guard !isHDR && !isLocalMask else { return nil }
+        let legacySCurve = legacyPercent / 100.0
+        guard !settings.isBlockDefault(legacySCurve: legacySCurve),
+              settings.algorithm == .perChannel,
+              ToneCurveSettings.defaultNewCurveAlgorithm() == .huePreserving else {
+            return nil
+        }
+        return L10n.text("这张照片的曲线用的是旧版算法。想用新版效果，请先重置全部曲线再调。")
+    }
+
     private var pointCurveIsModified: Bool {
-        !settings.shape(.rgb).isIdentity || (settings.mode == .legacy && abs(legacy) > 1e-6)
+        Self.isRefineSaturationEnabled(settings: settings, legacyPercent: legacy)
+    }
+
+    private var refineSaturationIsModified: Bool {
+        settings.algorithm == .huePreserving &&
+            abs(settings.refineSaturation - ToneCurveSettings.defaultRefineSaturation) > 1e-6
     }
 
     private var parametricIsModified: Bool {
@@ -87,17 +133,19 @@ struct MacToneCurveControls: View {
     }
 
     private var anyCurveModified: Bool {
-        pointCurveIsModified || parametricIsModified || !settings.channels.isDefault || settings.applyToLuminosity
+        pointCurveIsModified || refineSaturationIsModified || parametricIsModified ||
+            !settings.channels.isDefault || settings.applyToLuminosity
     }
 
     private var preferredInitialTab: MacToneCurveTab {
-        parametricIsModified && !pointCurveIsModified && settings.channels.isDefault ? .parametric : .rgb
+        parametricIsModified && !pointCurveIsModified && !refineSaturationIsModified && settings.channels.isDefault
+            ? .parametric : .rgb
     }
 
     private func isTabModified(_ tab: MacToneCurveTab) -> Bool {
         switch tab {
         case .parametric: return parametricIsModified
-        case .rgb: return pointCurveIsModified
+        case .rgb: return pointCurveIsModified || refineSaturationIsModified
         case .red: return !settings.shape(.red).isIdentity
         case .green: return !settings.shape(.green).isIdentity
         case .blue: return !settings.shape(.blue).isIdentity
@@ -117,6 +165,14 @@ struct MacToneCurveControls: View {
         activeParametric?.wrappedValue = next.isParametric
     }
 
+    private func resolveCurrentInteractionAlgorithm() -> ToneCurveAlgorithm {
+        ToneCurveSettings.resolveAlgorithmForInteraction(
+            before: settings,
+            legacySCurve: legacy / 100.0,
+            isHDR: usesExposureStops
+        )
+    }
+
     private var activeChannelBinding: Binding<ToneCurveSettings> {
         let owner = activeTab.channel
         return Binding(
@@ -127,11 +183,15 @@ struct MacToneCurveControls: View {
                     points: s.points,
                     channels: settings.channels,
                     applyToLuminosity: settings.applyToLuminosity,
-                    parametric: settings.parametric
+                    parametric: settings.parametric,
+                    algorithm: settings.algorithm,
+                    refineSaturation: settings.refineSaturation
                 )
             },
             set: { next in
                 var nextSettings = settings
+                nextSettings.algorithm = next.algorithm
+                nextSettings.refineSaturation = next.refineSaturation
                 nextSettings.parametric = next.parametric
                 let incoming = next.master
                 if incoming.mode == .custom && incoming.points.count == 2 && incoming.isIdentity &&
@@ -140,7 +200,11 @@ struct MacToneCurveControls: View {
                 } else {
                     nextSettings = nextSettings.replacing(owner, with: incoming)
                 }
-                settings = nextSettings
+                if nextSettings.algorithm == .huePreserving {
+                    legacy = 0
+                    nextSettings.applyToLuminosity = false
+                }
+                settings = nextSettings.normalized(legacySCurve: legacy / 100.0)
             }
         )
     }
@@ -172,6 +236,7 @@ struct MacToneCurveControls: View {
                     ),
                     usesExposureStops: usesExposureStops,
                     hasActiveLegacySCurve: activeTab == .rgb && settings.mode == .legacy && abs(legacy) > 1e-6,
+                    resolveAlgorithm: resolveCurrentInteractionAlgorithm,
                     scope: "\(source).\(activeTab.rawValue)",
                     isCurrent: isCurrent,
                     onEditingChanged: { editing in
@@ -179,7 +244,10 @@ struct MacToneCurveControls: View {
                         onEditingChanged(editing)
                     },
                     onUpdateShape: { updated in
-                        settings = settings.replacing(activeTab.channel, with: updated)
+                        applyCoordinateBarUpdate(updated, algorithm: resolveCurrentInteractionAlgorithm())
+                    },
+                    onUpdateShapeWithAlgorithm: { updated, algo in
+                        applyCoordinateBarUpdate(updated, algorithm: algo)
                     }
                 )
                 if activeTab == .rgb {
@@ -200,6 +268,7 @@ struct MacToneCurveControls: View {
             selectedSplit = nil
             hoverX = nil
             activeBand = nil
+            sliderInteractionAlgorithm = nil
             activeChannel?.wrappedValue = initial.channel
             activeParametric?.wrappedValue = initial.isParametric
         }
@@ -210,6 +279,23 @@ struct MacToneCurveControls: View {
                 selectedPoint = nil
             }
         }
+    }
+
+    private func applyCoordinateBarUpdate(_ updated: ToneCurveShape, algorithm: ToneCurveAlgorithm) {
+        let owner = activeTab.channel
+        var next = settings
+        next.algorithm = algorithm
+        if updated.mode == .custom && updated.points.count == 2 && updated.isIdentity &&
+            (owner != .rgb || abs(legacy) <= 1e-6) {
+            next = next.replacing(owner, with: ToneCurveShape())
+        } else {
+            next = next.replacing(owner, with: updated)
+        }
+        if algorithm == .huePreserving {
+            legacy = 0
+            next.applyToLuminosity = false
+        }
+        settings = next.normalized(legacySCurve: legacy / 100.0)
     }
 
     private var topIconToolbar: some View {
@@ -345,6 +431,8 @@ struct MacToneCurveControls: View {
                 allowsParametricEditing: activeTab.isParametric,
                 usesExposureStops: usesExposureStops,
                 legacyPercent: activeTab == .rgb || activeTab.isParametric ? legacy : 0,
+                blockLegacyPercent: legacy,
+                readBlockSettings: { settings },
                 clearLegacy: { legacy = 0 },
                 histogramCurves: histogramCurves,
                 scopeLoci: scopeLoci,
@@ -408,6 +496,7 @@ struct MacToneCurveControls: View {
                 Spacer(minLength: 4)
                 Text("—")
                     .font(.system(size: 12, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary.opacity(0.5))
             }
         }
@@ -416,9 +505,28 @@ struct MacToneCurveControls: View {
         .accessibilityIdentifier("curve.parametric.readout")
     }
 
+    private var refineSaturationBinding: Binding<Double> {
+        Binding(
+            get: { settings.refineSaturation.rounded() },
+            set: { next in
+                guard isCurrent() else { return }
+                let clamped = min(
+                    ToneCurveSettings.refineSaturationRange.upperBound,
+                    max(ToneCurveSettings.refineSaturationRange.lowerBound, next.rounded())
+                )
+                var copy = settings
+                copy.algorithm = .huePreserving
+                copy.applyToLuminosity = false
+                copy.refineSaturation = clamped == 0 ? 0 : clamped
+                settings = copy.normalized(legacySCurve: legacy / 100.0)
+            }
+        )
+    }
+
+    @ViewBuilder
     private var rgbPointExtraControls: some View {
         let detected = ToneCurvePointPreset.detect(shape: settings.shape(.rgb), legacyPercent: legacy)
-        return VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             if !usesExposureStops {
                 HStack(spacing: 8) {
                     Text(L10n.text("点曲线"))
@@ -456,20 +564,52 @@ struct MacToneCurveControls: View {
                 }
             }
 
-            Toggle(L10n.text("仅作用于明度"), isOn: Binding(
-                get: { settings.applyToLuminosity },
-                set: { next in
-                    onCancelled()
-                    onCancelTarget()
-                    guard isCurrent(), ParameterValueField.commitPendingInputs() else { return }
-                    onEditingChanged(true)
-                    settings.applyToLuminosity = next
-                    onEditingChanged(false)
+            if Self.showsRefineSaturation(settings: settings, legacyPercent: legacy, isHDR: usesExposureStops) {
+                let refineEnabled = Self.isRefineSaturationEnabled(settings: settings, legacyPercent: legacy)
+                ParameterRow(
+                    title: L10n.text("优化饱和度"),
+                    value: refineSaturationBinding,
+                    range: ToneCurveSettings.refineSaturationRange,
+                    defaultValue: ToneCurveSettings.defaultRefineSaturation,
+                    precision: .relativeTemperature,
+                    identifier: "value.curve.refineSaturation",
+                    onEditingChanged: { editing in
+                        if editing { onCancelTarget() }
+                        onEditingChanged(editing)
+                    },
+                    disabledHelp: L10n.text("先调整点曲线"),
+                    compact: true
+                )
+                .disabled(!refineEnabled)
+            } else {
+                let luminosityToggle = Toggle(L10n.text("仅作用于明度"), isOn: Binding(
+                    get: { settings.applyToLuminosity },
+                    set: { next in
+                        onCancelled()
+                        onCancelTarget()
+                        guard isCurrent(), ParameterValueField.commitPendingInputs() else { return }
+                        onEditingChanged(true)
+                        var copy = settings
+                        copy.algorithm = resolveCurrentInteractionAlgorithm()
+                        if copy.algorithm == .huePreserving {
+                            copy.applyToLuminosity = false
+                        } else {
+                            copy.applyToLuminosity = next
+                        }
+                        settings = copy.normalized(legacySCurve: legacy / 100.0)
+                        onEditingChanged(false)
+                    }
+                ))
+                .font(.system(size: 12))
+                .controlSize(.small)
+                .accessibilityIdentifier("curve.luminosity")
+
+                if let tip = Self.legacyLuminosityTooltip(settings: settings, legacyPercent: legacy, isHDR: usesExposureStops) {
+                    luminosityToggle.help(tip)
+                } else {
+                    luminosityToggle
                 }
-            ))
-            .font(.system(size: 12))
-            .controlSize(.small)
-            .accessibilityIdentifier("curve.luminosity")
+            }
         }
         .frame(maxWidth: 340)
     }
@@ -483,7 +623,7 @@ struct MacToneCurveControls: View {
                 range: sub.bandRange,
                 defaultValue: sub.bandDefault,
                 identifier: "value.curve.highlights",
-                onEditingChanged: onEditingChanged,
+                onEditingChanged: handleParametricSliderEditing,
                 compact: true
             )
             ParameterRow(
@@ -492,7 +632,7 @@ struct MacToneCurveControls: View {
                 range: sub.bandRange,
                 defaultValue: sub.bandDefault,
                 identifier: "value.curve.lights",
-                onEditingChanged: onEditingChanged,
+                onEditingChanged: handleParametricSliderEditing,
                 compact: true
             )
             ParameterRow(
@@ -501,7 +641,7 @@ struct MacToneCurveControls: View {
                 range: sub.bandRange,
                 defaultValue: sub.bandDefault,
                 identifier: "value.curve.darks",
-                onEditingChanged: onEditingChanged,
+                onEditingChanged: handleParametricSliderEditing,
                 compact: true
             )
             ParameterRow(
@@ -510,11 +650,21 @@ struct MacToneCurveControls: View {
                 range: sub.bandRange,
                 defaultValue: sub.bandDefault,
                 identifier: "value.curve.shadows",
-                onEditingChanged: onEditingChanged,
+                onEditingChanged: handleParametricSliderEditing,
                 compact: true
             )
         }
         .frame(maxWidth: 340)
+    }
+
+    private func handleParametricSliderEditing(_ editing: Bool) {
+        if editing {
+            onCancelTarget()
+            sliderInteractionAlgorithm = resolveCurrentInteractionAlgorithm()
+        } else {
+            sliderInteractionAlgorithm = nil
+        }
+        onEditingChanged(editing)
     }
 
     private func parametricBinding(
@@ -528,7 +678,15 @@ struct MacToneCurveControls: View {
                 var copy = settings.parametric
                 copy[keyPath: keyPath] = min(range.upperBound, max(range.lowerBound, next))
                 guard copy.isValid else { return }
-                settings.parametric = copy
+                let algo = sliderInteractionAlgorithm ?? resolveCurrentInteractionAlgorithm()
+                var nextSettings = settings
+                nextSettings.algorithm = algo
+                if algo == .huePreserving {
+                    legacy = 0
+                    nextSettings.applyToLuminosity = false
+                }
+                nextSettings.parametric = copy
+                settings = nextSettings.normalized(legacySCurve: legacy / 100.0)
             }
         )
     }
@@ -540,9 +698,15 @@ struct MacToneCurveControls: View {
               let targetShape = preset.shape else { return }
         let currentShape = settings.shape(.rgb)
         guard currentShape != targetShape || abs(legacy) > 1e-6 else { return }
+        let algo = resolveCurrentInteractionAlgorithm()
         onEditingChanged(true)
         legacy = 0
-        settings = settings.replacing(.rgb, with: targetShape)
+        var next = settings.replacing(.rgb, with: targetShape)
+        next.algorithm = algo
+        if algo == .huePreserving {
+            next.applyToLuminosity = false
+        }
+        settings = next.normalized(legacySCurve: 0)
         selectedPoint = nil
         onEditingChanged(false)
     }
@@ -554,15 +718,19 @@ struct MacToneCurveControls: View {
         onEditingChanged(true)
         switch activeTab {
         case .parametric:
-            settings.parametric = ToneCurveParametric()
+            var next = settings
+            next.parametric = ToneCurveParametric()
+            settings = next.normalized(legacySCurve: legacy / 100.0)
             selectedSplit = nil
             activeBand = nil
         case .rgb:
             legacy = 0
-            settings = settings.replacing(.rgb, with: ToneCurveShape())
+            var next = settings.replacing(.rgb, with: ToneCurveShape())
+            next.refineSaturation = ToneCurveSettings.defaultRefineSaturation
+            settings = next.normalized(legacySCurve: 0)
             selectedPoint = nil
         case .red, .green, .blue:
-            settings = settings.replacing(activeTab.channel, with: ToneCurveShape())
+            settings = settings.replacing(activeTab.channel, with: ToneCurveShape()).normalized(legacySCurve: legacy / 100.0)
             selectedPoint = nil
         }
         onEditingChanged(false)
@@ -573,7 +741,9 @@ struct MacToneCurveControls: View {
         onCancelTarget()
         guard isCurrent(), ParameterValueField.commitPendingInputs(), !settings.parametric.isIdentity else { return }
         onEditingChanged(true)
-        settings.parametric = settings.parametric.resettingBands()
+        var next = settings
+        next.parametric = settings.parametric.resettingBands()
+        settings = next.normalized(legacySCurve: legacy / 100.0)
         onEditingChanged(false)
     }
 
@@ -582,7 +752,9 @@ struct MacToneCurveControls: View {
         onCancelTarget()
         guard isCurrent(), ParameterValueField.commitPendingInputs(), !settings.parametric.areSplitsDefault else { return }
         onEditingChanged(true)
-        settings.parametric = settings.parametric.resettingSplits()
+        var next = settings
+        next.parametric = settings.parametric.resettingSplits()
+        settings = next.normalized(legacySCurve: legacy / 100.0)
         selectedSplit = nil
         onEditingChanged(false)
     }
@@ -624,160 +796,5 @@ struct MacToneCurveControls: View {
         case .midtone: return L10n.text("中间调拆分")
         case .highlight: return L10n.text("高光拆分")
         }
-    }
-}
-
-/// 点曲线图下方单行“输入 / 输出”数字框（全局曲线与局部蒙版曲线共用）。
-struct MacToneCurveCoordinateBar: View {
-    let shape: ToneCurveShape
-    @Binding var selectedPoint: Int?
-    let hoverX: Double?
-    let sampledCurve: [ToneCurvePoint]
-    var usesExposureStops = false
-    var hasActiveLegacySCurve = false
-    let scope: String
-    let isCurrent: () -> Bool
-    let onEditingChanged: (Bool) -> Void
-    let onUpdateShape: (ToneCurveShape) -> Void
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private var editingShape: ToneCurveShape {
-        shape.mode == .custom ? shape : .identity
-    }
-
-    private var activeIndex: Int? {
-        guard !hasActiveLegacySCurve,
-              let idx = selectedPoint,
-              editingShape.points.indices.contains(idx) else {
-            return nil
-        }
-        return idx
-    }
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            if !dynamicTypeSize.isAccessibilitySize {
-                HStack(spacing: 8) {
-                    coordinateItem(horizontal: true)
-                    Spacer(minLength: 6)
-                    coordinateItem(horizontal: false)
-                }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                coordinateItem(horizontal: true)
-                coordinateItem(horizontal: false)
-            }
-        }
-        .frame(maxWidth: 340)
-    }
-
-    @ViewBuilder
-    private func coordinateItem(horizontal: Bool) -> some View {
-        let title = L10n.text(horizontal ? "输入" : "输出")
-        let id = horizontal ? "curve.value.x" : "curve.value.y"
-        let fieldWidth: CGFloat = usesExposureStops ? 64 : 52
-
-        if let index = activeIndex {
-            let point = editingShape.points[index]
-            let range = usesExposureStops ? ToneCurveSettings.hdrExposureRange : 0.0...255.0
-            let span = range.upperBound - range.lowerBound
-            let precision: ParameterPrecision = usesExposureStops ? .exposure : .curveByte
-            let canEdit = horizontal ? editingShape.canMoveX(index) : editingShape.canMoveY(index)
-            let defaultNorm = horizontal
-                ? (index == 0 ? 0.0 : (index == editingShape.points.count - 1 ? 1.0 : point.x))
-                : point.x
-            let binding = Binding<Double>(
-                get: {
-                    guard editingShape.points.indices.contains(index) else { return range.lowerBound }
-                    let norm = horizontal ? editingShape.points[index].x : editingShape.points[index].y
-                    let val = range.lowerBound + norm * span
-                    return usesExposureStops ? val : val.rounded()
-                },
-                set: { next in
-                    guard isCurrent(), editingShape.points.indices.contains(index) else { return }
-                    if horizontal { guard editingShape.canMoveX(index) else { return } }
-                    else { guard editingShape.canMoveY(index) else { return } }
-                    let pt = editingShape.points[index]
-                    let norm = min(1.0, max(0.0, (next - range.lowerBound) / span))
-                    let updated = editingShape.moving(
-                        index: index,
-                        x: horizontal ? norm : pt.x,
-                        y: horizontal ? pt.y : norm
-                    )
-                    onUpdateShape(updated)
-                }
-            )
-            HStack(spacing: 5) {
-                Text(title)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                ParameterValueField(
-                    value: binding,
-                    range: range,
-                    precision: precision,
-                    title: title,
-                    unit: usesExposureStops ? "EV" : "",
-                    identifier: id,
-                    defaultValue: usesExposureStops ? (range.lowerBound + defaultNorm * span) : (defaultNorm * 255.0).rounded(),
-                    fontSize: 12,
-                    minWidth: fieldWidth,
-                    inputScope: "\(scope).\(index)",
-                    onEditingChanged: onEditingChanged
-                )
-                .frame(width: fieldWidth, height: 25)
-                .disabled(!canEdit)
-                if usesExposureStops {
-                    Text("EV")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                }
-            }
-            .id("\(scope).\(index).\(horizontal)")
-        } else {
-            let readout = hoverReadoutText(horizontal: horizontal)
-            HStack(spacing: 5) {
-                Text(title)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary.opacity(0.75))
-                    .lineLimit(1)
-                Text(readout)
-                    .font(.system(size: 12, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary.opacity(0.7))
-                    .frame(width: fieldWidth - 12, alignment: .trailing)
-                    .padding(.horizontal, 6)
-                    .frame(width: fieldWidth, height: 25)
-                    .background(Color(nsColor: NSColor(calibratedWhite: 0.13, alpha: 0.55)), in: RoundedRectangle(cornerRadius: 4))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                    )
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(L10n.format("%@数值", title))
-                    .accessibilityValue(readout)
-                    .accessibilityIdentifier(id)
-                if usesExposureStops {
-                    Text("EV")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary.opacity(0.6))
-                        .accessibilityHidden(true)
-                }
-            }
-        }
-    }
-
-    private func hoverReadoutText(horizontal: Bool) -> String {
-        guard let hx = hoverX, hx.isFinite else { return "—" }
-        let clampedX = min(1.0, max(0.0, hx))
-        let norm = horizontal ? clampedX : ToneCurveCanvas.interpolateSampledY(sampledCurve, at: clampedX)
-        if usesExposureStops {
-            let ev = ToneCurveSettings.hdrExposureRange.lowerBound + norm * 16.0
-            let clean = abs(ev) < 0.005 ? 0 : ev
-            let text = String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), clean)
-            return clean > 0 ? "+" + text : text
-        }
-        return String(Int((norm * 255.0).rounded()))
     }
 }

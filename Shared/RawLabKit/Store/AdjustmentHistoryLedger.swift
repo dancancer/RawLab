@@ -103,6 +103,23 @@ public struct SharedAdjustmentHistoryTransaction<Identity, EditState> {
     }
 }
 
+public extension SharedAdjustmentHistoryTransaction where EditState == PhotoEditState {
+    /// 历史摘要：仅在本条事务涉及曲线字段且修改前后该句摘要有变化时，返回“优化饱和度 N”。
+    func curveRefineSaturationHistorySummary(text: (String) -> String = { L10n.text($0) }) -> String? {
+        let curveFields: Set<AdjustmentTransferField> = [.sCurve, .curve, .curveApplyToLuminosity, .curveParametric]
+        let touchesCurve = (action == .edit && fields.isEmpty) || !fields.isDisjoint(with: curveFields)
+        guard touchesCurve else { return nil }
+        for part in parts {
+            let beforeSummary = part.before?.settings.curveSettings.curveRefineSaturationSummary(text: text)
+            let afterSummary = part.after?.settings.curveSettings.curveRefineSaturationSummary(text: text)
+            if beforeSummary != afterSummary, let afterSummary {
+                return afterSummary
+            }
+        }
+        return nil
+    }
+}
+
 public struct PreparedTransferTargetSpec<Record, EditState> {
     public let id: String
     public let displayName: String
