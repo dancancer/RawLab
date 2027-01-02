@@ -21,16 +21,6 @@ ColumnLayout {
         wrapMode: Text.Wrap
     }
 
-    AiActionButton {
-        objectName: "selectObjectButton"
-        Layout.fillWidth: true
-        implicitHeight: 28
-        visible: !root.object.open
-        enabled: root.object.canSelect
-        text: root.controller.trKey("选择物体")
-        onClicked: root.object.select()
-    }
-
     // 固定最小高度：一行和两行提示切换时下面的按钮不跟着跳。
     Item {
         Layout.fillWidth: true

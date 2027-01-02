@@ -7,8 +7,9 @@ namespace RawLab.Windows;
 /// <summary>「选择主体」按钮、进度、下载提示和结果说明，内容都来自 <see cref="SubjectMaskState"/>。</summary>
 public sealed partial class MaskPanel
 {
-    private readonly WrapPanel subjectSelectButtons = new();
-    private readonly Button subjectButton = SubjectButton("mask.subject.select", new Thickness(0, 0, 6, 4));
+    private readonly ThreeTierButtonPanel subjectSelectButtons = new() { Margin = new Thickness(0, 0, 0, 4) };
+    private readonly Button subjectButton = SubjectButton("mask.subject.select", default);
+    private readonly Button backgroundButton = SubjectButton("mask.subject.background", default);
     private readonly StackPanel subjectProgress = new() { Margin = new Thickness(0, 0, 0, 4) };
     private readonly TextBlock subjectProgressText = Note("mask.subject.progress");
     private readonly ProgressBar subjectProgressBar = new() { Height = 3, Margin = new Thickness(0, 0, 0, 6) };
@@ -30,7 +31,8 @@ public sealed partial class MaskPanel
     {
         AutomationProperties.SetLiveSetting(subjectNotice, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(subjectProgressText, AutomationLiveSetting.Polite);
-        subjectButton.Click += (_, _) => subject?.Select();
+        subjectButton.Click += (_, _) => subject?.Select(SubjectMaskTarget.Subject);
+        backgroundButton.Click += (_, _) => subject?.Select(SubjectMaskTarget.Background);
         subjectDownload.Click += (_, _) => subject?.Download();
         subjectCancel.Click += (_, _) => subject?.Cancel();
         var buttons = new WrapPanel();
@@ -39,6 +41,7 @@ public sealed partial class MaskPanel
         subjectProgress.Children.Add(buttons);
         var section = new StackPanel { Margin = new Thickness(0, 0, 0, 6) };
         subjectSelectButtons.Children.Add(subjectButton);
+        subjectSelectButtons.Children.Add(backgroundButton);
         BuildObjectControls(subjectSelectButtons);
         section.Children.Add(subjectSelectButtons);
         section.Children.Add(subjectProgressText);
@@ -65,6 +68,8 @@ public sealed partial class MaskPanel
         subjectSelectButtons.Visibility = Shown(!objectOpen && phase == SubjectMaskPhase.Idle);
         subjectButton.Visibility = Shown(!objectOpen && phase == SubjectMaskPhase.Idle);
         subjectButton.IsEnabled = subject?.CanSelect == true;
+        backgroundButton.Visibility = Shown(!objectOpen && phase == SubjectMaskPhase.Idle);
+        backgroundButton.IsEnabled = subject?.CanSelect == true;
         subjectProgress.Visibility = Shown(!objectOpen && phase != SubjectMaskPhase.Idle);
         subjectProgressText.Visibility = Shown(!objectOpen && phase != SubjectMaskPhase.Idle);
         subjectProgressText.Text = subject?.ProgressText() ?? "";
@@ -81,6 +86,7 @@ public sealed partial class MaskPanel
     private void LocalizeSubject()
     {
         subjectButton.Content = Loc.Text("选择主体");
+        backgroundButton.Content = Loc.Text("选择背景");
         subjectDownload.Content = Loc.Text("下载并选择");
         subjectCancel.Content = Loc.Text("取消");
         LocalizeObject();
@@ -88,10 +94,10 @@ public sealed partial class MaskPanel
     }
 
     /// <summary>加成新图层并选中。蒙版数据超过上限时返回 false，什么都不改。</summary>
-    internal bool AddImageLayer(string name, LocalMaskRasterParams raster)
+    internal bool AddImageLayer(string name, LocalMaskRasterParams raster, bool inverted = false)
     {
         var next = new LocalMaskStackSettings([.. stack.Layers, new LocalMaskLayer(
-            id: Guid.NewGuid().ToString("N")[..12], name: name,
+            id: Guid.NewGuid().ToString("N")[..12], name: name, inverted: inverted,
             components: [new LocalMaskComponent(LocalMaskComponentKind.Raster, id: Guid.NewGuid().ToString("N")[..12], raster: raster)])]);
         if (isHdr || !next.IsValid) return false;
         selectedLayerIndex = next.Layers.Count - 1;

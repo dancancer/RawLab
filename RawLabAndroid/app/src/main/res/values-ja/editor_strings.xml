@@ -577,12 +577,19 @@
     <string name="mask_kind_luminance_range">"輝度範囲"</string>
     <string name="mask_kind_radial">"円形グラデーション"</string>
     <string name="mask_kind_raster">"画像マスク"</string>
+    <string name="mask_layer_copy_suffix">"コピー"</string>
     <string name="mask_layer_count">"%1$d レイヤー"</string>
     <string name="mask_layer_default_name">"マスク %1$d"</string>
     <string name="mask_layer_disable">"このレイヤーの調整を無効にする"</string>
     <string name="mask_layer_disabled_enable">"有効"</string>
     <string name="mask_layer_disabled_notice">"このレイヤーは無効のため、調整は反映されません。"</string>
+    <string name="mask_layer_duplicate">"レイヤーを複製"</string>
+    <string name="mask_layer_duplicate_invert">"複製して反転"</string>
     <string name="mask_layer_enable">"このレイヤーの調整を有効にする"</string>
+    <string name="mask_layer_more_actions">"その他のレイヤー操作"</string>
+    <string name="mask_layer_show_all">"すべて表示"</string>
+    <string name="mask_layer_show_only">"このレイヤーのみ表示"</string>
+    <string name="mask_layer_showing_only">"「%1$s」のみ表示中"</string>
     <string name="mask_low_sat_strength">"保護強度"</string>
     <string name="mask_midpoint">"中間点"</string>
     <string name="mask_move_down">"下へ"</string>
@@ -783,6 +790,7 @@
     <string name="storage_system_photo_copies_summary">"%1$d 件のファイル · %2$s"</string>
     <string name="subject_added">"マスク「被写体」を追加しました。"</string>
     <string name="subject_added_hidden">"マスク「被写体」を追加しました。「マスクオーバーレイ」がオフのため、写真の見た目は変わりません。"</string>
+    <string name="subject_background_layer_name">"背景"</string>
     <string name="subject_damaged_error">"ダウンロードしたファイルが不完全だったため、削除しました。もう一度ダウンロードしてください。"</string>
     <string name="subject_detecting">"被写体を検出中…"</string>
     <string name="subject_download">"ダウンロードして選択"</string>
@@ -808,6 +816,7 @@
     <string name="subject_net_error">"ダウンロードが完了しませんでした。接続を確認して、もう一度お試しください。"</string>
     <string name="subject_none">"はっきりした被写体が見つかりませんでした。"</string>
     <string name="subject_select">"被写体を選択"</string>
+    <string name="subject_select_background">"背景を選択"</string>
     <string name="subject_server_error">"現在、検出モデルをダウンロードできません。しばらくしてからもう一度試すか、RawLab を更新してください。"</string>
     <string name="subject_space_error">"空き容量が不足しています。約 %1$d MB の空きが必要です。"</string>
     <string name="subject_stack_full">"マスクのデータが上限に達しました。先に不要なマスクを削除してください。"</string>

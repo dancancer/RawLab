@@ -195,6 +195,9 @@ public partial class MainWindow
                 }
                 var (settings, lut) = (documentController.Settings, documentController.Lut);
                 documentController.Settings = candidate.Settings.Restore();
+                if (prepared.Scope.Kind is EditorResetKind.LocalMasks or EditorResetKind.All)
+                    subjectMask?.ClearStackFullNotice();
+                SyncMaskLayerIsolation(allowReschedule: false);
                 if (EditorAdjustmentRules.ResetsAI(prepared.Scope)) ResetAITask();
                 if (candidate.Look != current.Look)
                 {

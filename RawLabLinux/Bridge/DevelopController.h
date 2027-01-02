@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AiDenoise/AiDenoiseController.h"
+#include "AutoAdjust/AutoAdjustController.h"
 #include "CatalogModels.h"
 #include "DevelopWorker.h"
 #include "EditHistoryLedger.h"
@@ -226,6 +227,7 @@ class DevelopController : public QObject {
     Q_PROPERTY(rawlab::AiDenoiseController* ai READ ai CONSTANT)
     Q_PROPERTY(rawlab::LookPreviewController* lookPreviews READ lookPreviews CONSTANT)
     Q_PROPERTY(rawlab::PhotoIdentityController* photoIdentity READ photoIdentity CONSTANT)
+    Q_PROPERTY(rawlab::AutoAdjustController* autoAdjust READ autoAdjust CONSTANT)
     Q_PROPERTY(double zoomScale READ zoomScale WRITE setZoomScale NOTIFY viewChanged)
     Q_PROPERTY(bool fitMode READ fitMode NOTIFY viewChanged)
     Q_PROPERTY(double panX READ panX NOTIFY viewChanged)
@@ -305,7 +307,7 @@ public:
     bool spotHealModified() const noexcept { return !state_.params.spotHeal.isDefault(); }
     LocalToolsController* localTools() const noexcept { return localTools_.get(); } WorkflowController* workflow() const noexcept { return workflow_.get(); }
     LoupeController* loupe() const noexcept { return loupe_.get(); } AgentController* agent() const noexcept { return agent_.get(); }
-    AiDenoiseController* ai() const noexcept { return ai_.get(); } LookPreviewController* lookPreviews() const noexcept { return lookPreviews_.get(); } PhotoIdentityController* photoIdentity() const noexcept { return photoIdentity_.get(); }
+    AiDenoiseController* ai() const noexcept { return ai_.get(); } LookPreviewController* lookPreviews() const noexcept { return lookPreviews_.get(); } PhotoIdentityController* photoIdentity() const noexcept { return photoIdentity_.get(); } AutoAdjustController* autoAdjust() const noexcept { return autoAdjust_.get(); }
     bool geometryModified() const noexcept; bool cropModified() const noexcept;
     bool perspectiveModified() const noexcept; bool lensCorrectionModified() const noexcept;
     bool defringeModified() const noexcept; bool supportsLensProfileCorrection() const noexcept;
@@ -653,7 +655,7 @@ signals:
 
 private:
     friend class LocalToolsController; friend class LoupeController; friend class WorkflowController;
-    friend class AgentController; friend class AiDenoiseController; friend class LookPreviewController; friend class PhotoIdentityController;
+    friend class AgentController; friend class AiDenoiseController; friend class LookPreviewController; friend class PhotoIdentityController; friend class AutoAdjustController;
     void applyAdoptedIdentityState(const DarkroomState& adoptedState);
     bool editingBlockedByIdentityDecision() const noexcept;
     static QString backendToString(int backend);
@@ -702,25 +704,16 @@ private:
     std::unique_ptr<WorkflowController> workflow_; std::unique_ptr<LoupeController> loupe_;
     std::unique_ptr<AgentController> agent_; std::unique_ptr<AiDenoiseController> ai_;
     std::unique_ptr<LookPreviewController> lookPreviews_; std::unique_ptr<PhotoIdentityController> photoIdentity_;
-    QPointer<RawViewportItem> viewport_;
-    QMetaObject::Connection vpDmabufCapConn_;
-    QMetaObject::Connection vpDmabufFailConn_;
+    std::unique_ptr<AutoAdjustController> autoAdjust_;
+    QPointer<RawViewportItem> viewport_; QMetaObject::Connection vpDmabufCapConn_; QMetaObject::Connection vpDmabufFailConn_;
     QPointer<HistogramItem> histogram_;
     QTimer settleTimer_; QTimer renderIndicatorTimer_; QTimer saveTimer_; QTimer detailRoiTimer_; QTimer prefetchTimer_;
-    CatalogRepository catalog_;
-    EditStoreBridge editStore_;
-    WorkspaceFolderModel workspaceModel_;
+    CatalogRepository catalog_; EditStoreBridge editStore_; WorkspaceFolderModel workspaceModel_;
     std::unique_ptr<ExternalStoreWatcher> storeWatcher_;
 
-    bool hasPhoto_ = false;
-    bool isRasterPhoto_ = false, isX3fPhoto_ = false, isHdrPhoto_ = false;
-    QString currentPath_;
-    QString fileName_;
-    QString currentFolderPath_;
-    QString currentFolderName_;
-    QStringList folderPhotoPaths_;
-    QStringList folderPhotoNames_;
-    int currentFolderIndex_ = -1;
+    bool hasPhoto_ = false; bool isRasterPhoto_ = false, isX3fPhoto_ = false, isHdrPhoto_ = false;
+    QString currentPath_; QString fileName_; QString currentFolderPath_; QString currentFolderName_;
+    QStringList folderPhotoPaths_; QStringList folderPhotoNames_; int currentFolderIndex_ = -1;
     bool busy_ = false; bool renderIndicatorVisible_ = false;
     QString errorMessage_;
     int imageWidth_ = 0; int imageHeight_ = 0;

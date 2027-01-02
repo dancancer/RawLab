@@ -195,14 +195,18 @@ protocol EditorCoordinatorBackend: EditorImageMaskSource {
     var adjustmentAnalogAvailable: Bool { get }; var defaultCaptureSharpening: CaptureSharpeningSettings { get }
     var captureSharpeningReport: CaptureSharpeningReport? { get }; var captureSharpeningMaskPreviewActive: Bool { get }
     func setCaptureSharpeningMaskPreview(_ active: Bool, settings: RawSettings); func clearCaptureSharpeningMaskPreviewCache()
-    func setLookPreviewAppActive(_ active: Bool); func setLookPreviewInteracting(_ interacting: Bool); func cancelAutoAdjust()
+    func setLookPreviewAppActive(_ active: Bool); func setLookPreviewInteracting(_ interacting: Bool); func cancelAutoAdjust(); func clearMaskIsolationPreviewCaches()
+    func updateCoordinatorPreview(settings: RawSettings, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality, isolatedMaskLayerID: String?)
+    func scheduleCoordinatorPreviewUpdate(settings: RawSettings, delay: TimeInterval, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality, isolatedMaskLayerID: String?)
 }
 extension EditorCoordinatorBackend {
     var adjustmentAnalogAvailable: Bool { true }; var isCameraRawHDR: Bool { false }
     var defaultCaptureSharpening: CaptureSharpeningSettings { .v4LegacyDefault }; var captureSharpeningReport: CaptureSharpeningReport? { nil }
     var captureSharpeningMaskPreviewActive: Bool { false }; func setCaptureSharpeningMaskPreview(_ active: Bool, settings: RawSettings) {}
     func clearCaptureSharpeningMaskPreviewCache() {}; func isLookAvailable(for settings: RawSettings) -> Bool { true }
-    func setLookPreviewAppActive(_ active: Bool) {}; func setLookPreviewInteracting(_ interacting: Bool) {}; func cancelAutoAdjust() {}
+    func setLookPreviewAppActive(_ active: Bool) {}; func setLookPreviewInteracting(_ interacting: Bool) {}; func cancelAutoAdjust() {}; func clearMaskIsolationPreviewCaches() {}
+    func updateCoordinatorPreview(settings: RawSettings, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality, isolatedMaskLayerID: String?) { updateCoordinatorPreview(settings: settings, includeHistogram: includeHistogram, quality: quality) }
+    func scheduleCoordinatorPreviewUpdate(settings: RawSettings, delay: TimeInterval, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality, isolatedMaskLayerID: String?) { scheduleCoordinatorPreviewUpdate(settings: settings, delay: delay, includeHistogram: includeHistogram, quality: quality) }
 }
 
 @MainActor
@@ -280,7 +284,7 @@ final class EditorCoordinator {
         var wbProbeSampling = false
         var wbProbeNotice: WBProbeNotice?
         var pointColorEyedropperEnabled = false
-        var selectedMaskLayerID: String? = nil
+        var selectedMaskLayerID: String? = nil; var isolatedMaskLayerID: String? = nil
         var selectedMaskComponentID: String? = nil
         var maskOverlayVisible = false
         var maskOverlaySelectedLayerOnly = true
@@ -491,7 +495,7 @@ final class EditorCoordinator {
     }
     var workspaceDraftID: UUID {
         get { toolState.workspaceDraftID }
-        set { toolState.workspaceDraftID = newValue; cancelSubjectMask(); closeObjectSelect() }
+        set { toolState.workspaceDraftID = newValue; cancelSubjectMask(); closeObjectSelect(); exitMaskLayerIsolation(reschedule: false) }
     }
     var lookSearchExpanded: Bool {
         get { settingsState.lookSearchExpanded }

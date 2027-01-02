@@ -31,6 +31,7 @@ struct IOSLocalMasksWorkspaceView: View {
     var rangeSampleNotice: String?
     let subjectMask: IOSSubjectMaskInput
     var objectSelect = IOSObjectSelectInput(supported: false, available: false, notice: nil, select: {})
+    var layerActions = IOSMaskLayerActionsInput.disabled
     let onEditingChanged: (Bool) -> Void
     let onAddLayer: (LocalMaskComponentKind) -> Void
     let onAddComponent: (LocalMaskComponentKind, LocalMaskBooleanOp) -> Void
@@ -62,9 +63,26 @@ struct IOSLocalMasksWorkspaceView: View {
         return layer.components.first
     }
 
+    private var isolatedLayer: (layer: LocalMaskLayer, index: Int)? {
+        guard let id = layerActions.isolatedLayerID,
+              let idx = layers.firstIndex(where: { $0.id == id }) else { return nil }
+        return (layers[idx], idx)
+    }
+
+    private func layerDisplayName(_ layer: LocalMaskLayer, index: Int) -> String {
+        layer.name.isEmpty ? L10n.format("蒙版 %d", index + 1) : layer.name
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let isolated = isolatedLayer {
+                IOSMaskLayerIsolationBanner(
+                    layerName: layerDisplayName(isolated.layer, index: isolated.index),
+                    showAll: layerActions.exitIsolate
+                )
+            }
             layerStripSection
+            IOSMaskDetectionButtons(subjectMask: subjectMask, objectSelect: objectSelect)
             IOSSubjectMaskStatus(input: subjectMask)
             IOSObjectSelectStatus(input: objectSelect)
 
@@ -85,7 +103,7 @@ struct IOSLocalMasksWorkspaceView: View {
             TextField(L10n.text("蒙版名称"), text: $renameDraft)
             Button(L10n.text("确定")) {
                 if let id = renamingLayerID {
-                    updateLayer(id: id) { $0.name = clampUTF8(renameDraft, maxBytes: LocalMaskLimits.maxNameBytes) }
+                    updateLayer(id: id) { $0.name = LocalMaskLayer.clampedName(renameDraft) }
                 }
                 renamingLayerID = nil
             }
@@ -118,12 +136,11 @@ struct IOSLocalMasksWorkspaceView: View {
                 .disabled(layers.count >= LocalMaskLimits.maxLayers)
                 .accessibilityIdentifier("localMask.addLayer")
 
-                IOSSubjectMaskButton(input: subjectMask)
-                IOSObjectSelectButton(input: objectSelect)
-
                 ForEach(Array(layers.enumerated()), id: \.element.id) { index, layer in
                     let isSelected = layer.id == activeLayer?.id
-                    let title = layer.name.isEmpty ? L10n.format("蒙版 %d", index + 1) : layer.name
+                    let isIsolated = layer.id == layerActions.isolatedLayerID
+                    let isDimmedByIsolation = layerActions.isolatedLayerID != nil && !isIsolated
+                    let title = layerDisplayName(layer, index: index)
                     HStack(spacing: 0) {
                         Button {
                             toggleLayerEnabled(layer.id)
@@ -148,6 +165,13 @@ struct IOSLocalMasksWorkspaceView: View {
                                 Text(title)
                                     .font(.caption.weight(isSelected ? .semibold : .regular))
                                     .lineLimit(1)
+                                if isIsolated {
+                                    Image(systemName: "eye.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.orange)
+                                        .accessibilityLabel(L10n.text("只看这一层"))
+                                        .accessibilityIdentifier("localMask.layer.isolatedBadge.\(index)")
+                                }
                                 if layer.adjustments.isActive {
                                     Circle()
                                         .fill(Color.yellow)
@@ -165,13 +189,16 @@ struct IOSLocalMasksWorkspaceView: View {
                     }
                     .background(
                         RoundedRectangle(cornerRadius: 8)
-                            .fill(isSelected ? Color.yellow.opacity(0.16) : Color.secondary.opacity(0.12))
+                            .fill(isSelected ? Color.yellow.opacity(0.16) : (isIsolated ? Color.orange.opacity(0.14) : Color.secondary.opacity(0.12)))
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(isSelected ? Color.yellow.opacity(0.65) : Color.clear, lineWidth: 1)
+                            .strokeBorder(isSelected ? Color.yellow.opacity(0.65) : (isIsolated ? Color.orange.opacity(0.65) : Color.clear), lineWidth: 1)
                     )
-                    .opacity(layer.enabled ? 1.0 : 0.65)
+                    .opacity(isDimmedByIsolation ? 0.55 : ((layer.enabled || isIsolated) ? 1.0 : 0.65))
+                    .contextMenu {
+                        IOSMaskLayerActionMenuItems(layer: layer, index: index, actions: layerActions)
+                    }
                 }
             }
             .padding(.horizontal, 12)
@@ -181,63 +208,26 @@ struct IOSLocalMasksWorkspaceView: View {
     private func layerHeaderControls(_ layer: LocalMaskLayer) -> some View {
         let index = layers.firstIndex(where: { $0.id == layer.id }) ?? 0
         return VStack(spacing: 4) {
-            HStack(spacing: 6) {
-                Button {
+            IOSMaskLayerHeaderActionRow(
+                layer: layer,
+                index: index,
+                layerCount: layers.count,
+                actions: layerActions,
+                onInvert: {
                     onEditingChanged(true)
                     updateLayer(id: layer.id) { $0.inverted.toggle() }
                     onEditingChanged(false)
                     onOverlayStateChanged()
-                } label: {
-                    Label(L10n.text("反相"), systemImage: "circle.lefthalf.filled")
-                }
-                .buttonStyle(EditorCompactActionStyle(selected: layer.inverted))
-                .accessibilityIdentifier("localMask.layer.invert")
-
-                Button {
-                    renameDraft = layer.name.isEmpty ? L10n.format("蒙版 %d", index + 1) : layer.name
+                },
+                onRename: {
+                    renameDraft = layerDisplayName(layer, index: index)
                     renamingLayerID = layer.id
                     showingRenameAlert = true
-                } label: {
-                    Label(L10n.text("重命名"), systemImage: "pencil")
-                }
-                .buttonStyle(EditorCompactActionStyle())
-                .accessibilityIdentifier("localMask.layer.rename")
-
-                Button {
-                    moveLayer(id: layer.id, delta: -1)
-                } label: {
-                    Image(systemName: "arrow.left")
-                }
-                .buttonStyle(EditorCompactActionStyle())
-                .disabled(index <= 0)
-                .accessibilityLabel(L10n.text("上移图层"))
-                .accessibilityIdentifier("localMask.layer.moveUp")
-
-                Button {
-                    moveLayer(id: layer.id, delta: 1)
-                } label: {
-                    Image(systemName: "arrow.right")
-                }
-                .buttonStyle(EditorCompactActionStyle())
-                .disabled(index >= layers.count - 1)
-                .accessibilityLabel(L10n.text("下移图层"))
-                .accessibilityIdentifier("localMask.layer.moveDown")
-
-                Spacer(minLength: 4)
-
-                Button(role: .destructive) {
-                    deleteLayer(id: layer.id)
-                } label: {
-                    Image(systemName: "trash")
-                        .foregroundStyle(.red)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.text("删除蒙版"))
-                .accessibilityIdentifier("localMask.layer.delete")
-            }
-            .padding(.horizontal, 12)
+                },
+                onMoveUp: { moveLayer(id: layer.id, delta: -1) },
+                onMoveDown: { moveLayer(id: layer.id, delta: 1) },
+                onDelete: { deleteLayer(id: layer.id) }
+            )
 
             AdjustmentControl(
                 title: L10n.text("蒙版强度"),
@@ -1187,19 +1177,5 @@ struct IOSLocalMasksWorkspaceView: View {
         case .subtract: return "−"
         case .intersect: return "∩"
         }
-    }
-
-    private func clampUTF8(_ value: String, maxBytes: Int) -> String {
-        let stripped = String(value.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F })
-        guard stripped.utf8.count > maxBytes else { return stripped }
-        var out = ""
-        var bytes = 0
-        for ch in stripped {
-            let len = ch.utf8.count
-            if bytes + len > maxBytes { break }
-            out.append(ch)
-            bytes += len
-        }
-        return out
     }
 }

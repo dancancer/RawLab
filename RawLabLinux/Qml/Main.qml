@@ -53,7 +53,11 @@ Window {
     property real inspectorWidth: 304
 
     onCompactLayoutChanged: libraryDrawerOpen = false
-    onClosing: function(close) { close.accepted = cameraLayer.allowClose() }
+    onClosing: function(close) {
+        const allow = cameraLayer.allowClose()
+        if (allow) { developController.autoAdjust.cancel(); developController.localTools.exitMaskLayerIsolation(false) }
+        close.accepted = allow
+    }
 
     onActiveChanged: {
         if (developController.lookPreviews) {
@@ -102,6 +106,8 @@ Window {
             return
         }
         if (mode !== "editing") {
+            developController.autoAdjust.cancel()
+            developController.localTools.exitMaskLayerIsolation()
             if (developController.cropToolActive) developController.setCropToolActive(false)
             if (developController.localTools.activeTool !== 0) developController.localTools.deactivateTools()
         }
@@ -209,6 +215,7 @@ Window {
         fileMode: FileDialog.OpenFile
         title: developController.trKey("导入调整参数 JSON…")
         nameFilters: ["JSON (*.json)", "All Files (*)"]
+        onVisibleChanged: if (visible) { developController.autoAdjust.cancel(); developController.localTools.exitMaskLayerIsolation() }
         onAccepted: developController.workflow.importTransferJsonFromUrl(selectedFile)
     }
 
@@ -229,6 +236,7 @@ Window {
     Shortcut { sequence: "Ctrl+Alt+E"; enabled: root.editKeysEnabled && developController.workflow.batchTargetCount > 0; onActivated: batchExportDialog.open() }
     Shortcut { sequence: "Ctrl+Shift+C"; enabled: root.editKeysEnabled && developController.hasPhoto; onActivated: copyPasteScopeDialog.openForCopy() }
     Shortcut { sequence: "Ctrl+Shift+V"; enabled: root.editKeysEnabled && developController.workflow.hasClipboard && (root.workspaceMode === "selection" ? (developController.workflow.selectedPhotoCount > 0 || developController.hasPhoto) : developController.hasPhoto); onActivated: { if (root.workspaceMode === "selection") developController.workflow.pasteToSelectedPhotos(); else developController.workflow.pasteToCurrentPhoto() } }
+    Shortcut { sequence: "Ctrl+U"; enabled: root.editKeysEnabled && developController.autoAdjust.canRun; onActivated: developController.autoAdjust.trigger() }
     Shortcut { sequence: "Ctrl+Shift+R"; enabled: root.editKeysEnabled && developController.hasPhoto && developController.hasModifiedAdjustments; onActivated: developController.resetAdjustments() }
     Shortcut { sequence: "Ctrl+A"; enabled: root.editKeysEnabled && root.workspaceMode === "selection"; onActivated: developController.workflow.selectAllVisible() }
     Shortcut { sequence: "Ctrl+Z"; enabled: root.editKeysEnabled && developController.hasPhoto && developController.localTools.object.canUndoStep; onActivated: developController.localTools.object.undoStep() }
@@ -793,8 +801,9 @@ Window {
                                     objectName: "canvasErrorText"
                                     Layout.fillWidth: true
                                     readonly property string unreadEdits: developController.trKey("无法读取已保存的调整，原有记录未被覆盖。")
-                                    text: developController.errorMessage === unreadEdits ? unreadEdits
-                                        : developController.frameEpoch > 0 ? developController.trKey("预览未更新") : developController.trKey("操作失败")
+                                    text: (developController.errorMessage === unreadEdits || developController.autoAdjust.hasError)
+                                        ? developController.errorMessage
+                                        : (developController.frameEpoch > 0 ? developController.trKey("预览未更新") : developController.trKey("操作失败"))
                                     color: "#eeeef2"
                                     font.pixelSize: 12
                                     font.weight: Font.Medium
@@ -1008,6 +1017,7 @@ Window {
         strings: developController
         canOpenPhotos: !root.takeoverLocked
         editorBusy: root.dialogOpen || developController.cropToolActive || developController.localTools.activeTool !== 0 || developController.ai.phase === AiDenoiseController.Preparing
+        onOpenedChanged: if (opened) { developController.autoAdjust.cancel(); developController.localTools.exitMaskLayerIsolation() }
         onOpenPhotoRequested: function(path) { root.setWorkspaceMode("editing"); developController.openFile(path) }
         onClosed: keyScope.forceActiveFocus()
     }

@@ -577,12 +577,19 @@
     <string name="mask_kind_luminance_range">"Plage de luminance"</string>
     <string name="mask_kind_radial">"Dégradé radial"</string>
     <string name="mask_kind_raster">"Masque image"</string>
+    <string name="mask_layer_copy_suffix">"copie"</string>
     <string name="mask_layer_count">"%1$d calques"</string>
     <string name="mask_layer_default_name">"Masque %1$d"</string>
     <string name="mask_layer_disable">"Désactiver les réglages de ce calque"</string>
     <string name="mask_layer_disabled_enable">"Activer"</string>
     <string name="mask_layer_disabled_notice">"Ce calque est désactivé ; ses réglages n’ont aucun effet."</string>
+    <string name="mask_layer_duplicate">"Dupliquer le calque"</string>
+    <string name="mask_layer_duplicate_invert">"Dupliquer et inverser"</string>
     <string name="mask_layer_enable">"Activer les réglages de ce calque"</string>
+    <string name="mask_layer_more_actions">"Plus d’actions de calque"</string>
+    <string name="mask_layer_show_all">"Tout afficher"</string>
+    <string name="mask_layer_show_only">"Afficher uniquement ce calque"</string>
+    <string name="mask_layer_showing_only">"Affichage de « %1$s » uniquement"</string>
     <string name="mask_low_sat_strength">"Intensité de protection"</string>
     <string name="mask_midpoint">"Point médian"</string>
     <string name="mask_move_down">"Descendre"</string>
@@ -783,6 +790,7 @@
     <string name="storage_system_photo_copies_summary">"%1$d fichiers · %2$s"</string>
     <string name="subject_added">"Le masque « Sujet » a été ajouté."</string>
     <string name="subject_added_hidden">"Le masque « Sujet » a été ajouté. « Incrustation du masque » est désactivé, la photo semble donc inchangée."</string>
+    <string name="subject_background_layer_name">"Arrière-plan"</string>
     <string name="subject_damaged_error">"Le fichier téléchargé était incomplet et a été supprimé. Téléchargez-le à nouveau."</string>
     <string name="subject_detecting">"Détection du sujet…"</string>
     <string name="subject_download">"Télécharger et sélectionner"</string>
@@ -808,6 +816,7 @@
     <string name="subject_net_error">"Le téléchargement n’a pas abouti. Vérifiez votre connexion et réessayez."</string>
     <string name="subject_none">"Aucun sujet net n’a été trouvé."</string>
     <string name="subject_select">"Sélectionner le sujet"</string>
+    <string name="subject_select_background">"Sélectionner l’arrière-plan"</string>
     <string name="subject_server_error">"Le modèle n’est pas disponible pour le moment. Réessayez plus tard ou mettez RawLab à jour."</string>
     <string name="subject_space_error">"Espace de stockage insuffisant. Environ %1$d Mo doivent être libres."</string>
     <string name="subject_stack_full">"Les données de masque ont atteint leur limite. Supprimez d’abord les masques inutiles."</string>

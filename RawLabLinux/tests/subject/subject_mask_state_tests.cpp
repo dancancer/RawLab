@@ -58,15 +58,17 @@ struct Rig {
     LocalMaskStackState masks;
     std::vector<std::pair<Level, SubjectMaskCancel>> detects, downloads;
     std::vector<QString> layers;  // 加进去的蒙版的 source
+    std::vector<SubjectMaskTarget> targets;
     int changes = 0;
     SubjectMaskState state{SubjectMaskHost{
         [this] { return photo; }, [this] { return ready; }, [this] { return ready && handsFree; },
         [this](Level level, const SubjectMaskCancel& cancel) { detects.emplace_back(level, cancel); },
         [this](Level level, const SubjectMaskCancel& cancel) { downloads.emplace_back(level, cancel); },
         [](Level) { return uint64_t{81862212}; },
-        [this](const std::shared_ptr<const RasterMaskParams>& mask) {
+        [this](const std::shared_ptr<const RasterMaskParams>& mask, SubjectMaskTarget target) {
             if (full) return false;
             layers.push_back(sourceOf(*mask));
+            targets.push_back(target);
             state.sync(masks);  // 真实的界面加完图层会马上通知编辑内容变了
             return true;
         },
@@ -97,10 +99,21 @@ private slots:
         QCOMPARE(rig.detects[0].first, Level::Fine);
         rig.answer(found(Outcome::Ok));
         QCOMPARE(rig.layers, (std::vector<QString>{QStringLiteral("birefnet-lite-1024/subject/1;lens=off")}));
+        QCOMPARE(rig.targets, (std::vector<SubjectMaskTarget>{SubjectMaskTarget::Subject}));
         QCOMPARE(rig.state.phase(), Phase::Idle);
         QCOMPARE(rig.state.notice(), Notice::None);
         rig.answer(found(Outcome::Ok));
         QCOMPARE(rig.layers.size(), size_t{1});
+
+        // 选择背景走同一条识别与下载链路，写回时保留 Background 目标。
+        rig.state.select(SubjectMaskTarget::Background);
+        rig.answer(found(Outcome::ModelMissing, Level::Balanced));
+        QCOMPARE(rig.state.phase(), Phase::NeedsModel);
+        rig.state.download();
+        rig.state.finishDownload(rig.downloads.back().second, {});
+        QCOMPARE(rig.state.phase(), Phase::Detecting);
+        rig.answer(found(Outcome::Ok, Level::Balanced));
+        QCOMPARE(rig.targets.back(), SubjectMaskTarget::Background);
     }
 
     void cancelledResultIsDropped() {

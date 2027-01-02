@@ -76,6 +76,7 @@ rawlab_ios_sim_swiftc "${RAWLABKIT_SWIFTC_FLAGS[@]}" -DRAWLAB_UI_CONTROLS_ONLY -
     "$ROOT/RawLab/RawLab/Core/ViewModel/EditorResetTransaction.swift" \
     "$ROOT/RawLab/RawLab/Core/Models/PhotoImportTypes.swift" \
     "$ROOT/RawLab/RawLab/UI/Preview/PhotoZoomGeometry.swift" \
+    "$ROOT/RawLab/RawLab/UI/Panels/IOSMaskLayerControls.swift" \
     "$ROOT/RawLab/RawLab/UI/Panels/IOSObjectSelectControls.swift" \
     "$ROOT/RawLab/RawLab/UI/Controls/IOSObjectMaskSettingsSection.swift" \
     "$ROOT/RawLab/tests/ui/IOSObjectSelectControlsTests.swift" \

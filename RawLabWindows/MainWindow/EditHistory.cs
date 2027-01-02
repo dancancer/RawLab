@@ -73,6 +73,7 @@ public partial class MainWindow
         var (replaced, replacedLook) = (documentController.Settings, documentController.Lut);
         documentController.Settings = restored;
         documentController.Lut = restoredLook;
+        SyncMaskLayerIsolation(allowReschedule: false);
         InvalidateMaskOverlayCache();
         var covered = documentController.OnlyMasksChangedFrom(replaced, replacedLook) && previewController.CoversMaskChange(PreviewHost);
         if (!covered) ResetAITask();

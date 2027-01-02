@@ -63,12 +63,15 @@ public:
     bool removeFailed() const noexcept { return removeFailed_; }
     QString removeConfirmText() const;
 
-    Q_INVOKABLE void select() { state_.select(); }
+    Q_INVOKABLE void select() { state_.select(SubjectMaskTarget::Subject); }
+    Q_INVOKABLE void selectBackground() { state_.select(SubjectMaskTarget::Background); }
     Q_INVOKABLE void download() { state_.download(); }
     Q_INVOKABLE void cancel() { state_.cancel(); }
     Q_INVOKABLE void refreshModels();
     Q_INVOKABLE void removeModels();
 
+    void showStackFullNotice() { state_.showStackFullNotice(); }
+    void clearStackFullNotice() { state_.clearStackFullNotice(); }
     void setServices(SubjectMaskServices services);
 
 signals:

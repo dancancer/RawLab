@@ -140,6 +140,11 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/AiDenoise/AiDenoiseController.h
     Bridge/AiDenoise/AiDenoiseController.cpp
     Bridge/AiDenoise/AiDenoiseController+Photo.cpp
+    Bridge/AutoAdjust/AutoAdjustTypes.h
+    Bridge/AutoAdjust/AutoAdjustCore.cpp
+    Bridge/AutoAdjust/AutoAdjustController.h
+    Bridge/AutoAdjust/AutoAdjustController.cpp
+    Bridge/AutoAdjust/DevelopWorker+AutoAdjust.cpp
     Bridge/DevelopWorker.h
     Bridge/DevelopWorker.cpp
     Bridge/DevelopWorker+DmabufSurface.cpp
@@ -149,6 +154,7 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/LocalTools/LocalToolsController.cpp
     Bridge/LocalTools/LocalToolsController+Adjustments.cpp
     Bridge/LocalTools/LocalToolsController+Brush.cpp
+    Bridge/LocalTools/LocalToolsController+Layers.cpp
     Bridge/LocalTools/LocalToolsController+SpotHeal.cpp
     Bridge/LocalTools/LocalToolsController+SubjectMask.cpp
     Bridge/LocalTools/LocalToolsController+ObjectMask.cpp
@@ -304,7 +310,10 @@ qt_add_qml_module(rawlab_linux_core
         Qml/workspace/GeometryPanel.qml
         Qml/workspace/OpticsCard.qml
         Qml/local/LocalMasksPanel.qml
+        Qml/local/MaskAutoSelectButtons.qml
         Qml/local/MaskComponentEditor.qml
+        Qml/local/MaskIsolationBanner.qml
+        Qml/local/MaskLayerActionMenu.qml
         Qml/local/SubjectSelectRow.qml
         Qml/local/ObjectSelectPanTip.qml
         Qml/local/ObjectSelectRow.qml
@@ -354,6 +363,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/Agent"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/AutoAdjust"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Camera"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/ObjectMask"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Recipes"
@@ -450,6 +460,17 @@ qt_add_executable(histogram_item_tests tests/ui/histogram_item_tests.cpp)
 target_compile_options(histogram_item_tests PRIVATE -Wall -Wextra)
 target_link_libraries(histogram_item_tests PRIVATE rawlab_linux_core Qt6::Test)
 add_test(NAME histogram_item_tests COMMAND histogram_item_tests)
+
+foreach(test auto_adjust_tests auto_adjust_ui_tests)
+    qt_add_executable(${test} tests/auto_adjust/${test}.cpp)
+    target_compile_options(${test} PRIVATE -Wall -Wextra)
+    target_compile_definitions(${test} PRIVATE
+        RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+        RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+    )
+    target_link_libraries(${test} PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
 
 qt_add_executable(workspace_hotreload_tests tests/workspace_hotreload_tests.cpp)
 target_compile_options(workspace_hotreload_tests PRIVATE -Wall -Wextra)
@@ -571,7 +592,7 @@ target_compile_definitions(ai_ui_tests PRIVATE
 target_link_libraries(ai_ui_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME ai_ui_tests COMMAND ai_ui_tests)
 
-foreach(test subject_mask_models_tests subject_mask_state_tests image_mask_brush_tests subject_mask_ui_tests)
+foreach(test subject_mask_models_tests subject_mask_state_tests image_mask_brush_tests subject_mask_ui_tests mask_layers_tests)
     qt_add_executable(${test} tests/subject/${test}.cpp)
     target_compile_options(${test} PRIVATE -Wall -Wextra)
     target_compile_definitions(${test} PRIVATE RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")

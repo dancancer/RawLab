@@ -86,6 +86,8 @@ final class MockCoordinatorBackend: EditorCoordinatorBackend {
     var savedSettingsHistory: [RawSettings] = []
     var queuedSettingsHistory: [RawSettings] = []
     var previewUpdates: [(settings: RawSettings, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality)] = []
+    var isolatedPreviewUpdates: [(settings: RawSettings, isolatedLayerID: String?, quality: EditorCoordinatorPreviewQuality)] = []
+    var clearMaskIsolationCacheCount = 0
     var scheduledPreviewUpdates: [(settings: RawSettings, delay: TimeInterval, quality: EditorCoordinatorPreviewQuality)] = []
     var saveShouldSucceed = true
     var draftSaveShouldSucceed = true
@@ -146,13 +148,27 @@ final class MockCoordinatorBackend: EditorCoordinatorBackend {
     }
 
     func updateCoordinatorPreview(settings: RawSettings, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality) {
+        updateCoordinatorPreview(settings: settings, includeHistogram: includeHistogram, quality: quality, isolatedMaskLayerID: nil)
+    }
+
+    func updateCoordinatorPreview(settings: RawSettings, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality, isolatedMaskLayerID: String?) {
         previewUpdates.append((settings, includeHistogram, quality))
+        isolatedPreviewUpdates.append((settings, isolatedMaskLayerID, quality))
         onPreviewUpdate?(settings)
     }
 
     func scheduleCoordinatorPreviewUpdate(settings: RawSettings, delay: TimeInterval, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality) {
+        scheduleCoordinatorPreviewUpdate(settings: settings, delay: delay, includeHistogram: includeHistogram, quality: quality, isolatedMaskLayerID: nil)
+    }
+
+    func scheduleCoordinatorPreviewUpdate(settings: RawSettings, delay: TimeInterval, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality, isolatedMaskLayerID: String?) {
         scheduledPreviewUpdates.append((settings, delay, quality))
+        isolatedPreviewUpdates.append((settings, isolatedMaskLayerID, quality))
         onPreviewUpdate?(settings)
+    }
+
+    func clearMaskIsolationPreviewCaches() {
+        clearMaskIsolationCacheCount += 1
     }
 
     func beginAdjustmentInteraction(settings: RawSettings) -> Bool {

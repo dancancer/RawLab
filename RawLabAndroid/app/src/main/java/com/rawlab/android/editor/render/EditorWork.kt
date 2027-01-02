@@ -191,12 +191,14 @@ internal sealed interface Work {
         val includeNeutral: Boolean = true, val preferHardwareBuffer: Boolean = true,
         val refineOnAccept: Boolean = false,
         val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
-        val baselineCaptureSharpening: CaptureSharpeningSettings = defaultCaptureSharpening) : Work
+        val baselineCaptureSharpening: CaptureSharpeningSettings = defaultCaptureSharpening,
+        val isolatedMaskLayerId: String? = null) : Work
     data class DetailPreview(val photo: ImportedPhoto, val edits: EditSettings, val roi: ViewportRoiRequest,
         val gpuMode: Int, val sourceRevision: Long, val editRevision: Long,
         val baseResultHeadroom: Float = 0f, val baseNeutralHeadroom: Float = 0f,
         val includeNeutral: Boolean = true, val tileKey: DetailTileKey? = null,
-        val baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings()) : Work
+        val baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
+        val isolatedMaskLayerId: String? = null) : Work
     data class HslProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,
         val token: Long, val axis: Int, val x: Float, val y: Float) : Work
     data class WbProbe(val preview: Preview, val before: EditSettings, val revision: HslTargetRevision,

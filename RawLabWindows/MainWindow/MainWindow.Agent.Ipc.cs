@@ -310,7 +310,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
         var (existingImage, existingHist, curSettings, curLut, fallbackAnchors) = await Dispatcher.InvokeAsync(() =>
         {
             RequireTargetPhoto(TargetPhoto(parameters));
-            var res = previewController.Result;
+            var res = ActiveIsolatedMaskLayerId != null || previewController.ResultIsMaskIsolated ? null : previewController.Result;
             return (res?.Image, res?.Histogram, documentController.Settings.Capture().Restore(), documentController.Lut, BuildAgentAnchorsFromInspection());
         }, System.Windows.Threading.DispatcherPriority.Normal, ct).Task.ConfigureAwait(false);
 
@@ -552,6 +552,7 @@ public partial class MainWindow : IAgentWindowRpcHandler
             throw;
         }
         KeepUnfinishedEdits();
+        ExitMaskLayerIsolation(reschedule: true);
         return agentController.RequestTakeoverApprovalIfNeededAsync(sessionId, sourceKind, sourceNote, ct);
     }
 

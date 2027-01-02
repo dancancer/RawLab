@@ -540,7 +540,7 @@ public sealed class LocalMaskStackSettings : IEquatable<LocalMaskStackSettings>
     public bool IsValid =>
         Layers.Count <= LocalMaskLimits.MaxLayers &&
         Layers.All(l => l != null && l.IsValid) &&
-        LocalMaskRasterParams.FitsStackBudget(Layers);
+        LocalMaskRasterParams.FitsStackBudget(Layers) && Layers.Sum(l => (long)l.TotalBrushPoints) <= LocalMaskLimits.MaxBrushPointsPerLayer;
 
     public void Validate()
     {

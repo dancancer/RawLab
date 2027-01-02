@@ -36,7 +36,7 @@ RawLab edits your photos completely offline and never touches the original files
 ### Five Steps to Your First Export
 
 1. **Open a photo or folder**: Press `Cmd+O` on Mac (`Ctrl+O` on Windows) or drag a folder straight into the window. Previously edited photos keep their saved look unchanged.
-2. **Balance light and white balance**: Expand **Light** on the right. If the frame is too dark or bright, click the magic wand for **Auto Adjust**: on Mac and Windows it is at the top of the inspector (`Cmd+U` / `Ctrl+U`), on iPhone, iPad, and Android it is next to Reset. Then pull **Highlights** down or lift **Shadows** up — slider values you are used to in Lightroom give a close result here. Press `W` and click a neutral gray area if the color feels too warm or cool.
+2. **Balance light and white balance**: Expand **Light** on the right. If the frame is too dark or bright, click the magic wand for **Auto Adjust**: on Mac, Windows, and Linux it is at the top of the inspector (`Cmd+U` / `Ctrl+U`), on iPhone, iPad, and Android it is next to Reset. Then pull **Highlights** down or lift **Shadows** up — slider values you are used to in Lightroom give a close result here. Press `W` and click a neutral gray area if the color feels too warm or cool.
 3. **Choose a look or master recipe**: Open **Looks** and try one of the 24 film looks or 13 master recipes. Master recipes keep your own Exposure, Temperature, Tint, Highlights, and Shadows intact while layering their color style on top. Drag **Strength (0–200%)** to dial the look in.
 4. **Compare against the original**: Hold `\` at any time to see the unedited photo, or press `Shift+Y` to drag a before/after split line across the canvas.
 5. **Export your finished photo**: Press `Cmd/Ctrl+Shift+E`, choose JPEG, PNG, TIFF, or rendered DNG, and save. Press `Cmd/Ctrl+Z` anytime to undo a step, or `Cmd/Ctrl+Shift+R` to reset the photo.
@@ -82,7 +82,7 @@ RawLab edits your photos completely offline and never touches the original files
 The Linux beta was introduced in 0.19.0 and is not included in the table above. For installation steps and untested hardware, see [Section 3](#3-download-installation--first-launch-approval).
 
 - **Phone HDR photos**: Photos with a gain map open, edit, and export as ordinary SDR photos, and the status bar shows `HDR → SDR`. PQ and HLG HEIF files do not open yet.
-- **Not available yet**: HDR editing and HDR export; White Balance eyedropper, Auto Exposure, Camera Calibration, Point Color, Selective Color, and B&W Mixer; dragging directly on the photo to adjust HSL or the tone curve; DCP camera profiles; desktop scopes, color sampling, Side-by-Side, Reference Split View, and visual overlays; named snapshots and Session History; Darkroom Assistant; importing `.cube` / `.rlook` / `.dcp` / `.xmp` files; importing or exporting adjustment JSON; PNG and DNG export; resuming a batch export or retrying single photos; diagnostic logging; and the Settings window. The Linux client collects no usage statistics.
+- **Not available yet**: HDR editing and HDR export; White Balance eyedropper, Camera Calibration, Point Color, Selective Color, and B&W Mixer; dragging directly on the photo to adjust HSL or the tone curve; DCP camera profiles; desktop scopes, color sampling, Side-by-Side, Reference Split View, and visual overlays; named snapshots and Session History; Darkroom Assistant; importing `.cube` / `.rlook` / `.dcp` / `.xmp` files; PNG and DNG export; resuming a batch export or retrying single photos; diagnostic logging; and the Settings window. The Linux client collects no usage statistics.
 - **Select Subject and Select Object**: Included (see [Section 8.2](#82-select-subject--select-object-automatic-masks)); requires a graphics card with a Vulkan driver.
 - **Star ratings**: Press `Alt+0` to `Alt+5`. `1` zooms to 100%, just like Mac and Windows. Press `?` anytime to view all shortcuts.
 - **Where your data lives**: Edits, presets, and marks (stars, pick/reject flags, color labels) are stored in `~/.local/share/RawLab/` (or `$XDG_DATA_HOME/RawLab/`). Marks are kept in its `Marks` folder.
@@ -300,7 +300,7 @@ In RawLab 0.20, the basic sliders have been rebuilt so your muscle memory from L
 
 ### Light Controls & Tone Curve
 
-1. **Exposure & tone**: Drag **Exposure** (`±5 EV` in SDR, `±4 EV` in HDR). For a quick starting point, click the magic wand for **Auto Adjust** (at the top of the inspector on Mac and Windows, `Cmd+U` / `Ctrl+U`; next to Reset on iPhone, iPad, and Android). It sets exposure, white balance, contrast, highlights, shadows, whites, blacks, and vibrance together and is not yet available in HDR mode. Pull **Highlights** down to hold sky and cloud detail, lift **Shadows** to open dark foregrounds, and set **Whites**, **Blacks**, and **Contrast**.
+1. **Exposure & tone**: Drag **Exposure** (`±5 EV` in SDR, `±4 EV` in HDR). For a quick starting point, click the magic wand for **Auto Adjust** (at the top of the inspector on Mac, Windows, and Linux, `Cmd+U` / `Ctrl+U`; next to Reset on iPhone, iPad, and Android). It sets exposure, white balance, contrast, highlights, shadows, whites, blacks, and vibrance together and is not yet available in HDR mode. Pull **Highlights** down to hold sky and cloud detail, lift **Shadows** to open dark foregrounds, and set **Whites**, **Blacks**, and **Contrast**.
 2. **Tone Curve**: Switch between **RGB**, individual **Red / Green / Blue** channels, **Luminosity** (adjusts brightness without shifting saturation), and **4-band Parametric** sliders. Drag black or white endpoints freely along either edge to create matte blacks or soft film highlights, or click the target button and drag directly up or down on the photo. Press `Cmd/Ctrl+Z` to step back, or double-click any slider to reset it.
 
 ![RawLab for Mac Light panel and Tone Curve interactive graph](../images/manual/mac-light-curve-en.jpg)
@@ -794,6 +794,28 @@ Your edits, named snapshots, and presets are saved locally on your device:
 <!-- manual-meta: id="cli-mcp-appendix" tag="Automation" difficulty="advanced" -->
 
 Scriptable pipelines and AI agents invoke the exact same C++17 core through `sony2fuji` and `rawlab_mcp`.
+
+### Bundled CLI Path & Optional Shortcut
+
+Desktop packages bundle `sony2fuji` ready to run (no separate build required):
+
+- **macOS**: `"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji"` (keep quotes around the path because of the space). Open RawLab once and allow it (see [Section 3](#3-download-installation--first-launch-approval)) before the first use, otherwise macOS blocks it. Bundled film emulsion assets load automatically from the app bundle; bundled LUTs live in `"/Applications/RawLab Mac.app/Contents/Resources/LUTs"` and the Lensfun database in `"/Applications/RawLab Mac.app/Contents/Resources/Lensfun"`.
+- **Windows**: `sony2fuji.exe` inside the installation or portable folder.
+- **Linux beta**: `./RawLab-Linux-<version>-x86_64.AppImage --cli ...`.
+
+Copy-paste example on Mac:
+
+```bash
+"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji" --version
+"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji" input.ARW --no-lut -o output/neutral.png
+```
+
+To type `sony2fuji` directly without administrator privileges, symlink it into your own `~/.local/bin` directory (make sure `~/.local/bin` is in your `PATH`):
+
+```bash
+mkdir -p ~/.local/bin
+ln -sf "/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji" ~/.local/bin/sony2fuji
+```
 
 ### Single & Batch RAW Development
 

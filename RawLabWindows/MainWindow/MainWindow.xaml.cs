@@ -240,7 +240,7 @@ public partial class MainWindow : Window
         RecipeStrip.SizeChanged += (_, _) => OnLookViewportChanged();
         StateChanged += (_, _) =>
         {
-            if (WindowState == WindowState.Minimized) CancelAutoAdjust();
+            if (WindowState == WindowState.Minimized) { CancelAutoAdjust(); ExitMaskLayerIsolation(reschedule: true); }
             OnLookWindowActivationChanged(WindowState != WindowState.Minimized);
         };
         viewport.ResolutionChanged += () => { if (!documentController.Syncing) UpdatePreviewSize(viewport.ActualPixels ? 0 : ResultCanvas.PreviewLongEdge); };

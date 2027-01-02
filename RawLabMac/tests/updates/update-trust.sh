@@ -44,6 +44,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks"
 printf 'int main(void) { return 0; }\n' > "$STAGE/main.c"
 printf 'int value(void) { return 42; }\n' > "$STAGE/helper.c"
 rawlab_mac_clang "$STAGE/main.c" -o "$APP/Contents/MacOS/RawLab"
+rawlab_mac_clang "$STAGE/main.c" -o "$APP/Contents/MacOS/sony2fuji"
 rawlab_mac_clang -dynamiclib "$STAGE/helper.c" -o "$APP/Contents/Frameworks/libtest.dylib"
 python3 - "$APP" "$FINGERPRINT" "$PUBLIC_KEY" <<'PY'
 import sys,plistlib,pathlib,platform
@@ -55,8 +56,10 @@ if [ -n "${RAWLAB_TEST_SIGN_SCRIPT:-}" ]; then
         RAWLAB_UPDATE_CERTIFICATE_SHA256="$FINGERPRINT" bash "$RAWLAB_TEST_SIGN_SCRIPT" "$APP"
 else
     codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp=none "$APP/Contents/Frameworks/libtest.dylib"
+    codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp=none "$APP/Contents/MacOS/sony2fuji"
     codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --timestamp=none "$APP"
 fi
+codesign --verify --strict -R "=certificate leaf = H\"$IDENTITY\"" "$APP/Contents/MacOS/sony2fuji"
 cat > "$STAGE/test.swift" <<'SWIFT'
 import Foundation
 @main struct Test {

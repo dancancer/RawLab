@@ -126,6 +126,7 @@ ColumnLayout {
 
     ObjectSelectRow {
         Layout.fillWidth: true
+        visible: root.controller.localTools.object.open || root.controller.localTools.object.noticeText.length > 0
         controller: root.controller
         onManageAiModelRequested: root.manageAiModelRequested()
     }
@@ -164,6 +165,11 @@ ColumnLayout {
         wrapMode: Text.WordWrap
     }
 
+    MaskLayerActionMenu {
+        id: layerActionMenu
+        controller: root.controller
+    }
+
     // Layer stack
     ColumnLayout {
         visible: root.lt && root.lt.layerCount > 0
@@ -171,6 +177,12 @@ ColumnLayout {
         spacing: 8
 
         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
+
+        MaskIsolationBanner {
+            Layout.fillWidth: true
+            visible: root.lt && root.lt.isolatingLayer
+            controller: root.controller
+        }
 
         Repeater {
             model: root.lt ? root.lt.layers : []
@@ -180,14 +192,26 @@ ColumnLayout {
                 required property int index
                 objectName: "maskLayerRow_" + index
                 readonly property bool selected: root.lt && root.lt.selectedLayerIndex === index
+                readonly property bool isolated: root.lt && root.lt.isolatedLayerIndex === index
+                readonly property bool dimmedByIsolation: root.lt && root.lt.isolatingLayer && !isolated
                 Layout.fillWidth: true
                 implicitHeight: 34
                 radius: Theme.radiusControl
-                color: selected ? Theme.selectedSurface : Theme.raisedSurface
+                color: selected ? Theme.selectedSurface : (isolated ? "#2e2818" : Theme.raisedSurface)
+                border.width: isolated ? 1 : 0
+                border.color: isolated ? Theme.accentBorder : "transparent"
+                opacity: dimmedByIsolation ? 0.55 : 1.0
 
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: root.lt.setSelectedLayerIndex(layerRow.index)
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: function(mouse) {
+                        if (mouse.button === Qt.RightButton) {
+                            layerActionMenu.openForLayer(layerRow.index, layerRow, mouse.x, mouse.y)
+                        } else {
+                            root.lt.setSelectedLayerIndex(layerRow.index)
+                        }
+                    }
                 }
 
                 RowLayout {
@@ -208,12 +232,21 @@ ColumnLayout {
                     Text {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 0
-                        text: (layerRow.modelData.name || (root.controller.trKey("蒙版") + " " + (layerRow.index + 1))) +
+                        text: (layerRow.modelData.name || root.controller.trKey("蒙版 {0}").replace("{0}", layerRow.index + 1)) +
                               (layerRow.modelData.inverted ? (" · " + root.controller.trKey("反选")) : "")
                         color: layerRow.selected ? Theme.accent : Theme.foreground
                         font.pixelSize: Theme.captionSize
-                        font.weight: layerRow.selected ? Font.DemiBold : Font.Normal
+                        font.weight: (layerRow.selected || layerRow.isolated) ? Font.DemiBold : Font.Normal
                         elide: Text.ElideRight
+                    }
+
+                    EditorIcon {
+                        objectName: "maskLayerIsolatedBadge_" + layerRow.index
+                        visible: layerRow.isolated
+                        Layout.preferredWidth: 12
+                        Layout.preferredHeight: 12
+                        kind: "Eye"
+                        color: Theme.accent
                     }
 
                     ToolbarIconButton {
@@ -228,19 +261,6 @@ ColumnLayout {
                     }
 
                     ToolbarIconButton {
-                        objectName: "duplicateLayerButton_" + layerRow.index
-                        implicitWidth: 24
-                        implicitHeight: 24
-                        iconKind: "Duplicate"
-                        iconSize: 13
-                        tooltipText: root.controller.trKey("复制蒙版")
-                        onClicked: {
-                            root.lt.setSelectedLayerIndex(layerRow.index)
-                            root.lt.duplicateSelectedLayer()
-                        }
-                    }
-
-                    ToolbarIconButton {
                         objectName: "deleteLayerButton_" + layerRow.index
                         implicitWidth: 24
                         implicitHeight: 24
@@ -249,13 +269,34 @@ ColumnLayout {
                         tooltipText: root.controller.trKey("删除")
                         onClicked: root.lt.removeLayer(layerRow.index)
                     }
+
+                    ToolbarIconButton {
+                        id: moreLayerButton
+                        objectName: "moreLayerButton_" + layerRow.index
+                        implicitWidth: 24
+                        implicitHeight: 24
+                        iconKind: "More"
+                        iconSize: 13
+                        focusPolicy: Qt.TabFocus
+                        active: layerActionMenu.opened && layerActionMenu.targetLayerIndex === layerRow.index
+                        tooltipText: root.controller.trKey("更多图层操作")
+                        Accessible.role: Accessible.Button
+                        Accessible.name: root.controller.trKey("更多图层操作")
+                        onClicked: layerActionMenu.openForLayer(
+                            layerRow.index,
+                            moreLayerButton,
+                            moreLayerButton.width - layerActionMenu.implicitWidth,
+                            moreLayerButton.height + 2
+                        )
+                    }
                 }
             }
         }
 
         LayerOffNotice {
             Layout.fillWidth: true
-            visible: root.lt && root.lt.selectedLayerIndex >= 0 && root.lt.selectedLayer.enabled === false
+            visible: root.lt && root.lt.selectedLayerIndex >= 0 && root.lt.selectedLayer.enabled === false &&
+                     root.lt.isolatedLayerIndex !== root.lt.selectedLayerIndex
             controller: root.controller
         }
 

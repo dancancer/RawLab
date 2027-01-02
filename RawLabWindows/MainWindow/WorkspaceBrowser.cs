@@ -95,7 +95,8 @@ public partial class MainWindow
 
     private void CacheCurrentPhotoPreview(string resources)
     {
-        if (!LookAvailable || previewController.LookDegraded ||
+        if (ActiveIsolatedMaskLayerId != null || previewController.ResultIsMaskIsolated ||
+            !LookAvailable || previewController.LookDegraded ||
             !documentController.ExactReady || previewController.Result is not { } result ||
             documentController.CurrentEditRecord?.Edit is not { } edit ||
             canvasController.HslAcceptedSettings is not { } acceptedSettings ||

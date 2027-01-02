@@ -54,6 +54,8 @@ internal class SessionActions {
     var invalidateRender: () -> Long = { 0L }
     var performAfterPendingRender: (() -> Unit) -> Unit = { it() }
     var scheduleDetailIfNeeded: () -> Unit = {}
+    var clearDetailTiles: () -> Unit = {}
+    var clearMaskLayerIsolation: () -> Unit = {}
     var handleDetailAccepted: (WorkResult.DetailPreview) -> Unit = {}
     var edit: (EditSettings, Boolean, Boolean) -> Unit = { _, _, _ -> }
     var persist: (ImportedPhoto, EditSettings, Boolean, (EditSaveResult) -> Unit) -> Unit = { _, _, _, _ -> }
@@ -191,7 +193,9 @@ internal class EditorDocumentSession(
     fun incrementSourceRevision(): Long {
         val next = sourceRevision + 1L
         sourceRevision = next
-        if (mutable.value.autoAdjusting) mutable.value = mutable.value.copy(autoAdjusting = false)
+        if (mutable.value.autoAdjusting || mutable.value.isolatedMaskLayerId != null) {
+            mutable.value = mutable.value.copy(autoAdjusting = false, isolatedMaskLayerId = null)
+        }
         com.rawlab.android.engine.AnalogBridge.trimMemory()
         onSourceRevisionSynced(next)
         actions.onSourceRevisionChanged()
