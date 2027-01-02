@@ -16,7 +16,10 @@ enum ImageMaskChecks {
         testLensNotice()
         testStrokes()
         testMaskAreaDisplay()
-        print("PASS: iOS subject selection and image mask strokes")
+        testSelectBackground()
+        testDuplicateAndDuplicateInvert()
+        testIsolateLayerAndAutoExits()
+        print("PASS: iOS subject selection, background selection, layer duplication, isolation and image mask strokes")
     }
 
     private static func session() -> (EditorCoordinator, MockCoordinatorBackend) {
@@ -330,5 +333,303 @@ enum ImageMaskChecks {
         coordinator.resetForNewSource()
         coordinator.selectWorkspaceTool(.localMasks)
         check(coordinator.maskOverlayVisible, "the mask area shows again on the next photo")
+    }
+
+    // MARK: 选择背景、复制图层、只看这一层
+
+    @discardableResult
+    private static func startBackground(_ coordinator: EditorCoordinator, _ backend: MockCoordinatorBackend) -> SubjectMaskRequest {
+        let count = backend.detections.count
+        coordinator.selectBackground()
+        wait("selecting the background starts one detection") { backend.detections.count == count + 1 }
+        return backend.detections[count].request
+    }
+
+    private static func addBackground(_ coordinator: EditorCoordinator, _ backend: MockCoordinatorBackend,
+                                      raster: LocalMaskRaster = detected) {
+        let count = layers(coordinator).count
+        startBackground(coordinator, backend)
+        backend.detections.last!.finish.resume(returning: raster)
+        wait("the detected background mask arrives") { layers(coordinator).count == count + 1 }
+    }
+
+    static func testSelectBackground() {
+        let (coordinator, backend) = session()
+        addSubject(coordinator, backend)
+        let subjectLayer = layers(coordinator)[0]
+        guard case .raster(let subjectRaster)? = subjectLayer.components.first?.payload else {
+            return check(false, "subject raster missing")
+        }
+
+        let beforeSteps = steps(coordinator)
+        addBackground(coordinator, backend)
+        check(layers(coordinator).count == 2, "selectBackground appends one layer")
+        let bgLayer = layers(coordinator)[1]
+        guard case .raster(let bgRaster)? = bgLayer.components.first?.payload else {
+            return check(false, "background raster missing")
+        }
+        check(bgLayer.name == L10n.text("背景") && bgLayer.inverted && bgLayer.enabled
+              && bgLayer.amount == 100.0 && bgLayer.adjustments == LocalMaskAdjustments()
+              && bgRaster == subjectRaster,
+              "selectBackground creates inverted layer named Background with identical raster data")
+        check(coordinator.selectedMaskLayerID == bgLayer.id && coordinator.selectedMaskComponentID == bgLayer.components[0].id,
+              "the new background mask is selected")
+        check(steps(coordinator) == beforeSteps + 1, "selectBackground is one undo step")
+
+        // 反转图层的擦除操作与镜头过时提示。
+        coordinator.maskBrushErase = true
+        guard let eraseStroke = coordinator.beginImageMaskStroke(layerID: bgLayer.id, at: .init(x: 0.3, y: 0.4)) else {
+            return check(false, "erase stroke starts on inverted background layer")
+        }
+        coordinator.setSliderEditing(true)
+        coordinator.applyImageMaskStroke(eraseStroke)
+        coordinator.setSliderEditing(false)
+        check(layers(coordinator)[1].components.last?.op == .add,
+              "erasing on inverted background layer selects more before inversion")
+        coordinator.undoEditorDraft()
+
+        coordinator.settings.lensCorrection = LensCorrectionSettings(distortion: true)
+        check(coordinator.subjectMaskFailure == .outdated,
+              "lens distortion change triggers outdated notice for inverted background mask")
+        coordinator.settings.lensCorrection = nil
+
+        coordinator.undoEditorDraft()
+        check(layers(coordinator).count == 1 && layers(coordinator)[0].id == subjectLayer.id,
+              "one undo removes only the background mask")
+        coordinator.redoEditorDraft()
+        check(layers(coordinator).count == 2 && layers(coordinator)[1].inverted,
+              "redo restores the inverted background mask")
+    }
+
+    static func testDuplicateAndDuplicateInvert() {
+        let (coordinator, backend) = session()
+        addSubject(coordinator, backend)
+        var second = linearLayer()
+        second.name = ""
+        coordinator.workingSettings.localMaskSettings.layers.append(second)
+        coordinator.workingSettings.localMaskSettings.layers[0].amount = 72
+        coordinator.workingSettings.localMaskSettings.layers[0].adjustments.exposureEv = -1.8
+        coordinator.workingSettings.localMaskSettings.layers[0].adjustments.saturation = 0.25
+        let firstBefore = layers(coordinator)[0]
+        let secondID = layers(coordinator)[1].id
+
+        // 拖动滑块时不响应。
+        coordinator.setSliderEditing(true)
+        check(coordinator.duplicateMaskLayer(id: firstBefore.id, invert: false) == nil,
+              "duplicate does not run while dragging a slider")
+        coordinator.setSliderEditing(false)
+
+        // 普通复制：紧跟原层、新 ID、选中新层、保留调整/数量/反转、单步撤销。
+        let beforeSteps = steps(coordinator)
+        guard let copy = coordinator.duplicateMaskLayer(id: firstBefore.id, invert: false) else {
+            return check(false, "duplicateMaskLayer succeeds")
+        }
+        check(layers(coordinator).map(\.id) == [firstBefore.id, copy.id, secondID],
+              "duplicated layer is inserted right after original")
+        check(coordinator.selectedMaskLayerID == copy.id && coordinator.selectedMaskComponentID == copy.components.first?.id,
+              "duplicated layer becomes selected")
+        check(copy.id != firstBefore.id && copy.components[0].id != firstBefore.components[0].id
+              && copy.name == "\(firstBefore.name) \(L10n.text("副本"))"
+              && copy.amount == 72 && copy.inverted == firstBefore.inverted
+              && copy.enabled == firstBefore.enabled && copy.adjustments == firstBefore.adjustments,
+              "duplicate preserves properties and assigns new IDs")
+        check(steps(coordinator) == beforeSteps + 1, "duplicate is one undo step")
+
+        coordinator.undoEditorDraft()
+        check(layers(coordinator).map(\.id) == [firstBefore.id, secondID], "undo removes duplicated layer")
+        coordinator.redoEditorDraft()
+        check(layers(coordinator).count == 3 && layers(coordinator)[1].id == copy.id, "redo restores duplicated layer")
+        coordinator.undoEditorDraft()
+
+        // 空名称使用“蒙版 N 副本”；超长中文和表情符号按 UTF-8 安全截断并保留“副本”。
+        guard let emptyCopy = coordinator.duplicateMaskLayer(id: secondID, invert: false) else {
+            return check(false, "duplicate empty-named layer succeeds")
+        }
+        check(emptyCopy.name == "\(L10n.format("蒙版 %d", 2)) \(L10n.text("副本"))",
+              "empty name falls back to localized Mask N copy")
+
+        var longEmoji = linearLayer()
+        longEmoji.id = "emoji-layer"
+        longEmoji.name = LocalMaskLayer.clampedName(String(repeating: "人像📷", count: 20))
+        coordinator.workingSettings.localMaskSettings.layers.append(longEmoji)
+        guard let truncCopy = coordinator.duplicateMaskLayer(id: longEmoji.id, invert: false) else {
+            return check(false, "duplicate long emoji name succeeds")
+        }
+        check(truncCopy.name.utf8.count <= LocalMaskLimits.maxNameBytes
+              && truncCopy.name.hasSuffix(" \(L10n.text("副本"))"),
+              "long CJK + emoji name truncates UTF-8 safely while keeping copy suffix")
+
+        // 复制并反转：反转取反、调整清零、数量 100%。
+        guard let invCopy = coordinator.duplicateMaskLayer(id: firstBefore.id, invert: true) else {
+            return check(false, "duplicateAndInvert succeeds")
+        }
+        check(invCopy.inverted == !firstBefore.inverted && invCopy.adjustments == LocalMaskAdjustments()
+              && invCopy.amount == 100.0 && layers(coordinator)[1].id == invCopy.id,
+              "duplicate and invert flips invert, clears adjustments, resets amount to 100%")
+
+        // 16 层上限变灰并拒绝写入。
+        coordinator.workingSettings.localMaskSettings = .init(layers: (0..<LocalMaskLimits.maxLayers).map {
+            LocalMaskLayer(id: "lim-\($0)", components: [.init(id: "c-\($0)", payload: .linear(.init()))])
+        })
+        check(!coordinator.canDuplicateMaskLayer
+              && coordinator.duplicateMaskLayer(id: "lim-0", invert: false) == nil,
+              "duplicate is disabled and refused at 16-layer limit")
+
+        // 图像蒙版总额度放不下时不写入并报告 stackFull。
+        let big = LocalMaskRaster(width: 1, height: 1, data: String(repeating: "A", count: LocalMaskLimits.maxTotalRasterDataLength / 3))!
+        let r1 = LocalMaskLayer(id: "r1", name: "R1", components: [.init(id: "rc1", payload: .raster(big))])
+        let r2 = LocalMaskLayer(id: "r2", name: "R2", components: [.init(id: "rc2", payload: .raster(big))])
+        let r3 = LocalMaskLayer(id: "r3", name: "R3", components: [.init(id: "rc3", payload: .raster(big))])
+        coordinator.workingSettings.localMaskSettings = .init(layers: [r1, r2, r3])
+        check(coordinator.duplicateMaskLayer(id: "r1", invert: false) == nil
+              && coordinator.subjectMaskFailure == .stackFull
+              && layers(coordinator).count == 3,
+              "raster budget overflow refuses duplicate and reports stackFull")
+
+        // 画笔点数总额度放不下时不写入并报告 stackFull。
+        let stroke = LocalMaskBrushStroke(points: Array(repeating: LocalMaskPoint(x: 0.5, y: 0.5), count: 512))
+        let heavyBrush = LocalMaskComponent(id: "hb", payload: .brush(LocalMaskBrush(strokes: Array(repeating: stroke, count: 33))))
+        let heavyLayer = LocalMaskLayer(id: "hl", name: "重画笔", components: [heavyBrush])
+        coordinator.workingSettings.localMaskSettings = .init(layers: [heavyLayer])
+        check(coordinator.duplicateMaskLayer(id: "hl", invert: true) == nil
+              && coordinator.subjectMaskFailure == .stackFull
+              && layers(coordinator).count == 1,
+              "brush budget overflow refuses duplicate and reports stackFull")
+    }
+
+    static func testIsolateLayerAndAutoExits() {
+        let (coordinator, backend) = session()
+        var layerA = LocalMaskLayer(id: "layer-a", name: "主体", enabled: false, components: [.init(id: "ca", payload: .linear(.init()))])
+        layerA.adjustments.exposureEv = -2.0
+        var layerB = LocalMaskLayer(id: "layer-b", name: "背景", enabled: true, inverted: true, components: [.init(id: "cb", payload: .linear(.init()))])
+        layerB.adjustments.exposureEv = 1.5
+        coordinator.settings.exposure = 0.4
+        coordinator.workingSettings.localMaskSettings = .init(layers: [layerA, layerB])
+
+        let workingBefore = coordinator.workingSettings
+        let draftBefore = coordinator.workspaceDraft
+        let stepsBefore = steps(coordinator)
+        let clearsBefore = backend.clearMaskIsolationCacheCount
+
+        // 开启只看一层（停用的图层在预览中当作启用），不改 workingSettings/draft/undo。
+        coordinator.toggleIsolateMaskLayer(id: "layer-a")
+        check(coordinator.activeIsolatedMaskLayerID == "layer-a"
+              && coordinator.isolatedMaskLayer?.id == "layer-a"
+              && coordinator.workingSettings == workingBefore
+              && coordinator.workspaceDraft == draftBefore
+              && steps(coordinator) == stepsBefore
+              && backend.clearMaskIsolationCacheCount == clearsBefore + 1,
+              "isolating a layer does not mutate edits or undo and clears isolation caches")
+        let isolatedPreview = coordinator.canvasPreviewSettings
+        check(isolatedPreview.exposure == 0.4
+              && isolatedPreview.localMaskSettings.layers.count == 1
+              && isolatedPreview.localMaskSettings.layers[0].id == "layer-a"
+              && isolatedPreview.localMaskSettings.layers[0].enabled == true
+              && coordinator.draftPreviewSettings.localMaskSettings.layers.count == 2
+              && backend.isolatedPreviewUpdates.last?.isolatedLayerID == "layer-a",
+              "canvasPreviewSettings isolates only that layer (forced enabled) while keeping global adjustments and leaving draftPreviewSettings intact")
+
+        // 直接切到另一层。
+        coordinator.toggleIsolateMaskLayer(id: "layer-b")
+        check(coordinator.activeIsolatedMaskLayerID == "layer-b"
+              && coordinator.canvasPreviewSettings.localMaskSettings.layers.map(\.id) == ["layer-b"]
+              && backend.isolatedPreviewUpdates.last?.isolatedLayerID == "layer-b",
+              "isolating another layer switches directly")
+
+        // 再点一次退出。
+        coordinator.toggleIsolateMaskLayer(id: "layer-b")
+        check(coordinator.activeIsolatedMaskLayerID == nil
+              && coordinator.canvasPreviewSettings == coordinator.draftPreviewSettings
+              && backend.isolatedPreviewUpdates.last?.isolatedLayerID == nil,
+              "toggling the isolated layer again exits isolation")
+
+        // 逐项验证自动退出：
+        func setupIsolated() -> (EditorCoordinator, MockCoordinatorBackend) {
+            let (c, b) = session()
+            c.workingSettings.localMaskSettings = .init(layers: [layerA, layerB])
+            c.toggleIsolateMaskLayer(id: "layer-a")
+            check(c.activeIsolatedMaskLayerID == "layer-a", "setup isolates layer-a")
+            return (c, b)
+        }
+
+        // 1. 删掉这一层
+        do {
+            let (c, _) = setupIsolated()
+            c.workingSettings.localMaskSettings.layers.removeAll { $0.id == "layer-a" }
+            check(c.activeIsolatedMaskLayerID == nil, "auto-exits when isolated layer is deleted")
+        }
+        // 2. 清空全部蒙版（重置局部蒙版）
+        do {
+            let (c, _) = setupIsolated()
+            c.requestLocalReset(.localMasks)
+            c.confirmEditorReset()
+            check(c.activeIsolatedMaskLayerID == nil, "auto-exits when resetting all local masks")
+        }
+        // 3. 撤销后这一层不在了
+        do {
+            let (c, _) = session()
+            c.workingSettings.localMaskSettings = .init(layers: [layerA])
+            c.workingSettings.localMaskSettings.layers.append(layerB)
+            c.toggleIsolateMaskLayer(id: "layer-b")
+            check(c.activeIsolatedMaskLayerID == "layer-b", "layer-b isolated before undo")
+            c.undoEditorDraft()
+            check(c.activeIsolatedMaskLayerID == nil, "auto-exits when undo removes the isolated layer")
+        }
+        // 4. 换照片
+        do {
+            let (c, b) = setupIsolated()
+            b.sourceRevision = UUID()
+            c.resetForNewSource()
+            check(c.isolatedMaskLayerID == nil && c.activeIsolatedMaskLayerID == nil, "auto-exits on photo switch")
+        }
+        // 5. 切到 HDR
+        do {
+            let (c, _) = setupIsolated()
+            c.settings.hdr = HDRSettings()
+            c.normalizeHDRNavigation(isHDREditing: true)
+            check(c.isolatedMaskLayerID == nil, "auto-exits when switching to HDR")
+        }
+        // 6. 离开局部蒙版面板（切到其他工具）
+        do {
+            let (c, _) = setupIsolated()
+            c.activateWorkspaceTool(.spotHeal)
+            check(c.isolatedMaskLayerID == nil, "auto-exits when leaving local masks for spot heal")
+        }
+        // 7. 进入裁剪
+        do {
+            let (c, _) = setupIsolated()
+            c.activateWorkspaceTool(.standard(.geometry))
+            check(c.isolatedMaskLayerID == nil, "auto-exits when entering crop")
+        }
+        // 8. 工具里点“应用”
+        do {
+            let (c, b) = setupIsolated()
+            c.applyEditorDraft()
+            check(c.isolatedMaskLayerID == nil && b.savedSettingsHistory.last?.localMaskSettings.layers.count == 2,
+                  "auto-exits on Apply and saves all layers unisolated")
+        }
+        // 9. 工具里点“取消”
+        do {
+            let (c, _) = setupIsolated()
+            c.cancelEditorDraft()
+            check(c.isolatedMaskLayerID == nil, "auto-exits on Cancel")
+        }
+        // 10. 切到后台 + 草稿恢复（重新打开应用不能停在只看一层）
+        do {
+            let (c, b) = setupIsolated()
+            c.handleScenePhaseChange(.background)
+            check(c.isolatedMaskLayerID == nil, "auto-exits when moving to background")
+            let reopened = EditorCoordinator(backend: b, draftStoreProvider: c.draftStoreProvider)
+            reopened.restoreEditorDraft()
+            check(reopened.localMasksSelected && reopened.workingSettings.localMaskSettings.layers.count == 2
+                  && reopened.isolatedMaskLayerID == nil && reopened.activeIsolatedMaskLayerID == nil,
+                  "draft recovery restores all layers and never stays in Show Only This Layer")
+        }
+        // 11. 打开相机工作区
+        do {
+            let (c, _) = setupIsolated()
+            c.presentCameraWorkspace()
+            check(c.isolatedMaskLayerID == nil, "auto-exits when opening camera workspace")
+        }
     }
 }

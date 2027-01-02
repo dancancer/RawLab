@@ -16,23 +16,33 @@ extension RawEditorViewModel: EditorCoordinatorBackend {
     }
 
     func updateCoordinatorPreview(settings: RawSettings, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality) {
+        updateCoordinatorPreview(settings: settings, includeHistogram: includeHistogram, quality: quality, isolatedMaskLayerID: nil)
+    }
+
+    func updateCoordinatorPreview(settings: RawSettings, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality, isolatedMaskLayerID: String?) {
         let vmQuality: RawEditorViewModel.PreviewQuality = quality == .interactive ? .interactive : .final
         updatePreview(
             settings: settings,
             includeHistogram: includeHistogram,
             quality: vmQuality,
-            histogramDelay: nil
+            histogramDelay: nil,
+            isolatedMaskLayerID: isolatedMaskLayerID
         )
     }
 
     func scheduleCoordinatorPreviewUpdate(settings: RawSettings, delay: TimeInterval, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality) {
+        scheduleCoordinatorPreviewUpdate(settings: settings, delay: delay, includeHistogram: includeHistogram, quality: quality, isolatedMaskLayerID: nil)
+    }
+
+    func scheduleCoordinatorPreviewUpdate(settings: RawSettings, delay: TimeInterval, includeHistogram: Bool, quality: EditorCoordinatorPreviewQuality, isolatedMaskLayerID: String?) {
         let vmQuality: RawEditorViewModel.PreviewQuality = quality == .interactive ? .interactive : .final
         schedulePreviewUpdate(
             settings: settings,
             delay: delay,
             includeHistogram: includeHistogram,
             quality: vmQuality,
-            histogramDelay: nil
+            histogramDelay: nil,
+            isolatedMaskLayerID: isolatedMaskLayerID
         )
     }
 

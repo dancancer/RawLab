@@ -266,6 +266,7 @@
 		F4000001000000000000000B /* ObjectSelectCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4000002000000000000000B /* ObjectSelectCanvas.swift */; };
 		F4000001000000000000000C /* IOSObjectSelectControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4000002000000000000000C /* IOSObjectSelectControls.swift */; };
 		F4000001000000000000000D /* IOSObjectMaskSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4000002000000000000000D /* IOSObjectMaskSettingsSection.swift */; };
+		F4000001000000000000000F /* IOSMaskLayerControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4000002000000000000000F /* IOSMaskLayerControls.swift */; };
 		E6B000010000000000000001 /* HDRCanvasRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000001 /* HDRCanvasRenderer.swift */; };
 		E6B000010000000000000002 /* HDRCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000002 /* HDRCanvasView.swift */; };
 		E6B000010000000000000003 /* HDRImageExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000003 /* HDRImageExport.swift */; };
@@ -647,6 +648,7 @@
 		F4000002000000000000000B /* ObjectSelectCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ObjectSelectCanvas.swift"; path = "RawLab/UI/Preview/ObjectSelectCanvas.swift"; sourceTree = SOURCE_ROOT; };
 		F4000002000000000000000C /* IOSObjectSelectControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSObjectSelectControls.swift"; path = "RawLab/UI/Panels/IOSObjectSelectControls.swift"; sourceTree = SOURCE_ROOT; };
 		F4000002000000000000000D /* IOSObjectMaskSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSObjectMaskSettingsSection.swift"; path = "RawLab/UI/Controls/IOSObjectMaskSettingsSection.swift"; sourceTree = SOURCE_ROOT; };
+		F4000002000000000000000F /* IOSMaskLayerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSMaskLayerControls.swift"; path = "RawLab/UI/Panels/IOSMaskLayerControls.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -948,6 +950,7 @@
 				F4000002000000000000000B /* ObjectSelectCanvas.swift */,
 				F4000002000000000000000C /* IOSObjectSelectControls.swift */,
 				F4000002000000000000000D /* IOSObjectMaskSettingsSection.swift */,
+				F4000002000000000000000F /* IOSMaskLayerControls.swift */,
 				D7CEB7450EE1B7A78EF0B590 /* IOSAdjustmentScopeEditor.swift */,
 				8192A9B6A993925B76278A8E /* IOSAdjustmentPresetView.swift */,
 				A84500000000000000000012 /* IOSXmpPresetImportView.swift */,
@@ -1563,6 +1566,7 @@
 				F4000001000000000000000B /* ObjectSelectCanvas.swift in Sources */,
 				F4000001000000000000000C /* IOSObjectSelectControls.swift in Sources */,
 				F4000001000000000000000D /* IOSObjectMaskSettingsSection.swift in Sources */,
+				F4000001000000000000000F /* IOSMaskLayerControls.swift in Sources */,
 				B3D998046DAF5568B14233EF,
 				D8A16E4C92B04F35817CC001,
 				6BD98E141C695971B42798C6,

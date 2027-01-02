@@ -13,15 +13,20 @@ extension ContentView {
 
     func recordRecentPhoto() {
         guard let source = currentPhotoPreviewSource, viewModel.hasImage, viewModel.activeImportRevision == nil else { return }
-        let image = viewModel.isLookAvailable(for: viewModel.currentPreviewSettings) ? viewModel.previewImage : viewModel.basePreviewImage
+        let usablePreview = coordinator.activeIsolatedMaskLayerID == nil
+            && viewModel.acceptedPreviewRequest?.isolatedMaskLayerID == nil
+            && viewModel.isLookAvailable(for: viewModel.currentPreviewSettings)
+        let image = usablePreview ? viewModel.previewImage : viewModel.basePreviewImage
         let directory = viewModel.editPersistence?.directory
         Task { await photoPreviews.recordOpened(source, preview: image, editDirectory: directory) }
     }
 
     func cacheCurrentPhotoPreview() {
-        guard !isEditorDraftActive, !viewModel.previewFailed, !viewModel.inputProfileMissing, let source = currentPhotoPreviewSource,
+        guard !isEditorDraftActive, coordinator.activeIsolatedMaskLayerID == nil,
+              !viewModel.previewFailed, !viewModel.inputProfileMissing, let source = currentPhotoPreviewSource,
               let record = viewModel.loadedEditRecord, let saved = record.state,
               let request = viewModel.acceptedPreviewRequest, request.quality == .final,
+              request.isolatedMaskLayerID == nil,
               viewModel.isLookAvailable(for: request.settings),
               request.settings.rendersSamePixels(as: viewModel.currentPreviewSettings),
               saved.hasSameAdjustments(as: viewModel.currentEditState(settings: viewModel.currentPreviewSettings)),

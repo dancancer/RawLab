@@ -170,6 +170,7 @@ struct ViewportStateTests {
         do {
             try runIOSLookPreviewChecks(directory: output, rootDir: rootDir)
             try runIOSAutoAdjustChecks(directory: output, rootDir: rootDir)
+            try runIOSMaskLayerRenderChecks(directory: output)
         } catch {
             fputs("FAIL: iOS look/auto-adjust checks threw: \(error)\n", stderr)
             exit(1)

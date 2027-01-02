@@ -80,6 +80,7 @@ extension EditorCoordinator {
             }
             activateWorkspaceTool(draft.workspaceTool)
             workspaceDraft = draft
+            exitMaskLayerIsolation(reschedule: false)
             restoreDraftControls()
             syncLocalWorkspaceSelectionFromSettings()
             previewEditorDraft()
@@ -89,6 +90,7 @@ extension EditorCoordinator {
     }
 
     func syncLocalWorkspaceSelectionFromSettings() {
+        reconcileIsolatedMaskLayer(reschedule: true)
         if localMasksSelected {
             let layers = workingSettings.localMaskSettings.layers
             if let layerID = selectedMaskLayerID, let layer = layers.first(where: { $0.id == layerID }) {
@@ -603,6 +605,7 @@ extension EditorCoordinator {
                 workingSettings = localCandidate.settings
             }
             if localScope == .localMasks || localScope == .allLocal {
+                exitMaskLayerIsolation(reschedule: true)
                 selectedMaskLayerID = nil
                 selectedMaskComponentID = nil
                 maskRangeEyedropperActive = false
@@ -642,6 +645,7 @@ extension EditorCoordinator {
         }
         backend?.pauseMemoryWait(phase == .background)
         if phase == .background {
+            exitMaskLayerIsolation(reschedule: true)
             cancelSubjectMask()
             suspendObjectSelectForBackground()
             batchExportHandle?.cancel(forBackground: true)

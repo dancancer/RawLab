@@ -176,7 +176,7 @@ extension RawEditorViewModel {
                        self.currentPreviewSettings.lutID == id {
                         self.lastPreviewRequest = nil
                         self.viewportEngine.clearPreviewCache()
-                        self.updatePreview(settings: self.currentPreviewSettings)
+                        self.updatePreview(settings: self.currentPreviewSettings, isolatedMaskLayerID: self.currentPreviewIsolatedMaskLayerID)
                     }
                 case .failure(let error):
                     self.reportError(error, operation: .lookImport, stage: "removeLook", message: error.localizedDescription)

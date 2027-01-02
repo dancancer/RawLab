@@ -44,6 +44,11 @@ extension RawEditorViewModel {
         localMaskOverlayImage = nil
     }
 
+    func clearMaskIsolationPreviewCaches() {
+        viewportEngine.clearPreviewCache()
+        clearDetailState(releaseRaster: false, keepRequest: true)
+    }
+
     private func stopLocalMaskOverlay() {
         localMaskOverlayEpoch &+= 1
         localMaskOverlayWorkItem?.cancel()
