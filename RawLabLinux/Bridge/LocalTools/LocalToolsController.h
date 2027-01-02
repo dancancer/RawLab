@@ -63,6 +63,12 @@ class LocalToolsController : public QObject {
     Q_PROPERTY(QVariantMap selectedLayer READ selectedLayer NOTIFY masksChanged)
     Q_PROPERTY(QVariantMap selectedComponent READ selectedComponent NOTIFY masksChanged)
     Q_PROPERTY(bool localMasksModified READ localMasksModified NOTIFY masksChanged)
+    Q_PROPERTY(bool canDuplicateLayer READ canDuplicateLayer NOTIFY layerActionsChanged)
+    Q_PROPERTY(bool isolatingLayer READ isIsolatingLayer NOTIFY uiStateChanged)
+    Q_PROPERTY(QString isolatedLayerId READ isolatedLayerIdQml NOTIFY uiStateChanged)
+    Q_PROPERTY(int isolatedLayerIndex READ isolatedLayerIndex NOTIFY uiStateChanged)
+    Q_PROPERTY(QString isolatedLayerName READ isolatedLayerName NOTIFY uiStateChanged)
+    Q_PROPERTY(QString isolationBannerText READ isolationBannerText NOTIFY uiStateChanged)
 
     Q_PROPERTY(QVariantList spotItems READ spotItems NOTIFY spotHealChanged)
     Q_PROPERTY(int spotCount READ spotCount NOTIFY spotHealChanged)
@@ -115,6 +121,17 @@ public:
     QVariantMap selectedLayer() const;
     QVariantMap selectedComponent() const;
     bool localMasksModified() const noexcept;
+    bool canDuplicateLayer() const noexcept;
+    bool isIsolatingLayer() const;
+    QString isolatedLayerIdQml() const;
+    int isolatedLayerIndex() const;
+    QString isolatedLayerName() const;
+    QString isolationBannerText() const;
+    std::string activeIsolatedLayerId() const;
+    // 仅供画布预览与 100% 清晰小块使用，不改动共享编辑状态。
+    DarkroomState canvasPreviewState(const DarkroomState& source) const;
+    LocalMaskStackState effectiveCanvasMasks() const;
+    void connectOwnerSignals();
 
     QVariantList spotItems() const;
     int spotCount() const noexcept;
@@ -157,7 +174,10 @@ public:
     Q_INVOKABLE int addLayerWithComponent(int kind);
     Q_INVOKABLE void activateComponentKind(int kind);
     Q_INVOKABLE int addComponentToSelectedLayer(int kind, int op = 0);
+    Q_INVOKABLE int duplicateLayer(int layerIndex, bool invert = false);
     Q_INVOKABLE int duplicateSelectedLayer();
+    Q_INVOKABLE void toggleIsolateLayer(int layerIndex);
+    Q_INVOKABLE void exitMaskLayerIsolation(bool reschedule = true);
     Q_INVOKABLE void removeLayer(int layerIndex);
     Q_INVOKABLE void removeComponent(int layerIndex, int compIndex);
     Q_INVOKABLE void setLayerName(int layerIndex, const QString& name);
@@ -230,7 +250,8 @@ public:
     bool addSubjectLayer(
         const std::shared_ptr<const RasterMaskParams>& raster,
         const QString& layerNameKey = QStringLiteral("主体"),
-        const QString& undoLabelKey = QStringLiteral("选择主体")
+        const QString& undoLabelKey = QStringLiteral("选择主体"),
+        bool inverted = false
     );
     std::optional<ObjectMaskOverlayJob> buildObjectMaskOverlayJob(
         const std::shared_ptr<const RasterMaskParams>& raster,
@@ -255,6 +276,7 @@ public:
 signals:
     void uiStateChanged();
     void masksChanged();
+    void layerActionsChanged();
     void spotHealChanged();
     void overlayImageChanged();
     void rangeSampleReady(const QVariantMap& sample);
@@ -312,7 +334,9 @@ private:
     uint64_t generationBeforeDrag_ = 0u;
     int spotBeforeDrag_ = -1;
 
-    LocalMaskStackState renderedMasks_;  // 最近一次提交渲染时的蒙版
+    LocalMaskStackState renderedMasks_;  // 最近一次提交渲染时的有效画布蒙版
+    std::string isolatedLayerId_;        // “只看这一层”临时隔离的图层 ID（不持久化、不进撤销）
+    std::string renderedIsolatedLayerId_;
     uint64_t localOverlayEpoch_ = 0u;
     uint64_t rangeSampleRequestId_ = 0u;
     std::string rangeSampleLayerId_;

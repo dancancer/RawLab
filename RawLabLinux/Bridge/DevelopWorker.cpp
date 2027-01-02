@@ -141,6 +141,7 @@ DevelopWorker::~DevelopWorker() {
         pendingLocalOverlayJob_.reset();
         pendingRangeSampleJob_.reset();
         pendingLookPreviewJob_.reset();
+        pendingAutoAdjustJob_.reset();
         pendingPrefetch_.reset();
         while (!exportQueue_.empty()) {
             exportQueue_.pop();
@@ -162,6 +163,13 @@ int32_t DevelopWorker::cancelCallback(void* context) noexcept {
     }
     if (self->exportingActive_.load(std::memory_order_acquire)) {
         return 0;
+    }
+    if (self->autoAdjustActive_.load(std::memory_order_acquire)) {
+        return (self->activePhotoEpoch_.load(std::memory_order_relaxed) <
+                    self->latestPhotoEpoch_.load(std::memory_order_acquire) ||
+                self->activeAutoAdjustCancelEpoch_.load(std::memory_order_relaxed) <
+                    self->latestAutoAdjustCancelEpoch_.load(std::memory_order_acquire))
+            ? 1 : 0;
     }
     if (self->compareActive_.load(std::memory_order_acquire)) {
         return self->activePhotoEpoch_.load(std::memory_order_relaxed) <
@@ -245,6 +253,7 @@ void DevelopWorker::enqueueClear(uint64_t photoEpoch) {
         pendingLocalOverlayJob_.reset();
         pendingRangeSampleJob_.reset();
         pendingLookPreviewJob_.reset();
+        pendingAutoAdjustJob_.reset();
         pendingPrefetch_.reset();
         urgentPending_.store(1u, std::memory_order_release);
         pendingJob_ = std::move(job);
@@ -323,6 +332,7 @@ bool DevelopWorker::waitForIdle(int timeoutMs) {
                    !pendingAfterClippingJob_.has_value() && !pendingBeforeClippingJob_.has_value() &&
                    !pendingOverlayJob_.has_value() && !pendingLocalOverlayJob_.has_value() &&
                    !pendingRangeSampleJob_.has_value() && !pendingLookPreviewJob_.has_value() &&
+                   !pendingAutoAdjustJob_.has_value() &&
                    !pendingPrefetch_.has_value() && exportQueue_.empty();
         }
     );
@@ -602,6 +612,7 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
             dmabufFrame->isProgressiveStage1 = isStage1Pass;
             dmabufFrame->isNeutralCompare = job.isNeutralCompare;
             dmabufFrame->isUncroppedFramingPreview = job.isUncroppedFramingPreview;
+            dmabufFrame->isIsolatedMaskPreview = job.isIsolatedMaskPreview;
             populateSessionMetadataOnFrame(*dmabufFrame, job.params, isStage1Pass);
             if (isStage1Pass) progressiveStage1Count_.fetch_add(1u, std::memory_order_release);
             else completedCount_.fetch_add(1u, std::memory_order_release);
@@ -644,6 +655,7 @@ void DevelopWorker::processRenderJob(const DevelopJob& job) {
         frame->isProgressiveStage1 = isStage1Pass;
         frame->isNeutralCompare = job.isNeutralCompare;
         frame->isUncroppedFramingPreview = job.isUncroppedFramingPreview;
+        frame->isIsolatedMaskPreview = job.isIsolatedMaskPreview;
         populateSessionMetadataOnFrame(*frame, job.params, isStage1Pass);
 
         if (isStage1Pass) {
@@ -663,6 +675,7 @@ void DevelopWorker::workerLoop() {
     while (true) {
         std::optional<ExportJob> exportJob;
         std::optional<DevelopJob> renderJob;
+        std::optional<AutoAdjustJob> autoAdjustJob;
         std::optional<DevelopJob> compareJob;
         std::optional<DevelopJob> clippingJob;
         std::optional<DevelopJob> overlayJob;
@@ -683,6 +696,7 @@ void DevelopWorker::workerLoop() {
                        pendingOverlayJob_.has_value() ||
                        pendingLocalOverlayJob_.has_value() ||
                        pendingRangeSampleJob_.has_value() ||
+                       pendingAutoAdjustJob_.has_value() ||
                        pendingLookPreviewJob_.has_value() ||
                        pendingPrefetch_.has_value();
             });
@@ -695,6 +709,9 @@ void DevelopWorker::workerLoop() {
             } else if (pendingJob_.has_value()) {
                 renderJob = std::move(*pendingJob_);
                 pendingJob_.reset();
+            } else if (pendingAutoAdjustJob_.has_value()) {
+                autoAdjustJob = std::move(*pendingAutoAdjustJob_);
+                pendingAutoAdjustJob_.reset();
             } else if (pendingNeutralCompareJob_.has_value()) {
                 compareJob = std::move(*pendingNeutralCompareJob_);
                 pendingNeutralCompareJob_.reset();
@@ -741,6 +758,8 @@ void DevelopWorker::workerLoop() {
             } else {
                 processRenderJob(*renderJob);
             }
+        } else if (autoAdjustJob.has_value()) {
+            processAutoAdjustJob(*autoAdjustJob);
         } else if (compareJob.has_value()) {
             processCompareRenderJob(*compareJob);
         } else if (clippingJob.has_value()) {

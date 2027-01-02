@@ -367,6 +367,8 @@ internal class ViewportRenderEngine(
         queue.close()
     }
 
+    fun clearDetailTiles(keepRequest: Boolean = true) = clearDetailState(keepRequest = keepRequest)
+
     private fun clearDetailState(keepRequest: Boolean = false) {
         cancelPendingDetailDebounce()
         inFlightDetailTileKey = null
@@ -521,7 +523,7 @@ internal class ViewportRenderEngine(
             submitPreview(
                 Work.DetailPreview(
                     photo = photo,
-                    edits = current.visibleEdits,
+                    edits = current.canvasPreviewEdits,
                     roi = effectiveRoi,
                     gpuMode = session.gpuMode(),
                     sourceRevision = session.sourceRevision,
@@ -531,6 +533,7 @@ internal class ViewportRenderEngine(
                     includeNeutral = detailNeedsBefore,
                     tileKey = tileSpec?.key,
                     baselineCaptureSharpening = current.baselineCaptureSharpening,
+                    isolatedMaskLayerId = current.activeIsolatedMaskLayerId,
                 ),
             )
         }

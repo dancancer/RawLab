@@ -1,16 +1,6 @@
 import RawLabKit
 import SwiftUI
 
-/// “选择主体”的状态和操作，由编辑页面传给蒙版面板。
-struct IOSSubjectMaskInput {
-    let selecting: Bool
-    let available: Bool
-    let failure: SubjectMaskFailure?
-    var selectsOnlyObjects = false
-    let select: () -> Void
-    let cancel: () -> Void
-}
-
 struct IOSSubjectMaskButton: View {
     let input: IOSSubjectMaskInput
 

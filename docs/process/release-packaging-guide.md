@@ -143,6 +143,7 @@
      ```
      `raw_gate_*` 由 4.3.1 的 `raw_gate.py` 覆盖（它同时读取两个样张目录），`large_photo_*` 由上一步大图门禁覆盖，这里都排除。其余测试须全部 `Passed`，只有 `sony_arw6_photo` 例外并写入 `BUILD-PROVENANCE.json`：它需要 ARW6 压缩（Compression `32766`）的 ILCE-7M5 照片 `DSC06333.ARW`，共享缓存中没有，未配置时显示 `Skipped`，记为未覆盖。
    - **真实启动与二机验签**：启动 `arm64` 正式包确认初始无内置模型、界面触发一次下载并在 Core ML GPU 跑通 AI 降噪；`x86_64` 确认常规启动与更新。传输到 `Mac-mini.lan` 执行 `codesign --verify --deep --strict --all-architectures` 及 `DYLD_PRINT_LIBRARIES=1 "<app>/Contents/MacOS/RawLabMac" --smoke missing.raw /tmp/dyld-smoke`（切勿传 `--help`）。
+   - **包内命令行验收**：核对 `"<app>/Contents/MacOS/sony2fuji" --version` 与 `Shared/version.json` 一致，并在 `Mac-mini.lan` 用空 `HOME`、无 `DYLD_*` 环境变量及 `DYLD_PRINT_LIBRARIES=1` 确认其仅加载包内 `Contents/Frameworks` 与系统库。
 
 ### 4.2 Windows（`x64`）与 `windows-stable.json`
 

@@ -856,7 +856,7 @@ public partial class MainWindow
         ClearSharpenMaskPreview(); ClearCaptureSharpeningMaskPreview();
         if (!ResolveTransformDraft() || !SaveEditsOrConfirmClose()) { e.Cancel = true; return; }
         if (Application.Current is App app) app.SetSystemPhotoAdmission(false);
-        CancelAutoAdjust();
+        CancelAutoAdjust(); ExitMaskLayerIsolation(reschedule: false);
         CancelPendingCloudOpen(); documentController.Closing = true;
         documentController.Dispose();
         photoFolderRefresh.Stop();

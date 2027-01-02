@@ -322,6 +322,7 @@
 "删除蒙版" = "Maske löschen";
 "删除选区" = "Komponente löschen";
 "删除预设？" = "Vorgabe löschen?";
+"副本" = "Kopie";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "Kalifornisches Sonnenlicht mit japanischem Filmlook, diffuses urbanes Gold und klarer warmer Schimmer";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Enthält einen nur für RAW verfügbaren Weißabgleich (Temperatur/Farbton), der nicht auf Rasterfotos wie JPEG, PNG oder TIFF angewendet werden kann.";
 "包含位置信息 (GPS)" = "Standortdaten (GPS) einschließen";
@@ -381,6 +382,8 @@
 "取色失败，请重试。" = "Die Farbe konnte nicht erfasst werden. Versuchen Sie es erneut.";
 "受影响色域：%@" = "Betroffene Farbbereiche: %@";
 "另存" = "Speichern unter";
+"只显示“%@”这一层的效果" = "Nur „%@“ wird angezeigt";
+"只看这一层" = "Nur diese Ebene anzeigen";
 "只读" = "Nur lesen";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "Vergleichen Sie zunächst visuell. Prüfen Sie vor der Differenzberechnung die folgenden Bedingungen. Das Ergebnis beschreibt nur die Nähe dieser Vorschau zur Referenz und bestätigt nicht den Look des Autors.";
 "可用内存不够。请关掉一些应用后再试。" = "Es ist nicht genügend Arbeitsspeicher frei. Schließen Sie einige Apps und versuchen Sie es erneut.";
@@ -436,7 +439,9 @@
 "处理失败：%@" = "Verarbeitung fehlgeschlagen: %@";
 "处理版本" = "Verarbeitungsversion";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Verarbeitungsversion unterscheidet sich von der Quelle; die Verarbeitungsversion des aktuellen Fotos wird beibehalten";
+"复制图层" = "Ebene duplizieren";
 "复制密码" = "Passwort kopieren";
+"复制并反转" = "Duplizieren und invertieren";
 "复制范围" = "Kopierumfang";
 "复制诊断码" = "Code kopieren";
 "复制调整" = "Anpassungen kopieren";
@@ -866,6 +871,7 @@
 "明度锐化" = "Luminanzschärfe";
 "明度：从暗到亮。" = "Helligkeit: von dunkel zu hell.";
 "明暗" = "Tonwert";
+"显示全部" = "Alle anzeigen";
 "显示图像" = "Anzeigebild";
 "显示密码" = "Passwort anzeigen";
 "显示对焦点" = "Fokuspunkt anzeigen";
@@ -901,6 +907,7 @@
 "曲线" = "Kurve";
 "曲线模式与控制点" = "Kurvenmodus und Punkte";
 "更多" = "Mehr";
+"更多图层操作" = "Weitere Ebenenaktionen";
 "更换相机" = "Kamera wechseln";
 "更换预览照片" = "Vorschaubild ändern";
 "最近使用" = "Zuletzt verwendet";
@@ -1274,6 +1281,7 @@
 "联机拍摄" = "Tether-Aufnahme";
 "联机拍摄设置" = "Einstellungen für Tether-Aufnahmen";
 "肤色色相放大" = "Hautton-Verstärkung";
+"背景" = "Hintergrund";
 "胶卷" = "Filmtyp";
 "胶片" = "Film";
 "胶片外观" = "Film-Looks";
@@ -1487,6 +1495,7 @@
 "选择物体失败，请重试。" = "Das Objekt konnte nicht ausgewählt werden. Versuchen Sie es erneut.";
 "选择物体的识别模型" = "Modell für „Objekt auswählen“";
 "选择相机" = "Kamera auswählen";
+"选择背景" = "Hintergrund auswählen";
 "选择连接方式" = "Verbindungsart wählen";
 "选择镜头" = "Objektiv auswählen";
 "选择镜头…" = "Objektiv auswählen…";

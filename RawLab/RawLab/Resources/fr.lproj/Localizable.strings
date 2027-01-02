@@ -322,6 +322,7 @@
 "删除蒙版" = "Supprimer le masque";
 "删除选区" = "Supprimer le composant";
 "删除预设？" = "Supprimer le préréglage ?";
+"副本" = "copie";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "Soleil californien mêlé à un film japonais, or urbain diffus et lueur chaude transparente";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Contient une balance des blancs réservée aux fichiers RAW (Température/Teinte), inapplicable aux images matricielles telles que JPEG, PNG ou TIFF.";
 "包含位置信息 (GPS)" = "Inclure la localisation (GPS)";
@@ -381,6 +382,8 @@
 "取色失败，请重试。" = "Impossible de prélever la couleur. Réessayez.";
 "受影响色域：%@" = "Plages affectées : %@";
 "另存" = "Enregistrer sous";
+"只显示“%@”这一层的效果" = "Affichage de « %@ » uniquement";
+"只看这一层" = "Afficher uniquement ce calque";
 "只读" = "Lecture seule";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "Vous pouvez d’abord comparer visuellement. Vérifiez les conditions ci-dessous avant de calculer les écarts ; le résultat décrit seulement la proximité de cet aperçu avec la référence et ne certifie pas le rendu de l’auteur.";
 "可用内存不够。请关掉一些应用后再试。" = "La mémoire disponible est insuffisante. Fermez quelques applications et réessayez.";
@@ -436,7 +439,9 @@
 "处理失败：%@" = "Échec du traitement : %@";
 "处理版本" = "Version de traitement";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Version de traitement différente de la source ; la version de traitement de la photo actuelle est conservée";
+"复制图层" = "Dupliquer le calque";
 "复制密码" = "Copier le mot de passe";
+"复制并反转" = "Dupliquer et inverser";
 "复制范围" = "Éléments à copier";
 "复制诊断码" = "Copier le code";
 "复制调整" = "Copier les réglages";
@@ -866,6 +871,7 @@
 "明度锐化" = "Netteté de luminance";
 "明度：从暗到亮。" = "Luminosité : du sombre au clair.";
 "明暗" = "Tons";
+"显示全部" = "Tout afficher";
 "显示图像" = "Image affichée";
 "显示密码" = "Afficher le mot de passe";
 "显示对焦点" = "Afficher le point AF";
@@ -901,6 +907,7 @@
 "曲线" = "Courbe";
 "曲线模式与控制点" = "Mode de courbe et points";
 "更多" = "Plus";
+"更多图层操作" = "Plus d’actions de calque";
 "更换相机" = "Changer d’appareil photo";
 "更换预览照片" = "Changer la photo d’aperçu";
 "最近使用" = "Récents";
@@ -1274,6 +1281,7 @@
 "联机拍摄" = "Prise de vue connectée";
 "联机拍摄设置" = "Réglages de prise de vue connectée";
 "肤色色相放大" = "Amplification teinte peau";
+"背景" = "Arrière-plan";
 "胶卷" = "Pellicule";
 "胶片" = "Film";
 "胶片外观" = "Looks film";
@@ -1487,6 +1495,7 @@
 "选择物体失败，请重试。" = "Impossible de sélectionner l’objet. Réessayez.";
 "选择物体的识别模型" = "Modèle pour « Sélectionner l’objet »";
 "选择相机" = "Choisir un appareil photo";
+"选择背景" = "Sélectionner l’arrière-plan";
 "选择连接方式" = "Choisir le mode de connexion";
 "选择镜头" = "Choisir un objectif";
 "选择镜头…" = "Choisir un objectif…";

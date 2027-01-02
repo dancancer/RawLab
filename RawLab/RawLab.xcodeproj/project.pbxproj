@@ -227,6 +227,7 @@
         D14700000000000000000001 /* HDRPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = D14700000000000000000011; };
         D14800000000000000000001 /* HDRCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = D14800000000000000000011; };
         D14900000000000000000001 /* HDRMonitoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = D14900000000000000000011; };
+        A22000000000000000000001 /* RGBHistogramView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22000000000000000000011; };
 		WE1000000000000000000003 /* ViewportNative.swift in Sources */ = {isa = PBXBuildFile; fileRef = WE1000000000000000000004; };
 		025457773222452EB536902E /* IOSLUTLibrarySelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82401F63082E43C6B11A2D97 /* IOSLUTLibrarySelection.swift */; };
 		4E29D1D654E1483A83C94DE9 /* IOSLUTCompatibilityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB5989AB770A48B8B6F7B0B0 /* IOSLUTCompatibilityView.swift */; };
@@ -266,6 +267,7 @@
 		F4000001000000000000000B /* ObjectSelectCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4000002000000000000000B /* ObjectSelectCanvas.swift */; };
 		F4000001000000000000000C /* IOSObjectSelectControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4000002000000000000000C /* IOSObjectSelectControls.swift */; };
 		F4000001000000000000000D /* IOSObjectMaskSettingsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4000002000000000000000D /* IOSObjectMaskSettingsSection.swift */; };
+		F4000001000000000000000F /* IOSMaskLayerControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4000002000000000000000F /* IOSMaskLayerControls.swift */; };
 		E6B000010000000000000001 /* HDRCanvasRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000001 /* HDRCanvasRenderer.swift */; };
 		E6B000010000000000000002 /* HDRCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000002 /* HDRCanvasView.swift */; };
 		E6B000010000000000000003 /* HDRImageExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6B000020000000000000003 /* HDRImageExport.swift */; };
@@ -601,6 +603,7 @@
         D14700000000000000000011 /* HDRPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRPresentation.swift; path = "../Shared/RawLabAppleUI/HDRPresentation.swift"; sourceTree = SOURCE_ROOT; };
         D14800000000000000000011 /* HDRCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRCanvas.swift; path = "../Shared/RawLabAppleUI/HDRCanvas.swift"; sourceTree = SOURCE_ROOT; };
         D14900000000000000000011 /* HDRMonitoring.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = HDRMonitoring.swift; path = "../Shared/RawLabAppleUI/HDRMonitoring.swift"; sourceTree = SOURCE_ROOT; };
+        A22000000000000000000011 /* RGBHistogramView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RGBHistogramView.swift; path = "../Shared/RawLabAppleUI/RGBHistogramView.swift"; sourceTree = SOURCE_ROOT; };
 		E6B000020000000000000001 /* HDRCanvasRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HDRCanvasRenderer.swift"; path = "../Shared/RawLabAppleUI/HDRCanvasRenderer.swift"; sourceTree = SOURCE_ROOT; };
 		E6B000020000000000000002 /* HDRCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HDRCanvasView.swift"; path = "../Shared/RawLabAppleUI/HDRCanvasView.swift"; sourceTree = SOURCE_ROOT; };
 		E6B000020000000000000003 /* HDRImageExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HDRImageExport.swift"; path = "../Shared/RawLabAppleUI/HDRImageExport.swift"; sourceTree = SOURCE_ROOT; };
@@ -647,6 +650,7 @@
 		F4000002000000000000000B /* ObjectSelectCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ObjectSelectCanvas.swift"; path = "RawLab/UI/Preview/ObjectSelectCanvas.swift"; sourceTree = SOURCE_ROOT; };
 		F4000002000000000000000C /* IOSObjectSelectControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSObjectSelectControls.swift"; path = "RawLab/UI/Panels/IOSObjectSelectControls.swift"; sourceTree = SOURCE_ROOT; };
 		F4000002000000000000000D /* IOSObjectMaskSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSObjectMaskSettingsSection.swift"; path = "RawLab/UI/Controls/IOSObjectMaskSettingsSection.swift"; sourceTree = SOURCE_ROOT; };
+		F4000002000000000000000F /* IOSMaskLayerControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "IOSMaskLayerControls.swift"; path = "RawLab/UI/Panels/IOSMaskLayerControls.swift"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -818,6 +822,7 @@
 				D14700000000000000000011,
 				D14800000000000000000011,
 				D14900000000000000000011,
+				A22000000000000000000011 /* RGBHistogramView.swift */,
 				E6B000020000000000000001 /* HDRCanvasRenderer.swift */,
 				E6B000020000000000000002 /* HDRCanvasView.swift */,
 				E6B000020000000000000003 /* HDRImageExport.swift */,
@@ -948,6 +953,7 @@
 				F4000002000000000000000B /* ObjectSelectCanvas.swift */,
 				F4000002000000000000000C /* IOSObjectSelectControls.swift */,
 				F4000002000000000000000D /* IOSObjectMaskSettingsSection.swift */,
+				F4000002000000000000000F /* IOSMaskLayerControls.swift */,
 				D7CEB7450EE1B7A78EF0B590 /* IOSAdjustmentScopeEditor.swift */,
 				8192A9B6A993925B76278A8E /* IOSAdjustmentPresetView.swift */,
 				A84500000000000000000012 /* IOSXmpPresetImportView.swift */,
@@ -1563,6 +1569,7 @@
 				F4000001000000000000000B /* ObjectSelectCanvas.swift in Sources */,
 				F4000001000000000000000C /* IOSObjectSelectControls.swift in Sources */,
 				F4000001000000000000000D /* IOSObjectMaskSettingsSection.swift in Sources */,
+				F4000001000000000000000F /* IOSMaskLayerControls.swift in Sources */,
 				B3D998046DAF5568B14233EF,
 				D8A16E4C92B04F35817CC001,
 				6BD98E141C695971B42798C6,
@@ -1580,6 +1587,7 @@
 				D14700000000000000000001,
 				D14800000000000000000001,
 				D14900000000000000000001,
+				A22000000000000000000001 /* RGBHistogramView.swift in Sources */,
 				WE1000000000000000000003 /* ViewportNative.swift in Sources */,
 				DCB09DB35FA91EB64D2731A3 /* RawEditorViewModel+ProcessingMigration.swift in Sources */,
 				FC6F4EC8E39EB3F76F188D65 /* ProcessingMigrationNative.swift in Sources */,

@@ -145,6 +145,8 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
     lookPreviews_ = std::make_unique<LookPreviewController>(this);
     lookPreviews_->setDataDir(editStore_.dataDir());
     photoIdentity_ = std::make_unique<PhotoIdentityController>(this);
+    autoAdjust_ = std::make_unique<AutoAdjustController>(this);
+    localTools_->connectOwnerSignals();
     // 推迟到事件循环第一轮再激活默认数据目录，避免测试在 setDataDir 之前提前建库或触碰真实用户目录。
     QTimer::singleShot(0, this, [this] {
         if (photoIdentity_ && !photoIdentity_->hasEverActivated()) {
@@ -236,42 +238,25 @@ DevelopController::DevelopController(QObject* parent) : QObject(parent) {
         );
     });
     worker_->setLookPreviewCallback([this](LookPreviewResult result) {
-        QMetaObject::invokeMethod(
-            this,
-            [this, result = std::move(result)] {
-                if (lookPreviews_) lookPreviews_->handleWorkerResult(result);
-            },
-            Qt::QueuedConnection
-        );
+        QMetaObject::invokeMethod(this, [this, result = std::move(result)] { if (lookPreviews_) lookPreviews_->handleWorkerResult(result); }, Qt::QueuedConnection);
+    });
+    worker_->setAutoAdjustCallback([this](AutoAdjustResult result) {
+        QMetaObject::invokeMethod(this, [this, result = std::move(result)] { if (autoAdjust_) autoAdjust_->handleWorkerResult(result); }, Qt::QueuedConnection);
     });
 }
 
 DevelopController::~DevelopController() {
-    settleTimer_.stop();
-    saveTimer_.stop();
-    detailRoiTimer_.stop();
-    prefetchTimer_.stop();
-    if (storeWatcher_) {
-        storeWatcher_->setEnabled(false);
-    }
-    if (agent_) {
-        agent_.reset();
-    }
-    if (lookPreviews_) {
-        lookPreviews_->onPhotoClearedOrSwitched();
-    }
-    if (workflow_) {
-        workflow_->shutdown();
-    }
+    settleTimer_.stop(); saveTimer_.stop(); detailRoiTimer_.stop(); prefetchTimer_.stop();
+    if (storeWatcher_) storeWatcher_->setEnabled(false);
+    if (agent_) agent_.reset();
+    if (autoAdjust_) autoAdjust_->cancel();
+    if (lookPreviews_) lookPreviews_->onPhotoClearedOrSwitched();
+    if (workflow_) workflow_->shutdown();
     worker_.reset();
-    lookPreviews_.reset();
+    autoAdjust_.reset(); lookPreviews_.reset();
     (void)flushPendingSaveInternal(false);
-    if (photoIdentity_) {
-        photoIdentity_->shutdown();
-        photoIdentity_.reset();
-    }
-    workspaceModel_.releaseSharedStore();
-    editStore_.releaseSharedStore();
+    if (photoIdentity_) { photoIdentity_->shutdown(); photoIdentity_.reset(); }
+    workspaceModel_.releaseSharedStore(); editStore_.releaseSharedStore();
 }
 
 QString DevelopController::backendToString(int backend) {
@@ -299,6 +284,7 @@ void DevelopController::openFile(const QString& path) {
     detailRoiTimer_.stop();
     prefetchTimer_.stop();
     if (worker_) worker_->cancelPrefetch();
+    if (autoAdjust_) autoAdjust_->cancel();
     if (lookPreviews_) lookPreviews_->onPhotoClearedOrSwitched();
     clearMaskPreviews(false);
     clearDetailRoiOverlay();
@@ -472,6 +458,7 @@ void DevelopController::clearPhoto() {
     saveTimer_.stop();
     detailRoiTimer_.stop();
     prefetchTimer_.stop();
+    if (autoAdjust_) autoAdjust_->cancel();
     if (lookPreviews_) lookPreviews_->onPhotoClearedOrSwitched();
     clearMaskPreviews(false);
     clearDetailRoiOverlay();
@@ -585,6 +572,7 @@ void DevelopController::applyAdoptedIdentityState(const DarkroomState& adoptedSt
     }
 
     // 选“沿用”只把旧调整载入，不算一次修改：清历史且不标脏、不触发自动保存。
+    if (autoAdjust_) autoAdjust_->cancel();
     saveTimer_.stop();
     clearDetailRoiOverlay();
     clearMaskPreviews(false);

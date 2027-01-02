@@ -192,7 +192,7 @@ struct FloatingHistogram: View {
                     Text(L10n.format("参考白以上 %@",String(format:"%.2f%%",Double(hdr.aboveWhite)*100/Double(hdr.pixels))))
                         .font(.caption).monospacedDigit()
                 } else if let histogram {
-                    HistogramView(histogram: histogram, luminanceCursor: luminanceCursor).frame(height: graphHeight)
+                    RGBHistogramView(curves: histogram.curves, showsGrid: false, luminanceCursor: luminanceCursor).frame(height: graphHeight)
                 } else {
                     Text(L10n.text("统计不可用")).font(.caption)
                         .multilineTextAlignment(.center)
@@ -204,43 +204,6 @@ struct FloatingHistogram: View {
             .accessibilityLabel(source)
             .accessibilityValue(hdr != nil ? L10n.text("HDR 亮度直方图") : (histogram == nil ? L10n.text("统计不可用") : "R, G, B"))
             .accessibilityIdentifier("\(identifierPrefix).plot")
-        }
-    }
-}
-
-struct HistogramView: View {
-    let histogram: Sony2FujiProcessor.RGBHistogram
-    var luminanceCursor: Double? = nil
-
-    var body: some View {
-        Canvas { context, size in
-            let barWidth = size.width / 256
-            for bin in 0..<256 {
-                for segment in histogram.segments(at: bin) {
-                    let channels = segment.channels
-                    let color = channels == 7 ? Color(white: 0.75) : Color(
-                        red: channels & 1 == 0 ? 0 : 1,
-                        green: channels & 2 == 0 ? 0 : 1,
-                        blue: channels & 4 == 0 ? 0 : 1)
-                    let rect = CGRect(x: CGFloat(bin) * barWidth, y: (1 - segment.upper) * size.height,
-                                      width: barWidth, height: (segment.upper - segment.lower) * size.height)
-                    context.fill(Path(rect), with: .color(color))
-                }
-            }
-            if let cursor = luminanceCursor, cursor.isFinite {
-                let x = min(1.0, max(0.0, cursor)) * size.width
-                var line = Path()
-                line.move(to: CGPoint(x: x, y: 0))
-                line.addLine(to: CGPoint(x: x, y: size.height))
-                context.stroke(line, with: .color(.black.opacity(0.9)), lineWidth: 3)
-                context.stroke(line, with: .color(.white), lineWidth: 1.2)
-                var marker = Path()
-                marker.move(to: CGPoint(x: x, y: 5))
-                marker.addLine(to: CGPoint(x: x - 4, y: 0))
-                marker.addLine(to: CGPoint(x: x + 4, y: 0))
-                marker.closeSubpath()
-                context.fill(marker, with: .color(.yellow))
-            }
         }
     }
 }

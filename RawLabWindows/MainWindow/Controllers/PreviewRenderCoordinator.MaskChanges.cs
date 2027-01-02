@@ -5,8 +5,35 @@ internal sealed partial class PreviewRenderCoordinator
     private RenderWork? latestPreview;
     private bool resultWithoutAI;
 
+    /// <summary>当前画布上的 <see cref="Result"/> 是否是“只看这一层”渲染出来的隔离帧。</summary>
+    internal bool ResultIsMaskIsolated { get; private set; }
+
     /// <summary>最近一次失败与 AI 降噪无关（例如文件读不出来），重新渲染就可能好。</summary>
     internal bool FailedWithoutAI { get; private set; }
+
+    private void RecordPublishedResultFlags(RenderWork work)
+    {
+        resultWithoutAI = work.AiDegraded;
+        ResultIsMaskIsolated = !string.IsNullOrEmpty(work.IsolatedMaskLayerId);
+    }
+
+    private static void UpdateAcceptedThumbnailCache(
+        RenderWork work,
+        bool exact,
+        bool frameDegraded,
+        string? thumbnailResources,
+        Host host)
+    {
+        if (frameDegraded || work.AiDegraded || !string.IsNullOrEmpty(work.IsolatedMaskLayerId))
+        {
+            host.SetAcceptedPhotoPreviewResources(null);
+        }
+        else if (exact && thumbnailResources != null)
+        {
+            host.SetAcceptedPhotoPreviewResources(thumbnailResources);
+            host.CacheCurrentPhotoPreview(thumbnailResources);
+        }
+    }
 
     /// <summary>外观、几何、镜头等输入仍是当前的。渲染完成时不满足就会丢弃那一帧。</summary>
     private bool HasCurrentInputs(RenderWork work, Host host)
@@ -22,7 +49,8 @@ internal sealed partial class PreviewRenderCoordinator
             work.Settings.X3fMode == settings.X3fMode &&
             work.Settings.Geometry == host.GetPreviewGeometry() &&
             work.Settings.Lens == host.GetPreviewLens() &&
-            work.TransformGeneration == host.GetTransformGeneration();
+            work.TransformGeneration == host.GetTransformGeneration() &&
+            string.Equals(work.IsolatedMaskLayerId, host.GetIsolatedMaskLayerId?.Invoke(), StringComparison.Ordinal);
     }
 
     private bool IsAwaitingManualAIRetry(string file, Adjustments settings, Host host)

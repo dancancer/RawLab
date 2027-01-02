@@ -1,5 +1,6 @@
 #include "LocalMaskTypes.h"
 
+#include <QTextBoundaryFinder>
 #include <QUuid>
 
 #include <algorithm>
@@ -81,6 +82,38 @@ std::string sanitizeLocalEditUtf8(std::string_view raw, size_t maxBytes) {
         i += seqLen;
     }
     return out;
+}
+
+std::string duplicatedMaskLayerName(std::string_view baseName, std::string_view suffix, size_t maxBytes) {
+    const auto clampGraphemes = [](std::string_view raw, size_t limit) -> std::string {
+        const std::string clean = sanitizeLocalEditUtf8(raw, raw.size());
+        const QString trimmed = QString::fromUtf8(clean.data(), static_cast<qsizetype>(clean.size())).trimmed();
+        if (trimmed.isEmpty() || limit == 0u) return {};
+        const QByteArray fullUtf8 = trimmed.toUtf8();
+        if (static_cast<size_t>(fullUtf8.size()) <= limit) return fullUtf8.toStdString();
+
+        // 按字素簇截断，避免拆断中文字符或组合表情符号。
+        QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, trimmed);
+        qsizetype lastFit = 0;
+        for (qsizetype pos = finder.toNextBoundary(); pos != -1; pos = finder.toNextBoundary()) {
+            const QByteArray prefixUtf8 = trimmed.left(pos).toUtf8();
+            if (static_cast<size_t>(prefixUtf8.size()) > limit) break;
+            lastFit = pos;
+        }
+        return trimmed.left(lastFit).trimmed().toUtf8().toStdString();
+    };
+
+    const std::string cleanSuffix = clampGraphemes(suffix, maxBytes);
+    const std::string cleanBase = clampGraphemes(baseName, maxBytes);
+    if (cleanSuffix.empty()) return cleanBase;
+    if (cleanBase.empty()) return cleanSuffix;
+    const std::string joined = cleanBase + " " + cleanSuffix;
+    if (joined.size() <= maxBytes) return joined;
+    const std::string tail = " " + cleanSuffix;
+    if (tail.size() >= maxBytes) return cleanSuffix;
+    const std::string truncatedBase = clampGraphemes(cleanBase, maxBytes - tail.size());
+    if (truncatedBase.empty()) return cleanSuffix;
+    return truncatedBase + tail;
 }
 
 std::string generateLocalEditId(std::string_view prefix) {
@@ -408,6 +441,52 @@ bool LocalMaskStackState::rastersValid() const noexcept {
         }
     }
     return rastersFitBudget();
+}
+
+std::optional<LocalMaskStackState> LocalMaskStackState::isolatingLayer(std::string_view layerId) const {
+    if (layerId.empty()) return std::nullopt;
+    for (const auto& layer : layers) {
+        if (layer.id != layerId) continue;
+        LocalMaskLayerState isolated = layer;
+        isolated.enabled = true;
+        LocalMaskStackState out{};
+        out.layers.push_back(std::move(isolated));
+        return out;
+    }
+    return std::nullopt;
+}
+
+MaskDuplicateFailure LocalMaskStackState::duplicateLayer(
+    size_t index,
+    bool invert,
+    std::string_view copySuffix,
+    std::string_view fallbackName,
+    LocalMaskStackState& outStack,
+    size_t& outInsertedIndex
+) const {
+    if (index >= layers.size()) return MaskDuplicateFailure::LayerNotFound;
+    if (layers.size() >= kLocalMaskMaxLayers) return MaskDuplicateFailure::LayerLimitReached;
+
+    LocalMaskLayerState copy = layers[index];
+    copy.id = generateLocalEditId("mask");
+    const std::string_view base = copy.name.empty() ? fallbackName : std::string_view(copy.name);
+    copy.name = duplicatedMaskLayerName(base, copySuffix, kLocalMaskMaxNameBytes);
+    for (auto& comp : copy.components) {
+        comp.id = generateLocalEditId("comp");
+    }
+    if (invert) {
+        copy.inverted = !copy.inverted;
+        copy.adjustments = LocalAdjustmentsState{};
+        copy.amount = 100.0f;
+    }
+
+    LocalMaskStackState next = *this;
+    const size_t insertIdx = index + 1u;
+    next.layers.insert(next.layers.begin() + static_cast<std::ptrdiff_t>(insertIdx), std::move(copy));
+    if (!next.fitsBudget()) return MaskDuplicateFailure::StackBudgetExceeded;
+    outStack = std::move(next);
+    outInsertedIndex = insertIdx;
+    return MaskDuplicateFailure::None;
 }
 
 bool LocalMaskStackState::rendersSamePixels(const LocalMaskStackState& other) const {

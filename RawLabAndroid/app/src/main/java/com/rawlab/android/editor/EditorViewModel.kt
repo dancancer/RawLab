@@ -111,7 +111,7 @@ class EditorViewModel internal constructor(
     private var focusPointProjectJob: Job? = null
 
     val localMaskOverlay: StateFlow<Bitmap?> get() = maskOverlayHolder.overlay
-    private val maskColorEyedropperState = MutableStateFlow(false)
+    internal val maskColorEyedropperState = MutableStateFlow(false)
     val maskColorEyedropperEnabled: StateFlow<Boolean> = maskColorEyedropperState.asStateFlow()
 
     private val lookPreviewController = LookPreviewController(
@@ -187,7 +187,7 @@ class EditorViewModel internal constructor(
     private val batchHolder: EditorBatchStateHolder = EditorBatchStateHolder(appContext, session)
     private val collectionHolder: EditorCollectionStateHolder = EditorCollectionStateHolder(session, File(appContext.filesDir, "RawLab/BatchJobs"))
     private val importRecoveryHolder: EditorImportRecoveryStateHolder = EditorImportRecoveryStateHolder(session)
-    private val draftHolder: EditorDraftStateHolder = EditorDraftStateHolder(session)
+    internal val draftHolder: EditorDraftStateHolder = EditorDraftStateHolder(session)
     private val previewCoordinator: EditorPreviewCoordinator = EditorPreviewCoordinator(session, viewport)
     private val referenceHolder: EditorReferenceStateHolder = EditorReferenceStateHolder(session)
     private val snapshotHolder: EditorSnapshotStateHolder = EditorSnapshotStateHolder(
@@ -195,7 +195,7 @@ class EditorViewModel internal constructor(
         onSnapshotDeleted = { snapshotId -> referenceHolder.onSnapshotDeleted(snapshotId) },
     )
     private val captureSharpeningHolder = EditorCaptureSharpeningStateHolder(session, scope) { _sharpenMaskOverlay.value = it }
-    private val maskOverlayHolder: EditorMaskOverlayStateHolder = EditorMaskOverlayStateHolder(session)
+    internal val maskOverlayHolder: EditorMaskOverlayStateHolder = EditorMaskOverlayStateHolder(session)
     private val detectedMaskWriter = DetectedMaskWriter(session, ::updateWorkspaceDraft)
     internal val subjectMask: EditorSubjectMaskStateHolder = EditorSubjectMaskStateHolder(
         session, maskColorEyedropperState, ::updateWorkspaceDraft, detectedMaskWriter, isObjectOpen = { objectMask.state.value.isOpen },
@@ -328,7 +328,7 @@ class EditorViewModel internal constructor(
         submitRender = viewport::submitPreview
         invalidateRender = viewport::invalidate
         performAfterPendingRender = viewport::performAfterPending
-        scheduleDetailIfNeeded = viewport::scheduleDetailIfNeeded
+        scheduleDetailIfNeeded = viewport::scheduleDetailIfNeeded; clearDetailTiles = { viewport.clearDetailTiles(true) }; clearMaskLayerIsolation = draftHolder::clearMaskLayerIsolation
         handleDetailAccepted = viewport::handleDetailAccepted
         edit = previewCoordinator::edit
         persist = previewCoordinator::persist
@@ -372,8 +372,7 @@ class EditorViewModel internal constructor(
             snapshotHolder.onManualEdit()
         }
         onHdrModeChanged = {
-            referenceHolder.clearReferenceView()
-            snapshotHolder.onHdrModeChanged()
+            draftHolder.clearMaskLayerIsolation(); referenceHolder.clearReferenceView(); snapshotHolder.onHdrModeChanged()
         }
         onImportFailed = {
             referenceHolder.clearReferenceView()
@@ -898,7 +897,7 @@ class EditorViewModel internal constructor(
         session.editorActive = active
         lookPreviewController.setEditorActive(active)
         if (!active) {
-            previewCoordinator.cancelAutoAdjust(); processingMigrationHolder.cancel(skipCurrentSource = true)
+            draftHolder.clearMaskLayerIsolation(); previewCoordinator.cancelAutoAdjust(); processingMigrationHolder.cancel(skipCurrentSource = true)
             objectMask.onBackground()
         } else {
             processingMigrationHolder.resumeDeferredPreviewIfReady()

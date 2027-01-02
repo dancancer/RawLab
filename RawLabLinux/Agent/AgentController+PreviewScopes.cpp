@@ -262,11 +262,14 @@ void AgentController::handleGetScopes(const QJsonObject& params, AgentIpcServer:
     const QString winId = session_.windowId();
     const std::shared_ptr<AsyncLifetime> life = lifetime_;
     const auto frame = owner_->latestEditedFrame_;
+    const bool isolating = owner_->localTools_ && owner_->localTools_->isIsolatingLayer();
     const bool frameEligible = frame && frame->hasPixelPayload() &&
                                frame->photoEpoch == owner_->photoEpoch_ &&
                                frame->paramEpoch == owner_->paramEpoch_ &&
                                !frame->interactive &&
-                               !frame->isUncroppedFramingPreview;
+                               !frame->isUncroppedFramingPreview &&
+                               !frame->isIsolatedMaskPreview &&
+                               !isolating;
 
     const std::string photoPath = owner_->currentPath_.toStdString();
     const DarkroomState st = owner_->state_;

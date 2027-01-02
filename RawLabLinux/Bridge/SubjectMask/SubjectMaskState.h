@@ -9,6 +9,8 @@ namespace rawlab {
 
 enum class SubjectMaskPhase { Idle, Detecting, NeedsModel, Downloading, Installing };
 
+enum class SubjectMaskTarget { Subject, Background };
+
 // 按钮下方的说明，留到下一次操作。
 enum class SubjectMaskNotice {
     None,
@@ -41,7 +43,7 @@ struct SubjectMaskHost {
     std::function<void(SubjectMaskLevel level, const SubjectMaskCancel&)> download;
     std::function<uint64_t(SubjectMaskLevel)> downloadBytes;
     // 加成新图层并选中；图层或蒙版数据超过上限时返回 false，什么都不改。
-    std::function<bool(const std::shared_ptr<const RasterMaskParams>&)> addLayer;
+    std::function<bool(const std::shared_ptr<const RasterMaskParams>&, SubjectMaskTarget)> addLayer;
     std::function<void()> changed;
 };
 
@@ -51,6 +53,7 @@ public:
     explicit SubjectMaskState(SubjectMaskHost host) : host_(std::move(host)) {}
 
     SubjectMaskPhase phase() const noexcept { return phase_; }
+    SubjectMaskTarget target() const noexcept { return target_; }
     SubjectMaskNotice notice() const noexcept;
     bool canSelect() const;
     SubjectMaskLevel missingLevel() const noexcept { return missingLevel_; }
@@ -61,9 +64,11 @@ public:
     int requiredMegabytes() const noexcept { return requiredMegabytes_; }
     bool waitingToWrite() const noexcept { return found_ != nullptr; }
 
-    void select();
+    void select(SubjectMaskTarget target = SubjectMaskTarget::Subject);
     void download();
     void cancel();
+    void showStackFullNotice();
+    void clearStackFullNotice();
     // 照片或编辑内容可能变了时调用。换照片会停下识别；下载继续，但装好后不再自动识别。
     void sync(const LocalMaskStackState& masks);
     // 结果在等用户空下手来时，隔一会儿调用一次。
@@ -90,6 +95,7 @@ private:
     std::shared_ptr<const RasterMaskParams> found_;
 
     SubjectMaskPhase phase_ = SubjectMaskPhase::Idle;
+    SubjectMaskTarget target_ = SubjectMaskTarget::Subject;
     SubjectMaskNotice notice_ = SubjectMaskNotice::None;
     QString noticeMark_;
     std::optional<SubjectMaskPhoto> shownPhoto_;

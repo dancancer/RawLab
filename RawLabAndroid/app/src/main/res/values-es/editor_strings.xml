@@ -577,12 +577,19 @@
     <string name="mask_kind_luminance_range">"Rango de luminancia"</string>
     <string name="mask_kind_radial">"Degradado radial"</string>
     <string name="mask_kind_raster">"Máscara de imagen"</string>
+    <string name="mask_layer_copy_suffix">"copia"</string>
     <string name="mask_layer_count">"%1$d capas"</string>
     <string name="mask_layer_default_name">"Máscara %1$d"</string>
     <string name="mask_layer_disable">"Desactivar los ajustes de esta capa"</string>
     <string name="mask_layer_disabled_enable">"Activar"</string>
     <string name="mask_layer_disabled_notice">"Esta capa está desactivada; sus ajustes no tienen efecto."</string>
+    <string name="mask_layer_duplicate">"Duplicar capa"</string>
+    <string name="mask_layer_duplicate_invert">"Duplicar e invertir"</string>
     <string name="mask_layer_enable">"Activar los ajustes de esta capa"</string>
+    <string name="mask_layer_more_actions">"Más acciones de capa"</string>
+    <string name="mask_layer_show_all">"Mostrar todo"</string>
+    <string name="mask_layer_show_only">"Mostrar solo esta capa"</string>
+    <string name="mask_layer_showing_only">"Mostrando solo “%1$s”"</string>
     <string name="mask_low_sat_strength">"Intensidad de protección"</string>
     <string name="mask_midpoint">"Punto medio"</string>
     <string name="mask_move_down">"Bajar"</string>
@@ -783,6 +790,7 @@
     <string name="storage_system_photo_copies_summary">"%1$d archivos · %2$s"</string>
     <string name="subject_added">"Se ha añadido la máscara «Sujeto»."</string>
     <string name="subject_added_hidden">"Se ha añadido la máscara «Sujeto». «Superposición de máscara» está desactivada, por eso la foto se ve igual."</string>
+    <string name="subject_background_layer_name">"Fondo"</string>
     <string name="subject_damaged_error">"El archivo descargado estaba incompleto y se ha eliminado. Descárgalo de nuevo."</string>
     <string name="subject_detecting">"Detectando el sujeto…"</string>
     <string name="subject_download">"Descargar y seleccionar"</string>
@@ -808,6 +816,7 @@
     <string name="subject_net_error">"La descarga no se completó. Comprueba la conexión e inténtalo de nuevo."</string>
     <string name="subject_none">"No se encontró un sujeto claro."</string>
     <string name="subject_select">"Seleccionar sujeto"</string>
+    <string name="subject_select_background">"Seleccionar fondo"</string>
     <string name="subject_server_error">"El modelo no está disponible en este momento. Inténtalo más tarde o actualiza RawLab."</string>
     <string name="subject_space_error">"No hay suficiente espacio. Debe haber unos %1$d MB libres."</string>
     <string name="subject_stack_full">"Los datos de las máscaras han alcanzado el límite. Elimina primero las máscaras que no necesites."</string>

@@ -14,7 +14,7 @@ public sealed partial class MaskPanel
         Action Finish,
         Action Download);
 
-    private readonly Button objectButton = SubjectButton("mask.object.select", new Thickness(0, 0, 0, 4));
+    private readonly Button objectButton = SubjectButton("mask.object.select", default);
     private readonly TextBlock objectHintText = new()
     {
         TextWrapping = TextWrapping.Wrap,
@@ -32,7 +32,7 @@ public sealed partial class MaskPanel
     private ObjectSelectActions? objectActions;
     private ObjectSelectUiSnapshot? objectUi;
 
-    private void BuildObjectControls(WrapPanel selectButtons)
+    private void BuildObjectControls(Panel selectButtons)
     {
         AutomationProperties.SetAutomationId(objectHintText, "mask.object.hint");
         AutomationProperties.SetLiveSetting(objectHintText, AutomationLiveSetting.Polite);

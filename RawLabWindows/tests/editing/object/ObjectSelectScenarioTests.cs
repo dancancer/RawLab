@@ -101,7 +101,7 @@ public sealed class ObjectSelectScenarioTests
             () => photo, p => p.Lens.Distortion ? ";lens=ed07aff9" : ";lens=off",
             () => true, () => true,
             (_, _, _) => Task.FromResult(new SubjectMaskDetection(SubjectMaskOutcome.NoSubject)),
-            (_, _, _) => Task.CompletedTask, _ => 0, _ => true, () => Task.CompletedTask, _ => { }, () => { }));
+            (_, _, _) => Task.CompletedTask, _ => 0, (_, _) => true, () => Task.CompletedTask, _ => { }, () => { }));
         subjectState.Sync(Stack(1, 4, 4, "sam2.1-small/object/1;lens=ed07aff9"));
         Assert.Equal(Loc.Text("照片设置已变化，请重新选择物体。"), subjectState.NoticeText());
         subjectState.Sync(new([

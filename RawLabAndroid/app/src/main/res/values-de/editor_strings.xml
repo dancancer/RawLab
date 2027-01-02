@@ -577,12 +577,19 @@
     <string name="mask_kind_luminance_range">"Luminanzbereich"</string>
     <string name="mask_kind_radial">"Radialer Verlauf"</string>
     <string name="mask_kind_raster">"Bildmaske"</string>
+    <string name="mask_layer_copy_suffix">"Kopie"</string>
     <string name="mask_layer_count">"%1$d Ebenen"</string>
     <string name="mask_layer_default_name">"Maske %1$d"</string>
     <string name="mask_layer_disable">"Anpassungen dieser Ebene deaktivieren"</string>
     <string name="mask_layer_disabled_enable">"Aktivieren"</string>
     <string name="mask_layer_disabled_notice">"Diese Ebene ist deaktiviert. Anpassungen haben keine Wirkung."</string>
+    <string name="mask_layer_duplicate">"Ebene duplizieren"</string>
+    <string name="mask_layer_duplicate_invert">"Duplizieren und invertieren"</string>
     <string name="mask_layer_enable">"Anpassungen dieser Ebene aktivieren"</string>
+    <string name="mask_layer_more_actions">"Weitere Ebenenaktionen"</string>
+    <string name="mask_layer_show_all">"Alle anzeigen"</string>
+    <string name="mask_layer_show_only">"Nur diese Ebene anzeigen"</string>
+    <string name="mask_layer_showing_only">"Nur „%1$s“ wird angezeigt"</string>
     <string name="mask_low_sat_strength">"Schutzstärke"</string>
     <string name="mask_midpoint">"Mittelpunkt"</string>
     <string name="mask_move_down">"Nach unten"</string>
@@ -783,6 +790,7 @@
     <string name="storage_system_photo_copies_summary">"%1$d Dateien · %2$s"</string>
     <string name="subject_added">"Die Maske „Motiv“ wurde hinzugefügt."</string>
     <string name="subject_added_hidden">"Die Maske „Motiv“ wurde hinzugefügt. „Maskenüberlagerung“ ist aus, daher sieht das Foto unverändert aus."</string>
+    <string name="subject_background_layer_name">"Hintergrund"</string>
     <string name="subject_damaged_error">"Die geladene Datei war unvollständig und wurde gelöscht. Laden Sie sie erneut."</string>
     <string name="subject_detecting">"Motiv wird erkannt …"</string>
     <string name="subject_download">"Laden und auswählen"</string>
@@ -808,6 +816,7 @@
     <string name="subject_net_error">"Der Download wurde nicht abgeschlossen. Prüfen Sie die Verbindung und versuchen Sie es erneut."</string>
     <string name="subject_none">"Es wurde kein eindeutiges Motiv gefunden."</string>
     <string name="subject_select">"Motiv auswählen"</string>
+    <string name="subject_select_background">"Hintergrund auswählen"</string>
     <string name="subject_server_error">"Das Modell ist derzeit nicht verfügbar. Versuchen Sie es später erneut oder aktualisieren Sie RawLab."</string>
     <string name="subject_space_error">"Nicht genügend Speicherplatz. Es müssen etwa %1$d MB frei sein."</string>
     <string name="subject_stack_full">"Die Maskendaten haben das Limit erreicht. Löschen Sie zuerst nicht mehr benötigte Masken."</string>

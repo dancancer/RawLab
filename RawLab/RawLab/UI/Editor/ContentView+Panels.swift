@@ -238,7 +238,7 @@ extension ContentView {
                                       frameSize: frameSize,
                                       size: geometry.size,
                                       onPreviewSizeChange: { edge in
-                        let apply = { viewModel.updatePreviewSize(edge, settings: draftPreviewSettings) }
+                        let apply = { viewModel.updatePreviewSize(edge, settings: canvasPreviewSettings, isolatedMaskLayerID: coordinator.activeIsolatedMaskLayerID) }
                         if let hook = testHooks.onPreviewSizeChange { hook(edge, apply) } else { apply() }
                     })
                         .id(viewModel.sourceRevision)
@@ -347,7 +347,7 @@ extension ContentView {
                             editorActivityBanner(titleKey: bannerKey)
                         }
                         if viewModel.previewFailed && !photoViewing.previewOnly {
-                            Button { viewModel.retryPreview(settings: draftPreviewSettings) } label: {
+                            Button { viewModel.retryPreview(settings: canvasPreviewSettings, isolatedMaskLayerID: coordinator.activeIsolatedMaskLayerID) } label: {
                                 Label(L10n.text("预览未更新") + " · " + L10n.text("重试"), systemImage: "arrow.clockwise")
                                     .font(.caption).padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44)
                             }

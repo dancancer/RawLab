@@ -90,6 +90,7 @@ struct RenderedImage {
     let isFullResolution: Bool
     let clipping: CGImage?
     let histogram: [[Double]]
+    let histogramCurves: HistogramCurves
     let shadows: Double?
     let highlights: Double?
     let baselineEV: Double
@@ -117,7 +118,8 @@ struct RenderedImage {
                  supportsRawDetail: Bool, captureSharpeningReport: CaptureSharpeningReport?,
                  lensInfo: LensInfo?, nativeWidth: Int?, nativeHeight: Int?, hdr: HDRPresentation?) {
         self.imageBox = imageBox; self.isFullResolution = isFullResolution; self.clipping = clipping
-        self.histogram = histogram; self.shadows = shadows; self.highlights = highlights
+        self.histogram = histogram; self.histogramCurves = HistogramCurves(bins: histogram)
+        self.shadows = shadows; self.highlights = highlights
         self.baselineEV = baselineEV; self.metadataEV = metadataEV; self.asShotWhiteBalance = asShotWhiteBalance
         self.supportsRawNoiseReduction = supportsRawNoiseReduction; self.supportsRawDetail = supportsRawDetail
         self.captureSharpeningReport = captureSharpeningReport; self.lensInfo = lensInfo

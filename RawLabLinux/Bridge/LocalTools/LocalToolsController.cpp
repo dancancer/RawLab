@@ -61,7 +61,15 @@ void LocalToolsController::reconcileSelection() {
     if (lCount == 0) {
         selectedLayerIndex_ = -1;
         selectedComponentIndex_ = -1;
+        isolatedLayerId_.clear();
     } else {
+        if (!isolatedLayerId_.empty()) {
+            const auto& layers = maskStack().layers;
+            const bool found = std::any_of(layers.begin(), layers.end(), [this](const LocalMaskLayerState& l) {
+                return l.id == isolatedLayerId_;
+            });
+            if (!found) isolatedLayerId_.clear();
+        }
         if (selectedLayerIndex_ < 0 || selectedLayerIndex_ >= lCount) {
             selectedLayerIndex_ = lCount - 1;
         }
@@ -92,7 +100,10 @@ void LocalToolsController::reconcileSelection() {
 void LocalToolsController::setActiveTool(int tool) {
     const int clamped = std::clamp(tool, static_cast<int>(ToolNone), static_cast<int>(ToolSpotHeal));
     if (clamped != ToolNone && (!owner_->hasPhoto() || (owner_->agent() && owner_->agent()->takeoverLocked()))) return;
-    if (clamped != ToolLocalMasks) leaveObjectSelect();
+    if (clamped != ToolLocalMasks) {
+        leaveObjectSelect();
+        exitMaskLayerIsolation(true);
+    }
     if (clamped == activeTool_) return;
 
     if (brushStrokeActive_) endBrushStroke();
@@ -292,7 +303,8 @@ void LocalToolsController::finishInteractiveGesture(const QString& gestureKey, b
 }
 
 void LocalToolsController::noteRenderScheduled() {
-    renderedMasks_ = maskStack();
+    renderedIsolatedLayerId_ = activeIsolatedLayerId();
+    renderedMasks_ = effectiveCanvasMasks();
 }
 
 // 照片只有蒙版变了时调用：改动只落在不影响画面的图层上时，沿用已有或正在渲染的那一帧。
@@ -301,7 +313,8 @@ void LocalToolsController::scheduleRenderForMaskChange(bool interactive) {
     const bool hasRender = owner_->settledEpoch_ == owner_->paramEpoch_ ||
                            owner_->settlingEpoch_ == owner_->paramEpoch_ ||
                            (interactive && owner_->settleTimer_.isActive());
-    if (hasRender && maskStack().rendersSamePixels(renderedMasks_)) {
+    const bool sameIsolation = (renderedIsolatedLayerId_ == activeIsolatedLayerId());
+    if (hasRender && sameIsolation && effectiveCanvasMasks().rendersSamePixels(renderedMasks_)) {
         owner_->updateRenderIndicator();
         return;
     }
@@ -382,33 +395,10 @@ int LocalToolsController::addComponentToSelectedLayer(int kindInt, int opInt) {
     return selectedComponentIndex_;
 }
 
-int LocalToolsController::duplicateSelectedLayer() {
-    cancelObjectSelect();
-    if (!ensureValidLayer(selectedLayerIndex_) || maskStack().layers.size() >= kLocalMaskMaxLayers) return -1;
-    LocalMaskLayerState copy = maskStack().layers[static_cast<size_t>(selectedLayerIndex_)];
-    LocalMaskStackState next = maskStack();
-    next.layers.push_back(copy);
-    // 超出图像蒙版总量上限的配方会被 lutools 整体拒绝，照片将无法显示。
-    if (!next.rastersFitBudget()) return -1;
-    owner_->recordHistoryBefore(QStringLiteral("复制蒙版"), {}, false);
-    copy.id = generateLocalEditId("mask");
-    copy.name = sanitizeLocalEditUtf8(
-        copy.name + " " + owner_->trKey(QStringLiteral("副本")).toStdString(),
-        kLocalMaskMaxNameBytes
-    );
-    for (auto& c : copy.components) {
-        c.id = generateLocalEditId("comp");
-    }
-    mutableMaskStack().layers.push_back(std::move(copy));
-    selectedLayerIndex_ = static_cast<int>(maskStack().layers.size()) - 1;
-    selectedComponentIndex_ = maskStack().layers[static_cast<size_t>(selectedLayerIndex_)].components.empty() ? -1 : 0;
-    commitMaskMutation(false, true);
-    return selectedLayerIndex_;
-}
-
 void LocalToolsController::removeLayer(int layerIndex) {
     if (!ensureValidLayer(layerIndex)) return;
     ++rangeSampleRequestId_;
+    if (subject_) subject_->clearStackFullNotice();
     owner_->recordHistoryBefore(QStringLiteral("删除局部蒙版"), {}, false);
     auto& layers = mutableMaskStack().layers;
     layers.erase(layers.begin() + layerIndex);
@@ -418,6 +408,7 @@ void LocalToolsController::removeLayer(int layerIndex) {
 void LocalToolsController::removeComponent(int layerIndex, int compIndex) {
     if (!ensureValidComponent(layerIndex, compIndex)) return;
     ++rangeSampleRequestId_;
+    if (subject_) subject_->clearStackFullNotice();
     owner_->recordHistoryBefore(QStringLiteral("删除蒙版组件"), {}, false);
     auto& comps = mutableMaskStack().layers[static_cast<size_t>(layerIndex)].components;
     comps.erase(comps.begin() + compIndex);
@@ -609,6 +600,8 @@ void LocalToolsController::cancelCanvasDrag() {
 
 void LocalToolsController::onPhotoReset() {
     leaveObjectSelect();
+    isolatedLayerId_.clear();
+    renderedIsolatedLayerId_.clear();
     brushStrokeActive_ = false;
     spotStrokeActive_ = false;
     // 上一张照片隐藏了蒙版区域；沿用下去，新照片看上去就像没有蒙版。

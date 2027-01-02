@@ -2855,6 +2855,14 @@
     "ja": "{0} をダウンロード",
     "zh-Hans": "前往下载 {0}"
   },
+  "副本": {
+    "de": "Kopie",
+    "en": "copy",
+    "es": "copia",
+    "fr": "copie",
+    "ja": "コピー",
+    "zh-Hans": "副本"
+  },
   "加入选片集合": {
     "de": "Zur Auswahl hinzufügen",
     "en": "Add to Photo Selection",
@@ -3383,6 +3391,22 @@
     "ja": "別名で保存",
     "zh-Hans": "另存"
   },
+  "只显示“{0}”这一层的效果": {
+    "de": "Nur „{0}“ wird angezeigt",
+    "en": "Showing only “{0}”",
+    "es": "Mostrando solo “{0}”",
+    "fr": "Affichage de « {0} » uniquement",
+    "ja": "「{0}」のみ表示中",
+    "zh-Hans": "只显示“{0}”这一层的效果"
+  },
+  "只看这一层": {
+    "de": "Nur diese Ebene anzeigen",
+    "en": "Show Only This Layer",
+    "es": "Mostrar solo esta capa",
+    "fr": "Afficher uniquement ce calque",
+    "ja": "このレイヤーのみ表示",
+    "zh-Hans": "只看这一层"
+  },
   "只读": {
     "de": "Nur lesen",
     "en": "Read only",
@@ -3814,6 +3838,22 @@
     "fr": "Version de traitement différente de la source ; la version de traitement de la photo actuelle est conservée",
     "ja": "処理バージョンがソースと異なるため、現在の写真の処理バージョンを維持しました",
     "zh-Hans": "处理版本与来源不同，已沿用当前照片的处理版本"
+  },
+  "复制图层": {
+    "de": "Ebene duplizieren",
+    "en": "Duplicate Layer",
+    "es": "Duplicar capa",
+    "fr": "Dupliquer le calque",
+    "ja": "レイヤーを複製",
+    "zh-Hans": "复制图层"
+  },
+  "复制并反转": {
+    "de": "Duplizieren und invertieren",
+    "en": "Duplicate and Invert",
+    "es": "Duplicar e invertir",
+    "fr": "Dupliquer et inverser",
+    "ja": "複製して反転",
+    "zh-Hans": "复制并反转"
   },
   "复制范围": {
     "de": "Kopierumfang",
@@ -7519,6 +7559,14 @@
     "ja": "現像強度",
     "zh-Hans": "显影强度"
   },
+  "显示全部": {
+    "de": "Alle anzeigen",
+    "en": "Show All",
+    "es": "Mostrar todo",
+    "fr": "Tout afficher",
+    "ja": "すべて表示",
+    "zh-Hans": "显示全部"
+  },
   "显示图像": {
     "de": "Anzeigebild",
     "en": "Display image",
@@ -7894,6 +7942,14 @@
     "fr": "Plus",
     "ja": "その他",
     "zh-Hans": "更多"
+  },
+  "更多图层操作": {
+    "de": "Weitere Ebenenaktionen",
+    "en": "More layer actions",
+    "es": "Más acciones de capa",
+    "fr": "Plus d’actions de calque",
+    "ja": "その他のレイヤー操作",
+    "zh-Hans": "更多图层操作"
   },
   "更换相机": {
     "de": "Kamera wechseln",
@@ -11287,6 +11343,14 @@
     "ja": "肌色色相強調",
     "zh-Hans": "肤色色相放大"
   },
+  "背景": {
+    "de": "Hintergrund",
+    "en": "Background",
+    "es": "Fondo",
+    "fr": "Arrière-plan",
+    "ja": "背景",
+    "zh-Hans": "背景"
+  },
   "胶卷": {
     "de": "Filmtyp",
     "en": "Film Stock",
@@ -13086,6 +13150,14 @@
     "fr": "Choisir un appareil photo",
     "ja": "カメラを選択",
     "zh-Hans": "选择相机"
+  },
+  "选择背景": {
+    "de": "Hintergrund auswählen",
+    "en": "Select Background",
+    "es": "Seleccionar fondo",
+    "fr": "Sélectionner l’arrière-plan",
+    "ja": "背景を選択",
+    "zh-Hans": "选择背景"
   },
   "选择胶片模拟": {
     "de": "Filmsimulation auswählen",

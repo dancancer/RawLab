@@ -121,6 +121,7 @@ extension EditorCoordinator {
 
     func selectObject() {
         guard canSelectObject else { return }
+        exitMaskLayerIsolation(reschedule: true)
         maskRangeEyedropperActive = false
         maskRangeSampleNotice = nil
         followObjectMaskModel()
