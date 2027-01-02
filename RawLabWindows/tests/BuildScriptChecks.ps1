@@ -82,11 +82,13 @@ $etAst=[Management.Automation.Language.Parser]::ParseFile($exifToolScript,[ref]$
 if($etErrors.Count -gt 0){throw "build-exiftool.ps1 parsing failed: $etErrors"}
 Assert-WindowsPowerShell51Parse $exifToolScript 'build-exiftool.ps1'
 if(@([IO.File]::ReadAllBytes($exifToolScript) | Where-Object {$_ -gt 127}).Count -gt 0){throw 'Keep build-exiftool.ps1 ASCII-safe for Windows PowerShell 5.1.'}
-foreach($etFnName in @('Resolve-ExifToolCacheDir','Test-ExifToolArchive','Enter-ExifToolArchiveLock')){
+foreach($etFnName in @('Resolve-ExifToolCacheDir','Test-ExifToolArchive','Enter-ExifToolArchiveLock','Remove-ExifToolNonRuntimeFiles')){
     $etFn=@($etAst.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $etFnName},$true))
     if($etFn.Count -ne 1){throw "build-exiftool.ps1 must define $etFnName once."}
     . ([scriptblock]::Create($etFn[0].Extent.Text))
 }
+$etPruneCall=@($etAst.FindAll({param($n) $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Remove-ExifToolNonRuntimeFiles'},$true))
+if($etPruneCall.Count -ne 1){throw 'build-exiftool.ps1 must invoke Remove-ExifToolNonRuntimeFiles after extraction.'}
 $defaultCache = Resolve-ExifToolCacheDir 'C:\repo' ''
 if($defaultCache -ne (Join-Path 'C:\repo' 'build/tools')){throw "Default ExifTool cache dir mismatch: $defaultCache"}
 $blankCache = Resolve-ExifToolCacheDir 'C:\repo' '   '
@@ -117,6 +119,33 @@ try {
     }
     $reacquired = Enter-ExifToolArchiveLock $probeLockPath 5
     $reacquired.Dispose()
+    $etSample = Join-Path $etProbeDir 'ExifTool'
+    foreach($rel in @('ExifTool.exe','exiftool_files/perl.exe','exiftool_files/exiftool.pl',
+                      'exiftool_files/LICENSE','exiftool_files/Licenses_Strawberry_Perl.zip',
+                      'exiftool_files/readme_windows.txt','exiftool_files/lib/Image/ExifTool.pm',
+                      'exiftool_files/lib/Image/ExifTool/TagNames.pod','exiftool_files/t/images/test.jpg',
+                      'exiftool_files/html/index.html','exiftool_files/arg_files/a.args',
+                      'exiftool_files/config_files/c.config','exiftool_files/fmt_files/f.fmt',
+                      'exiftool_files/Changes','exiftool_files/README','exiftool_files/windows_exiftool.txt',
+                      'exiftool_files/selftest.pl','exiftool_files/.pre-commit-hooks.yaml',
+                      'exiftool_files/build_geolocation','exiftool_files/exiftool')){
+        $p = Join-Path $etSample $rel
+        New-Item -ItemType Directory -Force (Split-Path $p -Parent) | Out-Null
+        [IO.File]::WriteAllText($p, 'x')
+    }
+    Remove-ExifToolNonRuntimeFiles $etSample
+    foreach($gone in @('exiftool_files/t','exiftool_files/html','exiftool_files/arg_files','exiftool_files/config_files',
+                       'exiftool_files/fmt_files','exiftool_files/Changes','exiftool_files/README',
+                       'exiftool_files/windows_exiftool.txt','exiftool_files/selftest.pl',
+                       'exiftool_files/.pre-commit-hooks.yaml','exiftool_files/build_geolocation',
+                       'exiftool_files/exiftool','exiftool_files/lib/Image/ExifTool/TagNames.pod')){
+        if(Test-Path -LiteralPath (Join-Path $etSample $gone)){throw "Remove-ExifToolNonRuntimeFiles left behind $gone"}
+    }
+    foreach($kept in @('ExifTool.exe','exiftool_files/perl.exe','exiftool_files/exiftool.pl',
+                       'exiftool_files/LICENSE','exiftool_files/Licenses_Strawberry_Perl.zip',
+                       'exiftool_files/readme_windows.txt','exiftool_files/lib/Image/ExifTool.pm')){
+        if(!(Test-Path -LiteralPath (Join-Path $etSample $kept) -PathType Leaf)){throw "Remove-ExifToolNonRuntimeFiles removed required file $kept"}
+    }
 } finally {
     Remove-Item -LiteralPath $etProbeDir -Recurse -Force -ErrorAction SilentlyContinue
 }
@@ -143,7 +172,14 @@ if($analogAssertCall.Count -ne 1){throw 'build.ps1 must invoke Assert-ReleaseAna
 $vpkCall=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Invoke-Checked' -and $node.Extent.Text.Contains('vpk.exe')},$true))
 if($vpkCall.Count -ne 1 -or $assertCall[0].Extent.StartOffset -ge $vpkCall[0].Extent.StartOffset){throw 'Assert-ReleaseAIOutput must run before vpk.exe packs the release output.'}
 if($analogAssertCall[0].Extent.StartOffset -ge $vpkCall[0].Extent.StartOffset){throw 'Assert-ReleaseAnalogOutput must run before vpk.exe packs the release output.'}
-Write-Output 'PASS build.ps1 checks the Analog release output before packing.'
+foreach($extraAssert in @('Assert-ReleaseExifToolOutput','Assert-ReleaseCliVersion','Assert-ReleaseNoBuildPaths')){
+    $fnDef=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $extraAssert},$true))
+    if($fnDef.Count -ne 1){throw "build.ps1 must define $extraAssert."}
+    $fnCall=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq $extraAssert},$true))
+    if($fnCall.Count -ne 1 -or $fnCall[0].Extent.StartOffset -ge $vpkCall[0].Extent.StartOffset){throw "$extraAssert must run before vpk.exe packs the release output."}
+    . ([scriptblock]::Create($fnDef[0].Extent.Text))
+}
+Write-Output 'PASS build.ps1 checks Analog, ExifTool, CLI version, and build paths before packing.'
 
 . ([scriptblock]::Create($assertFn[0].Extent.Text))
 . ([scriptblock]::Create($analogAssertFn[0].Extent.Text))
@@ -198,6 +234,33 @@ try {
     Assert-Throws { Assert-ReleaseAnalogOutput $engineDir } 'rawlab_analog.dll' 'Assert-ReleaseAnalogOutput failed to reject rawlab_analog.dll in a release directory.'
     Write-Output 'PASS build.ps1 enforces A6 AnalogAssets v4/v3 and rejects film_pack_v3.rfilm and rawlab_analog.dll in release output.'
 
+    $cleanExifDir=Join-Path $tempRoot 'exif-clean'
+    foreach($rel in @('ExifTool/ExifTool.exe','ExifTool/exiftool_files/perl.exe','ExifTool/exiftool_files/exiftool.pl',
+                      'ExifTool/exiftool_files/LICENSE','ExifTool/exiftool_files/Licenses_Strawberry_Perl.zip',
+                      'ExifTool/exiftool_files/readme_windows.txt')){
+        $p=Join-Path $cleanExifDir $rel
+        New-Item -ItemType Directory -Force (Split-Path $p -Parent) | Out-Null
+        [IO.File]::WriteAllText($p,'ok')
+    }
+    Assert-ReleaseExifToolOutput $cleanExifDir
+    New-Item -ItemType Directory -Force (Join-Path $cleanExifDir 'ExifTool/exiftool_files/t/images') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $cleanExifDir 'ExifTool/exiftool_files/t/images/sample.jpg'),'img')
+    Assert-Throws { Assert-ReleaseExifToolOutput $cleanExifDir } 'non-runtime ExifTool item' 'Assert-ReleaseExifToolOutput failed to reject ExifTool t/ test images.'
+    Remove-Item -LiteralPath (Join-Path $cleanExifDir 'ExifTool/exiftool_files/t') -Recurse -Force
+    [IO.File]::WriteAllText((Join-Path $cleanExifDir 'ExifTool/exiftool_files/TagNames.pod'),'pod')
+    Assert-Throws { Assert-ReleaseExifToolOutput $cleanExifDir } 'POD documentation' 'Assert-ReleaseExifToolOutput failed to reject ExifTool POD files.'
+    Remove-Item -LiteralPath (Join-Path $cleanExifDir 'ExifTool/exiftool_files/TagNames.pod') -Force
+    Remove-Item -LiteralPath (Join-Path $cleanExifDir 'ExifTool/exiftool_files/LICENSE') -Force
+    Assert-Throws { Assert-ReleaseExifToolOutput $cleanExifDir } 'LICENSE' 'Assert-ReleaseExifToolOutput failed to require ExifTool LICENSE.'
+
+    $pathBinDir=Join-Path $tempRoot 'path-bins'
+    New-Item -ItemType Directory -Force $pathBinDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $pathBinDir 'sony2fuji.dll'),'clean /rawlab/lutools/src/main.cpp')
+    Assert-ReleaseNoBuildPaths $pathBinDir @('E:\RawLabRelease\0.20.0\src','C:\RawLabBuild\tools\x3f-rust')
+    [IO.File]::WriteAllText((Join-Path $pathBinDir 'sony2fuji.dll'),'leaked E:\RawLabRelease\0.20.0\src\lutools\file.cpp')
+    Assert-Throws { Assert-ReleaseNoBuildPaths $pathBinDir @('E:\RawLabRelease\0.20.0\src') } 'build-machine path prefix' 'Assert-ReleaseNoBuildPaths failed to reject leaked build path.'
+    Write-Output 'PASS build.ps1 rejects ExifTool leftovers, missing licenses, and build-machine paths.'
+
     $smokeParams=@($smokeAst.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
     if('ModelDir' -notin $smokeParams){throw 'smoke-windows-gpu.ps1 must accept an external -ModelDir parameter.'}
     $smokeText=Get-Content -LiteralPath $SmokeScript -Raw
@@ -247,12 +310,29 @@ try {
     Write-Output 'PASS smoke-windows-gpu.ps1 rejects bundled AI\DualDn and missing ai-model-catalog.json.'
 
     $validPkgDir=Join-Path $tempRoot 'pkg-valid-layout'
-    New-Item -ItemType Directory -Force (Join-Path $validPkgDir 'ExifTool') | Out-Null
-    foreach($f in @('RawLab.exe','sony2fuji.dll','sony2fuji.exe','onnxruntime.dll','DirectML.dll','ai-model-catalog.json','ExifTool/ExifTool.exe')) {
+    New-Item -ItemType Directory -Force (Join-Path $validPkgDir 'ExifTool/exiftool_files') | Out-Null
+    foreach($f in @('RawLab.exe','sony2fuji.dll','sony2fuji.exe','onnxruntime.dll','DirectML.dll','ai-model-catalog.json',
+                    'ExifTool/ExifTool.exe','ExifTool/exiftool_files/LICENSE',
+                    'ExifTool/exiftool_files/Licenses_Strawberry_Perl.zip','ExifTool/exiftool_files/readme_windows.txt')) {
         [IO.File]::WriteAllText((Join-Path $validPkgDir $f),'x')
     }
     $validZip=Join-Path $tempRoot 'valid-layout.zip'
     Compress-Archive -Path "$validPkgDir/*" -DestinationPath $validZip
+
+    $badExifPkgDir=Join-Path $tempRoot 'pkg-bad-exif'
+    Copy-Item -LiteralPath $validPkgDir -Destination $badExifPkgDir -Recurse -Force
+    New-Item -ItemType Directory -Force (Join-Path $badExifPkgDir 'ExifTool/exiftool_files/t/images') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $badExifPkgDir 'ExifTool/exiftool_files/t/images/a.jpg'),'x')
+    $badExifZip=Join-Path $tempRoot 'bad-exif.zip'
+    Compress-Archive -Path "$badExifPkgDir/*" -DestinationPath $badExifZip
+    $smokeWorkExif=Join-Path $tempRoot 'smoke-work-exif'
+    $rExif=Invoke-SmokeProbe @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$SmokeScript,
+        '-PackageZip',$badExifZip,'-DualDnProbe',$stubFile,'-ModelDir',$extModel,'-ProbeRaw',$stubFile,'-CliRaw',$stubFile,'-WorkRoot',$smokeWorkExif)
+    $flatExif=$rExif.Output -replace '\r?\n',''
+    if($rExif.Code -eq 0 -or $flatExif -notmatch 'non-runtime ExifTool item'){
+        throw "smoke-windows-gpu.ps1 did not reject ExifTool test files (exit=$($rExif.Code)): $($rExif.Output)"
+    }
+    if(Test-Path -LiteralPath $smokeWorkExif){throw "smoke-windows-gpu.ps1 leaked WorkRoot: $smokeWorkExif"}
 
     $probeSrc=Join-Path $tempRoot 'EnvProbe.cs'
     $probeExe=Join-Path $tempRoot 'EnvProbe.exe'

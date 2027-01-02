@@ -1158,6 +1158,70 @@ class BuildEnvironmentTests(unittest.TestCase):
             self.assertLess(sign_cli_idx, sign_app_idx)
             self.assertNotIn(f"codesign {app / 'Contents/MacOS/RawLabMac'}", events)
 
+    @unittest.skipUnless(Path("/usr/libexec/PlistBuddy").exists(), "macOS plist tooling is required")
+    def test_build_prunes_sparkle_headers_and_strips_app_debug_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            scripts, _ort_root, _model, _cmake_log, _probe, base_env = self._prepare_fake_mac_build_workspace(root)
+            sparkle_root = root / "sparkle-cache/unpacked/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+            for rel in ("Versions/B/Headers/Sparkle.h", "Versions/B/PrivateHeaders/Priv.h",
+                        "Versions/B/Modules/module.modulemap"):
+                p = sparkle_root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("// dev\n")
+            (sparkle_root / "Headers").symlink_to("Versions/Current/Headers")
+            (sparkle_root / "Modules").symlink_to("Versions/Current/Modules")
+            strip_log = root / "strip.log"
+            swiftc_log = root / "swiftc.log"
+            tools = root / "tools"
+            (tools / "strip").write_text(f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{strip_log}"\n')
+            (tools / "strip").chmod(0o755)
+            orig_swiftc = (tools / "swiftc").read_text()
+            (tools / "swiftc").write_text(
+                orig_swiftc.replace("#!/bin/bash\n", f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{swiftc_log}"\n', 1)
+            )
+            app = root / "out/RawLab Mac.app"
+            res = subprocess.run(
+                ["bash", str(scripts / "build.sh")], cwd=root,
+                env={**base_env, "RAWLAB_APP_PATH": str(app)},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            fw = app / "Contents/Frameworks/Sparkle.framework"
+            for removed in ("Headers", "Modules", "Versions/B/Headers", "Versions/B/PrivateHeaders", "Versions/B/Modules"):
+                self.assertFalse((fw / removed).exists() or (fw / removed).is_symlink(), f"{removed} should be pruned")
+            self.assertIn(f"-S {app / 'Contents/MacOS/RawLabMac'}", strip_log.read_text().splitlines())
+            swiftc_args = swiftc_log.read_text()
+            self.assertIn("-file-prefix-map", swiftc_args)
+            self.assertIn("-debug-prefix-map", swiftc_args)
+
+    def test_bundle_hygiene_snippet_rejects_headers_and_build_paths(self):
+        bundle_text = (ROOT / "RawLabMac/tests/updates/bundle.sh").read_text(encoding="utf-8")
+        marker = 'python3 - "$APP" "$ROOT" "${RAWLAB_CI_CACHE_HIT:-}" <<\'PY\'\n'
+        start = bundle_text.index(marker) + len(marker)
+        end = bundle_text.index("\nPY\n", start)
+        snippet = bundle_text[start:end]
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "RawLab Mac.app"
+            (app / "Contents/MacOS").mkdir(parents=True)
+            (app / "Contents/MacOS/RawLabMac").write_bytes(b"clean /rawlab/Shared/RawLabKit/A.swift")
+            (app / "Contents/MacOS/sony2fuji").write_bytes(b"clean /rawlab/lutools/src/cli/main.cpp")
+            ok = subprocess.run([sys.executable, "-c", snippet, str(app), str(ROOT), ""], capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            hdr = app / "Contents/Frameworks/Sparkle.framework/Versions/B/Headers/Sparkle.h"
+            hdr.parent.mkdir(parents=True)
+            hdr.write_text("// h")
+            bad_hdr = subprocess.run([sys.executable, "-c", snippet, str(app), str(ROOT), ""], capture_output=True, text=True)
+            self.assertNotEqual(bad_hdr.returncode, 0)
+            self.assertIn("non-runtime development files", bad_hdr.stderr)
+            shutil.rmtree(app / "Contents/Frameworks")
+
+            (app / "Contents/MacOS/RawLabMac").write_bytes(b"/Users/xupeng/mycode/rawtools/Shared/A.swift")
+            bad_path = subprocess.run([sys.executable, "-c", snippet, str(app), str(ROOT), ""], capture_output=True, text=True)
+            self.assertNotEqual(bad_path.returncode, 0)
+            self.assertIn("embeds build-machine paths", bad_path.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -116,7 +116,7 @@
   the same terms as Perl (Artistic License or GNU GPL). The Windows x64 package
   is from the Windows packager linked by ExifTool:
   https://oliverbetz.de/pages/Artikel/ExifTool-for-Windows.
-  The complete distribution, its Perl scripts and the Perl runtime notices are retained
+  The runtime files, Perl scripts and runtime notices are retained
   under `ExifTool/exiftool_files/`, including `LICENSE` and `Licenses_Strawberry_Perl.zip`.
   From RawLab 0.19.0 on, the source of the compiled Perl, GNU MP and GCC runtime files is
   in `dependency-sources/exiftool-13.59` of `RawLab-<version>-source.tar.gz`.
