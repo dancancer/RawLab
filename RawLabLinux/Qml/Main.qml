@@ -34,6 +34,7 @@ Window {
     readonly property bool compactLayout: width < 1180
     readonly property bool takeoverLocked: developController.agent && developController.agent.takeoverLocked
     onTakeoverLockedChanged: if (takeoverLocked) {
+        ParameterInputGuard.cancelAll()
         if (exportDialog.opened) exportDialog.close(); if (batchExportDialog.opened) batchExportDialog.close()
         if (presetSaveDialog.opened) presetSaveDialog.close(); if (copyPasteScopeDialog.opened) copyPasteScopeDialog.close()
     }
@@ -59,6 +60,7 @@ Window {
         close.accepted = allow
     }
 
+    onActiveFocusItemChanged: if (activeFocusItem === null && active && !modalOpen) keyScope.forceActiveFocus()
     onActiveChanged: {
         if (developController.lookPreviews) {
             developController.lookPreviews.setWindowActive(active)
@@ -102,9 +104,8 @@ Window {
     }
 
     function setWorkspaceMode(mode) {
-        if (mode === workspaceMode) {
-            return
-        }
+        if (mode === workspaceMode) return
+        ParameterInputGuard.cancelAll()
         if (mode !== "editing") {
             developController.autoAdjust.cancel()
             developController.localTools.exitMaskLayerIsolation()
@@ -298,7 +299,7 @@ Window {
         }
 
         Keys.onPressed: function(event) {
-            if (root.modalOpen) return
+            if (root.modalOpen || root.textInputFocused) return
             if (event.key === Qt.Key_Space && !event.isAutoRepeat && (developController.localTools.activeTool !== 0 || objectSelectOverlay.visible)) {
                 spaceHeld = true
                 event.accepted = true
@@ -983,31 +984,15 @@ Window {
         onClosed: keyScope.forceActiveFocus()
     }
 
-    ExportDialog {
-        id: exportDialog
-        anchors.centerIn: Overlay.overlay
-        controller: developController
-        onClosed: keyScope.forceActiveFocus()
-    }
+    ExportDialog { id: exportDialog; anchors.centerIn: Overlay.overlay; controller: developController; onAboutToShow: ParameterInputGuard.commitAll(); onClosed: keyScope.forceActiveFocus() }
 
-    PresetSaveDialog {
-        id: presetSaveDialog
-        anchors.centerIn: Overlay.overlay
-        controller: developController
-        onClosed: keyScope.forceActiveFocus()
-    }
+    PresetSaveDialog { id: presetSaveDialog; anchors.centerIn: Overlay.overlay; controller: developController; onClosed: keyScope.forceActiveFocus() }
 
-    CopyPasteScopeDialog {
-        id: copyPasteScopeDialog
-        anchors.centerIn: Overlay.overlay
-        controller: developController
-        onClosed: keyScope.forceActiveFocus()
-    }
+    CopyPasteScopeDialog { id: copyPasteScopeDialog; anchors.centerIn: Overlay.overlay; controller: developController; onClosed: keyScope.forceActiveFocus() }
 
     BatchExportDialog {
-        id: batchExportDialog
-        anchors.centerIn: Overlay.overlay
-        controller: developController
+        id: batchExportDialog; anchors.centerIn: Overlay.overlay; controller: developController
+        onAboutToShow: ParameterInputGuard.commitAll()
         onManageAiModelRequested: aiModelDialog.open()
         onClosed: keyScope.forceActiveFocus()
     }

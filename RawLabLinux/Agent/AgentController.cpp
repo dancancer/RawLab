@@ -1,5 +1,6 @@
 #include "AgentController.h"
 #include "Bridge/DevelopController.h"
+#include "Bridge/Ui/ParameterInputGuard.h"
 #include "Bridge/LocalizedText.h"
 #include "../Workspace/ThumbnailCache.h"
 
@@ -80,7 +81,10 @@ AgentController::AgentController(DevelopController* owner, QObject* parent)
     noticeTimer_.setInterval(8000);
     connect(&noticeTimer_, &QTimer::timeout, this, &AgentController::clearStatusNotice);
     session_.setWindowId(AgentIpcServer::generateWindowId());
-    connect(&session_, &AgentSessionController::stateChanged, this, &AgentController::stateChanged);
+    connect(&session_, &AgentSessionController::stateChanged, this, [this]() {
+        if (session_.takeoverLocked()) ParameterInputGuard::cancelPendingInputs();
+        emit stateChanged();
+    });
     connect(&session_, &AgentSessionController::stepsChanged, this, &AgentController::stepsChanged);
     server_.setRpcDispatcher([this](const QString& method, const QJsonObject& params, AgentIpcServer::RpcReplyFn reply) {
         dispatchRpc(method, params, std::move(reply));
@@ -168,6 +172,7 @@ void AgentController::setExternalTakeoverEnabled(bool enabled) {
 }
 
 void AgentController::allowPendingTakeover() {
+    ParameterInputGuard::cancelPendingInputs();
     // 「选择物体」接管期间留着：画布和按键已经锁住，按过的「完成」等接管结束再写入。
     if (owner_ && owner_->localTools_ && !owner_->localTools_->objectOpen()) {
         owner_->localTools_->deactivateTools();

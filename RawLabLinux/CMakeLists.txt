@@ -81,6 +81,8 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/CatalogModels.cpp
     Bridge/Recipes/MasterRecipeHelpers.h
     Bridge/Recipes/MasterRecipeHelpers.cpp
+    Bridge/Recipes/LookBrowserController.h
+    Bridge/Recipes/LookBrowserController.cpp
     Bridge/Recipes/LookPreviewCache.h
     Bridge/Recipes/LookPreviewCache.cpp
     Bridge/Recipes/LookPreviewController.h
@@ -88,6 +90,8 @@ qt_add_library(rawlab_linux_core STATIC
     Bridge/Recipes/LookPreviewImageItem.h
     Bridge/Recipes/LookPreviewImageItem.cpp
     Bridge/Recipes/DevelopWorker+LookPreviews.cpp
+    Bridge/Ui/ParameterInputGuard.h
+    Bridge/Ui/ParameterInputGuard.cpp
     Bridge/CanonicalRecipeBuilder.cpp
     Bridge/EditHistoryLedger.h
     Bridge/EditHistoryLedger.cpp
@@ -368,6 +372,7 @@ target_include_directories(rawlab_linux_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/ObjectMask"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Recipes"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/SubjectMask"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Ui"
     "${CMAKE_CURRENT_SOURCE_DIR}/Bridge/Updates"
     "${CMAKE_CURRENT_SOURCE_DIR}/Viewport"
     "${CMAKE_CURRENT_SOURCE_DIR}/Workspace"
@@ -457,6 +462,16 @@ target_compile_definitions(looks_panel_grid_tests PRIVATE
 )
 target_link_libraries(looks_panel_grid_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 add_test(NAME looks_panel_grid_tests COMMAND looks_panel_grid_tests)
+
+qt_add_executable(look_browser_tests tests/recipes/look_browser_tests.cpp)
+target_compile_options(look_browser_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(look_browser_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(look_browser_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME look_browser_tests COMMAND look_browser_tests)
+
 add_executable(style_align_tests tests/ui/style_align_tests.cpp)
 target_link_libraries(style_align_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
 target_compile_definitions(style_align_tests PRIVATE
@@ -464,6 +479,15 @@ target_compile_definitions(style_align_tests PRIVATE
     RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
 )
 add_test(NAME style_align_tests COMMAND style_align_tests)
+
+qt_add_executable(parameter_input_tests tests/ui/parameter_input_tests.cpp)
+target_compile_options(parameter_input_tests PRIVATE -Wall -Wextra)
+target_compile_definitions(parameter_input_tests PRIVATE
+    RAWLAB_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
+    RAWLAB_LUTOOLS_BUILD_DIR="${RAWLAB_LUTOOLS_BUILD_DIR}"
+)
+target_link_libraries(parameter_input_tests PRIVATE rawlab_linux_core rawlab_linux_coreplugin Qt6::QuickControls2 Qt6::Test)
+add_test(NAME parameter_input_tests COMMAND parameter_input_tests)
 
 qt_add_executable(histogram_item_tests tests/ui/histogram_item_tests.cpp)
 target_compile_options(histogram_item_tests PRIVATE -Wall -Wextra)

@@ -484,6 +484,31 @@ class AgentCommands(unittest.TestCase):
                                    "print_transfer", "invalid_recipe")
         self.assertIn("processing", refused_v6["error"]["message"])
 
+    def test_print_transfer_strips_local_path_to_filename_only(self):
+        cases = [
+            ("/Volumes/alice_cli_secret/Photos/摄影样片_🌅.ARW", "摄影样片_🌅.ARW", ("alice_cli_secret", "Photos", "/", "\\")),
+            (r"C:\bob_cli_secret\照片\日落🌅.DNG", "日落🌅.DNG", ("bob_cli_secret", "C:", "照片", "/", "\\")),
+        ]
+        for raw_path, expected_name, forbidden in cases:
+            with self.subTest(raw_path=raw_path):
+                self.document = {
+                    "schema_version": 23,
+                    "processing": {"family": "rawlab", "version": 5, "quality": "standard"},
+                    "input": {"path": raw_path},
+                    "edits": {"exposure": {"ev": 0.75, "mode": "scene"}},
+                    "output": {"path": "edited.jpg", "format": "jpeg"},
+                }
+                self.write_recipe()
+                transfer = self.envelope(
+                    self.run_cli("--recipe", self.recipe, "--print-transfer", "--json"),
+                    "print_transfer",
+                )["result"]
+                self.assertEqual(transfer["source"]["identifier"], expected_name)
+                serialized = json.dumps(transfer, ensure_ascii=False)
+                for token in forbidden:
+                    self.assertNotIn(token, serialized)
+                self.assertAlmostEqual(transfer["values"]["light.exposure"], 0.75, places=6)
+
     def test_hdr_oversized_long_edge_is_an_argument_error(self):
         capabilities = self.envelope(self.run_cli("--capabilities", "--json"), "capabilities")["result"]
         if 14 not in capabilities["recipe_versions"]:
