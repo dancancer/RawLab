@@ -87,6 +87,7 @@ public:
     );
 
     static QString summarizePayloadBrief(const QJsonObject& payloadObj);
+    static QString exportSourceFileName(const QString& identifier);
 
     // Internal shared helpers used across AdjustmentTransferBridge translation units
     static QString consumeBlobString(sony2fuji_blob& blob);

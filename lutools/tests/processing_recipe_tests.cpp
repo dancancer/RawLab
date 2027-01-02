@@ -87,6 +87,50 @@ int main() {
             require(rejected, "a v6 transfer payload is rejected");
             static_assert(kMaxProcessingVersion == static_cast<int>(SONY2FUJI_PROCESSING_BASIC_V5),
                           "kMaxProcessingVersion must match C ABI max processing version");
+
+            // 导出的转移参数只保留文件名，不含目录分隔符、用户名或盘符（支持 POSIX、Windows 反斜杠、中文与表情符号）。
+            struct PathCase { const char* input; const char* expected; };
+            const std::vector<PathCase> pathCases = {
+                {"/Users/alice_secret/Photos/DSC06271.ARW", "DSC06271.ARW"},
+                {"/Users/小王/旅行照片/摄影样片_🌅.ARW", "摄影样片_🌅.ARW"},
+                {"C:\\Users\\bob_secret\\照片\\日落🌅.DNG", "日落🌅.DNG"},
+                {"D:sample.ARW", "sample.ARW"},
+                {"\\\\server\\share\\shot.ARW", "shot.ARW"},
+                {"C:\\", "photo"},
+                {"/", "photo"},
+                {"..", "photo"},
+            };
+            for (const auto& pc : pathCases) {
+                auto fullRecipe = recipe;
+                fullRecipe.inputPath = pc.input;
+                auto bareRecipe = recipe;
+                bareRecipe.inputPath = pc.expected;
+                const Json fullOut = recipeToTransferPayload(fullRecipe);
+                const Json bareOut = recipeToTransferPayload(bareRecipe);
+                require(fullOut.at("source").at("identifier") == pc.expected,
+                        std::string("SDR recipeToTransferPayload strips path to filename for ") + pc.input);
+                require(fullOut == bareOut,
+                        std::string("SDR recipeToTransferPayload matches bare filename byte-for-byte for ") + pc.input);
+                const std::string dumped = fullOut.dump();
+                require(dumped.find("alice_secret") == std::string::npos &&
+                        dumped.find("bob_secret") == std::string::npos &&
+                        dumped.find("C:") == std::string::npos &&
+                        dumped.find("D:") == std::string::npos,
+                        std::string("SDR transfer JSON leaks path metadata for ") + pc.input);
+            }
+            // HDR recipeToTransferPayload 同样剥离路径。
+            EditRecipe hdrFull = recipe;
+            hdrFull.hdr = HDRRecipeSettings{};
+            hdrFull.hdr->processingVersion = 10;
+            hdrFull.hdr->inputType = "raw";
+            hdrFull.inputPath = "C:\\Users\\hdr_secret\\照片\\日落🌅.DNG";
+            EditRecipe hdrBare = hdrFull;
+            hdrBare.inputPath = "日落🌅.DNG";
+            const Json hdrOut = recipeToTransferPayload(hdrFull);
+            require(hdrOut.at("source").at("identifier") == "日落🌅.DNG",
+                    "HDR recipeToTransferPayload strips path to filename");
+            require(hdrOut == recipeToTransferPayload(hdrBare),
+                    "HDR recipeToTransferPayload matches bare filename");
         }
         document["processing"]["version"] = 5;
         require(parseEditRecipe(document.dump(), recipe, error) &&

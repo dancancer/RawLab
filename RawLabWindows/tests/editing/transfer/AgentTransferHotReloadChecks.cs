@@ -57,11 +57,115 @@ public sealed class AgentTransferHotReloadChecks
 
         var indentedJson = payload.ToIndentedJson();
         Check(indentedJson.Contains('\n', StringComparison.Ordinal), "ToIndentedJson emits formatted JSON");
+        Check(!indentedJson.Contains("C:", StringComparison.OrdinalIgnoreCase) &&
+              !indentedJson.Contains("photos", StringComparison.OrdinalIgnoreCase) &&
+              !indentedJson.Contains('\\', StringComparison.Ordinal) &&
+              !indentedJson.Contains('/', StringComparison.Ordinal),
+            "ToIndentedJson strips drive letter, directory, and separators");
         var parsed = AdjustmentPayload.Parse(indentedJson);
+        Check(parsed.Source.Identifier == "fixture.dng", "ToIndentedJson writes only filename into source.identifier");
+        Check(payload.Source.Identifier == identity.Path, "In-memory payload preserves full source path");
         Check(parsed.PayloadVersion == payload.PayloadVersion, "Round-trip preserves payload_version");
         Check(AdjustmentPayload.Boolean(parsed[AdjustmentField.CurveApplyToLuminosity]) == true, "Round-trip preserves apply_to_luminosity");
         Check(AdjustmentPayload.Number(parsed[AdjustmentField.GradingBlending]) == 60, "Round-trip preserves grading blending");
         Check(AdjustmentPayload.Number(parsed[AdjustmentField.GradingBalance]) == -15, "Round-trip preserves grading balance");
+
+        var bareContext = new AdjustmentTransferContext("fixture.dng", IsRaw: true, AvailableLookIDs: new HashSet<string>());
+        var barePayload = AdjustmentTransfer.Capture(AdjustmentScope.Custom(AdjustmentFields.All), saved, bareContext);
+        Check(string.Equals(indentedJson, barePayload.ToIndentedJson(), StringComparison.Ordinal),
+            "Exported JSON is byte-for-byte identical to bare-filename payload");
+
+        // 中文名、表情符号、Windows 反斜杠路径、盘符、POSIX 路径、UNC 与退化路径。
+        (string Input, string Expected, string[] Forbidden)[] pathCases = [
+            (@"C:\Users\alice_win_secret\Pictures\DSC06271.ARW", "DSC06271.ARW", ["alice_win_secret", "C:", "Pictures", "/", "\\\\"]),
+            (@"D:\Users\小王\照片\日落🌅.DNG", "日落🌅.DNG", ["D:", "Users", "/", "\\\\"]),
+            ("/Users/bob_posix_secret/旅行/摄影样片_🌅.ARW", "摄影样片_🌅.ARW", ["bob_posix_secret", "/", "\\\\"]),
+            ("E:sample.ARW", "sample.ARW", ["E:", "/", "\\\\"]),
+            (@"\\server\share\dir\shot.ARW", "shot.ARW", ["server", "share", "/", "\\\\"]),
+            (@"C:\", "photo", ["C:", "/", "\\\\"]),
+            ("/", "photo", ["/", "\\\\"]),
+            ("..", "photo", ["..", "/", "\\\\"]),
+        ];
+        foreach (var (input, expected, forbidden) in pathCases)
+        {
+            var fullP = AdjustmentTransfer.Capture(AdjustmentScope.Custom([AdjustmentField.Exposure, AdjustmentField.Contrast]),
+                saved, new AdjustmentTransferContext(input, IsRaw: true, AvailableLookIDs: new HashSet<string>()));
+            var bareP = AdjustmentTransfer.Capture(AdjustmentScope.Custom([AdjustmentField.Exposure, AdjustmentField.Contrast]),
+                saved, new AdjustmentTransferContext(expected, IsRaw: true, AvailableLookIDs: new HashSet<string>()));
+            var exported = fullP.ToIndentedJson();
+            Check(string.Equals(exported, bareP.ToIndentedJson(), StringComparison.Ordinal),
+                $"Byte-for-byte match for {input}");
+            foreach (var token in forbidden)
+                Check(!exported.Contains(token, StringComparison.Ordinal), $"Exported JSON must not contain {token} for {input}");
+            var decoded = AdjustmentPayload.Parse(exported);
+            Check(decoded.Source.Identifier == expected, $"Decoded identifier matches {expected}");
+            Check(AdjustmentPayload.Number(decoded[AdjustmentField.Exposure]) == 0.75, "Decoded exposure matches");
+            Check(AdjustmentPayload.Number(decoded[AdjustmentField.Contrast]) == 1.16, "Decoded contrast matches");
+        }
+
+        // 旧格式完整路径文件照旧可读。
+        var legacyFullPathJson = """{"payload_version":1,"scope_version":1,"source":{"identifier":"C:\\Users\\old_user\\DSC06271.ARW","is_raw":true,"processing_version":3},"values":{"light.exposure":0.75}}""";
+        var legacyParsed = AdjustmentPayload.Parse(legacyFullPathJson);
+        Check(legacyParsed.Source.Identifier == @"C:\Users\old_user\DSC06271.ARW", "Legacy full-path transfer JSON still parses");
+
+        // 同名文件导入不跳过；应用内复制同步给“来源照片 + 另外两张”照旧排除来源。
+        var root = Path.Combine(Path.GetTempPath(), "rawlab-win-source-name-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var userDir = Path.Combine(root, "alice_win_user");
+            Directory.CreateDirectory(userDir);
+            var srcPhoto = Path.Combine(userDir, "摄影样片_🌅.png");
+            var other1 = Path.Combine(userDir, "other_1.png");
+            var other2 = Path.Combine(userDir, "other_2.png");
+            File.WriteAllBytes(srcPhoto, [1, 2, 3, 4]);
+            File.WriteAllBytes(other1, [2, 3, 4, 5]);
+            File.WriteAllBytes(other2, [3, 4, 5, 6]);
+
+            using var editStore = new EditStore(Path.Combine(root, "Edits"));
+            var session = new AdjustmentTransferSession(editStore);
+            var srcId = OriginalIdentity.Read(srcPhoto);
+            var srcAdj = new Adjustments { ExposureMode = 2 };
+            srcAdj.Set(Parameter.Exposure, 0.85);
+            var srcSaved = new SavedEdit(srcId, srcAdj.Capture(), null);
+            var copied = session.Copy(
+                AdjustmentScope.Custom([AdjustmentField.Exposure]),
+                srcSaved,
+                new AdjustmentTransferContext(srcId.Path, IsRaw: false, AvailableLookIDs: new HashSet<string>()));
+            Check(copied.Source.Identifier == srcId.Path, "In-app clipboard retains full path");
+
+            AdjustmentTransferTarget MakeTarget(string p)
+            {
+                var id = OriginalIdentity.Read(p);
+                var def = new Adjustments { ExposureMode = 2 };
+                return new AdjustmentTransferTarget(p, new SavedEdit(id, def.Capture(), null),
+                    new AdjustmentTransferContext(p, IsRaw: false, AvailableLookIDs: new HashSet<string>()));
+            }
+
+            var syncOp = session.Prepare(copied, [MakeTarget(srcPhoto), MakeTarget(other1), MakeTarget(other2)],
+                AdjustmentHistoryAction.Synchronize, srcId);
+            Check(syncOp.Targets.Count == 2 && syncOp.Targets.All(t => !StringComparer.OrdinalIgnoreCase.Equals(t.ID, srcId.Path)),
+                "In-app synchronize excludes source photo from [source, other1, other2]");
+            var syncResults = session.Apply(syncOp);
+            Check(syncResults.All(r => r.Status == AdjustmentStatus.Applied), "Both non-source photos receive synced edit");
+            Check(editStore.ReadState(srcPhoto).Edit == null, "Source photo stays untouched after synchronize");
+            Check(Math.Abs((editStore.ReadState(other1).Edit?.Settings.Values[(int)Parameter.Exposure] ?? 0) - 0.85) < 1e-6, "other1 updated");
+            Check(Math.Abs((editStore.ReadState(other2).Edit?.Settings.Values[(int)Parameter.Exposure] ?? 0) - 0.85) < 1e-6, "other2 updated");
+
+            var exportedJson = copied.ToIndentedJson();
+            Check(!exportedJson.Contains("alice_win_user", StringComparison.OrdinalIgnoreCase), "Exported file omits username");
+            var importedPayload = AdjustmentPayload.Parse(exportedJson);
+            Check(importedPayload.Source.Identifier == "摄影样片_🌅.png", "Exported file has filename-only identifier");
+            var importOp = session.Prepare(importedPayload, [MakeTarget(srcPhoto)], AdjustmentHistoryAction.Paste);
+            Check(importOp.Targets.Count == 1, "Same-name import does not skip current photo");
+            var importResults = session.Apply(importOp);
+            Check(importResults.Count == 1 && importResults[0].Status == AdjustmentStatus.Applied, "Same-name import applies");
+            Check(Math.Abs((editStore.ReadState(srcPhoto).Edit?.Settings.Values[(int)Parameter.Exposure] ?? 0) - 0.85) < 1e-6, "Same-name import updates exposure");
+        }
+        finally
+        {
+            try { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 
     private static void StoreSelfWriteStampChecks()

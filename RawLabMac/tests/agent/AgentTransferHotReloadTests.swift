@@ -486,6 +486,81 @@ private func rasterMaskImportChecks(_ model: EditorModel, exported: Data) throws
         try check(abs(model.settings.exposure - (-0.45)) < 1e-6,
                   "deferred reload accept remains 1-step undoable to the drained in-flight edit")
 
+        // 导出的调整文件只写文件名，不含本机目录、用户名或盘符；同名导入不跳过；应用内复制给“来源+另外两张”仍排除来源。
+        let transferEditDir = root.appendingPathComponent("TransferEdits")
+        let transferModel = EditorModel(
+            lookDirectory: root.appendingPathComponent("Looks"),
+            editDirectory: transferEditDir,
+            batchDirectory: root.appendingPathComponent("TransferBatch"),
+            presetDirectory: root.appendingPathComponent("TransferPresets")
+        )
+        let transferStore = try MacEditPersistence(directory: transferEditDir)
+        let userDir = root.appendingPathComponent("alice_mac_secret/旅行相册", isDirectory: true)
+        try FileManager.default.createDirectory(at: userDir, withIntermediateDirectories: true)
+        let unicodeSource = userDir.appendingPathComponent("摄影样片_🌅.png")
+        let otherOne = userDir.appendingPathComponent("另外一张_1.png")
+        let otherTwo = userDir.appendingPathComponent("另外一张_2.png")
+        for targetURL in [unicodeSource, otherOne, otherTwo] {
+            try FileManager.default.copyItem(at: photo, to: targetURL)
+        }
+        transferModel.open(unicodeSource)
+        try rendered(transferModel)
+        transferModel.settings.exposure = 0.72
+        transferModel.settings.contrast = 1.18
+        try check(transferModel.saveEdits(), "unicode source photo saves")
+
+        let unicodeExported = try transferModel.exportAdjustmentTransferData()
+        let unicodeExportedText = String(decoding: unicodeExported, as: UTF8.self)
+        let unicodeDecoded = try AdjustmentTransferPayload.decodeTransferJSON(unicodeExported)
+        try check(unicodeDecoded.source.identifier == "摄影样片_🌅.png",
+                  "Mac export writes only filename in source.identifier")
+        try check(!unicodeExportedText.contains("alice_mac_secret") &&
+                  !unicodeExportedText.contains("旅行相册") &&
+                  !unicodeExportedText.contains("/") &&
+                  !unicodeExportedText.contains("\\"),
+                  "Mac exported JSON contains no directory separators or username")
+
+        // 重置后导入同名文件（source.identifier == 摄影样片_🌅.png），不能因同名被跳过。
+        transferModel.settings.exposure = -0.3
+        transferModel.settings.contrast = 0.92
+        try check(transferModel.saveEdits(), "reset unicode source before same-name import saves")
+        try transferModel.importAdjustmentTransfer(data: unicodeExported)
+        try check(abs(transferModel.settings.exposure - 0.72) < 1e-6 && abs(transferModel.settings.contrast - 1.18) < 1e-6,
+                  "importing filename-only JSON onto same-named photo applies without skipping")
+
+        // 旧版完整路径文件仍可导入。
+        var legacyDoc = try JSONSerialization.jsonObject(with: unicodeExported) as! [String: Any]
+        var legacySrc = legacyDoc["source"] as! [String: Any]
+        legacySrc["identifier"] = "/Users/legacy_mac_user/旧目录/摄影样片_🌅.png"
+        legacyDoc["source"] = legacySrc
+        let legacyBytes = try JSONSerialization.data(withJSONObject: legacyDoc)
+        transferModel.settings.exposure = -0.1
+        try check(transferModel.saveEdits(), "state before legacy full-path import saves")
+        try transferModel.importAdjustmentTransfer(data: legacyBytes)
+        try check(abs(transferModel.settings.exposure - 0.72) < 1e-6,
+                  "importing legacy full-path JSON still applies cleanly")
+
+        // 应用内复制仍保留完整路径；同步给“来源照片 + 另外两张”照旧排除来源照片。
+        let copiedInApp = try transferModel.copyAdjustments(scope: .custom([.exposure, .contrast]))
+        let canonicalSourcePath = unicodeSource.resolvingSymlinksInPath().standardizedFileURL.path
+        try check(copiedInApp.source.identifier == canonicalSourcePath,
+                  "in-app clipboard keeps full source path")
+        let syncOperation = try transferModel.prepareAdjustmentPaste(
+            payload: copiedInApp,
+            targets: [unicodeSource, otherOne, otherTwo],
+            action: .synchronize
+        )
+        try check(syncOperation.targets.count == 2 && !syncOperation.targets.contains { $0.id == canonicalSourcePath },
+                  "in-app synchronize excludes source photo from [source, other1, other2]")
+        transferModel.applyAdjustmentPaste(syncOperation)
+        try check(transferModel.adjustmentOutcomes.allSatisfy { $0.status == .applied },
+                  "in-app synchronize applies to both non-source photos")
+        let otherOneEdit = try transferStore.readState(for: otherOne).state
+        let otherTwoEdit = try transferStore.readState(for: otherTwo).state
+        try check(abs((otherOneEdit?.settings.exposure ?? 0) - 0.72) < 1e-6 &&
+                  abs((otherTwoEdit?.settings.exposure ?? 0) - 0.72) < 1e-6,
+                  "both non-source photos receive copied adjustments")
+
         print("ALL AgentTransferHotReloadTests PASSED")
     }
 }
