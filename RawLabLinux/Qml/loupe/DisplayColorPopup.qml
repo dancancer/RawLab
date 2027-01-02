@@ -18,10 +18,10 @@ Popup {
     padding: 14
 
     background: Rectangle {
-        color: "#292c32"
+        color: Theme.popupSurface
         border.width: 1
-        border.color: "#444449"
-        radius: 6
+        border.color: Theme.outline
+        radius: Theme.radiusPopup
     }
 
     function syncComboIndices() {
@@ -67,69 +67,6 @@ Popup {
         onRejected: root.syncComboIndices()
     }
 
-    component DarkCombo: ComboBox {
-        id: combo
-        Layout.fillWidth: true
-        Layout.preferredHeight: 28
-        focusPolicy: Qt.NoFocus
-        contentItem: Text {
-            leftPadding: 8
-            rightPadding: 22
-            text: combo.displayText
-            color: "#eeeef2"
-            font.pixelSize: 12
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
-        indicator: EditorIcon {
-            x: combo.width - width - 6
-            y: (combo.height - height) / 2
-            width: 12
-            height: 12
-            kind: "ChevronDown"
-            color: "#b1b1bc"
-        }
-        background: Rectangle {
-            radius: 4
-            color: combo.hovered ? "#2a2b30" : "#212124"
-            border.width: 1
-            border.color: combo.popup.visible ? "#f2ce48" : "#444449"
-        }
-        delegate: ItemDelegate {
-            width: Math.max(0, combo.width - 8)
-            height: 28
-            highlighted: combo.highlightedIndex === index
-            contentItem: Text {
-                text: modelData
-                color: highlighted ? "#f2ce48" : "#eeeef2"
-                font.pixelSize: 12
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-            }
-            background: Rectangle {
-                radius: 3
-                color: highlighted ? "#41454d" : "transparent"
-            }
-        }
-        popup: Popup {
-            y: combo.height + 2
-            width: combo.width
-            padding: 4
-            contentItem: ListView {
-                clip: true
-                implicitHeight: contentHeight
-                model: combo.popup.visible ? combo.delegateModel : null
-                currentIndex: combo.highlightedIndex
-            }
-            background: Rectangle {
-                radius: 5
-                color: "#292c32"
-                border.width: 1
-                border.color: "#444449"
-            }
-        }
-    }
-
     contentItem: ColumnLayout {
         spacing: 10
 
@@ -141,34 +78,32 @@ Popup {
                 Layout.preferredWidth: 16
                 Layout.preferredHeight: 16
                 kind: "ColorProfile"
-                color: "#f2ce48"
+                color: Theme.accent
             }
             Text {
                 Layout.fillWidth: true
                 text: root.controller.trKey("显示色彩管理")
-                color: "#eeeef2"
-                font.pixelSize: 13
+                color: Theme.foreground
+                font.pixelSize: Theme.bodySize
                 font.weight: Font.DemiBold
             }
             Rectangle {
                 implicitWidth: protoText.implicitWidth + 10
                 implicitHeight: 18
-                radius: 3
-                color: "#212124"
-                border.width: 1
-                border.color: "#444449"
+                radius: Theme.radiusPreview
+                color: Theme.inputSurface
                 Text {
                     id: protoText
                     anchors.centerIn: parent
                     text: root.loupe ? root.loupe.windowingProtocol : ""
-                    color: "#b1b1bc"
+                    color: Theme.muted
                     font.family: "monospace"
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.smallSize
                 }
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#444449" }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
         // Section 1: Display Profile
         ColumnLayout {
@@ -177,14 +112,15 @@ Popup {
 
             Text {
                 text: root.controller.trKey("显示器色彩配置")
-                color: "#b1b1bc"
-                font.pixelSize: 11
+                color: Theme.muted
+                font.pixelSize: Theme.captionSize
                 font.weight: Font.Medium
             }
 
-            DarkCombo {
+            DarkComboBox {
                 id: displayModeCombo
                 objectName: "displayProfileModeCombo"
+                Layout.fillWidth: true
                 model: [
                     root.controller.trKey("自动检测系统"),
                     "sRGB",
@@ -210,30 +146,16 @@ Popup {
                 Text {
                     Layout.fillWidth: true
                     text: root.controller.trKey("系统已检测") + ": " + (root.loupe ? root.loupe.detectedDisplayProfile : "sRGB")
-                    color: "#9a9aa6"
-                    font.pixelSize: 11
+                    color: Theme.muted
+                    font.pixelSize: Theme.captionSize
                     elide: Text.ElideMiddle
                 }
 
-                Button {
+                FlatButton {
                     objectName: "refreshSystemIccButton"
-                    implicitHeight: 24
-                    leftPadding: 8
-                    rightPadding: 8
-                    focusPolicy: Qt.NoFocus
+                    compact: true
+                    text: root.controller.trKey("刷新系统配置")
                     onClicked: if (root.loupe) root.loupe.refreshSystemColorProfile()
-                    contentItem: Text {
-                        text: root.controller.trKey("刷新系统配置")
-                        color: "#eeeef2"
-                        font.pixelSize: 11
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.hovered ? "#41454d" : "#212124"
-                        border.width: 1
-                        border.color: "#444449"
-                    }
                 }
             }
 
@@ -247,36 +169,22 @@ Popup {
                     text: root.loupe && root.loupe.customDisplayIccPath.length > 0
                           ? root.loupe.customDisplayIccPath
                           : root.controller.trKey("自定义 ICC 文件")
-                    color: "#b1b1bc"
+                    color: Theme.muted
                     font.family: "monospace"
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.smallSize
                     elide: Text.ElideMiddle
                 }
 
-                Button {
+                FlatButton {
                     objectName: "loadDisplayIccButton"
-                    implicitHeight: 24
-                    leftPadding: 8
-                    rightPadding: 8
-                    focusPolicy: Qt.NoFocus
+                    compact: true
+                    text: root.controller.trKey("加载 ICC 文件")
                     onClicked: displayIccDialog.open()
-                    contentItem: Text {
-                        text: root.controller.trKey("加载 ICC 文件")
-                        color: "#eeeef2"
-                        font.pixelSize: 11
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.hovered ? "#41454d" : "#212124"
-                        border.width: 1
-                        border.color: "#444449"
-                    }
                 }
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#444449" }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
         // Section 2: Soft-Proofing
         ColumnLayout {
@@ -291,13 +199,13 @@ Popup {
                     Layout.preferredWidth: 15
                     Layout.preferredHeight: 15
                     kind: "SoftProof"
-                    color: root.loupe && root.loupe.softProofEnabled ? "#f2ce48" : "#b1b1bc"
+                    color: root.loupe && root.loupe.softProofEnabled ? Theme.accent : Theme.muted
                 }
                 Text {
                     Layout.fillWidth: true
                     text: root.controller.trKey("软打样") + " (S)"
-                    color: "#eeeef2"
-                    font.pixelSize: 12
+                    color: Theme.foreground
+                    font.pixelSize: Theme.bodySize
                     font.weight: Font.Medium
                 }
                 DarkSwitch {
@@ -309,13 +217,14 @@ Popup {
 
             Text {
                 text: root.controller.trKey("目标色域")
-                color: "#b1b1bc"
-                font.pixelSize: 11
+                color: Theme.muted
+                font.pixelSize: Theme.captionSize
             }
 
-            DarkCombo {
+            DarkComboBox {
                 id: proofGamutCombo
                 objectName: "softProofGamutCombo"
+                Layout.fillWidth: true
                 model: [
                     "sRGB",
                     "Display P3",
@@ -344,31 +253,17 @@ Popup {
                     text: root.loupe && root.loupe.customProofIccPath.length > 0
                           ? root.loupe.customProofIccPath
                           : root.controller.trKey("自定义 ICC 文件")
-                    color: "#b1b1bc"
+                    color: Theme.muted
                     font.family: "monospace"
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.smallSize
                     elide: Text.ElideMiddle
                 }
 
-                Button {
+                FlatButton {
                     objectName: "loadProofIccButton"
-                    implicitHeight: 24
-                    leftPadding: 8
-                    rightPadding: 8
-                    focusPolicy: Qt.NoFocus
+                    compact: true
+                    text: root.controller.trKey("加载 ICC 文件")
                     onClicked: proofIccDialog.open()
-                    contentItem: Text {
-                        text: root.controller.trKey("加载 ICC 文件")
-                        color: "#eeeef2"
-                        font.pixelSize: 11
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    background: Rectangle {
-                        radius: 4
-                        color: parent.hovered ? "#41454d" : "#212124"
-                        border.width: 1
-                        border.color: "#444449"
-                    }
                 }
             }
         }
@@ -377,8 +272,8 @@ Popup {
             Layout.fillWidth: true
             visible: root.loupe && root.loupe.colorErrorMessage.length > 0
             text: root.loupe ? root.loupe.colorErrorMessage : ""
-            color: "#ffb09b"
-            font.pixelSize: 11
+            color: Theme.danger
+            font.pixelSize: Theme.captionSize
             wrapMode: Text.WordWrap
         }
     }

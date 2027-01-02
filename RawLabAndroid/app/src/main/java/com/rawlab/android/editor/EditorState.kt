@@ -15,6 +15,7 @@ import com.rawlab.android.settings.CaptureSharpeningSettings
 import com.rawlab.android.settings.EditSettings
 import com.rawlab.android.settings.LookChoice
 import com.rawlab.android.settings.PhotoIdentity
+import com.rawlab.android.settings.isolatingMaskLayer
 import com.rawlab.android.looks.ManagedLook
 import com.rawlab.android.format.PhotoInputKind
 import com.rawlab.android.looks.DcpImportChoices
@@ -130,6 +131,8 @@ data class EditorState(
     val importingInputProfile: Boolean = false,
     val defaultCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
     val baselineCaptureSharpening: CaptureSharpeningSettings = CaptureSharpeningSettings(),
+    /** 临时「只看这一层」的图层编号；仅作用于画布预览，不进编辑、撤销或草稿。 */
+    val isolatedMaskLayerId: String? = null,
 ) {
     val hdrCameraDraftSettings get() = edits.hdr?.cameraSettings?.let { baseline ->
         photo?.let { hdrCameraDraft?.valueFor(it.identity, baseline) } ?: baseline
@@ -146,6 +149,17 @@ data class EditorState(
     val controlsEnabled get() = photo != null && operation == Operation.NONE && !committingAdjustments
     val exportOptionsVisible: Boolean get() = operation == Operation.PICK_EXPORT && exportStep == SingleExportStep.OPTIONS
     val visibleEdits get() = draft?.project(edits) ?: edits
+    /** 当前生效的「只看这一层」编号：仅在非 HDR 的局部蒙版工具内且该图层仍存在时有效。 */
+    val activeIsolatedMaskLayerId: String?
+        get() {
+            val id = isolatedMaskLayerId ?: return null
+            val activeDraft = draft ?: return null
+            if (activeDraft.group != AdjustmentGroup.LOCAL_MASKS || visibleEdits.isHDREditing) return null
+            return id.takeIf { activeDraft.value.localMasks.layers.any { layer -> layer.id == id } }
+        }
+    /** 专供画布预览与 100% 清晰小块的参数入口；导出、保存、快照、外观小图与复制粘贴仍读 [edits]/[visibleEdits]。 */
+    val canvasPreviewEdits: EditSettings
+        get() = activeIsolatedMaskLayerId?.let { visibleEdits.isolatingMaskLayer(it) } ?: visibleEdits
     val draftReady get() = draft != null && controlsEnabled && exact && !rendering && !previewResizePending && !hasBlockingError
     val canApplyDraft get() = draftReady && draft?.changed == true
 }

@@ -419,7 +419,7 @@ extension RawEditorViewModel {
                             )
                         }
                         completion(cancellation.isCancelled ? .failure(CancellationError()) : .success(data))
-                        self.updatePreviewSize(self.requestedPreviewLongEdge, settings: self.currentPreviewSettings)
+                        self.updatePreviewSize(self.requestedPreviewLongEdge, settings: self.currentPreviewSettings, isolatedMaskLayerID: self.currentPreviewIsolatedMaskLayerID)
                         if let req = self.lastDetailRequest { self.scheduleDetailRender(for: req) }
                     }
                 } catch {
@@ -431,7 +431,7 @@ extension RawEditorViewModel {
                         self.hdrExportProgress = nil
                         self.hdrExportCancellation = nil
                         completion(.failure(error))
-                        self.updatePreviewSize(self.requestedPreviewLongEdge, settings: self.currentPreviewSettings)
+                        self.updatePreviewSize(self.requestedPreviewLongEdge, settings: self.currentPreviewSettings, isolatedMaskLayerID: self.currentPreviewIsolatedMaskLayerID)
                         if let req = self.lastDetailRequest { self.scheduleDetailRender(for: req) }
                     }
                 }
@@ -532,7 +532,7 @@ extension RawEditorViewModel {
                             context: ["hdr": String(settings.isHDREditing)]
                         )
                         completion(.success(outputURL))
-                        self.updatePreviewSize(self.requestedPreviewLongEdge, settings: self.currentPreviewSettings)
+                        self.updatePreviewSize(self.requestedPreviewLongEdge, settings: self.currentPreviewSettings, isolatedMaskLayerID: self.currentPreviewIsolatedMaskLayerID)
                         if let req = self.lastDetailRequest { self.scheduleDetailRender(for: req) }
                     }
                 } catch {
@@ -545,7 +545,7 @@ extension RawEditorViewModel {
                         self.hdrExportProgress = nil
                         self.hdrExportCancellation = nil
                         completion(.failure(error))
-                        self.updatePreviewSize(self.requestedPreviewLongEdge, settings: self.currentPreviewSettings)
+                        self.updatePreviewSize(self.requestedPreviewLongEdge, settings: self.currentPreviewSettings, isolatedMaskLayerID: self.currentPreviewIsolatedMaskLayerID)
                         if let req = self.lastDetailRequest { self.scheduleDetailRender(for: req) }
                     }
                 }

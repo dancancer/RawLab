@@ -67,6 +67,8 @@ data class SubjectMaskActions(
     val setWindowReady: (Boolean) -> Unit = {},
     val latestDraft: () -> AdjustmentDraft? = { null },
     val objectSelect: ObjectSelectActions = ObjectSelectActions(),
+    val selectBackground: () -> Unit = {},
+    val layerActions: MaskLayerActions = MaskLayerActions(),
 ) {
     val handlesBack: Boolean get() = objectSelect.state.handlesBack || state.handlesBack
     fun handleBack() = if (objectSelect.state.handlesBack) objectSelect.back() else cancel()
@@ -105,17 +107,29 @@ internal fun SubjectMaskControls(subject: SubjectMaskActions, draft: AdjustmentD
             FlowRow(
                 if (detecting) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.Center,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                FilledTonalButton(
-                    onClick = subject.select,
-                    enabled = enabled && state.canSelect(draft),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("subject.select"),
-                ) {
-                    Icon(Icons.Outlined.Person, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(stringResource(R.string.subject_select))
+                if (state.available) {
+                    FilledTonalButton(
+                        onClick = subject.select,
+                        enabled = enabled && state.canSelect(draft),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("subject.select"),
+                    ) {
+                        Icon(Icons.Outlined.Person, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.subject_select))
+                    }
+                    FilledTonalButton(
+                        onClick = subject.selectBackground,
+                        enabled = enabled && state.canSelect(draft),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("subject.selectBackground"),
+                    ) {
+                        Icon(AppIcons.Outlined.FilterBAndW, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.subject_select_background))
+                    }
                 }
                 if (subject.objectSelect.state.available) FilledTonalButton(
                     onClick = subject.objectSelect.open,
@@ -127,7 +141,7 @@ internal fun SubjectMaskControls(subject: SubjectMaskActions, draft: AdjustmentD
                     Spacer(Modifier.width(4.dp))
                     Text(stringResource(R.string.object_select))
                 }
-                SubjectLevelMenu(state, enabled && !detecting, subject.setLevel)
+                if (state.available) SubjectLevelMenu(state, enabled && !detecting, subject.setLevel)
             }
             // 字号很大时「取消」换到下一行，否则说明会挤成好几行，比藏起来的按钮还高。
             if (detecting) FlowRow(

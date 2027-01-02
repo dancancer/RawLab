@@ -153,6 +153,19 @@ internal fun LocalMasksControls(
             return
         }
 
+        val layerActions = subjectMask.layerActions
+        val isolatedLayerId = layerActions.isolatedLayerId?.takeIf { id -> layers.any { it.id == id } }
+        val isolatedLayerIdx = isolatedLayerId?.let { id -> layers.indexOfFirst { it.id == id } } ?: -1
+        if (isolatedLayerId != null && isolatedLayerIdx >= 0) {
+            val isolatedLayer = layers[isolatedLayerIdx]
+            MaskLayerIsolationBanner(
+                layerName = isolatedLayer.name.ifBlank { stringResource(R.string.mask_layer_default_name, isolatedLayerIdx + 1) },
+                enabled = enabled,
+                onShowAll = layerActions.clearIsolate,
+            )
+        }
+
+        val canDuplicateLayer = enabled && layers.size < LocalMaskConstants.MAX_LAYERS
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth().testTag("mask.layerStrip"),
@@ -176,20 +189,19 @@ internal fun LocalMasksControls(
                         )
                     },
                     onToggleEnabled = { toggleLayerEnabled(layer.id) },
+                    isolated = layer.id == isolatedLayerId,
+                    dimmed = isolatedLayerId != null && layer.id != isolatedLayerId,
+                    canDuplicate = canDuplicateLayer,
+                    onDuplicate = layerActions.duplicate,
+                    onToggleIsolate = layerActions.toggleIsolate,
                 )
             }
         }
 
         if (activeLayer != null) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(
-                    onClick = {
-                        renameText = activeLayer.name
-                        renamingLayerId = activeLayer.id
-                    },
+                    onClick = { renameText = activeLayer.name; renamingLayerId = activeLayer.id },
                     enabled = enabled,
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) { Text(stringResource(R.string.mask_rename), style = MaterialTheme.typography.labelSmall) }
@@ -199,26 +211,16 @@ internal fun LocalMasksControls(
                     enabled = enabled,
                     label = { Text(stringResource(R.string.mask_invert), style = MaterialTheme.typography.labelSmall) },
                 )
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.End)) {
                     IconButton(
                         onClick = {
-                            if (activeLayerIdx > 0) {
-                                val list = layers.toMutableList()
-                                val moved = list.removeAt(activeLayerIdx)
-                                list.add(activeLayerIdx - 1, moved)
-                                updateStack(LocalMaskStackSettings(list))
-                            }
+                            if (activeLayerIdx > 0) updateStack(LocalMaskStackSettings(layers.toMutableList().apply { add(activeLayerIdx - 1, removeAt(activeLayerIdx)) }))
                         },
                         enabled = enabled && activeLayerIdx > 0,
                     ) { Icon(Icons.Outlined.KeyboardArrowUp, stringResource(R.string.mask_move_up)) }
                     IconButton(
                         onClick = {
-                            if (activeLayerIdx in 0 until layers.lastIndex) {
-                                val list = layers.toMutableList()
-                                val moved = list.removeAt(activeLayerIdx)
-                                list.add(activeLayerIdx + 1, moved)
-                                updateStack(LocalMaskStackSettings(list))
-                            }
+                            if (activeLayerIdx in 0 until layers.lastIndex) updateStack(LocalMaskStackSettings(layers.toMutableList().apply { add(activeLayerIdx + 1, removeAt(activeLayerIdx)) }))
                         },
                         enabled = enabled && activeLayerIdx in 0 until layers.lastIndex,
                     ) { Icon(Icons.Outlined.KeyboardArrowDown, stringResource(R.string.mask_move_down)) }
@@ -228,16 +230,19 @@ internal fun LocalMasksControls(
                             val remaining = layers.filterNot { it.id == activeLayer.id }
                             val nextSel = remaining.getOrNull(activeLayerIdx.coerceAtMost(remaining.lastIndex))
                             val nextComp = nextSel?.components?.firstOrNull()
-                            updateStack(
-                                LocalMaskStackSettings(remaining),
-                                layerId = nextSel?.id,
-                                compId = nextComp?.id,
-                                toolMode = nextComp?.kind?.wireValue ?: "linear_gradient",
-                            )
+                            updateStack(LocalMaskStackSettings(remaining), layerId = nextSel?.id, compId = nextComp?.id, toolMode = nextComp?.kind?.wireValue ?: "linear_gradient")
                         },
                         enabled = enabled,
                         modifier = Modifier.testTag("mask.deleteLayer"),
                     ) { Icon(Icons.Outlined.Delete, stringResource(R.string.mask_delete)) }
+                    MaskLayerMoreActionsButton(
+                        layerId = activeLayer.id,
+                        enabled = enabled,
+                        canDuplicate = canDuplicateLayer,
+                        isIsolated = activeLayer.id == isolatedLayerId,
+                        onDuplicate = layerActions.duplicate,
+                        onToggleIsolate = layerActions.toggleIsolate,
+                    )
                 }
             }
 

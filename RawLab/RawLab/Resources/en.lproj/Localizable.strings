@@ -322,6 +322,7 @@
 "删除蒙版" = "Delete Mask";
 "删除选区" = "Delete Component";
 "删除预设？" = "Delete Preset?";
+"副本" = "copy";
 "加州阳光与日系胶片融合，城市漫射金光，通透温润微光感" = "California sunlight blended with Japanese film, diffused urban gold and clear warm glow";
 "包含仅适用于 RAW 的白平衡（色温/色调），无法应用到 JPEG/PNG/TIFF 等栅格照片。" = "Contains RAW-only white balance (Temperature/Tint), which cannot be applied to raster photos such as JPEG, PNG, or TIFF.";
 "包含位置信息 (GPS)" = "Include Location (GPS)";
@@ -381,6 +382,8 @@
 "取色失败，请重试。" = "Could not sample. Try again.";
 "受影响色域：%@" = "Affected ranges: %@";
 "另存" = "Save As";
+"只显示“%@”这一层的效果" = "Showing only “%@”";
+"只看这一层" = "Show Only This Layer";
 "只读" = "Read only";
 "可先目视比较。计算差异前，请核对以下条件；结果只描述此预览与参考的接近程度，不认证作者效果。" = "You can compare visually first. Before calculating differences, check the conditions below; the result describes only how close this preview is to the reference and does not certify the author's look.";
 "可用内存不够。请关掉一些应用后再试。" = "There isn’t enough free memory. Close some apps and try again.";
@@ -436,7 +439,9 @@
 "处理失败：%@" = "Processing failed: %@";
 "处理版本" = "Processing version";
 "处理版本与来源不同，已沿用当前照片的处理版本" = "Processing version differs from the source; the current photo's processing version is kept";
+"复制图层" = "Duplicate Layer";
 "复制密码" = "Copy Password";
+"复制并反转" = "Duplicate and Invert";
 "复制范围" = "Copy scope";
 "复制诊断码" = "Copy Code";
 "复制调整" = "Copy Adjustments";
@@ -866,6 +871,7 @@
 "明度锐化" = "Luminance Sharpening";
 "明度：从暗到亮。" = "Lightness: from dark to light.";
 "明暗" = "Tone";
+"显示全部" = "Show All";
 "显示图像" = "Display image";
 "显示密码" = "Show password";
 "显示对焦点" = "Show Focus Point";
@@ -901,6 +907,7 @@
 "曲线" = "Curve";
 "曲线模式与控制点" = "Curve mode and points";
 "更多" = "More";
+"更多图层操作" = "More layer actions";
 "更换相机" = "Change camera";
 "更换预览照片" = "Change preview photo";
 "最近使用" = "Recent";
@@ -1274,6 +1281,7 @@
 "联机拍摄" = "Tethered Shooting";
 "联机拍摄设置" = "Tethered shooting settings";
 "肤色色相放大" = "Skin Hue Amplification";
+"背景" = "Background";
 "胶卷" = "Film Stock";
 "胶片" = "Film";
 "胶片外观" = "Film Looks";
@@ -1487,6 +1495,7 @@
 "选择物体失败，请重试。" = "Could not select the object. Try again.";
 "选择物体的识别模型" = "Select Object Model";
 "选择相机" = "Choose camera";
+"选择背景" = "Select Background";
 "选择连接方式" = "Choose how to connect";
 "选择镜头" = "Choose Lens";
 "选择镜头…" = "Choose Lens…";

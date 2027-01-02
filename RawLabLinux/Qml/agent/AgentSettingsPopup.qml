@@ -17,10 +17,10 @@ Popup {
     padding: 16
 
     background: Rectangle {
-        color: "#26282e"
+        color: Theme.popupSurface
         border.width: 1
-        border.color: "#4a4d57"
-        radius: 8
+        border.color: Theme.outline
+        radius: Theme.radiusPopup
     }
 
     contentItem: ColumnLayout {
@@ -33,8 +33,8 @@ Popup {
             Text {
                 Layout.fillWidth: true
                 text: root.controller.trKey("Agent 窗口接管")
-                color: "#f2f3f7"
-                font.pixelSize: 14
+                color: Theme.foreground
+                font.pixelSize: Theme.titleSize
                 font.weight: Font.DemiBold
             }
 

@@ -31,6 +31,7 @@ extension EditorCoordinator {
             } else {
                 settings = newValue
             }
+            reconcileIsolatedMaskLayer(reschedule: true)
             updateObjectSelectPhoto()
         }
     }
@@ -61,6 +62,13 @@ extension EditorCoordinator {
 
     var draftPreviewSettings: RawSettings {
         previewSettings(for: editorDraftSnapshot)
+    }
+
+    /// 专供主画布预览与清晰图块使用的参数入口；不改动共用的 `workingSettings` / `draftPreviewSettings` / `settings`。
+    var canvasPreviewSettings: RawSettings {
+        let base = draftPreviewSettings
+        guard let id = activeIsolatedMaskLayerID else { return base }
+        return base.isolatingMaskLayer(id: id)
     }
 
     func previewSettings(for draft: EditorDraftSnapshot) -> RawSettings {
@@ -169,6 +177,7 @@ extension EditorCoordinator {
 
     func normalizeHDRNavigation(isHDREditing: Bool) {
         if isHDREditing {
+            exitMaskLayerIsolation(reschedule: false)
             leaveObjectSelect()
             if localGroupSelected {
                 localGroupSelected = false
@@ -209,6 +218,7 @@ extension EditorCoordinator {
     func handleSettingsChange(_ newValue: RawSettings) {
         cancelAutoAdjust()
         normalizeHDRNavigation(isHDREditing: newValue.isHDREditing)
+        reconcileIsolatedMaskLayer(reschedule: false)
         if !canUseWBProbe {
             wbEyedropperEnabled = false
             wbProbeNotice = nil
@@ -230,12 +240,16 @@ extension EditorCoordinator {
     func queueEditorSettingsChange(_ newSettings: RawSettings) {
         showingBefore = false
         backend?.queueSettingsSave(newSettings)
+        let canvasSettings = canvasPreviewSettings
+        let isolatedID = activeIsolatedMaskLayerID
         if isAdjustingSlider {
-            backend?.scheduleCoordinatorPreviewUpdate(settings: draftPreviewSettings, delay: 0,
-                                                      includeHistogram: false, quality: .interactive)
+            backend?.scheduleCoordinatorPreviewUpdate(settings: canvasSettings, delay: 0,
+                                                      includeHistogram: false, quality: .interactive,
+                                                      isolatedMaskLayerID: isolatedID)
         } else {
             _ = backend?.saveCurrentSettings(newSettings)
-            backend?.updateCoordinatorPreview(settings: draftPreviewSettings, includeHistogram: true, quality: .final)
+            backend?.updateCoordinatorPreview(settings: canvasSettings, includeHistogram: true, quality: .final,
+                                              isolatedMaskLayerID: isolatedID)
         }
     }
 
@@ -243,11 +257,15 @@ extension EditorCoordinator {
         guard let backend, !editorBusy, backend.hasImage else { return }
         showingBefore = false
         backend.committedPreviewSettings = draftPreviewSettings
+        let canvasSettings = canvasPreviewSettings
+        let isolatedID = activeIsolatedMaskLayerID
         if isAdjustingSlider {
-            backend.scheduleCoordinatorPreviewUpdate(settings: draftPreviewSettings, delay: 0,
-                                                     includeHistogram: false, quality: .interactive)
+            backend.scheduleCoordinatorPreviewUpdate(settings: canvasSettings, delay: 0,
+                                                     includeHistogram: false, quality: .interactive,
+                                                     isolatedMaskLayerID: isolatedID)
         } else {
-            backend.updateCoordinatorPreview(settings: draftPreviewSettings, includeHistogram: true, quality: .final)
+            backend.updateCoordinatorPreview(settings: canvasSettings, includeHistogram: true, quality: .final,
+                                             isolatedMaskLayerID: isolatedID)
         }
     }
 
@@ -272,7 +290,8 @@ extension EditorCoordinator {
         if !editing {
             workspaceDraft?.finishInteraction()
             if !geometrySelected {
-                backend?.updateCoordinatorPreview(settings: draftPreviewSettings, includeHistogram: true, quality: .final)
+                backend?.updateCoordinatorPreview(settings: canvasPreviewSettings, includeHistogram: true, quality: .final,
+                                                  isolatedMaskLayerID: activeIsolatedMaskLayerID)
             }
         }
     }

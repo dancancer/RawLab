@@ -6176,6 +6176,12 @@
       "source": "图像蒙版",
       "types": []
     },
+    "mask_layer_copy_suffix": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "副本",
+      "types": []
+    },
     "mask_layer_count": {
       "file": "editor_strings.xml",
       "formats": [
@@ -6214,11 +6220,51 @@
       "source": "此图层已停用，调整不会生效。",
       "types": []
     },
+    "mask_layer_duplicate": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "复制图层",
+      "types": []
+    },
+    "mask_layer_duplicate_invert": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "复制并反转",
+      "types": []
+    },
     "mask_layer_enable": {
       "file": "editor_strings.xml",
       "formats": [],
       "source": "启用此图层的调整",
       "types": []
+    },
+    "mask_layer_more_actions": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "更多图层操作",
+      "types": []
+    },
+    "mask_layer_show_all": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "显示全部",
+      "types": []
+    },
+    "mask_layer_show_only": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "只看这一层",
+      "types": []
+    },
+    "mask_layer_showing_only": {
+      "file": "editor_strings.xml",
+      "formats": [
+        "%1$s"
+      ],
+      "source": "只显示“{0}”这一层的效果",
+      "types": [
+        "s"
+      ]
     },
     "mask_low_sat_strength": {
       "file": "editor_strings.xml",
@@ -8554,6 +8600,12 @@
       "source": "已新建蒙版「主体」。「蒙版叠加」关着，所以照片上看不到变化。",
       "types": []
     },
+    "subject_background_layer_name": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "背景",
+      "types": []
+    },
     "subject_damaged_error": {
       "file": "editor_strings.xml",
       "formats": [],
@@ -8730,6 +8782,12 @@
       "file": "editor_strings.xml",
       "formats": [],
       "source": "选择主体",
+      "types": []
+    },
+    "subject_select_background": {
+      "file": "editor_strings.xml",
+      "formats": [],
+      "source": "选择背景",
       "types": []
     },
     "subject_server_error": {

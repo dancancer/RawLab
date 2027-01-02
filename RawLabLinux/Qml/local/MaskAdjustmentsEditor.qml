@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import RawLabLinux
 
-Rectangle {
+ColumnLayout {
     id: root
     objectName: "maskAdjustmentsEditor"
     required property var controller
@@ -11,11 +11,7 @@ Rectangle {
     readonly property int layerIdx: lt ? lt.selectedLayerIndex : -1
     readonly property var adj: (lt && lt.selectedLayer && lt.selectedLayer.adjustments) ? lt.selectedLayer.adjustments : ({})
 
-    implicitHeight: col.implicitHeight + 20
-    radius: 6
-    color: "#22242a"
-    border.width: 1
-    border.color: "#383a42"
+    spacing: 8
 
     function setAdj(field, val, interactive) {
         if (root.lt && root.layerIdx >= 0) {
@@ -23,57 +19,33 @@ Rectangle {
         }
     }
 
-    ColumnLayout {
-        id: col
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: 10
-        spacing: 8
+    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
-        RowLayout {
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: 6
+
+        Text {
             Layout.fillWidth: true
-            spacing: 6
-
-            EditorIcon {
-                kind: "Adjust"
-                Layout.preferredWidth: 14
-                Layout.preferredHeight: 14
-                color: !root.adj.isDefault ? "#f2ce48" : "#c6c6d0"
-            }
-
-            Text {
-                Layout.fillWidth: true
-                Layout.preferredWidth: 0
-                text: root.controller.trKey("局部调整")
-                color: "#eeeef2"
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-            }
-
-            Button {
-                objectName: "resetLocalAdjustmentsButton"
-                visible: root.adj && root.adj.isDefault === false
-                implicitHeight: 22
-                leftPadding: 6
-                rightPadding: 6
-                focusPolicy: Qt.NoFocus
-                onClicked: root.lt.resetLayerAdjustments(root.layerIdx)
-                contentItem: Text {
-                    text: root.controller.trKey("重置")
-                    color: "#d4d4de"
-                    font.pixelSize: 10
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    radius: 4
-                    color: parent.hovered ? "#3a3d46" : "#2c2e36"
-                    border.width: 1
-                    border.color: "#444750"
-                }
-            }
+            Layout.preferredWidth: 0
+            text: root.controller.trKey("局部调整")
+            color: Theme.foreground
+            font.pixelSize: Theme.bodySize
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
         }
+
+        FlatButton {
+            objectName: "resetLocalAdjustmentsButton"
+            visible: root.adj && root.adj.isDefault === false
+            compact: true
+            implicitHeight: 22
+            leftPadding: 7
+            rightPadding: 7
+            text: root.controller.trKey("重置")
+            onClicked: root.lt.resetLayerAdjustments(root.layerIdx)
+        }
+    }
 
         // Tone (6)
         ParameterRow {
@@ -111,53 +83,43 @@ Rectangle {
         }
         ParameterRow {
             Layout.fillWidth: true
-            iconKind: "WhitePoint"
-            label: root.controller.trKey("白色色阶")
+            label: root.controller.trKey("白场")
             value: (root.adj.whitePoint || 0.0) * 100.0
             from: -100.0; to: 100.0; stepSize: 1.0; defaultValue: 0.0; decimals: 0; unit: "%"
             onValueEdited: function(v, i) { root.setAdj("whitePoint", v / 100.0, i) }
         }
         ParameterRow {
             Layout.fillWidth: true
-            iconKind: "BlackPoint"
-            label: root.controller.trKey("黑色色阶")
+            label: root.controller.trKey("黑场")
             value: (root.adj.blackPoint || 0.0) * 100.0
             from: -100.0; to: 100.0; stepSize: 1.0; defaultValue: 0.0; decimals: 0; unit: "%"
             onValueEdited: function(v, i) { root.setAdj("blackPoint", v / 100.0, i) }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#333640" }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.divider }
 
         // Local Tone Curve (C ABI sampled polyline)
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
 
-            EditorIcon {
-                kind: "ToneCurve"
-                Layout.preferredWidth: 13
-                Layout.preferredHeight: 13
-                color: root.adj.toneCurveCustom ? "#f2ce48" : "#b1b1bc"
-            }
-
             Text {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 0
                 text: root.controller.trKey("局部曲线")
-                color: "#d8d8e2"
-                font.pixelSize: 11
+                color: Theme.foreground
+                font.pixelSize: Theme.bodySize
                 font.weight: Font.Medium
                 elide: Text.ElideRight
             }
 
-            Button {
+            FlatButton {
                 visible: root.adj.toneCurveCustom === true
-                implicitHeight: 20
-                leftPadding: 6; rightPadding: 6
-                focusPolicy: Qt.NoFocus
+                compact: true
+                implicitHeight: 22
+                leftPadding: 7; rightPadding: 7
+                text: root.controller.trKey("重置")
                 onClicked: root.lt.resetLocalToneCurve(root.layerIdx)
-                contentItem: Text { text: root.controller.trKey("重置"); color: "#d4d4de"; font.pixelSize: 10; verticalAlignment: Text.AlignVCenter }
-                background: Rectangle { radius: 3; color: parent.hovered ? "#3a3d46" : "#2a2c34"; border.width: 1; border.color: "#43464f" }
             }
 
             DarkSwitch {
@@ -394,11 +356,9 @@ Rectangle {
         }
         ParameterRow {
             Layout.fillWidth: true
-            iconKind: "Denoise"
             label: root.controller.trKey("降噪")
             value: (root.adj.denoise || 0.0) * 100.0
             from: 0.0; to: 100.0; stepSize: 1.0; defaultValue: 0.0; decimals: 0; unit: "%"
             onValueEdited: function(v, i) { root.setAdj("denoise", v / 100.0, i) }
         }
-    }
 }

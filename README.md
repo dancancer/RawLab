@@ -114,7 +114,7 @@ All photo editing runs locally on your device. Anonymous usage statistics are op
 
 All five clients (SwiftUI/AppKit on macOS, SwiftUI on iOS/iPadOS, WPF on Windows, Jetpack Compose on Android, and Qt/QML on Linux) share one C++17 engine (`lutools`) with Metal, Direct3D 11, OpenGL ES 3.1, and CPU fallback backends, a versioned C ABI (`RFB1` TLV), and local SQLite WAL storage (`edits.db` / `presets.db`).
 
-- **CLI & MCP**: `sony2fuji` CLI supports `--recipe`, `--preview`, `--analyze`, `--auto-adjust`, and `--ai-denoise` with Edit JSON up to schema `v29` ([edit-json.md](lutools/docs/edit-json.md)); [`rawlab_mcp`](tools/mcp/README.md) exposes local read/render, GUI sync, and desktop takeover tools over stdio.
+- **CLI & MCP**: `sony2fuji` CLI is bundled in the Mac (`"/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji"`), Windows (`sony2fuji.exe`), and Linux (`AppImage --cli`) desktop packages and supports `--recipe`, `--preview`, `--analyze`, `--auto-adjust`, and `--ai-denoise` with Edit JSON up to schema `v29` ([edit-json.md](lutools/docs/edit-json.md)); [`rawlab_mcp`](tools/mcp/README.md) exposes local read/render, GUI sync, and desktop takeover tools over stdio.
 - **Specs & Docs**: [Documentation index](docs/README.md) · [User manual](docs/guides/user-manual.md) · [Color contract](lutools/docs/color-contract.md) · [RAW format support](docs/reference/raw-format-support.md) · [Roadmap (ZH)](docs/architecture/roadmap.md)
 
 ```bash

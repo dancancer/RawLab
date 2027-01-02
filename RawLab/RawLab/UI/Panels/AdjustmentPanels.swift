@@ -51,6 +51,7 @@ extension ContentView {
                         failure: coordinator.subjectMaskFailure,
                         selectsOnlyObjects: workingSettings.localMaskSettings.selectsOnlyObjects,
                         select: coordinator.selectSubject,
+                        selectBackground: coordinator.selectBackground,
                         cancel: coordinator.cancelSubjectMask
                     ),
                     objectSelect: IOSObjectSelectInput(
@@ -58,6 +59,13 @@ extension ContentView {
                         available: coordinator.canSelectObject,
                         notice: coordinator.objectSelect.state.notice,
                         select: coordinator.selectObject
+                    ),
+                    layerActions: IOSMaskLayerActionsInput(
+                        canDuplicate: coordinator.canDuplicateMaskLayer,
+                        isolatedLayerID: coordinator.activeIsolatedMaskLayerID,
+                        duplicate: { id, invert in _ = coordinator.duplicateMaskLayer(id: id, invert: invert) },
+                        toggleIsolate: { coordinator.toggleIsolateMaskLayer(id: $0) },
+                        exitIsolate: { coordinator.exitMaskLayerIsolation(reschedule: true) }
                     ),
                     onEditingChanged: setSliderEditing,
                     onAddLayer: { addLocalMaskLayer(kind: $0) },

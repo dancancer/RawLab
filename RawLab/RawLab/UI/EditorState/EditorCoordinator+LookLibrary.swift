@@ -182,6 +182,7 @@ extension EditorCoordinator {
 
     func presentCameraWorkspace() {
         cancelAutoAdjust()
+        exitMaskLayerIsolation(reschedule: true)
         photoViewing.endTemporaryViewing()
         preserveEditorDraft()
         showingCameraWorkspace = true

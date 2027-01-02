@@ -14,16 +14,15 @@ uv sync --project tools/mcp --frozen
 
 ```sh
 /absolute/repo/tools/mcp/.venv/bin/python -m rawlab_mcp \
-  --cli '/absolute/RawLab CLI/bin/sony2fuji' \
+  --cli '/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji' \
   --read-root /absolute/photos \
-  --read-root /absolute/looks \
-  --read-root /absolute/lensfun \
-  --lens-database /absolute/lensfun \
+  --read-root '/Applications/RawLab Mac.app/Contents/Resources' \
+  --lens-database '/Applications/RawLab Mac.app/Contents/Resources/Lensfun' \
   --write-root /absolute/exports \
   --timeout 120
 ```
 
-- `--cli` 与所有 `--read-root` / `--write-root` 均须为已存在的绝对路径；默认单次工具调用超时 `120` 秒（清理宽限另计最多 2 秒）。
+- `--cli` 与所有 `--read-root` / `--write-root` 均须为已存在的绝对路径（macOS 安装包自带 `'/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji'`，也可指定自行编译的 `sony2fuji`）；默认单次工具调用超时 `120` 秒（清理宽限另计最多 2 秒）。
 - 当 CLI 能力协商声明 `worker_protocol == 1` 时，适配器自动拉起 `sony2fuji --worker` 常驻进程复用解码与 GPU 缓存。
 - 可选 `--lens-database` 须位于已配置 `--read-root` 内（只读授权，不能用 `--write-root`）；客户端配置示例见 [macOS](examples/macos.json) 与 [Windows](examples/windows.json)。
 
@@ -80,7 +79,7 @@ uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tes
 指定本机 CLI 进行端到端对照：
 
 ```sh
-RAWLAB_MCP_CLI='/absolute/RawLab CLI/bin/sony2fuji' \
+RAWLAB_MCP_CLI='/Applications/RawLab Mac.app/Contents/MacOS/sony2fuji' \
   uv run --project tools/mcp --frozen python -m unittest discover -s tools/mcp/tests -v
 ```
 

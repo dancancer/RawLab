@@ -21,6 +21,29 @@ constexpr const char* kHslChannelNames[8] = {
     "red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"
 };
 
+double round3(double value) noexcept {
+    if (!std::isfinite(value)) return 0.0;
+    const double r = std::round(value * 1000.0) / 1000.0;
+    return r == 0.0 ? 0.0 : r;
+}
+
+bool isWaveletDenoiseField(const QString& key) {
+    return key == QStringLiteral("detail.denoise.enabled") ||
+           key == QStringLiteral("detail.denoise.luma") ||
+           key == QStringLiteral("detail.denoise.chroma") ||
+           key == QStringLiteral("detail.denoise.coarse");
+}
+
+bool canAdjustWaveletDenoise(
+    const DarkroomState& state,
+    bool isRaster,
+    std::optional<bool> waveletAvailable,
+    bool aiDenoisePreparing
+) noexcept {
+    const bool aiBlocking = (!isRaster && state.params.aiDenoiseEnabled) || aiDenoisePreparing;
+    return !aiBlocking && waveletAvailable.value_or(WaveletDenoiseState::waveletAvailable());
+}
+
 int hslChannelIndex(const QString& name) {
     for (int i = 0; i < 8; ++i) {
         if (name == QLatin1String(kHslChannelNames[i])) return i;
@@ -53,6 +76,65 @@ double clampTrack(double value, double lo, double hi, const QString& field, QStr
         clamped.append(field);
     }
     return c;
+}
+
+void applyWaveletDenoiseBatch(
+    const QJsonObject& rawChanges,
+    DarkroomState& candidate,
+    bool diff,
+    bool isRaster,
+    std::optional<bool> waveletAvailable,
+    bool aiDenoisePreparing,
+    QStringList& applied,
+    QStringList& clamped
+) {
+    std::optional<QJsonValue> enabledVal;
+    std::optional<QJsonValue> lumaVal;
+    std::optional<QJsonValue> chromaVal;
+    std::optional<QJsonValue> coarseVal;
+    QStringList present;
+    for (auto it = rawChanges.constBegin(); it != rawChanges.constEnd(); ++it) {
+        const QString key = AgentParameterMapper::normalizeFieldAlias(it.key());
+        if (!isWaveletDenoiseField(key)) continue;
+        present.append(key);
+        if (key == QStringLiteral("detail.denoise.enabled")) enabledVal = it.value();
+        else if (key == QStringLiteral("detail.denoise.luma")) lumaVal = it.value();
+        else if (key == QStringLiteral("detail.denoise.chroma")) chromaVal = it.value();
+        else if (key == QStringLiteral("detail.denoise.coarse")) coarseVal = it.value();
+    }
+    if (present.isEmpty()) return;
+    if (!canAdjustWaveletDenoise(candidate, isRaster, waveletAvailable, aiDenoisePreparing)) {
+        for (const QString& key : present) clamped.append(key);
+        return;
+    }
+
+    bool touchedNumeric = false;
+    auto applyNumeric = [&](const std::optional<QJsonValue>& rawVal, const QString& key, float& targetField) {
+        if (!rawVal.has_value()) return;
+        const double num = requireFiniteNumber(*rawVal, key, clamped);
+        const double next = clampTrack(diff ? (static_cast<double>(targetField) + num) : num, 0.0, 100.0, key, clamped);
+        targetField = static_cast<float>(next);
+        touchedNumeric = true;
+        applied.append(key);
+    };
+    applyNumeric(lumaVal, QStringLiteral("detail.denoise.luma"), candidate.params.waveletDenoise.luma);
+    applyNumeric(chromaVal, QStringLiteral("detail.denoise.chroma"), candidate.params.waveletDenoise.chroma);
+    applyNumeric(coarseVal, QStringLiteral("detail.denoise.coarse"), candidate.params.waveletDenoise.coarse);
+
+    // 显式开关优先于数值顺带开启，保证结果不依赖字段先后顺序。
+    if (enabledVal.has_value()) {
+        if (!enabledVal->isBool()) {
+            throw AgentRpcException(
+                AgentRpcErrorCode::InvalidParams,
+                QStringLiteral("Field 'detail.denoise.enabled' requires a boolean value")
+            );
+        }
+        candidate.params.waveletDenoise.enabled = enabledVal->toBool();
+        applied.append(QStringLiteral("detail.denoise.enabled"));
+    } else if (touchedNumeric) {
+        candidate.params.waveletDenoise.enabled = true;
+    }
+    candidate.params.waveletDenoise = candidate.params.waveletDenoise.normalized();
 }
 
 bool isDiffMode(const QString& mode) {
@@ -255,6 +337,15 @@ void buildStateMaps(const DarkroomState& state, bool isRaster, QJsonObject& ui, 
     ui.insert(QStringLiteral("detail.sharpening.masking"), static_cast<double>(p.sharpenV2.masking));
     ui.insert(QStringLiteral("detail.denoise.raw_level"), p.rawNoiseReduction);
     ui.insert(QStringLiteral("detail.denoise.chroma_mode"), p.chromaDenoise);
+    const WaveletDenoiseState wav = p.waveletDenoise.normalized();
+    ui.insert(QStringLiteral("detail.denoise.enabled"), wav.enabled);
+    ui.insert(QStringLiteral("detail.denoise.luma"), round3(static_cast<double>(wav.luma)));
+    ui.insert(QStringLiteral("detail.denoise.chroma"), round3(static_cast<double>(wav.chroma)));
+    ui.insert(QStringLiteral("detail.denoise.coarse"), round3(static_cast<double>(wav.coarse)));
+    proto.insert(QStringLiteral("detail.denoise.enabled"), wav.enabled);
+    proto.insert(QStringLiteral("detail.denoise.luma"), round3(static_cast<double>(wav.luma)));
+    proto.insert(QStringLiteral("detail.denoise.chroma"), round3(static_cast<double>(wav.chroma)));
+    proto.insert(QStringLiteral("detail.denoise.coarse"), round3(static_cast<double>(wav.coarse)));
 
     ui.insert(QStringLiteral("effects.clarity"), static_cast<double>(p.effects.clarity));
     ui.insert(QStringLiteral("effects.dehaze"), static_cast<double>(p.effects.dehaze));
@@ -571,7 +662,9 @@ AgentApplyResult AgentParameterMapper::applyChanges(
     bool isRaster,
     std::optional<std::pair<double, double>> asShotWb,
     const QString& windowId,
-    const LocalMaskStackState* knownMasks
+    const LocalMaskStackState* knownMasks,
+    std::optional<bool> waveletAvailable,
+    bool aiDenoisePreparing
 ) {
     const bool diff = isDiffMode(mode);
     const bool proto = isProtocolUnits(units);
@@ -639,7 +732,7 @@ AgentApplyResult AgentParameterMapper::applyChanges(
     });
     for (const QString& rawKey : orderedKeys) {
         const QString key = normalizeFieldAlias(rawKey);
-        if (key == QStringLiteral("local.masks")) continue;
+        if (key == QStringLiteral("local.masks") || isWaveletDenoiseField(key)) continue;
         if (isRaster && candidate.lookKind == QStringLiteral("recipe") &&
             !candidate.hasActiveRecipeOverlay() &&
             key.startsWith(QStringLiteral("color.white_balance."))) {
@@ -649,6 +742,7 @@ AgentApplyResult AgentParameterMapper::applyChanges(
         applySingleAgentField(key, rawChanges.value(rawKey), candidate, catalog, diff, proto, isRaster, asShotWb, windowId, clamped);
         applied.append(key);
     }
+    applyWaveletDenoiseBatch(rawChanges, candidate, diff, isRaster, waveletAvailable, aiDenoisePreparing, applied, clamped);
 
     const double expDelta = static_cast<double>(candidate.params.exposureEv) - baseExposureEv;
     const double shDelta = (static_cast<double>(candidate.params.shadows) * 100.0) - baseShadowsUi;
