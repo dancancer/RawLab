@@ -61,6 +61,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_sony_ptpip_header",
         "sony2fuji_sony_ptpip_response",
         "sony2fuji_sony_ptpip_start_data",
+        "sony2fuji_tone_curve_set_v3_config",
         "sony2fuji_viewport_roi",
         "sony2fuji_viewport_roi_result",
     };
@@ -72,6 +73,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_compile_dcp",
         "sony2fuji_compile_hdr_camera_dcp",
         "sony2fuji_compute_histogram",
+        "sony2fuji_default_new_tone_curve_algorithm",
         "sony2fuji_detail_overlay_covers",
         "sony2fuji_extract_capture_metadata_json",
         "sony2fuji_geometry_output_size",
@@ -117,6 +119,7 @@ internal static class AbiLayoutChecks
         "sony2fuji_pyramid_level0_grid",
         "sony2fuji_pyramid_tiles",
         "sony2fuji_sample_tone_curve",
+        "sony2fuji_sample_tone_curve_v3",
         "sony2fuji_session_create_hsl_probe",
         "sony2fuji_session_estimate_auto_exposure",
         "sony2fuji_session_get_gpu_execution_report",
