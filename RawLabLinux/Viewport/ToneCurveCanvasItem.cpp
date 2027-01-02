@@ -37,6 +37,8 @@ ToneCurveCanvasItem::ToneCurveCanvasItem(QQuickItem* parent) : QQuickPaintedItem
     setAcceptHoverEvents(true);
     setActiveFocusOnTab(true);
     setAntialiasing(true);
+    setProperty("configureSessionsCountForTest", 0);
+    setProperty("reentrantConfigureCountForTest", 0);
 }
 
 ToneCurveController* ToneCurveCanvasItem::curveUi() const noexcept {
@@ -76,21 +78,21 @@ void ToneCurveCanvasItem::bindControllerSignals() {
         if (auto* mui = maskCurveUi()) {
             mui->setDragCanceller([this] { return cancelActiveDrag(); });
             connect(mui, &LocalMaskCurveController::uiStateChanged, this, [this] {
-                configureSessions();
+                if (!selfMutating_) configureSessions();
                 update();
             });
             connect(mui, &LocalMaskCurveController::hoverChanged, this, [this] { update(); });
         }
         if (auto* lt = controller_->localTools()) {
             connect(lt, &LocalToolsController::masksChanged, this, [this] {
-                configureSessions();
+                if (!selfMutating_) configureSessions();
                 update();
             });
         }
     } else if (auto* ui = controller_->curveUi()) {
         ui->setDragCanceller([this] { return cancelActiveDrag(); });
         connect(ui, &ToneCurveController::uiStateChanged, this, [this] {
-            configureSessions();
+            if (!selfMutating_) configureSessions();
             update();
         });
         connect(ui, &ToneCurveController::hoverChanged, this, [this] { update(); });
@@ -188,6 +190,10 @@ void ToneCurveCanvasItem::itemChange(ItemChange change, const ItemChangeData& va
 }
 
 void ToneCurveCanvasItem::configureSessions() {
+    setProperty("configureSessionsCountForTest", property("configureSessionsCountForTest").toInt() + 1);
+    if (selfMutating_) {
+        setProperty("reentrantConfigureCountForTest", property("reentrantConfigureCountForTest").toInt() + 1);
+    }
     if (!controller_) return;
     if (localMaskMode_) {
         auto* mui = maskCurveUi();
@@ -197,7 +203,8 @@ void ToneCurveCanvasItem::configureSessions() {
         pcb.isHdr = false;
         pcb.allowLegacyConversion = false;
         pcb.isEnabled = [this, mui] { return interactiveEnabled_ && mui->canMutate(); };
-        pcb.prepare = [mui] {
+        pcb.prepare = [this, mui] {
+            const QScopedValueRollback<bool> guard(selfMutating_, true);
             ParameterInputGuard::commitPendingInputs();
             return mui->canMutate();
         };
@@ -209,7 +216,10 @@ void ToneCurveCanvasItem::configureSessions() {
             return mui->beginCanvasTransaction();
         };
         pcb.clearLegacy = [] {};
-        pcb.selectPoint = [mui](int idx) { mui->setSelectedPointFromCanvas(idx); };
+        pcb.selectPoint = [this, mui](int idx) {
+            const QScopedValueRollback<bool> guard(selfMutating_, true);
+            mui->setSelectedPointFromCanvas(idx);
+        };
         pcb.changeShape = [this, mui](const ToneCurveShape& next, bool interactive) {
             const QScopedValueRollback<bool> guard(selfMutating_, true);
             mui->applyPointShapeInTransaction(next, interactive);
@@ -238,7 +248,8 @@ void ToneCurveCanvasItem::configureSessions() {
     pcb.isHdr = false;
     pcb.allowLegacyConversion = (!parametricMode_ && activeChannel_ == 0);
     pcb.isEnabled = [this, ui] { return interactiveEnabled_ && ui->canMutate(); };
-    pcb.prepare = [ui] {
+    pcb.prepare = [this, ui] {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
         ParameterInputGuard::commitPendingInputs();
         return ui->canMutate();
     };
@@ -260,7 +271,10 @@ void ToneCurveCanvasItem::configureSessions() {
         const QScopedValueRollback<bool> guard(selfMutating_, true);
         ui->clearLegacyInTransaction();
     };
-    pcb.selectPoint = [ui](int idx) { ui->setSelectedPointFromCanvas(idx); };
+    pcb.selectPoint = [this, ui](int idx) {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        ui->setSelectedPointFromCanvas(idx);
+    };
     pcb.changeShape = [this, ui](const ToneCurveShape& next, bool interactive) {
         const QScopedValueRollback<bool> guard(selfMutating_, true);
         if (ui->activeChannel() != activeChannel_ || ui->isParametric()) {
@@ -281,7 +295,8 @@ void ToneCurveCanvasItem::configureSessions() {
     ToneCurveParametricCallbacks mcb{};
     mcb.scope = scopeKey + QStringLiteral(".param");
     mcb.isEnabled = [this, ui] { return interactiveEnabled_ && ui->canMutate(); };
-    mcb.prepare = [ui] {
+    mcb.prepare = [this, ui] {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
         ParameterInputGuard::commitPendingInputs();
         return ui->canMutate();
     };
@@ -291,8 +306,14 @@ void ToneCurveCanvasItem::configureSessions() {
         const QScopedValueRollback<bool> guard(selfMutating_, true);
         return ui->beginCanvasTransaction(QStringLiteral("参数曲线"));
     };
-    mcb.selectSplit = [ui](int sp) { ui->setSelectedSplitFromCanvas(sp); };
-    mcb.activeBandChanged = [ui](int band) { ui->setActiveBandFromCanvas(band); };
+    mcb.selectSplit = [this, ui](int sp) {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        ui->setSelectedSplitFromCanvas(sp);
+    };
+    mcb.activeBandChanged = [this, ui](int band) {
+        const QScopedValueRollback<bool> guard(selfMutating_, true);
+        ui->setActiveBandFromCanvas(band);
+    };
     mcb.changeParametric = [this, ui](const ToneCurveParametricState& next, bool interactive) {
         const QScopedValueRollback<bool> guard(selfMutating_, true);
         ui->applyParametricInTransaction(next, interactive);

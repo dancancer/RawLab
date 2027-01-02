@@ -40,18 +40,28 @@ ColumnLayout {
         showResetAll: true
     }
 
-    // 1. 顶栏单行矢量图标（参数曲线 / 白 / 红 / 绿 / 蓝 + 右侧重置）
+    // 1. 顶栏单行矢量图标（左侧固定 28 宽空白与右侧重置对称，中间五图标严格居中）
     RowLayout {
         Layout.fillWidth: true
         spacing: 4
 
         Item {
-            Layout.fillWidth: true
+            implicitWidth: 28
+            implicitHeight: 26
             Layout.preferredWidth: 28
+            Layout.minimumWidth: 28
+            Layout.maximumWidth: 28
+            Layout.alignment: Qt.AlignVCenter
+        }
+
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredWidth: 0
             Layout.minimumWidth: 0
         }
 
         Row {
+            objectName: "curveHeaderIconsRow"
             spacing: 5
             Layout.alignment: Qt.AlignVCenter
 
@@ -131,14 +141,17 @@ ColumnLayout {
 
         Item {
             Layout.fillWidth: true
-            Layout.preferredWidth: 4
-            Layout.minimumWidth: 2
+            Layout.preferredWidth: 0
+            Layout.minimumWidth: 0
         }
 
         Item {
             id: resetSlot
             implicitWidth: 28
             implicitHeight: 26
+            Layout.preferredWidth: 28
+            Layout.minimumWidth: 28
+            Layout.maximumWidth: 28
             Layout.alignment: Qt.AlignVCenter
 
             readonly property bool canResetCurrent: root.interactiveReady && root.cu !== null && root.cu.activeTabModified

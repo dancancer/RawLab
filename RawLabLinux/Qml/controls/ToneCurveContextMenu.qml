@@ -133,7 +133,7 @@ Menu {
         objectName: "curveMenuResetParametricAll"
         activeVisible: root.menuMode === "parametric"
         text: root.controller ? root.controller.trKey("全部重置") : ""
-        enabled: root.canInteract && root.targetReady && root.curveTarget.anyCurveModified
-        onTriggered: if (root.targetReady) root.curveTarget.resetAllCurves()
+        enabled: root.canInteract && root.targetReady && root.curveTarget.activeTabModified
+        onTriggered: if (root.targetReady) root.curveTarget.resetActiveTab()
     }
 }

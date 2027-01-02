@@ -1,3 +1,4 @@
+#include "tone_curve_test_helpers.h"
 #include "Bridge/CurveColorTypes.h"
 #include "Bridge/DevelopController.h"
 #include "Bridge/EditStoreBridge.h"
@@ -9,12 +10,10 @@
 #include "Bridge/Ui/ToneCurveInteraction.h"
 #include "Viewport/ToneCurveCanvasItem.h"
 
-#include <QColor>
 #include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QLocale>
-#include <QMouseEvent>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
 #include <QQmlExtensionPlugin>
@@ -25,88 +24,12 @@
 #include <QtTest/QtTest>
 
 #include <cmath>
-#include <cstring>
 #include <functional>
 
 Q_IMPORT_QML_PLUGIN(RawLabLinuxPlugin)
 
 using namespace rawlab;
-
-namespace {
-
-QQuickItem* findQuickItem(QQuickItem* root, const QString& objectName) {
-    if (!root) return nullptr;
-    if (root->objectName() == objectName) return root;
-    for (QQuickItem* child : root->childItems()) {
-        if (QQuickItem* hit = findQuickItem(child, objectName)) return hit;
-    }
-    return nullptr;
-}
-
-QQuickItem* findItem(QObject* root, const QString& objectName) {
-    if (!root) return nullptr;
-    if (auto* item = qobject_cast<QQuickItem*>(root)) {
-        if (QQuickItem* hit = findQuickItem(item, objectName)) return hit;
-    } else if (auto* win = qobject_cast<QQuickWindow*>(root)) {
-        if (QQuickItem* hit = findQuickItem(win->contentItem(), objectName)) return hit;
-    }
-    return root->findChild<QQuickItem*>(objectName);
-}
-
-QString createGradientFixture(const QDir& dir, const QString& name) {
-    QImage img(160, 120, QImage::Format_RGB888);
-    for (int y = 0; y < img.height(); ++y) {
-        for (int x = 0; x < img.width(); ++x) {
-            img.setPixelColor(
-                x, y,
-                QColor((x * 255) / 159, (y * 255) / 119, ((x + y) * 255) / 278)
-            );
-        }
-    }
-    const QString path = dir.filePath(name);
-    return img.save(path) ? path : QString();
-}
-
-bool waitSettled(DevelopController& ctrl, int timeoutMs = 15000) {
-    const uint64_t target = ctrl.currentParamEpoch();
-    return QTest::qWaitFor([&] {
-        return !ctrl.busy() && ctrl.settledEpoch() >= target && ctrl.latestFrame() != nullptr;
-    }, timeoutMs);
-}
-
-bool imagesByteIdentical(const QImage& a, const QImage& b) {
-    if (a.size() != b.size() || a.isNull() || b.isNull()) return false;
-    const QImage ra = a.convertToFormat(QImage::Format_RGBA8888);
-    const QImage rb = b.convertToFormat(QImage::Format_RGBA8888);
-    for (int row = 0; row < ra.height(); ++row) {
-        if (std::memcmp(ra.constScanLine(row), rb.constScanLine(row), static_cast<size_t>(ra.width()) * 4u) != 0) {
-            return false;
-        }
-    }
-    return true;
-}
-
-QPointF canvasNormToLocal(const QQuickItem* canvas, double nx, double ny) {
-    const qreal pad = ToneCurveCanvasItem::kPlotInset;
-    const qreal w = std::max<qreal>(1.0, canvas->width() - 2.0 * pad);
-    const qreal h = std::max<qreal>(1.0, canvas->height() - 2.0 * pad);
-    return QPointF(pad + nx * w, pad + (1.0 - ny) * h);
-}
-
-void sendMouse(
-    QQuickItem* target,
-    QEvent::Type type,
-    const QPointF& localPos,
-    Qt::MouseButton button,
-    Qt::MouseButtons buttons,
-    Qt::KeyboardModifiers mods = Qt::NoModifier
-) {
-    const QPointF scenePos = target->mapToScene(localPos);
-    QMouseEvent ev(type, localPos, scenePos, button, buttons, mods);
-    QCoreApplication::sendEvent(target, &ev);
-}
-
-}  // namespace
+using namespace rawlab::test_helpers;
 
 class ToneCurvePanelTests final : public QObject {
     Q_OBJECT
@@ -127,6 +50,9 @@ private slots:
 
     // 完整 QML 面板：顶栏五图标、预设下拉、坐标框输入与换照片先提交、右键菜单、Ctrl+左右键与蒙版曲线
     void testQmlPanelCoordinateInputsContextMenuKeyboardAndLocalMaskCurve();
+
+    // 回调执行期间不重入 configureSessions()、换标签/换图层/换照片后首次拖动落点正确、参数曲线菜单“全部重置”只重置参数曲线
+    void testCallbackNonReentrancySwitchRoutingAndParametricMenuReset();
 
     // 渲染逐字节一致性（全局曲线与局部蒙版曲线）
     void testCurveRenderingByteParity();
@@ -532,6 +458,7 @@ void ToneCurvePanelTests::testQmlPanelCoordinateInputsContextMenuKeyboardAndLoca
     QVERIFY(findItem(dock, QStringLiteral("pointCurveTabButton")) == nullptr);
     QVERIFY(findItem(dock, QStringLiteral("paramSplitShadowRow")) == nullptr);
 
+    verifyIconsRowCentered(dock, QStringLiteral("normal"));
     auto* canvas = findItem(dock, QStringLiteral("toneCurveCanvas"));
     QVERIFY(canvas != nullptr);
     QVERIFY(canvas->width() > 200.0 && canvas->width() <= 340.0);
@@ -635,6 +562,111 @@ void ToneCurvePanelTests::testQmlPanelCoordinateInputsContextMenuKeyboardAndLoca
     SharedEditStore::releaseForDataDir(dataDir);
 }
 
+void ToneCurvePanelTests::testCallbackNonReentrancySwitchRoutingAndParametricMenuReset() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString photoA = createGradientFixture(QDir(tempDir.path()), QStringLiteral("sw_a.png"));
+    const QString photoB = createGradientFixture(QDir(tempDir.path()), QStringLiteral("sw_b.png"));
+    const QString dataDir = tempDir.filePath(QStringLiteral("data"));
+
+    QQmlApplicationEngine engine;
+    engine.loadFromModule(QStringLiteral("RawLabLinux"), QStringLiteral("Main"));
+    QVERIFY(!engine.rootObjects().isEmpty());
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    QVERIFY(window != nullptr);
+    window->resize(1400, 1280);
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window, 5000));
+
+    auto* ctrl = window->property("controller").value<DevelopController*>();
+    auto* dock = window->property("inspectorDock").value<QQuickItem*>();
+    QVERIFY(ctrl != nullptr && dock != nullptr);
+    ctrl->setDataDir(dataDir);
+    ctrl->setGpuMode(SONY2FUJI_GPU_OFF);
+    ctrl->setPreviewLongEdge(240);
+    ctrl->setAutoSaveTimerEnabled(false);
+    ctrl->openFile(photoA);
+    QVERIFY(waitSettled(*ctrl));
+    dock->setProperty("activeGroup", QStringLiteral("light"));
+    QTest::qWait(40);
+    auto* canvas = findItem(dock, QStringLiteral("toneCurveCanvas"));
+    QVERIFY(canvas != nullptr && canvas->property("configureSessionsCountForTest").isValid());
+
+    auto dragNoReentrant = [](QQuickItem* c, double x0, double y0, double x1, double y1) {
+        const int before = c->property("configureSessionsCountForTest").toInt();
+        sendMouse(c, QEvent::MouseButtonPress, canvasNormToLocal(c, x0, y0), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(c, QEvent::MouseMove, canvasNormToLocal(c, 0.5 * (x0 + x1), 0.5 * (y0 + y1)), Qt::NoButton, Qt::LeftButton);
+        sendMouse(c, QEvent::MouseMove, canvasNormToLocal(c, x1, y1), Qt::NoButton, Qt::LeftButton);
+        sendMouse(c, QEvent::MouseButtonRelease, canvasNormToLocal(c, x1, y1), Qt::LeftButton, Qt::NoButton);
+        QCOMPARE(c->property("reentrantConfigureCountForTest").toInt(), 0);
+        QCOMPARE(c->property("configureSessionsCountForTest").toInt() - before, 1);
+    };
+
+    // 1. 点曲线拖动 + 换红通道标签后首次拖动 + 换参数曲线标签后首次拖动（均无回调重入）
+    dragNoReentrant(canvas, 0.50, 0.50, 0.50, 0.70);
+    const ToneCurveShape expectedMaster = ctrl->darkroomState().params.toneCurve.master;
+    QCOMPARE(expectedMaster.points.size(), size_t{3});
+    ctrl->curveUi()->selectTab(2);  // 红通道
+    dragNoReentrant(canvas, 0.50, 0.50, 0.50, 0.32);
+    const ToneCurveShape expectedRed = ctrl->darkroomState().params.toneCurve.red;
+    QCOMPARE(expectedRed.points.size(), size_t{3});
+    QCOMPARE(ctrl->darkroomState().params.toneCurve.master, expectedMaster);
+
+    ctrl->curveUi()->selectTab(0);  // 参数曲线
+    dragNoReentrant(canvas, 0.35, 0.50, 0.35, 0.41);
+    dragNoReentrant(canvas, 0.25, 0.01, 0.20, 0.01);
+    QVERIFY(!ctrl->darkroomState().params.toneCurve.parametric.isDefault());
+
+    // 2. 参数曲线右键菜单“全部重置”只重置参数曲线，保留白点曲线与红通道
+    const QPointF centerPx = canvasNormToLocal(canvas, 0.50, 0.50);
+    sendMouse(canvas, QEvent::MouseButtonPress, centerPx, Qt::RightButton, Qt::RightButton);
+    sendMouse(canvas, QEvent::MouseButtonRelease, centerPx, Qt::RightButton, Qt::NoButton);
+    auto* resetParamAll = window->findChild<QObject*>(QStringLiteral("curveMenuResetParametricAll"));
+    auto* resetAllCurves = window->findChild<QObject*>(QStringLiteral("curveMenuResetAllCurves"));
+    QVERIFY(resetParamAll != nullptr && resetAllCurves != nullptr);
+    QVERIFY(resetParamAll->property("enabled").toBool());
+    QMetaObject::invokeMethod(resetParamAll, "triggered");
+    QCoreApplication::processEvents();
+    QVERIFY(ctrl->darkroomState().params.toneCurve.parametric.isDefault());
+    QCOMPARE(ctrl->darkroomState().params.toneCurve.master, expectedMaster);
+    QCOMPARE(ctrl->darkroomState().params.toneCurve.red, expectedRed);
+    QVERIFY(!resetParamAll->property("enabled").toBool());
+    QVERIFY(resetAllCurves->property("enabled").toBool());
+    if (auto* menu = window->findChild<QObject*>(QStringLiteral("toneCurveContextMenu"))) QMetaObject::invokeMethod(menu, "close");
+
+    // 3. 换蒙版图层后的首次拖动落到目标图层且无回调重入
+    dock->setProperty("activeGroup", QStringLiteral("masks"));
+    QTest::qWait(40);
+    QCOMPARE(ctrl->localTools()->addLayerWithComponent(0), 0);
+    QCOMPARE(ctrl->localTools()->addLayerWithComponent(1), 1);
+    ctrl->localTools()->setSelectedLayerIndex(0);
+    QTest::qWait(20);
+    auto* localCanvas = findItem(dock, QStringLiteral("localToneCurveCanvas"));
+    QVERIFY(localCanvas != nullptr);
+    dragNoReentrant(localCanvas, 0.50, 0.50, 0.50, 0.74);
+    QCOMPARE(ctrl->localTools()->maskStack().layers[0].adjustments.toneCurve.points.size(), size_t{3});
+    QVERIFY(ctrl->localTools()->maskStack().layers[1].adjustments.toneCurve.isDefault());
+    ctrl->localTools()->setSelectedLayerIndex(1);
+    QTest::qWait(20);
+    dragNoReentrant(localCanvas, 0.50, 0.50, 0.50, 0.28);
+    QVERIFY(std::abs(ctrl->localTools()->maskStack().layers[1].adjustments.toneCurve.points[1].y - 0.28) < 0.03);
+    QVERIFY(std::abs(ctrl->localTools()->maskStack().layers[0].adjustments.toneCurve.points[1].y - 0.74) < 0.03);
+
+    // 4. 换照片后的首次拖动落到新照片且无回调重入
+    dock->setProperty("activeGroup", QStringLiteral("light"));
+    ctrl->openFile(photoB);
+    QVERIFY(waitSettled(*ctrl));
+    dragNoReentrant(canvas, 0.50, 0.50, 0.50, 0.64);
+    QCOMPARE(ctrl->darkroomState().params.toneCurve.master.points.size(), size_t{3});
+    ctrl->openFile(photoA);
+    QVERIFY(waitSettled(*ctrl));
+    QCOMPARE(ctrl->darkroomState().params.toneCurve.master, expectedMaster);
+    QCOMPARE(ctrl->darkroomState().params.toneCurve.red, expectedRed);
+
+    window->close();
+    SharedEditStore::releaseForDataDir(dataDir);
+}
+
 void ToneCurvePanelTests::testCurveRenderingByteParity() {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
@@ -719,31 +751,7 @@ void ToneCurvePanelTests::testNarrow280pxSixLocalesNoTruncation() {
     ctrl->openFile(photoPath);
     QVERIFY(waitSettled(*ctrl));
 
-    auto verifyNoOverflowOrTruncation = [&](QQuickItem* container, const QString& tag) {
-        QVERIFY2(container != nullptr && container->isVisible(), qPrintable(tag));
-        const qreal dockRight = dock->mapToScene(QPointF(dock->width(), 0.0)).x();
-        std::function<void(QQuickItem*)> walk = [&](QQuickItem* item) {
-            if (!item || !item->isVisible()) return;
-            if (item->width() > 0.5 && item->height() > 0.5 && !item->inherits("QQuickFlickable")) {
-                const qreal right = item->mapToScene(QPointF(item->width(), 0.0)).x();
-                QVERIFY2(right <= dockRight + 2.5,
-                         qPrintable(QStringLiteral("%1[%2] %3 overflows dock (%4 > %5)")
-                                        .arg(tag, locale, item->objectName())
-                                        .arg(right, 0, 'f', 1).arg(dockRight, 0, 'f', 1)));
-                if (item->metaObject()->indexOfProperty("truncated") >= 0) {
-                    QVERIFY2(!item->property("truncated").toBool(),
-                             qPrintable(QStringLiteral("%1[%2] text truncated: '%3' (%4)")
-                                            .arg(tag, locale, item->property("text").toString(), item->objectName())));
-                }
-            }
-            if (!item->clip()) {
-                for (QQuickItem* child : item->childItems()) walk(child);
-            }
-        };
-        walk(container);
-    };
-
-    // 1. 点曲线页（测“中对比度”和“自定义”两种最长德文下拉文本）
+    // 1. 点曲线页（测“中对比度”和“自定义”两种最长德文下拉文本与顶栏居中）
     dock->setProperty("activeGroup", QStringLiteral("light"));
     ctrl->curveUi()->selectTab(1);
     ctrl->curveUi()->applyPointPreset(1);  // Mittlerer Kontrast
@@ -751,25 +759,26 @@ void ToneCurvePanelTests::testNarrow280pxSixLocalesNoTruncation() {
     auto* card = findItem(dock, QStringLiteral("toneCurveCard"));
     auto* canvas = findItem(dock, QStringLiteral("toneCurveCanvas"));
     QVERIFY(card && canvas);
+    verifyIconsRowCentered(dock, QStringLiteral("narrow280[%1]").arg(locale));
     QVERIFY(std::abs(canvas->width() - canvas->height()) < 1.0);
-    verifyNoOverflowOrTruncation(card, QStringLiteral("PointCurve_Medium"));
+    verifyNoOverflowOrTruncation(dock, card, locale, QStringLiteral("PointCurve_Medium"));
 
     ctrl->insertToneCurvePoint(0, 0.35, 0.42, false);  // Benutzerdefiniert
     QTest::qWait(30);
-    verifyNoOverflowOrTruncation(card, QStringLiteral("PointCurve_Custom"));
+    verifyNoOverflowOrTruncation(dock, card, locale, QStringLiteral("PointCurve_Custom"));
 
     // 2. 参数曲线页
     ctrl->curveUi()->selectTab(0);
     ctrl->curveUi()->setActiveBandFromCanvas(1);  // Dunkle Mitteltöne
     QTest::qWait(40);
-    verifyNoOverflowOrTruncation(card, QStringLiteral("ParametricCurve"));
+    verifyNoOverflowOrTruncation(dock, card, locale, QStringLiteral("ParametricCurve"));
 
     // 3. 局部蒙版曲线
     dock->setProperty("activeGroup", QStringLiteral("masks"));
     ctrl->localTools()->addLayerWithComponent(0);
     QTest::qWait(40);
     auto* localSection = findItem(dock, QStringLiteral("localToneCurveSection"));
-    verifyNoOverflowOrTruncation(localSection, QStringLiteral("LocalMaskCurve"));
+    verifyNoOverflowOrTruncation(dock, localSection, locale, QStringLiteral("LocalMaskCurve"));
 
     window->close();
     SharedEditStore::releaseForDataDir(dataDir);
