@@ -1240,6 +1240,11 @@ public partial class MainWindow
             {
                 CurveEditor.SetHistogramBins(Histogram.Bins);
                 CurveEditor.Refresh(settings.EditingCurve, ParameterSpec.All[(int)Parameter.ToneCurve].ToDisplay(settings[Parameter.ToneCurve]), (file, openRevision, hdrEditing), hdrEditing);
+                if (canvasController.CanvasProbes.IsCurveTarget)
+                {
+                    canvasController.CurveTargetChannel = CurveEditor.ActiveChannel;
+                    canvasController.CurveTargetIsParametric = CurveEditor.IsParametricTab;
+                }
                 RefreshCurveTarget();
             }
             SyncScopesWithToneCurveState(curveExpanded);

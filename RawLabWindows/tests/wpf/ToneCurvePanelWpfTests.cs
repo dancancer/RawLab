@@ -499,16 +499,21 @@ public sealed class ToneCurvePanelWpfTests
                 Assert.Equal(ToneCurveChannel.Red, panel.ActiveChannel);
                 Assert.InRange(window.Settings.Curve.Points[1].X, 80.0 / 255.0 - 1e-6, 80.0 / 255.0 + 1e-6);
 
-                // 4) 换照片：photoB 只有参数曲线非默认，自动进参数曲线页并清空点选中；切回 photoA 进白色点曲线页
+                // 4) 换照片：开启目标工具后换到仅有参数曲线非默认的 photoB，目标工具保持开启且自动对齐到参数曲线默认页；切回 photoA 对齐回白色点曲线页
+                panel.HeaderBar.TargetButton.IsChecked = true;
+                WpfTestHost.Click(panel.HeaderBar.TargetButton);
+                Assert.True(panel.TargetEnabled);
                 var flushBeforeSwitch = window.FlushSaveEditsForTestsAsync();
                 WpfTestHost.PumpUntil(() => flushBeforeSwitch.IsCompleted);
                 window.OpenFile(photoB);
                 WpfTestHost.PumpUntil(() => window.ExactReady && !window.SchedulerBusy);
+                Assert.True(panel.TargetEnabled);
                 Assert.True(panel.IsParametricTab);
                 Assert.Null(canvas.SelectedPoint);
 
                 window.OpenFile(photoA);
                 WpfTestHost.PumpUntil(() => window.ExactReady && !window.SchedulerBusy);
+                Assert.True(panel.TargetEnabled);
                 Assert.False(panel.IsParametricTab);
                 Assert.Equal(ToneCurveChannel.Rgb, panel.ActiveChannel);
             }
