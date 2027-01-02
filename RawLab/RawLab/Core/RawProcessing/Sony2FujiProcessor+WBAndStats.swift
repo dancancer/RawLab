@@ -10,6 +10,7 @@ extension Sony2FujiProcessor {
         let height: Int
         let counts: [UInt32]
         let peak: UInt32
+        let curves: HistogramCurves
 
         init?(width: Int, height: Int, counts: [UInt32]) {
             guard width > 0, height > 0, width <= UInt32.max, height <= UInt32.max,
@@ -22,24 +23,7 @@ extension Sony2FujiProcessor {
             self.height = height
             self.counts = counts
             peak = counts.max()!
-        }
-
-        struct Segment: Equatable {
-            let lower: Double
-            let upper: Double
-            let channels: Int
-        }
-
-        func segments(at bin: Int) -> [Segment] {
-            guard (0..<256).contains(bin) else { return [] }
-            let heights = (0..<3).map { Double(counts[$0 * 256 + bin]) / Double(peak) }
-            let thresholds = Set(heights.filter { $0 > 0 }).sorted()
-            var lower = 0.0
-            return thresholds.map { upper in
-                let channels = (0..<3).reduce(0) { $0 | (heights[$1] >= upper ? 1 << $1 : 0) }
-                defer { lower = upper }
-                return Segment(lower: lower, upper: upper, channels: channels)
-            }
+            curves = HistogramCurves(interleavedCounts: counts)
         }
     }
 

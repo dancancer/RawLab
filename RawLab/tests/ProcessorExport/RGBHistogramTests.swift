@@ -23,12 +23,20 @@ extension ProcessorExportTests {
             check(histogram?.counts == expected, "RGB\(channels * 8) counts match all 768 bins; alpha and row padding are ignored")
             check(histogram?.width == 3 && histogram?.height == 2 && histogram?.peak == 4,
                   "RGB histogram carries actual frame dimensions and one shared channel peak")
-            check(histogram?.segments(at: 0) == [.init(lower: 0, upper: 0.5, channels: 7),
-                .init(lower: 0.5, upper: 0.75, channels: 6), .init(lower: 0.75, upper: 1, channels: 4)],
-                "RGB overlap uses shared heights and additive gray/cyan/blue segments")
-            check(histogram?.segments(at: 255) == [.init(lower: 0, upper: 0.25, channels: 7),
-                .init(lower: 0.25, upper: 0.5, channels: 3), .init(lower: 0.5, upper: 0.75, channels: 1)],
-                "weaker channels keep their relative heights instead of independent normalization")
+            // 内部第 64、128、192 级各为 1，经 [1,2,3,2,1]/9 平滑后峰值为 1/3；两端第 0、255 级截顶到 1.0。
+            if let curves = histogram?.curves {
+                check(abs(curves.peak - (1.0 / 3.0)) < 1e-6,
+                      "RGB histogram curves scale from smoothed interior peak instead of clipped endpoints")
+                check(abs(curves.red[64] - (1.0 / 1.04)) < 1e-5 &&
+                      abs(curves.green[128] - (1.0 / 1.04)) < 1e-5 &&
+                      abs(curves.blue[192] - (1.0 / 1.04)) < 1e-5,
+                      "interior RGB peaks reach 1 / 1.04 height under shared normalization")
+                check(curves.red[0] == 1.0 && curves.green[0] == 1.0 && curves.blue[0] == 1.0 &&
+                      curves.red[255] == 1.0 && curves.green[255] == 1.0 && curves.blue[255] == 1.0,
+                      "clipped black/white endpoints clamp cleanly to 1.0 without flattening midtones")
+            } else {
+                check(false, "RGB histogram precomputes solid curves")
+            }
             for channel in 0..<3 {
                 check(histogram?.counts[(channel * 256)..<((channel + 1) * 256)].reduce(UInt64(0), { $0 + UInt64($1) }) == 6,
                       "RGB channel \(channel) counts every pixel exactly once")

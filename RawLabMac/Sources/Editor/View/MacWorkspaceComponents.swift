@@ -90,7 +90,12 @@ struct WorkspaceHistogram: View {
                     if let hdr = frame?.hdr {
                         HDRLuminanceHistogram(statistics: hdr.statistics, headroom: hdrDisplay?.headroom ?? 1, luminanceCursor: luminanceCursor)
                     } else {
-                        HistogramView(bins: frame?.histogram ?? [], luminanceCursor: luminanceCursor)
+                        RGBHistogramView(
+                            curves: frame?.histogramCurves ?? .empty,
+                            showsGrid: true,
+                            luminanceCursor: luminanceCursor
+                        )
+                        .accessibilityLabel(L10n.text("RGB 输出直方图"))
                     }
                 }.frame(height: compact ? 54 : 68)
                     .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 3))
