@@ -32,6 +32,7 @@ class LookPreviewController : public QObject {
     Q_PROPERTY(bool bundledExpanded READ bundledExpanded WRITE setBundledExpanded NOTIFY stateChanged)
     Q_PROPERTY(bool windowActive READ windowActive WRITE setWindowActive NOTIFY stateChanged)
     Q_PROPERTY(bool livePreviewsEnabled READ livePreviewsEnabled WRITE setLivePreviewsEnabled NOTIFY livePreviewsEnabledChanged)
+    Q_PROPERTY(int refreshDebounceMs READ refreshDebounceMs NOTIFY stateChanged)
     Q_PROPERTY(QString neutralBundledLookId READ neutralBundledLookId CONSTANT)
 
 public:
@@ -43,6 +44,7 @@ public:
     bool bundledExpanded() const noexcept { return bundledExpanded_; }
     bool windowActive() const noexcept { return windowActive_; }
     bool livePreviewsEnabled() const noexcept { return livePreviewsEnabled_; }
+    int refreshDebounceMs() const noexcept { return debounceMs_; }
     QString neutralBundledLookId() const { return LookPreviewPlan::kNeutralBundledLookId; }
 
     Q_INVOKABLE void setPanelVisible(bool visible);
@@ -53,6 +55,8 @@ public:
     Q_INVOKABLE void toggleLivePreviews();
     Q_INVOKABLE void setVisibleMasterRecipeIds(const QStringList& ids);
     Q_INVOKABLE void setVisibleBundledLookIds(const QStringList& ids);
+    Q_INVOKABLE void setFilteredBundledLookIds(const QStringList& ids);
+    Q_INVOKABLE void pauseBundledPreviewsForFilter();
     Q_INVOKABLE void clearForMemoryPressure();
     Q_INVOKABLE void invalidateBundledLook(const QString& lookId);
 
@@ -127,6 +131,10 @@ private:
 
     QSet<QString> visibleMasterRecipeIds_;
     QSet<QString> visibleBundledLookIds_;
+    QStringList filteredBundledCatalogIds_;
+    bool hasFilteredBundledCatalog_ = false;
+    bool bundledFilterPaused_ = false;
+    QString activeItemId_;
 
     uint64_t nextRequestId_ = 0u;
     uint64_t activeRequestId_ = 0u;
