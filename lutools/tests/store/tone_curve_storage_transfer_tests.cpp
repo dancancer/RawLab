@@ -373,6 +373,34 @@ void testStoreSwitchRulesAndSnapshots() {
         REQUIRE(tc["refine_saturation"].get<double>() == 0.0);
         REQUIRE(!tc.contains("apply_to_luminosity"));
 
+        // R4：老脚本对已有 hue_preserving 曲线的照片连续第二次传 apply_to_luminosity: true（未写 algorithm）同样成功转换
+        Json secondCurveWithLum = newCurveWithLum;
+        secondCurveWithLum["adjustments"]["tone_curve"]["points"] = {{0.0, 0.0}, {0.30, 0.72}, {0.70, 0.28}, {1.0, 1.0}};
+        const auto res2 = gui_store::syncPhotoEditFromRequestJson(secondCurveWithLum.dump(), macOpts);
+        REQUIRE(res2.ok);
+        const Json res2J = Json::parse(res2.resultJson);
+        REQUIRE(res2J.contains("notes") && res2J["notes"].is_array() && !res2J["notes"].empty());
+        REQUIRE(st->getEdit(macPhoto, false, entry));
+        const Json canon2 = Json::parse(entry.canonicalStateJson);
+        REQUIRE(canon2["settings"]["toneCurveConfig"]["algorithm"] == "hue_preserving");
+        REQUIRE(canon2["settings"]["toneCurveConfig"]["refine_saturation"].get<double>() == 0.0);
+        REQUIRE(!canon2["settings"]["toneCurveConfig"].contains("apply_to_luminosity"));
+        REQUIRE(std::abs(canon2["settings"]["toneCurveConfig"]["points"][1][1].get<double>() - 0.72) < 1e-6);
+
+        // 显式写了 algorithm: "hue_preserving" 又带 apply_to_luminosity: true 仍必须报 invalid_argument
+        Json badExplicitAlgoWithLum = secondCurveWithLum;
+        badExplicitAlgoWithLum["adjustments"]["tone_curve"]["algorithm"] = "hue_preserving";
+        const auto badExplicitRes = gui_store::syncPhotoEditFromRequestJson(badExplicitAlgoWithLum.dump(), macOpts);
+        REQUIRE(!badExplicitRes.ok);
+        REQUIRE(badExplicitRes.code == "invalid_argument");
+
+        // 未写 algorithm 但同时带 apply_to_luminosity: true 与 refine_saturation 仍必须报错
+        Json badComboWithLum = secondCurveWithLum;
+        badComboWithLum["adjustments"]["tone_curve"]["refine_saturation"] = 40.0;
+        const auto badComboRes = gui_store::syncPhotoEditFromRequestJson(badComboWithLum.dump(), macOpts);
+        REQUIRE(!badComboRes.ok);
+        REQUIRE(badComboRes.code == "invalid_argument");
+
         // 快照 schema_version 30 来回读写
         Json snapReq = {
             {"photo_key", macPhoto},
@@ -407,6 +435,185 @@ void testStoreSwitchRulesAndSnapshots() {
         const Json winCanon = Json::parse(winEntry.canonicalStateJson);
         REQUIRE(winCanon["settings"]["Curve"]["algorithm"] == "hue_preserving");
         REQUIRE(std::abs(winCanon["settings"]["Curve"]["refine_saturation"].get<double>() - 65.0) < 1e-6);
+
+        // Windows 已有新曲线照片连续收到未写 algorithm + apply_to_luminosity: true 也正常转成 refine_saturation: 0
+        Json winRepeatLum = {
+            {"data_dir", winDir.u8string()},
+            {"photo_path", winPhoto},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {{"tone_curve", {
+                {"mode", "custom"},
+                {"points", {{0.0, 0.0}, {0.35, 0.70}, {0.65, 0.30}, {1.0, 1.0}}},
+                {"apply_to_luminosity", true},
+            }}}},
+        };
+        const auto winRepeatRes = gui_store::syncPhotoEditFromRequestJson(winRepeatLum.dump(), winOpts);
+        REQUIRE(winRepeatRes.ok);
+        REQUIRE(winSt->getEdit(winPhoto, false, winEntry));
+        const Json winCanon2 = Json::parse(winEntry.canonicalStateJson);
+        REQUIRE(winCanon2["settings"]["Curve"]["algorithm"] == "hue_preserving");
+        REQUIRE(winCanon2["settings"]["Curve"]["refine_saturation"].get<double>() == 0.0);
+        REQUIRE(!winCanon2["settings"]["Curve"].contains("apply_to_luminosity"));
+    }
+
+    // 即使总开关关回 PerChannel，已有 hue_preserving 曲线的照片再次收到未写 algorithm + apply_to_luminosity: true 也同样转换
+    {
+        Json thirdCurveWithLum = {
+            {"data_dir", macDir.u8string()},
+            {"photo_path", macPhoto},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {{"tone_curve", {
+                {"mode", "custom"},
+                {"points", {{0.0, 0.0}, {0.4, 0.68}, {0.7, 0.32}, {1.0, 1.0}}},
+                {"apply_to_luminosity", true},
+            }}}},
+        };
+        const auto res3 = gui_store::syncPhotoEditFromRequestJson(thirdCurveWithLum.dump(), macOpts);
+        REQUIRE(res3.ok);
+        const Json res3J = Json::parse(res3.resultJson);
+        REQUIRE(res3J.contains("notes") && !res3J["notes"].empty());
+    }
+
+    // 2c. R5（总开关=HuePreserving）：明确写了非零 s_curve 且未写 algorithm、原曲线处于默认时，按老算法 per_channel 保存；四种组合全覆盖
+    {
+        ScopedNewToneCurveAlgorithmForTesting guard(ToneCurveAlgorithm::HuePreserving);
+        gui_store::GuiStoreOptions r5MacOpts = macOpts;
+        r5MacOpts.readIdentity = [](const std::string& p, gui_store::GuiStorePlatform) {
+            gui_store::GuiStoreFileIdentity id;
+            id.path = p;
+            id.size = 4096;
+            id.macModified = 757382400.0;
+            id.macFileNumber = static_cast<uint64_t>(std::hash<std::string>{}(p)) | 1ULL;
+            return id;
+        };
+        gui_store::GuiStoreOptions r5WinOpts = winOpts;
+        r5WinOpts.readIdentity = [](const std::string& p, gui_store::GuiStorePlatform) {
+            gui_store::GuiStoreFileIdentity id;
+            id.path = p;
+            id.size = 4096;
+            id.winModifiedTicks = 638712864000000000LL;
+            id.winCreatedTicks = 638712864000000000LL;
+            id.winFileId = "0x0001:" + std::to_string(std::hash<std::string>{}(p));
+            return id;
+        };
+
+        const fs::path r5Dir = tmp.path / "r5-scurve-mac";
+        const fs::path r5WinDir = tmp.path / "r5-scurve-win";
+        const std::string pOnlyS = "/Volumes/WorkDisk/Roll01/R5_ONLY_S.ARW";
+        const std::string pSPlusParam = "/Volumes/WorkDisk/Roll01/R5_S_AND_PARAM.ARW";
+        const std::string pExplicitHp = "/Volumes/WorkDisk/Roll01/R5_EXPLICIT_HP.ARW";
+        const std::string pExistingHp = "/Volumes/WorkDisk/Roll01/R5_EXISTING_HP.ARW";
+        const Json r5Param = {
+            {"highlights", -25.0}, {"lights", 0.0}, {"darks", 0.0}, {"shadows", 0.0},
+            {"split_shadow", 0.25}, {"split_midtone", 0.50}, {"split_highlight", 0.75},
+        };
+
+        // 组合 1：只写 s_curve: 20 -> 成功按老算法保存
+        const auto r5c1 = gui_store::syncPhotoEditFromRequestJson(Json{
+            {"data_dir", r5Dir.u8string()},
+            {"photo_path", pOnlyS},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {{"s_curve", 20.0}}},
+        }.dump(), r5MacOpts);
+        REQUIRE(r5c1.ok);
+
+        // 组合 2：未动过曲线的照片同时写 s_curve: 20 + 未写 algorithm 的 tone_curve（如参数曲线）-> 按老算法 per_channel 保存，不写 algorithm
+        const auto r5c2 = gui_store::syncPhotoEditFromRequestJson(Json{
+            {"data_dir", r5Dir.u8string()},
+            {"photo_path", pSPlusParam},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {
+                {"s_curve", 20.0},
+                {"tone_curve", {{"parametric", r5Param}}},
+            }},
+        }.dump(), r5MacOpts);
+        REQUIRE(r5c2.ok);
+        auto r5St = store::EditStoreSqlite::openEditsOnly(r5Dir, store::StorePlatform::MacOS);
+        store::EditRecordEntry e2;
+        REQUIRE(r5St->getEdit(pSPlusParam, false, e2));
+        const Json c2Canon = Json::parse(e2.canonicalStateJson);
+        REQUIRE(std::abs(c2Canon["settings"]["toneCurve"].get<double>() - 20.0) < 1e-6);
+        REQUIRE(!c2Canon["settings"]["toneCurveConfig"].contains("algorithm"));
+        REQUIRE(std::abs(c2Canon["settings"]["toneCurveConfig"]["parametric"]["highlights"].get<double>() - (-25.0)) < 1e-6);
+
+        // Windows 同样支持未动过曲线时 s_curve: 20 + 未写 algorithm 的 tone_curve 走 per_channel
+        const std::string wSPlusParam = "D:\\Photos\\Roll01\\R5_S_AND_PARAM.ARW";
+        const auto r5w2 = gui_store::syncPhotoEditFromRequestJson(Json{
+            {"data_dir", r5WinDir.u8string()},
+            {"photo_path", wSPlusParam},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {
+                {"s_curve", 20.0},
+                {"tone_curve", {{"parametric", r5Param}}},
+            }},
+        }.dump(), r5WinOpts);
+        REQUIRE(r5w2.ok);
+        auto r5WinSt = store::EditStoreSqlite::openEditsOnly(r5WinDir, store::StorePlatform::Windows);
+        store::EditRecordEntry we2;
+        REQUIRE(r5WinSt->getEdit(wSPlusParam, false, we2));
+        const Json wc2Canon = Json::parse(we2.canonicalStateJson);
+        REQUIRE(std::abs(wc2Canon["settings"]["Values"][7].get<double>() - 0.2) < 1e-6);
+        REQUIRE(!wc2Canon["settings"]["Curve"].contains("algorithm"));
+
+        // 组合 3：显式写 algorithm: "hue_preserving" 又带非零 s_curve -> 报错 invalid_argument
+        const auto r5c3 = gui_store::syncPhotoEditFromRequestJson(Json{
+            {"data_dir", r5Dir.u8string()},
+            {"photo_path", pExplicitHp},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {
+                {"s_curve", 20.0},
+                {"tone_curve", {
+                    {"algorithm", "hue_preserving"},
+                    {"parametric", r5Param},
+                }},
+            }},
+        }.dump(), r5MacOpts);
+        REQUIRE(!r5c3.ok);
+        REQUIRE(r5c3.code == "invalid_argument");
+        REQUIRE(r5c3.message.find("s_curve") != std::string::npos);
+
+        // 组合 4：照片上已有 hue_preserving 曲线时，再写非零 s_curve（无论是否同时带未写 algorithm 的 tone_curve）-> 均报错
+        REQUIRE(gui_store::syncPhotoEditFromRequestJson(Json{
+            {"data_dir", r5Dir.u8string()},
+            {"photo_path", pExistingHp},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {{"tone_curve", {
+                {"mode", "custom"},
+                {"points", {{0.0, 0.0}, {0.35, 0.76}, {0.65, 0.26}, {1.0, 1.0}}},
+            }}}},
+        }.dump(), r5MacOpts).ok);
+
+        const auto r5c4a = gui_store::syncPhotoEditFromRequestJson(Json{
+            {"data_dir", r5Dir.u8string()},
+            {"photo_path", pExistingHp},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {{"s_curve", 20.0}}},
+        }.dump(), r5MacOpts);
+        REQUIRE(!r5c4a.ok);
+        REQUIRE(r5c4a.code == "invalid_argument");
+        REQUIRE(r5c4a.message.find("s_curve") != std::string::npos);
+
+        const auto r5c4b = gui_store::syncPhotoEditFromRequestJson(Json{
+            {"data_dir", r5Dir.u8string()},
+            {"photo_path", pExistingHp},
+            {"is_raster", false},
+            {"auto_snapshot", false},
+            {"adjustments", {
+                {"s_curve", 20.0},
+                {"tone_curve", {{"parametric", r5Param}}},
+            }},
+        }.dump(), r5MacOpts);
+        REQUIRE(!r5c4b.ok);
+        REQUIRE(r5c4b.code == "invalid_argument");
+        REQUIRE(r5c4b.message.find("s_curve") != std::string::npos);
     }
 
     // 2b. 开关=PerChannel（默认）时显式传 algorithm="hue_preserving" 与 refine_saturation，必须落盘到 edits.db 与 edits.json
@@ -801,6 +1008,32 @@ void testAdjustmentTransferRules() {
     REQUIRE(hpOntoLegacySCurve["notices"] == Json::array({"replaced_target_curve_algorithm"}));
     REQUIRE(hpOntoLegacySCurve["state"]["light.s_curve"].get<double>() == 0.0);
     REQUIRE(hpOntoLegacySCurve["state"]["light.curve"].dump() == hpTargetCurve.dump());
+
+    // (e) R1 迁移/捕获入口核查：整块曲线默认时（即使残留非 100 的 refine_saturation），捕获输出不得带出 algorithm 或 refine_saturation
+    const Json defaultCurveResidualRefine = {
+        {"light.exposure", 0.4},
+        {"light.curve", {
+            {"mode", "legacy"},
+            {"points", Json::array()},
+            {"algorithm", "hue_preserving"},
+            {"refine_saturation", 45.0},
+        }},
+    };
+    const Json modNoCurve = transfer::captureTransferJson({
+        {"is_raw", true},
+        {"scope", "modified"},
+        {"values", defaultCurveResidualRefine},
+    });
+    REQUIRE(!modNoCurve["values"].contains("light.curve"));
+
+    const Json customDefaultCurve = transfer::captureTransferJson({
+        {"is_raw", true},
+        {"scope", "custom"},
+        {"fields", Json::array({"light.curve"})},
+        {"values", defaultCurveResidualRefine},
+    });
+    REQUIRE(!customDefaultCurve["values"]["light.curve"].contains("algorithm"));
+    REQUIRE(!customDefaultCurve["values"]["light.curve"].contains("refine_saturation"));
 }
 
 }  // namespace

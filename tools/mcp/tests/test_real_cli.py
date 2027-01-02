@@ -692,6 +692,58 @@ class RealCliTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn(photo_key, final_edits.get("MigrationReceipts", {}))
                     self.assertIn(str(sibling_photo), final_edits["MigrationReceipts"])
 
+                # R5 MCP 四种旧 S 曲线组合（在开关关或开两套 CLI 下均成立）
+                r5_p1 = root / "r5_only_s.ARW"
+                r5_p2 = root / "r5_s_and_param.ARW"
+                r5_p3 = root / "r5_explicit_hp.ARW"
+                r5_p4 = root / "r5_existing_hp.ARW"
+                for p in (r5_p1, r5_p2, r5_p3, r5_p4):
+                    p.write_bytes(b"FAKE_RAW_R5")
+                r5_param = {
+                    "highlights": -25, "lights": 0, "darks": 0, "shadows": 0,
+                    "split_shadow": 0.25, "split_midtone": 0.5, "split_highlight": 0.75,
+                }
+                c1_res = await client.call_tool("sync_photo_edit", {
+                    "photo_path": str(r5_p1),
+                    "adjustments": {"s_curve": 20},
+                })
+                self.assertFalse(c1_res.is_error, str(c1_res))
+
+                c2_res = await client.call_tool("sync_photo_edit", {
+                    "photo_path": str(r5_p2),
+                    "adjustments": {"s_curve": 20, "tone_curve": {"parametric": r5_param}},
+                })
+                self.assertFalse(c2_res.is_error, str(c2_res))
+                c2_key = c2_res.structured_content["result"]["photo_path"]
+                c2_doc = json.loads(edits_path.read_text(encoding="utf-8"))
+                if _IS_POSIX_GUI_SYNC:
+                    self.assertNotIn("algorithm", c2_doc["records"][c2_key]["state"]["settings"]["toneCurveConfig"])
+                else:
+                    self.assertNotIn("algorithm", c2_doc["Records"][c2_key]["Settings"]["Curve"])
+
+                c3_res = await client.call_tool("sync_photo_edit", {
+                    "photo_path": str(r5_p3),
+                    "adjustments": {"s_curve": 20, "tone_curve": {"algorithm": "hue_preserving", "parametric": r5_param}},
+                })
+                self.assertTrue(c3_res.is_error)
+                self.assertEqual(c3_res.structured_content["error"]["code"], "invalid_argument")
+
+                seed_hp = await client.call_tool("sync_photo_edit", {
+                    "photo_path": str(r5_p4),
+                    "adjustments": {"tone_curve": {
+                        "mode": "custom",
+                        "algorithm": "hue_preserving",
+                        "points": [[0.0, 0.0], [0.35, 0.75], [0.65, 0.28], [1.0, 1.0]],
+                    }},
+                })
+                self.assertFalse(seed_hp.is_error, str(seed_hp))
+                c4_res = await client.call_tool("sync_photo_edit", {
+                    "photo_path": str(r5_p4),
+                    "adjustments": {"s_curve": 20, "tone_curve": {"parametric": r5_param}},
+                })
+                self.assertTrue(c4_res.is_error)
+                self.assertEqual(c4_res.structured_content["error"]["code"], "invalid_argument")
+
     def test_gui_sync_synchronous_default_cli_runner(self):
         from unittest.mock import patch
         from rawlab_mcp import gui_sync

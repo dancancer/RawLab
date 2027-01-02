@@ -129,6 +129,8 @@ inline ResolvedStoreToneCurveOptions resolveStoreToneCurveOptions(
 
     ResolvedStoreToneCurveOptions res;
     const bool hasExplicitAlgo = tcIn.contains("algorithm");
+    const bool hasExplicitNonZeroSCurve =
+        out.explicitInputs.count("s_curve") > 0 && out.sCurvePct != 0.0;
     if (hasExplicitAlgo) {
         res.algorithm = parseCurveAlgorithmString(tcIn.at("algorithm"), "tone_curve.algorithm");
     } else if (curveCtx.deferOmittedAlgorithm) {
@@ -136,8 +138,11 @@ inline ResolvedStoreToneCurveOptions resolveStoreToneCurveOptions(
         out.needsInLockToneCurveResolution = true;
         res.algorithm = ToneCurveAlgorithm::HuePreserving;
     } else {
+        // 原曲线处于默认且请求明确带非零旧 s_curve（又未写 algorithm）时，统一沿用旧算法 per_channel
         res.algorithm = curveCtx.existingCurveWasDefault
-            ? defaultNewToneCurveAlgorithm()
+            ? (hasExplicitNonZeroSCurve
+                ? ToneCurveAlgorithm::PerChannel
+                : defaultNewToneCurveAlgorithm())
             : curveCtx.existingAlgorithm;
     }
 
@@ -163,7 +168,6 @@ inline ResolvedStoreToneCurveOptions resolveStoreToneCurveOptions(
     res.algorithmFinal = hasExplicitAlgo || !curveCtx.deferOmittedAlgorithm;
     if (res.algorithmFinal) {
         if (!hasExplicitAlgo &&
-            curveCtx.existingCurveWasDefault &&
             res.algorithm == ToneCurveAlgorithm::HuePreserving &&
             res.applyLuminosity) {
             if (hasRefineSat) {
