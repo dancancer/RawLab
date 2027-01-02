@@ -16,6 +16,8 @@ RUNTIME_TAG=20251108
 RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
 VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/Shared/version.json")"
+BUILD_NUMBER="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["build"])' "$ROOT/Shared/version.json")"
+EXPECTED_CLI_VERSION="RawLab $VERSION (build $BUILD_NUMBER)"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 WORK="$(mktemp -d -p "$OUT")" # 与成品同一磁盘，最后的 mv 才不会留下半个文件
@@ -44,7 +46,12 @@ cat "$runtime" "$WORK/app.squashfs" > "$WORK/package"
 chmod +x "$WORK/package"
 # 打开一次主窗口再交付：漏带的库或界面组件在这里就会报错。解包目录也放在 $WORK，否则会留在 /tmp。
 check=(timeout 120 env TMPDIR="$WORK" RAWLAB_DATA_DIR="$WORK/data" QT_QPA_PLATFORM=offscreen "$WORK/package" --appimage-extract-and-run)
-"${check[@]}" --cli --version
+cli_version="$("${check[@]}" --cli --version | awk 'NR == 1 { print; exit }')"
+echo "$cli_version"
+if [[ "$cli_version" != "$EXPECTED_CLI_VERSION" ]]; then
+    echo "packaged --cli --version returned '$cli_version', expected '$EXPECTED_CLI_VERSION'" >&2
+    exit 1
+fi
 "${check[@]}" --cli --capabilities --json | python3 -c '
 import json, sys
 features = json.load(sys.stdin)["result"]["optional_features"]

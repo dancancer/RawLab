@@ -6,6 +6,39 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     add_compile_options(-ffp-contract=off)
 endif()
 
+# 去除编译机绝对路径残留（不作用于 Debug 调试版与测试目标，避免影响断点定位和依赖 __FILE__ 定位夹具的单元测试）
+get_filename_component(_rawlab_repo_root "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    set(_rawlab_prefix_guard "$<AND:$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>,$<NOT:$<CONFIG:Debug>>,$<NOT:$<BOOL:$<TARGET_PROPERTY:RAWLAB_IS_TEST_TARGET>>>>")
+    add_compile_options(
+        "$<${_rawlab_prefix_guard}:-ffile-prefix-map=${_rawlab_repo_root}=/rawlab>"
+        "$<${_rawlab_prefix_guard}:-ffile-prefix-map=${CMAKE_BINARY_DIR}=/rawlab-build>"
+    )
+    if(NOT CMAKE_CURRENT_BINARY_DIR STREQUAL CMAKE_BINARY_DIR)
+        add_compile_options(
+            "$<${_rawlab_prefix_guard}:-ffile-prefix-map=${CMAKE_CURRENT_BINARY_DIR}=/rawlab-build>"
+        )
+    endif()
+elseif(MSVC)
+    # 去掉末尾反斜杠，避免路径含空格被引号包裹时把 \" 解析成转义引号。
+    file(TO_NATIVE_PATH "${_rawlab_repo_root}" _rawlab_repo_root_native)
+    string(REGEX REPLACE "\\\\+$" "" _rawlab_repo_root_native "${_rawlab_repo_root_native}")
+    file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}" _rawlab_binary_dir_native)
+    string(REGEX REPLACE "\\\\+$" "" _rawlab_binary_dir_native "${_rawlab_binary_dir_native}")
+    set(_rawlab_prefix_guard "$<AND:$<COMPILE_LANGUAGE:C,CXX>,$<NOT:$<CONFIG:Debug>>,$<NOT:$<BOOL:$<TARGET_PROPERTY:RAWLAB_IS_TEST_TARGET>>>>")
+    add_compile_options(
+        "$<${_rawlab_prefix_guard}:/d1trimfile:${_rawlab_repo_root_native}>"
+        "$<${_rawlab_prefix_guard}:/d1trimfile:${_rawlab_binary_dir_native}>"
+    )
+    if(NOT CMAKE_CURRENT_BINARY_DIR STREQUAL CMAKE_BINARY_DIR)
+        file(TO_NATIVE_PATH "${CMAKE_CURRENT_BINARY_DIR}" _rawlab_cur_binary_dir_native)
+        string(REGEX REPLACE "\\\\+$" "" _rawlab_cur_binary_dir_native "${_rawlab_cur_binary_dir_native}")
+        add_compile_options(
+            "$<${_rawlab_prefix_guard}:/d1trimfile:${_rawlab_cur_binary_dir_native}>"
+        )
+    endif()
+endif()
+
 option(BUILD_CLI "Build command line tool" ON)
 option(BUILD_SHARED_LIB "Build shared library for mobile integration" ON)
 option(BUILD_EXAMPLES "Build examples" OFF)
@@ -124,6 +157,12 @@ set(CORE_SOURCES
     src/codecs/raw/capture_sharpening_psf.cpp
     src/codecs/raw/dual_demosaic_weight.cpp
     src/codecs/raw/dng_gain_map.cpp
+    src/codecs/raw/xtrans/xtrans_green_only.cpp
+    src/codecs/raw/xtrans/xtrans_ca_fit.cpp
+    src/codecs/raw/xtrans/xtrans_ca_estimate.cpp
+    src/codecs/raw/xtrans/xtrans_lslc_hwy.cpp
+    src/codecs/raw/xtrans/xtrans_demosaic_strip.cpp
+    src/codecs/raw/xtrans/raw_processor_xtrans.cpp
     src/backends/cpu_hwy/eaw_hwy.cpp
     src/backends/cpu_hwy/simd_hwy.cpp
     src/domain/effects/photo_effects.cpp
@@ -621,18 +660,21 @@ endif()
 
 if(ANDROID AND SONY2FUJI_ENABLE_WAVELET_DENOISE)
     add_executable(wavelet_denoise_tests EXCLUDE_FROM_ALL tests/wavelet_denoise_tests.cpp)
+    set_target_properties(wavelet_denoise_tests PROPERTIES RAWLAB_IS_TEST_TARGET TRUE)
     target_link_libraries(wavelet_denoise_tests sony2fuji_core ${SONY2FUJI_DENOISE_LIBRARIES})
     target_compile_options(wavelet_denoise_tests PRIVATE -UNDEBUG)
 endif()
 
 if(ANDROID AND SONY2FUJI_ENABLE_GPU)
     add_executable(gles_lut_binding_tests EXCLUDE_FROM_ALL tests/gles_lut_binding_tests.cpp)
+    set_target_properties(gles_lut_binding_tests PROPERTIES RAWLAB_IS_TEST_TARGET TRUE)
     target_link_libraries(gles_lut_binding_tests sony2fuji_core)
     target_compile_options(gles_lut_binding_tests PRIVATE -UNDEBUG)
 endif()
 
 if(ANDROID AND SONY2FUJI_ENABLE_GPU AND SONY2FUJI_ENABLE_CHROMA_DENOISE AND SONY2FUJI_ENABLE_WAVELET_DENOISE)
     add_executable(gpu_filter_tests EXCLUDE_FROM_ALL tests/metal_denoise_tests.cpp)
+    set_target_properties(gpu_filter_tests PROPERTIES RAWLAB_IS_TEST_TARGET TRUE)
     target_link_libraries(gpu_filter_tests sony2fuji_core ${SONY2FUJI_DENOISE_LIBRARIES})
     target_compile_options(gpu_filter_tests PRIVATE -UNDEBUG)
 endif()

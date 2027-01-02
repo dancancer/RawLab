@@ -16,9 +16,9 @@
 | `4` | `ProcessingVersion::FrontEndV4` | `rawlab/4/standard` | [`DualAAHDVNG`](color-contract.md#dual-demosaic-processing-version-4)（AAHD 与 VNG 按噪声逐像素混合） | 标准边框裁切 | 是 | 沿用 `BasicV3` | [`usesCaptureSharpening`](color-contract.md#capture-sharpening-processing-version-4)（RAW 默认开；非 RAW 禁止） | `usesSceneGamutCompression`（中性显示变换前） | 允许（需 `raw` 非 `normal-v1` X3F） |
 | `5` | `ProcessingVersion::BasicV5` | `rawlab/5/standard` | [`DualAAHDVNG`](color-contract.md#dual-demosaic-processing-version-4)（沿用 v4 双去马赛克） | 标准边框裁切 | 是 | `BasicV5`（沿用 v3 控件集与氛围映射；新基础滑杆由 `usesBasicV5Controls` 分流） | [`usesCaptureSharpening`](color-contract.md#capture-sharpening-processing-version-4)（RAW 默认开；非 RAW 禁止） | `usesSceneGamutCompression`（中性显示变换前） | 允许（需 `raw` 非 `normal-v1` X3F） |
 
-版本 5 与版本 4 有两处不同：新基础滑杆，以及应用 DNG 文件自带的亮度校正（`GainMap`，见 [`color-contract.md`](color-contract.md#dng-brightness-correction-processing-version-5)）。版本 1–4 不读取这份校正，已编辑的照片逐像素不变；没有这份校正的文件在版本 5 下的解码结果与版本 4 相同。
+版本 5 与版本 4 有三处不同：新基础滑杆、应用 DNG 文件自带的亮度校正（`GainMap`，见 [`color-contract.md`](color-contract.md#dng-brightness-correction-processing-version-5)），以及富士 `6×6` X-Trans 传感器的盲估五阶径向色差预对齐 + `FD-LSLC` 去马赛克（`xTransDemosaicFor`，见 [`color-contract.md`](color-contract.md#fuji-x-trans-ca-aligned-demosaic-processing-version-5)）。版本 1–4 不读取 DNG 亮度校正且富士 X-Trans 保持原版三遍 Markesteijn，已编辑的照片逐像素不变；不含 `GainMap` 的非 X-Trans 文件在版本 5 下的 RAW 解码结果与版本 4 相同。
 
-> 注：非 Bayer 传感器（如 X-Trans、Foveon X3F、四色滤镜或线性 DNG/raster）不经过 Bayer `bayerDemosaicFor()` 分支，由各自原生解码器处理。
+> 注：非三色 Bayer 传感器不经过 `bayerDemosaicFor()` 分支——三色 `6×6` 富士 X-Trans 由 `xTransDemosaicFor()` 分流（`v1`–`v4` 走 LibRaw 三遍 Markesteijn，`v5` 走 `AlignedFreqLslc`），Foveon X3F、四色滤镜及线性 DNG/raster 由各自原生解码器处理。
 
 ## 2. 派生谓词契约（`processing_version.h`）
 
@@ -33,6 +33,8 @@
 | `usesFrontEndV4(v)` | `4, 5` | 启用 v4 RAW 前端（双去马赛克、捕获锐化、场景色域压缩、相机配置文件） |
 | `usesCaptureSharpening(v)` | `4, 5` | RAW 输入默认启用两阶段高光/边缘抑制捕获锐化；可通过 `raw_detail: "off"` 关闭 |
 | `usesSceneGamutCompression(v)` | `4, 5` | 在中性显示变换内启用 OkLCh LMSReg 场景端软色域压缩 |
+| `bayerDemosaicFor(v)` | `1`→`Legacy`, `2..3`→`VNG`, `4..5`→`DualAAHDVNG` | 仅作用于普通三色 Bayer 传感器的去马赛克选择 |
+| `xTransDemosaicFor(v)` | `1..4`→`Markesteijn`, `5`→`AlignedFreqLslc` | 仅作用于三色 `6×6` 富士 X-Trans：版本 1–4 保持三遍 Markesteijn，版本 5 启用盲估色差预对齐 + `FD-LSLC` |
 
 ## 3. 版本不可变性与跨版本迁移
 

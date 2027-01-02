@@ -413,7 +413,7 @@ int RAWProcessor::Impl::openAndUnpack(bool cameraWB, bool autoWB, bool unpack) {
     // file handle on camera/custom WB mode switches).
     rawProcessor_->recycle();
     sourceUnpacked_ = false; unpackFailureDetail_.clear(); unpackNotice_.clear();
-    dualNoise_.clear();
+    dualNoise_.clear(); cachedXTransCaReady_ = false; cachedXTransCa_ = {};
 
     RawOpenOptions openOpts;
     openOpts.useCameraMatrix = true;
