@@ -27,5 +27,6 @@ bash "$ROOT/RawLabLinux/scripts/smoke.sh"
 # 放在构建目录里：作业被强行中止时，留下的文件会随工作区一起清掉。
 trial="${RAWLAB_LINUX_APP_BUILD_DIR:-$ROOT/.cache/tmp/rawlab-linux-app}/trial-package"
 trap 'rm -rf "$trial"' EXIT
-time bash "$ROOT/RawLabLinux/Packaging/build-appimage.sh" "$trial"
+# 线上 24.04 作业验证完整打包链路；正式发版在 Ubuntu 22.04 环境运行 build-ubuntu22-appimage.sh，不传试打参数。
+time bash "$ROOT/RawLabLinux/Packaging/build-appimage.sh" --ci-trial-host-abi "$trial"
 echo "trial package passed"

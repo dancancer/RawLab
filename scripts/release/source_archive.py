@@ -63,6 +63,10 @@ SCRIPT_PINS = {
     "zlib-v1.3.1.tar.gz": Pin(
         "https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz",
         "17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c"),
+    # Linux AppImage 在 Ubuntu 22.04 隔离打包环境中从固定上游源码编译。
+    "libgphoto2-2.5.31.tar.xz": Pin(
+        "https://github.com/gphoto/libgphoto2/releases/download/v2.5.31/libgphoto2-2.5.31.tar.xz",
+        "8fc7bf40f979459509b87dd4ff1aae9b6c1c2b4724d37db576081eec15406ace"),
 }
 # About 100 files in its XMP folder, which we do not compile, say that passing them on is strictly forbidden. The README names
 # Adobe's own download instead.
